@@ -6,7 +6,7 @@
  * open studio canvas in real time with zero polling.
  */
 
-import { safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core';
+import { PANELWISE_VERSION, safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { SuiteHandoffPayloadSchema, type SuiteHandoffPayload } from '@sigcurve/stat-data';
 
 export const DEFAULT_WS_BRIDGE_URL = 'ws://127.0.0.1:47841';
@@ -81,7 +81,7 @@ export class SigCurveWsSyncClient {
         this.backoffMs = 1500;
         this.callbacks.onStatusChange('connected');
         this.log('system', 'connected', `Live canvas bridge online at ${this.url}`);
-        this.send({ type: 'hello', client: 'sigcurve-web-studio', version: '1.0.0' });
+        this.send({ type: 'hello', client: 'sigcurve-web-studio', version: PANELWISE_VERSION });
       };
 
       ws.onmessage = (ev) => {

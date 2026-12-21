@@ -5,6 +5,7 @@ import {
   type MethodSignature,
   type ParityStatus,
   type ScientificSelfTestReport,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import { triggerFileDownload } from '../../store/importers';
 import { useStudio } from '../../store/workspaceStore';
@@ -163,7 +164,7 @@ function buildValidationCertificatePayload(
   return {
     schema: 'sigcurve-validation-certificate-v1' as const,
     engineName: report.engineName,
-    engineVersion: report.engineVersion || '1.0.0',
+    engineVersion: report.engineVersion || PANELWISE_VERSION,
     schemaVersion: report.schemaVersion,
     generatedAt: report.timestamp,
     status: report.passed ? ('PASS' as const) : ('FAIL' as const),
@@ -214,7 +215,7 @@ export function VerifyMathModal({ close }: { close: () => void }) {
     setError(null);
     setCertCache(null);
     try {
-      const res = await computeClient.runSelfTest({ engineVersion: '1.0.0' });
+      const res = await computeClient.runSelfTest({ engineVersion: PANELWISE_VERSION });
       setReport(res);
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err));

@@ -1,6 +1,6 @@
 {
   "name": "@sigcurve/cli",
-  "version": "1.0.0",
+  "version": "1.1.0",
   "description": "Full-parity headless Panelwise CLI with --json, batch templates, Prism conversion, R/Python ejection, semantic diff, Notion ELN publishing, and AI agent config installers",
   "license": "MIT",
   "repository": {
@@ -37,9 +37,9 @@
     "prepublishOnly": "npm run build"
   },
   "dependencies": {
-    "@sigcurve/stat-core": "1.0.0",
-    "@sigcurve/stat-data": "1.0.0",
-    "@sigcurve/mcp-server": "1.0.0"
+    "@sigcurve/stat-core": "1.1.0",
+    "@sigcurve/stat-data": "1.1.0",
+    "@sigcurve/mcp-server": "1.1.0"
   },
   "files": ["dist", "LICENSE", "README.md"]
 }

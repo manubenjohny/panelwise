@@ -26,6 +26,7 @@ import {
   TRACE_TIME_UNIT_LABEL,
   maxOfAll,
   pushAll,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import type {
   DepositionAuthor,
@@ -112,7 +113,7 @@ export interface DepositionSoftware {
   version: string;
 }
 
-const DEFAULT_SOFTWARE: DepositionSoftware = { name: 'Panelwise', version: '1.0.0' };
+const DEFAULT_SOFTWARE: DepositionSoftware = { name: 'Panelwise', version: PANELWISE_VERSION };
 
 /** "Jane Doe" → family "Doe", given "Jane"; "Doe, Jane" is kept as written. */
 function splitName(name: string): { full: string; given?: string; family?: string } {

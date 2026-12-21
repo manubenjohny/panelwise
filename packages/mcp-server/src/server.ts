@@ -64,6 +64,7 @@ import {
   maxOfAll,
   minOfAll,
   pushAll,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import {
   applyAiPatchToWorkspace,
@@ -122,7 +123,7 @@ import type { WsBridgeBroadcaster, WsBridgeEventType } from './ws-bridge.js';
 
 export const MCP_PROTOCOL_VERSION = '2025-03-26';
 export const SERVER_NAME = 'sigcurve-mcp';
-export const SERVER_VERSION = '1.0.0';
+export const SERVER_VERSION = PANELWISE_VERSION;
 
 const ALLOWED_EXPORT_FILE_EXTENSIONS = [
   '.panelwise.json',

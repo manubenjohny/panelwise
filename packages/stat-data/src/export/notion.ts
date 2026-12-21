@@ -25,6 +25,7 @@ import {
   generateWorkspaceMethodsSection,
   maxOfAll,
   pushAll,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import {
   countActiveExclusions,
@@ -1032,7 +1033,7 @@ export function extractWorkspaceExperimentSummary(
     integrityLabel = `Verified (${activeExclusions} documented exclusion${activeExclusions === 1 ? '' : 's'})`;
   }
 
-  const softwareVersion = snapshot?.engineVersion ?? '1.0.0';
+  const softwareVersion = snapshot?.engineVersion ?? PANELWISE_VERSION;
   const software = options.software ?? `Panelwise v${softwareVersion}`;
   const dateIso = (options.createdAt ?? evaluatedWorkspace.updatedAt ?? new Date().toISOString()).slice(
     0,

@@ -24,6 +24,7 @@ import {
   getOrCreateLayer,
   type AnalysisResult,
   type SceneDocument,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import {
   countActiveExclusions,
@@ -296,7 +297,7 @@ export function exportReproducibleCodeBundle(
     evaluatedWs,
     evalRes.snapshot.results,
     evalRes.resolvedTables,
-    { softwareVersion: '1.0.0' },
+    { softwareVersion: PANELWISE_VERSION },
   );
   const methodsText =
     (options.methodsText?.trim() || methodsSection.fullText || 'Statistical analysis performed in Panelwise.') +

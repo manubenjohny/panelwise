@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react';
-import type { SubcolumnFormat, TableKind } from '@sigcurve/stat-core';
+import { PANELWISE_VERSION, type SubcolumnFormat, type TableKind } from '@sigcurve/stat-core';
 import { STUDIO_FIXTURES, STUDIO_FIXTURE_CATEGORIES } from '../store/fixtures';
 import { panelLetter, TABLE_KIND_LABEL } from '../store/projectTree';
 import {
@@ -13,7 +13,7 @@ import { AppLogoMark } from './UI';
 import { TraceWelcomeCard } from './traces/TraceWelcomeCard';
 import { ImageWelcomeCard } from './figure/ImageWelcomeCard';
 
-const APP_VERSION = '1.0.0';
+const APP_VERSION = PANELWISE_VERSION;
 
 const CREATE_KINDS: TableKind[] = [
   'xy',

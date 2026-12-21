@@ -115,6 +115,7 @@ import {
   type TwoWayObservation,
 } from '../stats/index.js';
 import { applyTransformNode } from './transforms.js';
+import { PANELWISE_VERSION } from '../version.js';
 import { xyTableAsGrouped } from './tableViews.js';
 import { evaluateColumnAnalysis } from './columnAnalyses.js';
 import { withClopperPearsonRocCis } from '../stats/rocExtra.js';
@@ -2366,13 +2367,13 @@ export function evaluateWorkspace(
   const methodsParagraphs =
     options.generateMethods !== false
       ? generateWorkspaceMethodsSection(workspace, results, resolvedTables, {
-          softwareVersion: options.engineVersion ?? '1.0.0',
+          softwareVersion: options.engineVersion ?? PANELWISE_VERSION,
         }).perAnalysis
       : undefined;
 
   const snapshot: ComputedWorkspaceSnapshot = {
     evaluatedAt: options.now ?? new Date().toISOString(),
-    engineVersion: options.engineVersion ?? '1.0.0',
+    engineVersion: options.engineVersion ?? PANELWISE_VERSION,
     derivedTables,
     results,
     diagnostics,

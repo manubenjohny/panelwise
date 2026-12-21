@@ -4,6 +4,7 @@
  * and In-App Scientific Verification Engine.
  */
 
+export * from './version.js';
 export * from './schema/index.js';
 export * from './math/index.js';
 export * from './stats/index.js';

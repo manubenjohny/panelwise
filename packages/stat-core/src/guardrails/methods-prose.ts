@@ -24,6 +24,7 @@ import { describeWorkspaceTraces } from '../traces/methods.js';
 import { columnErrorMode, xyXErrorBarKind } from '../scene/plots.js';
 import { plotAnalysisIds } from '../scene/plot-results.js';
 import { maxOfAll, minOfAll } from '../math/spread-safe.js';
+import { PANELWISE_VERSION } from '../version.js';
 
 export interface MethodsProseOptions {
   readonly softwareVersion?: string;
@@ -181,7 +182,7 @@ export function generateMethodsParagraph(
     readonly options?: MethodsProseOptions;
   } = {},
 ): string {
-  const version = context.options?.softwareVersion ?? '1.0.0';
+  const version = context.options?.softwareVersion ?? PANELWISE_VERSION;
   const includeExclusions = context.options?.includeExclusions ?? true;
   const includePresentation = context.options?.includeDataPresentation ?? true;
   const includeMethodProvenance = context.options?.includeMethodProvenance ?? true;
@@ -649,7 +650,7 @@ export function generateWorkspaceMethodsSection(
 
   // If no analyses ran yet, still report table exclusions & figure conventions cleanly
   if (paragraphs.length === 0) {
-    const version = options.softwareVersion ?? '1.0.0';
+    const version = options.softwareVersion ?? PANELWISE_VERSION;
     const fallback: string[] = [
       `Data organization and visualization for "${workspace.name}" were performed using Panelwise (v${version}).`,
     ];

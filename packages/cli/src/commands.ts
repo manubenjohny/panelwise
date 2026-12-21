@@ -36,6 +36,7 @@ import {
   type TableKind,
   type WeightingMode,
   pushAll,
+  PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
 import {
   autoDetectTidyMapping,
@@ -84,7 +85,7 @@ import {
   type AgentTarget,
 } from './agent-configs.js';
 
-export const CLI_VERSION = '1.0.0';
+export const CLI_VERSION = PANELWISE_VERSION;
 export const EXIT_OK = 0;
 export const EXIT_ERROR = 1;
 export const EXIT_USAGE = 2;

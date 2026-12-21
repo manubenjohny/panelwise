@@ -53,6 +53,7 @@ import {
   welchTTest,
 } from '../stats/index.js';
 import { NIST_STRD_BENCHMARKS } from './nist-benchmarks.js';
+import { PANELWISE_VERSION } from '../version.js';
 
 export type SelfTestCategory =
   | 'nist_strd'
@@ -833,7 +834,7 @@ export function runScientificSelfTest(
 
   return {
     engineName: 'Panelwise @sigcurve/stat-core',
-    engineVersion: options.engineVersion ?? '1.0.0',
+    engineVersion: options.engineVersion ?? PANELWISE_VERSION,
     schemaVersion: '1.0.0',
     timestamp: options.now ?? new Date().toISOString(),
     passed: passedChecks === checks.length,

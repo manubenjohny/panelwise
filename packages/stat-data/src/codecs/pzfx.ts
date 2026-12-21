@@ -40,7 +40,7 @@ import {
   parseXml,
   type XmlElement,
 } from './xml.js';
-import { maxOfAll, pushAll } from '@sigcurve/stat-core';
+import { maxOfAll, pushAll, PANELWISE_VERSION } from '@sigcurve/stat-core';
 
 export interface PzfxReadResult {
   workspace: SigCurveWorkspace;
@@ -828,7 +828,7 @@ export function writePzfx(
   const tables = Array.isArray(input) ? input : (input as SigCurveWorkspace).tables;
   const notes = Array.isArray(input) ? [] : ((input as SigCurveWorkspace).notes ?? []);
   const program = options.programName ?? 'Panelwise';
-  const version = options.programVersion ?? '1.0.0';
+  const version = options.programVersion ?? PANELWISE_VERSION;
 
   const parts: string[] = [
     '<?xml version="1.0" encoding="UTF-8"?>',
