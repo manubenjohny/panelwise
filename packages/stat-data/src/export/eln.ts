@@ -42,6 +42,9 @@ import {
   type WorkspaceExperimentSummary,
 } from './notion.js';
 
+/** Where Panelwise comes from, cited as the software in exported lab notebook records. */
+const PANELWISE_REPOSITORY_URL = 'https://github.com/manubenjohny/panelwise';
+
 export type NormalizedElnFormat =
   | 'notion'
   | 'obsidian'
@@ -1104,7 +1107,7 @@ export function exportRoCrateElnArchive(
         '@id': '#sigcurve-org',
         '@type': 'Organization',
         name: 'Panelwise',
-        url: 'https://github.com/jameshyojaelee/SigCurve',
+        url: PANELWISE_REPOSITORY_URL,
       },
       {
         '@id': licenseUrl,
@@ -1116,7 +1119,7 @@ export function exportRoCrateElnArchive(
         '@type': 'SoftwareApplication',
         name: 'Panelwise',
         version: summary.softwareVersion,
-        url: 'https://github.com/jameshyojaelee/SigCurve',
+        url: PANELWISE_REPOSITORY_URL,
       },
     ],
   };

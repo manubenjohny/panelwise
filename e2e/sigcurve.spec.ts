@@ -43,7 +43,7 @@ const test = base.extend<TestOptions>({
       }
       if (
         allowGitHubReleaseApi &&
-        url === 'https://api.github.com/repos/jameshyojaelee/SigCurve/releases/latest'
+        url === 'https://api.github.com/repos/manubenjohny/panelwise/releases/latest'
       ) {
         return route.fulfill({
           status: 200,
@@ -55,25 +55,25 @@ const test = base.extend<TestOptions>({
                 name: 'Panelwise-macOS.dmg',
                 size: 18_450_000,
                 browser_download_url:
-                  'https://github.com/jameshyojaelee/SigCurve/releases/download/v0.1.0/Panelwise-macOS.dmg',
+                  'https://github.com/manubenjohny/panelwise/releases/download/v0.1.0/Panelwise-macOS.dmg',
               },
               {
                 name: 'Panelwise-Windows-Setup.exe',
                 size: 14_200_000,
                 browser_download_url:
-                  'https://github.com/jameshyojaelee/SigCurve/releases/download/v0.1.0/Panelwise-Windows-Setup.exe',
+                  'https://github.com/manubenjohny/panelwise/releases/download/v0.1.0/Panelwise-Windows-Setup.exe',
               },
               {
                 name: 'Panelwise-Linux-x64.deb',
                 size: 15_100_000,
                 browser_download_url:
-                  'https://github.com/jameshyojaelee/SigCurve/releases/download/v0.1.0/Panelwise-Linux-x64.deb',
+                  'https://github.com/manubenjohny/panelwise/releases/download/v0.1.0/Panelwise-Linux-x64.deb',
               },
               {
                 name: 'Panelwise-Linux-arm64.deb',
                 size: 14_900_000,
                 browser_download_url:
-                  'https://github.com/jameshyojaelee/SigCurve/releases/download/v0.1.0/Panelwise-Linux-arm64.deb',
+                  'https://github.com/manubenjohny/panelwise/releases/download/v0.1.0/Panelwise-Linux-arm64.deb',
               },
             ],
           }),

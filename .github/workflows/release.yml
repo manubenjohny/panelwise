@@ -11,6 +11,12 @@ on:
         required: false
         default: ''
 
+# A tag pushed again (to rebuild a release) cancels the earlier run for it, so two runs never
+# publish the same release.
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
@@ -174,20 +180,23 @@ jobs:
           TAG: ${{ steps.release_tag.outputs.tag }}
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            cat <<'EOF' | sed "s|__TAG__|${TAG}|g" > /tmp/release-notes.md
-          ### Which file should I download?
+            cat <<'EOF' | sed -e "s|__TAG__|${TAG}|g" -e "s|__REPO__|${GH_REPO}|g" > /tmp/release-notes.md
+          ## Download Panelwise
 
-          | Your Computer | Click This File | How to Open |
+          | Your computer | Download | Then |
           | :--- | :--- | :--- |
-          | **Mac** (Apple Silicon & Intel) | [Panelwise-macOS.dmg](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-macOS.dmg) | Drag to Applications. On first launch (macOS Sequoia+), allow once in **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Panelwise.app` |
-          | **Windows** (10 / 11 64-bit) | [Panelwise-Windows-Setup.exe](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Windows-Setup.exe) | Run installer (click **More info → Run anyway** if SmartScreen prompts) |
-          | **Ubuntu / Debian** (x64) | [Panelwise-Linux-x64.deb](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Linux-x64.deb) | `sudo apt install ./Panelwise-Linux-x64.deb` (or portable [`.AppImage`](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Linux-x64.AppImage): pass `--appimage-extract-and-run` on Ubuntu 22.04/24.04 or containers, or install `libfuse2t64`) |
-          | **No Install (Browser)** | [Launch Web Studio](https://jameshyojaelee.github.io/SigCurve/) | Opens directly in Chrome, Safari, Edge, or Firefox |
+          | **Windows** 10 or 11 | [Panelwise-Windows-Setup.exe](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Windows-Setup.exe) | Double-click it. If Windows says **"Windows protected your PC"**, click **More info → Run anyway**. It installs for your account only, so no administrator password is needed. |
+          | **Mac** (Apple Silicon or Intel, macOS 11 or later) | [Panelwise-macOS.dmg](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-macOS.dmg) | Open it and drag **Panelwise** into **Applications**. The first time you open Panelwise, macOS says it could not verify it: click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** and confirm. |
+          | **Linux** (Ubuntu or Debian, 64-bit) | [Panelwise-Linux-x64.deb](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Linux-x64.deb) | `sudo apt install ./Panelwise-Linux-x64.deb`, or use the portable [AppImage](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Linux-x64.AppImage). |
 
-          Not sure? Use the **[guided Download Page](https://jameshyojaelee.github.io/SigCurve/download/)** which picks the right installer automatically.
+          **Why the warnings?** Panelwise is not signed with a paid Microsoft or Apple certificate yet, so Windows and macOS ask you to confirm the first time. After that it opens normally.
+
+          If a Mac says Panelwise **is damaged and can't be opened**, open Terminal, run `xattr -cr /Applications/Panelwise.app`, and open it again.
+
+          Panelwise works offline and keeps your projects on your computer.
 
           <details>
-          <summary>All installers (MSI, RPM, ARM64) &amp; SHA-256 checksums</summary>
+          <summary>Other installers and SHA-256 checksums</summary>
 
           - Windows MSI: `Panelwise-Windows.msi`
           - Linux RPM (x64): `Panelwise-Linux-x64.rpm`
@@ -407,20 +416,23 @@ jobs:
               > SHA256SUMS.txt
           )
           gh release upload "$TAG" "${FILES[@]}" dist-artifacts/SHA256SUMS.txt --clobber
-          cat <<'EOF' | sed "s|__TAG__|${TAG}|g" > /tmp/release-notes.md
-          ### Which file should I download?
+          cat <<'EOF' | sed -e "s|__TAG__|${TAG}|g" -e "s|__REPO__|${GH_REPO}|g" > /tmp/release-notes.md
+          ## Download Panelwise
 
-          | Your Computer | Click This File | How to Open |
+          | Your computer | Download | Then |
           | :--- | :--- | :--- |
-          | **Mac** (Apple Silicon & Intel) | [Panelwise-macOS.dmg](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-macOS.dmg) | Drag to Applications. On first launch (macOS Sequoia+), allow once in **System Settings → Privacy & Security → Open Anyway**, or run `xattr -cr /Applications/Panelwise.app` |
-          | **Windows** (10 / 11 64-bit) | [Panelwise-Windows-Setup.exe](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Windows-Setup.exe) | Run installer (click **More info → Run anyway** if SmartScreen prompts) |
-          | **Ubuntu / Debian** (x64) | [Panelwise-Linux-x64.deb](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Linux-x64.deb) | `sudo apt install ./Panelwise-Linux-x64.deb` (or portable [`.AppImage`](https://github.com/jameshyojaelee/SigCurve/releases/download/__TAG__/Panelwise-Linux-x64.AppImage): pass `--appimage-extract-and-run` on Ubuntu 22.04/24.04 or containers, or install `libfuse2t64`) |
-          | **No Install (Browser)** | [Launch Web Studio](https://jameshyojaelee.github.io/SigCurve/) | Opens directly in Chrome, Safari, Edge, or Firefox |
+          | **Windows** 10 or 11 | [Panelwise-Windows-Setup.exe](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Windows-Setup.exe) | Double-click it. If Windows says **"Windows protected your PC"**, click **More info → Run anyway**. It installs for your account only, so no administrator password is needed. |
+          | **Mac** (Apple Silicon or Intel, macOS 11 or later) | [Panelwise-macOS.dmg](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-macOS.dmg) | Open it and drag **Panelwise** into **Applications**. The first time you open Panelwise, macOS says it could not verify it: click **Done**, open **System Settings → Privacy & Security**, scroll down, click **Open Anyway** and confirm. |
+          | **Linux** (Ubuntu or Debian, 64-bit) | [Panelwise-Linux-x64.deb](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Linux-x64.deb) | `sudo apt install ./Panelwise-Linux-x64.deb`, or use the portable [AppImage](https://github.com/__REPO__/releases/download/__TAG__/Panelwise-Linux-x64.AppImage). |
 
-          Not sure? Use the **[guided Download Page](https://jameshyojaelee.github.io/SigCurve/download/)** which picks the right installer automatically.
+          **Why the warnings?** Panelwise is not signed with a paid Microsoft or Apple certificate yet, so Windows and macOS ask you to confirm the first time. After that it opens normally.
+
+          If a Mac says Panelwise **is damaged and can't be opened**, open Terminal, run `xattr -cr /Applications/Panelwise.app`, and open it again.
+
+          Panelwise works offline and keeps your projects on your computer.
 
           <details>
-          <summary>All installers (MSI, RPM, ARM64) &amp; SHA-256 checksums</summary>
+          <summary>Other installers and SHA-256 checksums</summary>
 
           - Windows MSI: `Panelwise-Windows.msi`
           - Linux RPM (x64): `Panelwise-Linux-x64.rpm`

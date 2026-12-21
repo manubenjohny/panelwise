@@ -6,11 +6,11 @@
   "license": "MIT",
   "repository": {
     "type": "git",
-    "url": "https://github.com/jameshyojaelee/SigCurve.git"
+    "url": "https://github.com/manubenjohny/panelwise.git"
   },
-  "homepage": "https://github.com/jameshyojaelee/SigCurve#readme",
+  "homepage": "https://github.com/manubenjohny/panelwise#readme",
   "bugs": {
-    "url": "https://github.com/jameshyojaelee/SigCurve/issues"
+    "url": "https://github.com/manubenjohny/panelwise/issues"
   },
   "type": "module",
   "workspaces": [

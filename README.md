@@ -7,6 +7,10 @@
 
 ---
 
+## Download
+
+**[Download the latest release](https://github.com/manubenjohny/panelwise/releases/latest)** for Windows, macOS or Linux. The release page says which file to pick. Panelwise is not yet signed with a paid Microsoft or Apple certificate, so the first time you open it Windows or macOS asks you to confirm; the release page shows how.
+
 ## What it does
 
 - **Figures first.** A figure is a page at a real column width (1 column 85 mm, 1.5 column 120 mm, 2 column 174 mm) with a choice of layouts. Panels snap to a grid, axes can be aligned across panels, and white space is set in millimetres. The defaults are 8 pt text, 0.5 pt axes with rounded ends, and symbol sizes that read well in print.

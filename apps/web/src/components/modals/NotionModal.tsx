@@ -245,7 +245,9 @@ export function NotionModal({ close, initialEln, initialNotionTab }: NotionModal
     !/tauri\.localhost$/i.test(window.location.hostname);
   const origin = isWebOrigin
     ? window.location.origin + window.location.pathname
-    : 'https://jameshyojaelee.github.io/SigCurve/';
+    : // The desktop app has no web address of its own: live embeds open the project's own web
+      // version (published from this repository's Pages workflow), never another site.
+      'https://manubenjohny.github.io/panelwise/';
 
   const activePlotId = s.activePlot?.id ?? s.workspace.plots[0]?.id;
   const activeLayoutId = s.activeLayout?.id;

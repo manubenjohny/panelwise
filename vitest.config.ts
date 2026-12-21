@@ -17,6 +17,8 @@ export default defineConfig({
   test: {
     testTimeout: 30_000,
     hookTimeout: 30_000,
+    // Lets each worker answer the test runner between tests (see vitest.setup.ts).
+    setupFiles: [path.resolve(rootDir, 'vitest.setup.ts')],
     include: [
       'packages/*/test/**/*.test.ts',
       'packages/*/src/**/*.test.ts',
