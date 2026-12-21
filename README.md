@@ -2,7 +2,7 @@
   <img src="assets/panelwise-icon.svg" alt="Panelwise" width="96" height="96" />
   <h1>Panelwise</h1>
   <p><strong>A studio for publication figures, built panel by panel.</strong><br/>
-  Lay out a multi-panel figure, then fill each panel with a graph, a recording, a blot or a diagram. The data, statistics and fits behind every panel stay in the same project file.</p>
+  Lay out a multi-panel figure, then fill each panel with a graph, a recording, a blot or a diagram. The data, statistics and fits behind every panel stay in the same project file. Built from Sigcurve</p>
 </div>
 
 ---
