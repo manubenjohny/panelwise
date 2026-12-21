@@ -43,6 +43,8 @@ const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..
 const VENV_PYTHON = path.join(REPO_ROOT, '.venv', 'bin', 'python');
 
 function findPython(): string | null {
+  const named = process.env.SIGCURVE_PYTHON;
+  if (named && existsSync(named)) return named;
   if (existsSync(VENV_PYTHON)) return VENV_PYTHON;
   try {
     const out = execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();

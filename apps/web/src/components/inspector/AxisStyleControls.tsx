@@ -45,6 +45,24 @@ const CATEGORY_X_KINDS: ReadonlySet<PlotKind> = new Set<PlotKind>([
   'parts_of_whole',
 ]);
 
+/**
+ * Graph kinds whose Y axis is numeric, so the X axis can cross it at a Y value. Forest plots and
+ * rasters have rows, heatmaps and pie charts have no value axes, and cytometry keeps a framed box.
+ */
+const CROSS_X_AXIS_KINDS: ReadonlySet<PlotKind> = new Set<PlotKind>([
+  'xy', 'column', 'grouped', 'superplot', 'survival', 'roc', 'contingency', 'pca_biplot', 'qq',
+  'trace', 'volcano', 'spectrum',
+]);
+/** Graph kinds whose X axis is numeric, so the Y axis can cross it at an X value. */
+const CROSS_Y_AXIS_KINDS: ReadonlySet<PlotKind> = new Set<PlotKind>([
+  'xy', 'survival', 'roc', 'pca_biplot', 'qq', 'trace', 'volcano', 'spectrum',
+]);
+
+/** Whether this axis of this graph kind can be moved to cross the other axis at a value. */
+export function axisCanCross(kind: PlotKind, axisKey: 'x' | 'y'): boolean {
+  return (axisKey === 'x' ? CROSS_X_AXIS_KINDS : CROSS_Y_AXIS_KINDS).has(kind);
+}
+
 /** Drop keys whose value is undefined so the saved spec stays tidy. */
 function compact<T extends object>(o: T): T {
   const out = { ...o };
@@ -247,8 +265,15 @@ export function AxisDisplayControls({
   table?: DataTable;
   onUpdate: PlotUpdate;
 }) {
-  // Trace graphs keep their own graph-wide scale-bar controls.
-  if (plot.kind === 'trace') return null;
+  // Trace graphs keep their own graph-wide scale-bar controls; when they draw axes, the axes can
+  // still cross each other.
+  if (plot.kind === 'trace') {
+    return (plot.axisStyle ?? 'scale_bars') === 'axes' ? (
+      <div style={blockStyle} data-testid={`${axisKey}-axis-display`}>
+        <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+      </div>
+    ) : null;
+  }
 
   const name = axisKey.toUpperCase();
   const resolved = normalizePlotAxisStyles(plot);
@@ -259,6 +284,7 @@ export function AxisDisplayControls({
   const offsetOn = offset > 0;
   const unitHint = tableAxisUnits(table)[axisKey];
   const barDisabled = axisKey === 'x' && CATEGORY_X_KINDS.has(plot.kind);
+  const crossing = axisCanCross(plot.kind, axisKey) && axis.crossesAt !== null && axis.crossesAt !== undefined;
 
   const update = (patch: (a: AxisSpec) => AxisSpec, summary: string) =>
     onUpdate((p) => withAxis(p, axisKey, patch), summary);
@@ -314,10 +340,16 @@ export function AxisDisplayControls({
 
       {style === 'axis' && (
         <>
-          <label className="sc-row" style={checkRowStyle}>
+          <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+          <label
+            className="sc-row"
+            style={{ ...checkRowStyle, ...(crossing ? { opacity: 0.45, cursor: 'not-allowed' } : null) }}
+            title={crossing ? 'An axis that crosses inside the graph is not offset' : undefined}
+          >
             <input
               type="checkbox"
               data-testid={`${axisKey}-axis-offset`}
+              disabled={crossing}
               checked={offsetOn}
               onChange={(e) =>
                 update(
@@ -577,5 +609,60 @@ export function LegendPositionReset({ plot, onUpdate }: { plot: PlotSpec; onUpda
     >
       Reset position
     </button>
+  );
+}
+
+/**
+ * "Crosses Y at" (on the X axis) / "Crosses X at" (on the Y axis): draw the axis through a value
+ * of the other axis, e.g. 0 for an I–V curve or for bars below zero. Empty: along the edge.
+ */
+export function AxisCrossingRow({
+  plot,
+  axisKey,
+  onUpdate,
+}: {
+  plot: PlotSpec;
+  axisKey: AxisKey;
+  onUpdate: PlotUpdate;
+}) {
+  if (!axisCanCross(plot.kind, axisKey)) return null;
+  const name = axisKey.toUpperCase();
+  const other = axisKey === 'x' ? 'Y' : 'X';
+  const axis = axisKey === 'x' ? plot.xAxis : plot.yAxis;
+  const edge = axisKey === 'x' ? 'Bottom' : 'Left';
+  return (
+    <div
+      className="sc-field-row"
+      title={`Draw the ${name} axis through this ${other} value instead of along the ${edge.toLowerCase()} edge (e.g. 0). Leave empty for the edge.`}
+    >
+      <span className="sc-field-label">Crosses {other} at</span>
+      <NumberInput
+        ariaLabel={`${name} axis crosses ${other} at`}
+        testId={`${axisKey}-axis-crosses-at`}
+        placeholder={edge}
+        value={axis.crossesAt ?? null}
+        onCommit={(v) =>
+          onUpdate(
+            (p) => withAxis(p, axisKey, (a) => ({ ...a, crossesAt: v ?? undefined })),
+            v === null
+              ? `Moved the ${name} axis back to the ${edge.toLowerCase()} edge`
+              : `${name} axis crosses ${other} at ${v}`,
+          )
+        }
+      />
+      <button
+        type="button"
+        className="sc-btn sc-btn-ghost sc-btn-sm"
+        data-testid={`${axisKey}-axis-crosses-zero`}
+        title={`Cross the ${other} axis at 0`}
+        disabled={axis.crossesAt === 0}
+        onClick={() =>
+          onUpdate((p) => withAxis(p, axisKey, (a) => ({ ...a, crossesAt: 0 })), `${name} axis crosses ${other} at 0`)
+        }
+        style={{ minHeight: 22, padding: '0 6px', fontSize: 11 }}
+      >
+        0
+      </button>
+    </div>
   );
 }

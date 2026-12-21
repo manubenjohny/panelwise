@@ -67,6 +67,11 @@ export interface SceneAxisSpec {
   offsetMm?: number;
   /** Draw the axis line only from the first to the last tick. */
   trimToTicks?: boolean;
+  /**
+   * Where this axis crosses the other one, in the other axis' data units (X axis: a Y value;
+   * Y axis: an X value). Absent: the plot edge. Ignored for a categorical other axis.
+   */
+  crossesAt?: number;
 }
 
 export interface ComputedTick {
@@ -895,10 +900,23 @@ export function renderAxesToScene(
   const axesLayer = getOrCreateLayer(doc, 'axes');
   const xStyle: AxisDisplayStyle = xSpec.style ?? 'axis';
   const yStyle: AxisDisplayStyle = ySpec.style ?? 'axis';
+  // Axis crossing: the X axis may run through a Y value and the Y axis through an X value
+  // (e.g. both through 0 for an I–V curve) instead of along the bottom and left edges. Values
+  // outside the range sit at the edge; a categorical X axis has no X value to cross at.
+  const categoricalX = Boolean(options.xCategories && options.xCategories.length > 0);
+  const crossMm = (value: number | undefined, axis: AxisMapper | null, lo: number, hi: number): number | null => {
+    if (value === undefined || value === null || !Number.isFinite(value) || !axis) return null;
+    const mm = axis.toMm(value);
+    return Number.isFinite(mm) ? Math.max(lo, Math.min(hi, mm)) : null;
+  };
+  const xLineCrossY = xStyle === 'axis' ? crossMm(xSpec.crossesAt, yAxis, plotBox.y, plotBox.y + plotBox.height) : null;
+  const yLineCrossX = yStyle === 'axis' && !categoricalX
+    ? crossMm(ySpec.crossesAt, xAxis, plotBox.x, plotBox.x + plotBox.width)
+    : null;
   // Offset ("exploded") axes: the axis lines (with their ticks and labels) stand away from the
-  // plot area; the data region itself is unchanged.
-  const yOffsetMm = yStyle === 'axis' ? Math.max(0, Math.min(20, ySpec.offsetMm ?? 0)) : 0;
-  const xOffsetMm = xStyle === 'axis' ? Math.max(0, Math.min(20, xSpec.offsetMm ?? 0)) : 0;
+  // plot area; the data region itself is unchanged. An axis that crosses inside the plot has none.
+  const yOffsetMm = yStyle === 'axis' && yLineCrossX === null ? Math.max(0, Math.min(20, ySpec.offsetMm ?? 0)) : 0;
+  const xOffsetMm = xStyle === 'axis' && xLineCrossY === null ? Math.max(0, Math.min(20, xSpec.offsetMm ?? 0)) : 0;
   const box: PlotBoxMm = {
     x: plotBox.x - yOffsetMm,
     y: plotBox.y,
@@ -910,6 +928,12 @@ export function renderAxesToScene(
   const minorTickLen = tickLen * 0.5;                // 1.5 pt outward
   const minorTickWidth = 0.5 * PT_TO_MM;
   const bottomY = box.y + box.height;
+  /** Where the axis lines run: the edges, or the crossing values. */
+  const yLineX = yLineCrossX ?? box.x;
+  const xLineY = xLineCrossY ?? bottomY;
+  // When both axes cross inside the plot, the tick labels where they meet would sit on the other
+  // axis line, so they are left out (the origin of an I–V plot reads without them).
+  const crossInside = yLineCrossX !== null && yLineX > box.x + 0.5 && xLineCrossY !== null && xLineY < bottomY - 0.5;
 
   // Optional grid lines (subtle, behind everything)
   if (ySpec.showGrid) {
@@ -950,9 +974,9 @@ export function renderAxesToScene(
       {
         kind: 'line',
         id: 'axis-y-lower',
-        x1: box.x,
+        x1: yLineX,
         y1: bottomY,
-        x2: box.x,
+        x2: yLineX,
         y2: lowY,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
@@ -961,9 +985,9 @@ export function renderAxesToScene(
       {
         kind: 'line',
         id: 'axis-y-upper',
-        x1: box.x,
+        x1: yLineX,
         y1: highY,
-        x2: box.x,
+        x2: yLineX,
         y2: box.y,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
@@ -972,18 +996,18 @@ export function renderAxesToScene(
       // Double break slashes
       {
         kind: 'line',
-        x1: box.x - 1.2,
+        x1: yLineX - 1.2,
         y1: lowY + 0.7,
-        x2: box.x + 1.2,
+        x2: yLineX + 1.2,
         y2: lowY - 0.7,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
       },
       {
         kind: 'line',
-        x1: box.x - 1.2,
+        x1: yLineX - 1.2,
         y1: highY + 0.7,
-        x2: box.x + 1.2,
+        x2: yLineX + 1.2,
         y2: highY - 0.7,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
@@ -993,9 +1017,9 @@ export function renderAxesToScene(
     axesLayer.nodes.push({
       kind: 'line',
       id: 'axis-y',
-      x1: box.x,
+      x1: yLineX,
       y1: box.y,
-      x2: box.x,
+      x2: yLineX,
       y2: bottomY,
       stroke: typo.inkColor,
       strokeWidth: typo.axisLineWidthMm,
@@ -1014,9 +1038,9 @@ export function renderAxesToScene(
           kind: 'line',
           id: 'axis-x-lower',
           x1: box.x,
-          y1: bottomY,
+          y1: xLineY,
           x2: lowX,
-          y2: bottomY,
+          y2: xLineY,
           stroke: typo.inkColor,
           strokeWidth: typo.axisLineWidthMm,
           strokeLinecap: 'round',
@@ -1025,9 +1049,9 @@ export function renderAxesToScene(
           kind: 'line',
           id: 'axis-x-upper',
           x1: highX,
-          y1: bottomY,
+          y1: xLineY,
           x2: box.x + box.width,
-          y2: bottomY,
+          y2: xLineY,
           stroke: typo.inkColor,
           strokeWidth: typo.axisLineWidthMm,
           strokeLinecap: 'round',
@@ -1035,18 +1059,18 @@ export function renderAxesToScene(
         {
           kind: 'line',
           x1: lowX - 0.7,
-          y1: bottomY + 1.2,
+          y1: xLineY + 1.2,
           x2: lowX + 0.7,
-          y2: bottomY - 1.2,
+          y2: xLineY - 1.2,
           stroke: typo.inkColor,
           strokeWidth: typo.axisLineWidthMm,
         },
         {
           kind: 'line',
           x1: highX - 0.7,
-          y1: bottomY + 1.2,
+          y1: xLineY + 1.2,
           x2: highX + 0.7,
-          y2: bottomY - 1.2,
+          y2: xLineY - 1.2,
           stroke: typo.inkColor,
           strokeWidth: typo.axisLineWidthMm,
         },
@@ -1056,9 +1080,9 @@ export function renderAxesToScene(
         kind: 'line',
         id: 'axis-x',
         x1: box.x,
-        y1: bottomY,
+        y1: xLineY,
         x2: box.x + box.width,
-        y2: bottomY,
+        y2: xLineY,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
         strokeLinecap: 'round',
@@ -1075,22 +1099,22 @@ export function renderAxesToScene(
     const len = t.major ? tickLen : minorTickLen;
     axesLayer.nodes.push({
       kind: 'line',
-      x1: box.x - len,
+      x1: yLineX - len,
       y1: t.positionMm,
-      x2: box.x,
+      x2: yLineX,
       y2: t.positionMm,
       stroke: typo.inkColor,
       strokeWidth: t.major ? typo.axisLineWidthMm : minorTickWidth,
       strokeLinecap: 'round',
     });
-    if (t.major && t.label) {
+    if (t.major && t.label && !(crossInside && Math.abs(t.positionMm - xLineY) < 0.3)) {
       maxYTickWidthMm = Math.max(
         maxYTickWidthMm,
         estimateTextWidthMm(t.label, typo.tickLabelSizePt),
       );
       axesLayer.nodes.push({
         kind: 'text',
-        x: box.x - tickLen - 1.1,
+        x: yLineX - tickLen - 1.1,
         y: t.positionMm,
         text: t.label,
         fontFamily: typo.fontFamily,
@@ -1155,6 +1179,8 @@ export function renderAxesToScene(
   // X ticks & labels (numeric or categorical)
   const xTickFontPt = options.xTickFontSizePt ?? typo.tickLabelSizePt;
   const xTickBaselineY = bottomY + tickLen + xTickFontPt * PT_TO_MM * 1.15 + 0.5;
+  // Numeric tick labels follow a crossing X axis; category labels stay along the bottom edge.
+  const xLineTickBaselineY = xLineY + tickLen + xTickFontPt * PT_TO_MM * 1.15 + 0.5;
   let xLabelBottomY = xTickBaselineY;
   if (options.xCategories && options.xCategories.length > 0) {
     const rot = options.rotateXLabelsDeg ?? 0;
@@ -1165,9 +1191,9 @@ export function renderAxesToScene(
       axesLayer.nodes.push({
         kind: 'line',
         x1: cat.xMm,
-        y1: bottomY,
+        y1: xLineY,
         x2: cat.xMm,
-        y2: bottomY + tickLen,
+        y2: xLineY + tickLen,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
       });
@@ -1195,17 +1221,17 @@ export function renderAxesToScene(
       axesLayer.nodes.push({
         kind: 'line',
         x1: t.positionMm,
-        y1: bottomY,
+        y1: xLineY,
         x2: t.positionMm,
-        y2: bottomY + len,
+        y2: xLineY + len,
         stroke: typo.inkColor,
         strokeWidth: t.major ? typo.axisLineWidthMm : minorTickWidth,
       });
-      if (t.major && t.label) {
+      if (t.major && t.label && !(crossInside && Math.abs(t.positionMm - yLineX) < 0.3)) {
         axesLayer.nodes.push({
           kind: 'text',
           x: t.positionMm,
-          y: xTickBaselineY,
+          y: xLineTickBaselineY,
           text: t.label,
           fontFamily: typo.fontFamily,
           fontSizePt: typo.tickLabelSizePt,

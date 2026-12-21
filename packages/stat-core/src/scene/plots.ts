@@ -521,6 +521,7 @@ function toSceneAxisSpec(axis?: SchemaAxisSpec, fallbackLabel?: string): SceneAx
     offsetMm: axis.offsetMm,
     // Offset axes are trimmed to their tick range unless the user turned trimming off.
     trimToTicks: axis.trimToTicks ?? ((axis.offsetMm ?? 0) > 0 ? true : undefined),
+    crossesAt: axis.crossesAt ?? undefined,
   };
 }
 

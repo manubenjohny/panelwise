@@ -2219,6 +2219,12 @@ export interface AxisSpec {
   offsetMm?: number;
   /** Draw the axis line only from the first to the last tick. */
   trimToTicks?: boolean;
+  /**
+   * Where this axis crosses the other one, in the other axis' units: on the X axis a Y value
+   * (e.g. 0 puts the X axis through y = 0), on the Y axis an X value. Absent / null: at the edge
+   * of the plot area (bottom for X, left for Y). Values outside the axis range sit at its edge.
+   */
+  crossesAt?: number | null;
 }
 
 export type AxisDisplayStyle = 'axis' | 'scale_bar' | 'hidden';

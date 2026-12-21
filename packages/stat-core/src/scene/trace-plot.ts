@@ -510,12 +510,14 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     min: xMin,
     max: xMax,
     showGrid: false,
+    crossesAt: spec?.xAxis?.crossesAt ?? undefined,
   };
   const ySpec: SceneAxisSpec = {
     label: spec?.yAxis?.title || `${processed.channelName}${unit ? ` (${unit})` : ''}`,
     min: yMin,
     max: yMax,
     showGrid: spec?.yAxis?.showGrid,
+    crossesAt: spec?.yAxis?.crossesAt ?? undefined,
   };
   let yToMm = (v: number) => box.y + box.height - ((v - yMin) / (yMax - yMin)) * box.height;
   if (axisStyle === 'axes') {

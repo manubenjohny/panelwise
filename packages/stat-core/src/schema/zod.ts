@@ -2054,6 +2054,7 @@ export const AxisSpecSchema = z.object({
     .optional(),
   offsetMm: z.number().min(0).max(20).finite().optional(),
   trimToTicks: z.boolean().optional(),
+  crossesAt: z.number().finite().nullable().optional(),
 });
 
 export const SignificanceBracketOverrideSchema = z.object({

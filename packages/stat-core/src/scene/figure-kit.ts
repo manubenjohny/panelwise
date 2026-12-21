@@ -77,6 +77,7 @@ export function figureAxisSpec(axis: AxisSpec | undefined, fallbackLabel: string
     tickFormat: axis?.tickFormat,
     style: axis?.style,
     scaleBar: axis?.scaleBar,
+    crossesAt: axis?.crossesAt ?? undefined,
   };
 }
 

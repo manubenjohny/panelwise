@@ -88,6 +88,8 @@ cat(sprintf(
 const DATA: PublicDatasets = loadPublicRDatasets();
 
 function findPython(): string {
+  const named = process.env.SIGCURVE_PYTHON;
+  if (named && existsSync(named)) return named;
   if (existsSync(VENV_PYTHON)) return VENV_PYTHON;
   const out = execFileSync('which', ['python3'], { encoding: 'utf8' }).trim();
   if (!out) throw new Error('No Python interpreter found (.venv/bin/python or python3)');
