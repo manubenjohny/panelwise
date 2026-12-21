@@ -72,7 +72,14 @@ const ALLOWED_ERROR_BARS = [
   'none',
 ] as const satisfies readonly ErrorBarStyle[];
 
+// The journal-neutral widths come first: Panelwise offers 1, 1.5 and 2 column figures and does not
+// promote a journal. The journal-named ids stay accepted so older patches still apply.
 const ALLOWED_JOURNAL_PRESETS = [
+  'single',
+  'one-and-half',
+  'double',
+  'narrow',
+  'full-page',
   'nature-1col',
   'nature-1.5col',
   'nature-2col',
@@ -388,7 +395,7 @@ export const AI_PATCH_JSON_SCHEMA_EXAMPLE = `{
   "summary": "Short plain-English summary of changes",
   "actions": [
     { "op": "apply_safe_fixes" },
-    { "op": "set_journal_preset", "journalPreset": "nature-1col" },
+    { "op": "set_journal_preset", "journalPreset": "single" },
     { "op": "set_palette", "palette": "okabe_ito" },
     { "op": "set_plot_style", "representation": "points_mean_sd" },
     { "op": "set_error_bar", "errorBar": "sd" },
@@ -574,7 +581,7 @@ export function buildAiSubscriptionContextPack(
     '- `set_plot_style`: `{ "op": "set_plot_style", "plotId"?: string | "all", "representation": "points_mean_sd"|"points_mean_sem"|"points_median_iqr"|"bar_points_sd"|"bar_points_sem"|"box_points"|"violin_points"|"raincloud"|"superplot"|"before_after" }`',
     '- `set_palette`: `{ "op": "set_palette", "plotId"?: string | "all", "palette": "okabe_ito"|"viridis"|"nature_npg"|"science_aaas"|"lancet"|"prism_classic"|"tol_bright"|"grayscale" }`',
     '- `set_error_bar`: `{ "op": "set_error_bar", "plotId"?: string | "all", "errorBar": "sd"|"sem"|"ci95"|"iqr"|"range"|"none" }`',
-    '- `set_journal_preset`: `{ "op": "set_journal_preset", "plotId"?: string | "all", "journalPreset": "nature-1col"|"nature-1.5col"|"nature-2col"|"cell-1col"|"cell-2col"|"science-1col"|"science-2col"|"pnas-1col"|"pnas-2col"|"elife-1col"|"elife-2col"|"presentation-16x9" }`',
+    '- `set_journal_preset`: `{ "op": "set_journal_preset", "plotId"?: string | "all", "journalPreset": "single" (1 column, 85 mm)|"one-and-half" (1.5 column, 120 mm)|"double" (2 column, 174 mm)|"narrow" (57 mm)|"full-page" (174 × 225 mm)|"presentation-16x9" }`',
     '- `set_title`: `{ "op": "set_title", "plotId"?: string | "all", "title"?: string, "subtitle"?: string, "xTitle"?: string, "yTitle"?: string }`',
     '- `toggle_brackets`: `{ "op": "toggle_brackets", "plotId"?: string | "all", "enabled": boolean }`',
     '- `auto_analyze`: `{ "op": "auto_analyze", "tableId"?: string, "preferNonparametric"?: boolean, "intent"?: "auto"|"roc"|"dose_response"|"regression"|"pca"|"correlation", "journalPreset"?: string }`',

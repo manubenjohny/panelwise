@@ -148,6 +148,12 @@ function TreeRow({
         className="pn-twisty"
         tabIndex={-1}
         aria-hidden={!expandable}
+        aria-label={
+          expandable
+            ? `${expanded ? 'Collapse' : 'Expand'}${typeof label === 'string' ? ` ${label}` : typeof title === 'string' ? ` ${title}` : ''}`
+            : undefined
+        }
+        title={expandable ? (expanded ? 'Collapse' : 'Expand') : undefined}
         style={{ visibility: expandable ? 'visible' : 'hidden' }}
         onClick={onToggle}
       >

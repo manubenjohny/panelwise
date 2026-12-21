@@ -2596,7 +2596,13 @@ button.sc-magic-pill:hover:not(:disabled) {
   align-items: center;
   gap: 4px;
   padding: 4px 6px;
+  /* Never wider than the canvas: when the controls don't fit on one line (narrow windows, wider
+     fonts on Linux) they wrap onto a second row instead of spilling past the edge. */
+  width: max-content;
   max-width: calc(100% - 28px);
+  flex-wrap: wrap;
+  justify-content: center;
+  row-gap: 2px;
   border-radius: var(--radius-pill);
   border: 1px solid var(--glass-border);
   background: var(--elev);

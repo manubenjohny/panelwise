@@ -1037,7 +1037,7 @@ export function parseSeahorseExport(
 
   const layout = createDefaultLayoutSpec({
     id: 'layout-seahorse-mito',
-    name: 'Seahorse XF Mito Stress Figure (Nature 2-col)',
+    name: 'Seahorse XF Mito Stress Figure',
     journalPreset: 'nature-2col',
     widthMm: 183,
     heightMm: 78,

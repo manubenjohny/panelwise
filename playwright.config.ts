@@ -1,6 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
-const baseURL = 'http://127.0.0.1:4173';
+// E2E_PORT lets several test runs (one per spec file) work side by side.
+const port = Number(process.env.E2E_PORT ?? 4173);
+const baseURL = `http://127.0.0.1:${port}`;
 
 export default defineConfig({
   testDir: './e2e',
@@ -11,7 +13,7 @@ export default defineConfig({
     locale: 'en-US',
   },
   webServer: {
-    command: 'npm exec --offline -w @sigcurve/web -- vite preview --host 127.0.0.1 --port 4173 --strictPort',
+    command: `npm exec --offline -w @sigcurve/web -- vite preview --host 127.0.0.1 --port ${port} --strictPort`,
     url: baseURL,
     reuseExistingServer: false,
   },

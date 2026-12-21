@@ -216,7 +216,7 @@ export interface ObsidianBundleResult {
     headline_metric: string;
     p_value: number | null;
     n: number;
-    sigcurve_version: string;
+    panelwise_version: string;
     verified: boolean;
   };
   attachments: Record<string, string | Uint8Array>;
@@ -709,7 +709,7 @@ export function exportObsidianBundle(
         ? Number(summary.primaryPValue.toPrecision(6))
         : null,
     n: summary.sampleSize,
-    sigcurve_version: summary.softwareVersion,
+    panelwise_version: summary.softwareVersion,
     verified: summary.criticalCount === 0,
   };
 
@@ -732,7 +732,7 @@ export function exportObsidianBundle(
     `headline_metric: ${yamlQuote(frontmatter.headline_metric)}`,
     `p_value: ${frontmatter.p_value === null ? 'null' : frontmatter.p_value}`,
     `n: ${frontmatter.n}`,
-    `sigcurve_version: ${yamlQuote(frontmatter.sigcurve_version)}`,
+    `panelwise_version: ${yamlQuote(frontmatter.panelwise_version)}`,
     `verified: ${frontmatter.verified}`,
     '---',
     '',

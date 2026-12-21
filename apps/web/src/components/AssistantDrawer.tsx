@@ -21,6 +21,7 @@ import {
 } from '@sigcurve/stat-data';
 import { invokeDesktop, type NotionProxyResponse } from '../store/desktopBridge';
 import { useStudio, type ApplyAiPatchOutcome } from '../store/workspaceStore';
+import { plotOptionProfile } from '../store/plotOptions';
 import { setPendingElnTarget, type ElnTabId } from './modals/NotionModal';
 import { copyToClipboard, fmtP, Icon } from './UI';
 
@@ -800,6 +801,18 @@ export function AssistantDrawer({
           const allowPlotKind =
             params.plotKind &&
             (params.plotKind !== 'superplot' || targetTbl?.kind === 'nested');
+          // Refuse a style this table can't be drawn as (the inspector greys it out with the
+          // same reason), rather than report a change the graph never shows.
+          const profile = targetPlotObj ? plotOptionProfile(targetPlotObj, targetTbl) : undefined;
+          const refused =
+            params.representation && profile?.family === 'column'
+              ? profile.repChoices.find((c) => c.id === params.representation && !c.enabled)
+              : undefined;
+          if (refused) {
+            s.notify(`Can't switch to ${refused.label}: ${refused.reason ?? 'not available for this data'}`);
+            setLastExecuted(parsed.title);
+            break;
+          }
           s.updatePlot(
             pid,
             (p) => ({

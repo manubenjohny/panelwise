@@ -797,7 +797,7 @@ export const SIGCURVE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
           description: 'Optional analytical intent hint (default "auto")',
         },
         routQPercent: { type: 'number', description: 'ROUT outlier Q% screening threshold (default 1.0)' },
-        journalPreset: { type: 'string', description: 'Optional journal figure preset (e.g. nature-1col, nature-2col, cell-1col)' },
+        journalPreset: { type: 'string', description: 'Optional figure width: single (1 column, 85 mm), one-and-half (120 mm), double (2 column, 174 mm), narrow (57 mm) or full-page' },
       },
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },

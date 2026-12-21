@@ -402,7 +402,7 @@ describe('Full Multi-ELN Exporter Suite (Obsidian, Benchling, eLabFTW, RO-Crate 
     expect(bundle.format).toBe('obsidian');
     expect(bundle.filename.endsWith('.md')).toBe(true);
     expect(bundle.markdown.startsWith('---\n')).toBe(true);
-    expect(bundle.markdown).toContain('sigcurve_version:');
+    expect(bundle.markdown).toContain('panelwise_version:');
     expect(bundle.markdown).toContain('headline_metric:');
     expect(bundle.markdown).toContain('verified:');
     const noteStem = bundle.filename.replace(/\.md$/, '');
