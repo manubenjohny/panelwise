@@ -1,0 +1,542 @@
+/* Analyze Data and Parameters dialogs, laid out like Prism's. */
+
+/* ---------- Analyze Data ---------- */
+[data-testid='analyze-dialog'] .sc-modal {
+  width: min(860px, 96vw);
+  height: min(600px, 90dvh);
+}
+
+[data-testid='analyze-dialog'] .sc-modal-body {
+  overflow: hidden;
+  padding: 12px 16px;
+}
+
+.sc-ad-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1.25fr) minmax(0, 1fr);
+  gap: 16px;
+  height: 100%;
+  min-height: 0;
+}
+
+.sc-ad-left,
+.sc-ad-right {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-height: 0;
+}
+
+.sc-ad-heading {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+
+.sc-ad-tree {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--elev);
+  padding: 4px 0;
+}
+
+.sc-ad-cat {
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-ad-cathead {
+  appearance: none;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--ink);
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.sc-ad-cathead.own {
+  color: var(--accent);
+}
+
+.sc-ad-twisty {
+  display: inline-block;
+  width: 12px;
+  color: var(--mute);
+}
+
+.sc-ad-item {
+  appearance: none;
+  border: 0;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  padding: 3px 8px 3px 30px;
+  cursor: pointer;
+}
+
+.sc-ad-item:hover {
+  background: var(--hover-bg);
+}
+
+.sc-ad-item.active {
+  background: var(--accent);
+  color: var(--inverse);
+}
+
+.sc-ad-item.unavailable {
+  color: var(--mute);
+  opacity: 0.6;
+}
+
+.sc-ad-item.unavailable.active {
+  background: var(--subtle-bg);
+  color: var(--mute);
+  opacity: 1;
+  outline: 1px solid var(--soft);
+}
+
+.sc-ad-sets {
+  flex: 1;
+  min-height: 80px;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--elev);
+  padding: 6px 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.sc-ad-set {
+  display: flex;
+  gap: 7px;
+  align-items: center;
+  font-size: 12.5px;
+}
+
+.sc-ad-about {
+  border-top: 1px solid var(--line);
+  padding-top: 8px;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.sc-ad-about p {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+
+.sc-ad-why {
+  color: var(--amber);
+}
+
+.sc-ad-next {
+  color: var(--mute);
+}
+
+/* ---------- Parameters dialog ---------- */
+[data-testid='analysis-params-dialog'] .sc-modal {
+  width: min(680px, 96vw);
+  height: min(760px, 92dvh);
+}
+
+[data-testid='analysis-params-dialog'] .sc-modal-body {
+  overflow: hidden;
+  padding: 10px 16px 12px;
+  gap: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.sc-ap-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0;
+  border-bottom: 1px solid var(--edge);
+}
+
+.sc-ap-tabbtn {
+  appearance: none;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--mute);
+  padding: 6px 11px;
+  margin-bottom: -1px;
+  border-radius: 6px 6px 0 0;
+  cursor: pointer;
+}
+
+.sc-ap-tabbtn:hover {
+  color: var(--ink);
+}
+
+.sc-ap-tabbtn.active {
+  color: var(--ink);
+  font-weight: 600;
+  background: var(--elev);
+  border-color: var(--edge);
+}
+
+.sc-ap-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  border: 1px solid var(--edge);
+  border-top: 0;
+  background: var(--elev);
+  padding: 10px 14px 14px;
+}
+
+.sc-ap-tab {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-ap-q {
+  font-weight: 700;
+  font-size: 12.5px;
+  color: var(--ink);
+  margin-top: 8px;
+}
+
+.sc-ap-q.disabled {
+  color: var(--mute);
+  opacity: 0.6;
+}
+
+.sc-ap-group {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sc-ap-group:disabled {
+  opacity: 0.55;
+}
+
+.sc-ap-choice > label {
+  display: flex;
+  gap: 7px;
+  align-items: flex-start;
+  font-size: 12.5px;
+  color: var(--text);
+  line-height: 1.4;
+  cursor: pointer;
+}
+
+.sc-ap-choice > label input {
+  margin-top: 2px;
+  flex-shrink: 0;
+}
+
+.sc-ap-choice.disabled > label {
+  color: var(--mute);
+  cursor: default;
+}
+
+.sc-ap-hint {
+  font-size: 11.5px;
+  color: var(--mute);
+  margin-left: 21px;
+  line-height: 1.4;
+}
+
+.sc-ap-nested {
+  margin: 4px 0 4px 21px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.sc-ap-field {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  flex-wrap: wrap;
+}
+
+.sc-ap-field.disabled {
+  color: var(--mute);
+  opacity: 0.6;
+}
+
+.sc-ap-text {
+  font-size: 12.5px;
+  color: var(--text);
+  margin: 0;
+  line-height: 1.45;
+}
+
+.sc-ap-text.muted {
+  color: var(--mute);
+  font-size: 11.5px;
+}
+
+.sc-ap-note {
+  border: 1px solid var(--warning-line);
+  background: var(--warning-bg);
+  border-radius: 6px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.sc-ap-note.warn {
+  border-color: var(--amber);
+}
+
+.sc-ap-two {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px 16px;
+}
+
+.sc-ap-pairs {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 2px 12px;
+  max-height: 140px;
+  overflow: auto;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.sc-ap-graphs {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.sc-ap-graphs:disabled {
+  opacity: 0.5;
+}
+
+.sc-ap-graphcard {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  padding: 6px 8px;
+  font-size: 12.5px;
+  color: var(--text);
+  cursor: pointer;
+  background: var(--panel);
+}
+
+.sc-ap-graphcard.on {
+  border-color: var(--accent);
+  background: var(--active);
+}
+
+.sc-ap-graphcard svg {
+  color: var(--text);
+}
+
+.sc-ap-summary {
+  margin-top: 10px;
+  border: none;
+  border-top: 1px solid var(--line);
+  background: none;
+  border-radius: 0;
+  padding: 8px 12px;
+  font-size: 12.5px;
+  color: var(--text);
+  min-height: 64px;
+  max-height: 140px;
+  overflow: auto;
+}
+
+.sc-ap-summary ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+.sc-ap-summary li {
+  line-height: 1.5;
+}
+
+.sc-ap-learn {
+  border: 1px solid var(--line);
+  background: var(--panel);
+  border-radius: 6px;
+  padding: 8px 10px;
+  margin-bottom: 8px;
+  font-size: 12px;
+}
+
+.sc-ap-learn p {
+  margin: 4px 0 0;
+  line-height: 1.45;
+}
+
+.sc-ap-problem {
+  font-size: 12px;
+  color: var(--amber);
+  max-width: 340px;
+  line-height: 1.3;
+}
+
+/* Mini data-sheet ("Data arrangement") */
+.sc-ap-arrangement {
+  overflow: hidden;
+  max-width: 100%;
+}
+
+.sc-ap-arrangement table {
+  border-collapse: collapse;
+  font-size: 11.5px;
+  color: var(--text);
+}
+
+.sc-ap-arrangement th,
+.sc-ap-arrangement td {
+  border: 1px solid var(--edge);
+  min-width: 52px;
+  height: 20px;
+  padding: 1px 6px;
+  text-align: center;
+}
+
+.sc-ap-arrangement th.fmt {
+  min-width: 96px;
+  background: var(--panel);
+  font-weight: 400;
+}
+
+.sc-ap-arrangement th.fmt span {
+  display: block;
+  font-size: 11px;
+  color: var(--mute);
+}
+
+.sc-ap-arrangement th.fmt strong {
+  color: var(--accent);
+}
+
+.sc-ap-arrangement th.set {
+  font-weight: 700;
+  background: var(--panel);
+}
+
+.sc-ap-arrangement th.title {
+  font-weight: 400;
+  color: var(--mute);
+}
+
+.sc-ap-arrangement th.sub {
+  font-weight: 600;
+  background: var(--panel);
+}
+
+.sc-ap-arrangement td.rownum {
+  font-weight: 700;
+  min-width: 22px;
+  background: var(--panel);
+}
+
+.sc-ap-arrangement td.rowtitle {
+  color: var(--mute);
+  min-width: 50px;
+}
+
+.sc-ap-arrangement td.hl {
+  background: var(--fit-bg);
+  box-shadow: inset 0 0 0 2px var(--fit);
+}
+
+.sc-ap-arrangement tr.torn td {
+  border-bottom-style: dashed;
+  height: 10px;
+}
+
+/* ---- Prism-style results sheets ---- */
+.sc-prism-kv td:first-child {
+  color: var(--mute);
+  width: 42%;
+}
+.sc-prism-family td {
+  background: var(--panel);
+  font-weight: 600;
+  color: var(--ink);
+  padding-top: 10px;
+}
+.sc-prism-narrative {
+  padding: 12px 16px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--ink);
+}
+.sc-prism-narrative p {
+  margin: 0 0 6px;
+}
+.sc-prism-plot {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  max-width: 100%;
+  height: auto;
+}
+.sc-prism-plot text {
+  fill: var(--mute);
+  font-size: 10px;
+}
+
+/* Data-structure groups: the table type sits beside the heading; each method shows the
+ * assumptions or design it covers in small grey text after its name. */
+.sc-ad-note {
+  margin-left: 8px;
+  font-size: 11.5px;
+  font-weight: 400;
+  color: var(--mute);
+}
+.sc-ad-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.sc-ad-tags {
+  font-size: 11px;
+  color: var(--mute);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.sc-ad-label {
+  flex: 0 0 auto;
+}
+.sc-ad-item.active .sc-ad-tags {
+  color: inherit;
+  opacity: 0.8;
+}
+.sc-ad-about-tags {
+  color: var(--mute);
+  font-size: 12px;
+  margin-top: 2px;
+}

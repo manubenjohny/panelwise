@@ -1,0 +1,304 @@
+/* ==========================================================================
+   Results sheets, laid out like Prism's: one plain sheet, bold section
+   headings, indented rows, thin grid lines. No cards, tints or badges.
+   ========================================================================== */
+
+/* ---- At a glance: the key numbers as one quiet line of text ---- */
+.sc-result-glance {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 28px;
+  margin: 0;
+  padding: 2px 2px 0;
+  font-size: 12.5px;
+  color: var(--ink);
+}
+.sc-result-glance-item {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  min-width: 0;
+}
+.sc-result-glance-item[role='button'] {
+  cursor: pointer;
+}
+.sc-result-glance-item[role='button']:hover dd:first-of-type {
+  text-decoration: underline;
+}
+.sc-result-glance dt {
+  color: var(--mute);
+  font-weight: 400;
+}
+.sc-result-glance dd {
+  margin: 0;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+.sc-result-glance dd.sub {
+  font-weight: 400;
+  color: var(--mute);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 320px;
+}
+
+/* ---- Plain header: the analysis type as text, not a coloured chip ---- */
+.sc-analysis-kind {
+  font-size: 11.5px;
+  color: var(--mute);
+  padding-right: 8px;
+  border-right: 1px solid var(--edge);
+}
+
+/* ---- Tabs as plain text with an underline ---- */
+.sc-analysis-subbar .sc-subtabs {
+  background: none;
+  border: none;
+  border-bottom: 1px solid var(--edge);
+  border-radius: 0;
+  padding: 0;
+  gap: 18px;
+  box-shadow: none;
+}
+.sc-analysis-subbar .sc-subtabs::before {
+  display: none;
+}
+.sc-analysis-subbar .sc-subtab {
+  background: none !important;
+  box-shadow: none !important;
+  border-radius: 0;
+  padding: 6px 0;
+  margin-bottom: -1px;
+  border-bottom: 2px solid transparent;
+  color: var(--mute);
+  font-weight: 500;
+}
+.sc-analysis-subbar .sc-subtabs .sc-subtab.active,
+.sc-analysis-subbar .sc-subtabs .sc-subtab[aria-selected='true'] {
+  color: var(--ink);
+  font-weight: 600;
+  border-bottom: 2px solid var(--accent) !important;
+}
+.sc-analysis-subbar .sc-subtab .sc-badge {
+  background: none;
+  border: none;
+  color: var(--mute);
+  padding: 0;
+}
+.sc-analysis-subbar .sc-provenance-pill {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 2px 0;
+  color: var(--mute);
+  font-size: 12px;
+}
+.sc-analysis-subbar .sc-provenance-pill:hover {
+  color: var(--ink);
+  text-decoration: underline;
+}
+.sc-analysis-subbar .sc-provenance-dot {
+  display: none;
+}
+
+/* ---- The sheet ---- */
+.sc-results-sheet {
+  background: var(--elev);
+  border: 1px solid var(--edge);
+  padding: 6px 0 18px;
+  font-size: 13px;
+  color: var(--ink);
+}
+.sc-results-sheet > * + * {
+  margin-top: 0;
+}
+/* Stacks of sections: a blank sheet row between them, like Prism. */
+.sc-results-sheet div[style*='flex-direction: column'] {
+  gap: 22px !important;
+}
+
+/* Cards become plain sections. */
+.sc-results-sheet .sc-card {
+  background: none;
+  border: none;
+  border-radius: 0;
+  box-shadow: none;
+  overflow: visible;
+}
+.sc-results-sheet .sc-card-head {
+  background: none;
+  border: none;
+  padding: 4px 12px 2px;
+  min-height: 0;
+}
+.sc-results-sheet .sc-card-title {
+  font-size: 13px;
+  font-weight: 700;
+  color: var(--ink);
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sc-results-sheet .sc-card-body {
+  padding: 4px 12px;
+}
+
+/* Tables, journal style: a rule above and below the header and one closing the table;
+ * no vertical lines or zebra stripes. Numbers in tabular figures, right-aligned. */
+.sc-results-sheet .sc-stat-table {
+  width: auto;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.sc-results-sheet .sc-stat-table th {
+  background: none;
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+  text-transform: none;
+  letter-spacing: 0;
+  padding: 5px 12px;
+  border: none;
+  border-bottom: 1px solid var(--edge);
+  text-align: left;
+  white-space: nowrap;
+}
+.sc-results-sheet .sc-stat-table thead tr:first-child th {
+  border-top: 1.5px solid var(--mute);
+}
+.sc-results-sheet .sc-stat-table td {
+  padding: 3px 12px;
+  border: none;
+  color: var(--ink);
+  text-align: left;
+}
+.sc-results-sheet .sc-stat-table thead ~ tbody tr:last-child td {
+  border-bottom: 1.5px solid var(--mute);
+}
+.sc-results-sheet .sc-stat-table th.num,
+.sc-results-sheet .sc-stat-table td.num {
+  text-align: right;
+}
+.sc-results-sheet .sc-stat-table tbody td:first-child {
+  padding-left: 24px;
+}
+/* A fixed label column so values line up under each other from section to section, as on Prism's grid. */
+.sc-results-sheet .sc-stat-table td:first-child,
+.sc-results-sheet .sc-stat-table th:first-child,
+.sc-results-sheet .sc-prism-kv td:first-child {
+  width: 300px;
+  min-width: 300px;
+  max-width: 300px;
+  white-space: normal;
+}
+.sc-results-sheet .sc-stat-table td:not(:first-child),
+.sc-results-sheet .sc-stat-table th:not(:first-child) {
+  min-width: 84px;
+}
+.sc-results-sheet .sc-stat-table tbody tr:hover {
+  background: none;
+}
+.sc-results-sheet .sc-stat-table td[style*='font-weight'] {
+  font-weight: 400 !important;
+}
+
+/* Key–value sections: the heading row is bold, the items under it indented. */
+.sc-results-sheet .sc-prism-kv td:first-child {
+  color: var(--ink);
+}
+.sc-results-sheet .sc-sheet-kv-head td:first-child {
+  font-weight: 700;
+  padding-left: 12px !important;
+}
+.sc-results-sheet .sc-sheet-kv-head td:not(:first-child) {
+  font-weight: 400;
+}
+
+/* Family headings inside multiple-comparison tables. */
+.sc-results-sheet .sc-prism-family td {
+  background: none;
+  font-weight: 700;
+  padding-left: 12px !important;
+  padding-top: 10px;
+}
+
+/* Badges, pills and tinted chips read as plain text on the sheet. */
+.sc-results-sheet .sc-badge,
+.sc-results-sheet .sc-badge-pill {
+  background: none !important;
+  border: none !important;
+  color: inherit !important;
+  padding: 0 !important;
+  font-weight: inherit;
+  font-size: inherit;
+  box-shadow: none !important;
+}
+
+/* Small grey KPI tiles inside sections become plain label: value text. */
+.sc-results-sheet .sc-kpi-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 28px;
+  padding: 4px 12px;
+}
+.sc-results-sheet .sc-kpi,
+.sc-results-sheet .sc-kpi-card {
+  background: none;
+  border: none;
+  box-shadow: none;
+  padding: 0;
+  min-height: 0;
+}
+.sc-results-sheet .sc-kpi-label {
+  color: var(--mute);
+  font-size: 12px;
+  text-transform: none;
+  letter-spacing: 0;
+}
+.sc-results-sheet .sc-kpi-value {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink) !important;
+}
+
+/* Notes, warnings and the narrative: quiet text, not coloured boxes. */
+.sc-results-sheet .sc-ap-note {
+  background: none;
+  border: none;
+  border-left: 2px solid var(--edge);
+  border-radius: 0;
+  margin: 0 12px;
+  padding: 2px 10px;
+  color: var(--ink);
+}
+.sc-results-sheet .sc-prism-narrative {
+  padding: 2px 12px 2px 30px;
+  max-width: 820px;
+}
+.sc-results-sheet .sc-prism-plot {
+  background: none;
+  border: 1px solid var(--line);
+  border-radius: 0;
+}
+.sc-results-sheet .sc-helper-tip {
+  padding-left: 30px;
+}
+
+/* The answer first: a short plain statement above the tables. */
+.sc-result-lead {
+  margin: 6px 12px 14px;
+  padding: 0 0 10px;
+  border-bottom: 1px solid var(--line);
+  max-width: 880px;
+  font-size: 14px;
+  line-height: 1.5;
+  color: var(--ink);
+}
+.sc-result-lead p {
+  margin: 0;
+}
+.sc-result-lead p + p {
+  margin-top: 3px;
+  color: var(--mute);
+}

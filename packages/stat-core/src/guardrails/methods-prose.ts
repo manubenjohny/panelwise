@@ -1,0 +1,675 @@
+/**
+ * Journal-Ready Manuscript Methods Paragraph Generator.
+ *
+ * Compiles exact, accurate statistical methodology prose from live AnalysisNodes,
+ * computed AnalysisResults, source DataTables (including non-destructive exclusion
+ * audit logs), and PlotSpecs — zero hand-wavy boilerplate, every number and method
+ * name pulled directly from the computed DAG.
+ *
+ * Pure TypeScript (zero DOM, zero Node builtins).
+ */
+
+import {
+  countActiveExclusions,
+  type AnalysisNode,
+  type AnalysisResult,
+  type DataTable,
+  type PlotSpec,
+  type PostHocMethod,
+  type PostHocResult,
+  type SigCurveWorkspace,
+} from '../schema/index.js';
+import { getMethodSignatureForAnalysis } from './provenance.js';
+import { describeWorkspaceTraces } from '../traces/methods.js';
+import { columnErrorMode, xyXErrorBarKind } from '../scene/plots.js';
+import { plotAnalysisIds } from '../scene/plot-results.js';
+import { maxOfAll, minOfAll } from '../math/spread-safe.js';
+
+export interface MethodsProseOptions {
+  readonly softwareVersion?: string;
+  readonly includeDataPresentation?: boolean;
+  readonly includeExclusions?: boolean;
+  readonly includeMethodProvenance?: boolean;
+}
+
+const POST_HOC_LABELS: Readonly<Record<PostHocMethod, string>> = {
+  tukey: "Tukey's honestly significant difference (HSD)",
+  dunnett: "Dunnett's multiple-comparisons",
+  sidak: 'Šídák',
+  holm_sidak: 'Holm-Šídák',
+  bonferroni: 'Bonferroni',
+  games_howell: 'Games-Howell',
+  dunnett_t3: "Dunnett's T3",
+  tamhane_t2: "Tamhane's T2",
+  dunn: "Dunn's rank-sum",
+  bh_fdr: 'Benjamini-Hochberg false discovery rate (FDR)',
+  bky_fdr: 'two-stage Benjamini-Krieger-Yekutieli adaptive FDR',
+  by_fdr: 'Benjamini-Yekutieli false discovery rate (FDR)',
+  fisher_lsd: "uncorrected Fisher's least significant difference (LSD)",
+};
+
+/** Two-way multiple comparisons: what was compared, how it was corrected and over which family. */
+function twoWayPostHocSentence(ph: PostHocResult): string {
+  const how =
+    ph.method === 'fisher_lsd'
+      ? `were not corrected for multiple comparisons (${POST_HOC_LABELS.fisher_lsd})`
+      : `were corrected for multiple comparisons using ${POST_HOC_LABELS[ph.method]}`;
+  const slice = ph.family === 'within_rows' ? 'row' : ph.family === 'within_columns' ? 'column' : undefined;
+  if (slice) {
+    const n = ph.comparisonsPerFamily ?? 0;
+    const family =
+      ph.method === 'fisher_lsd'
+        ? ''
+        : ph.familyCount === 1
+          ? `, all ${n} comparison${n === 1 ? '' : 's'} forming one family`
+          : ph.familyCount !== undefined && ph.familyCount > 1
+            ? `, each ${slice} forming its own family`
+            : '';
+    return `Simple-effect comparisons within each ${slice} ${how}${family}.`;
+  }
+  if (ph.family === 'main_rows' || ph.family === 'main_columns') {
+    return `Main-effect comparisons of the least-squares (unweighted) ${ph.family === 'main_rows' ? 'row' : 'column'} means ${how}.`;
+  }
+  return `Pairwise comparisons of cell means ${how}.`;
+}
+
+function fmtP(p: number): string {
+  if (!Number.isFinite(p)) return 'N/A';
+  if (p < 0.0001) return '< 0.0001';
+  if (p < 0.001) return `= ${p.toExponential(2)}`;
+  return `= ${p.toFixed(4)}`;
+}
+
+function fmtNum(v: number, digits = 3): string {
+  if (!Number.isFinite(v)) return 'N/A';
+  const av = Math.abs(v);
+  if (av !== 0 && (av < 1e-3 || av >= 1e5)) return v.toExponential(digits);
+  return Number(v.toPrecision(digits + 1)).toString();
+}
+
+function describeExclusions(table?: DataTable): string | null {
+  if (!table) return null;
+  const active = table.exclusions.filter((e) => e.active);
+  if (active.length === 0) return null;
+
+  let rout = 0;
+  let grubbs = 0;
+  let manual = 0;
+  const rules = new Set<string>();
+  for (const ex of active) {
+    if (ex.source === 'rout') rout++;
+    else if (ex.source === 'grubbs') grubbs++;
+    else manual++;
+    if (ex.ruleDetail) rules.add(ex.ruleDetail);
+  }
+
+  const parts: string[] = [];
+  if (rout > 0) parts.push(`${rout} identified by ROUT`);
+  if (grubbs > 0) parts.push(`${grubbs} identified by Grubbs' test`);
+  if (manual > 0) parts.push(`${manual} manually flagged`);
+
+  const n = active.length;
+  const ruleSuffix = rules.size > 0 && rules.size <= 2 ? ` (${Array.from(rules).join('; ')})` : '';
+  return `${n} observation${n === 1 ? ' was' : 's were'} excluded non-destructively prior to analysis (${parts.join(', ')}${ruleSuffix}), preserving all raw source values in the audit trail.`;
+}
+
+function describePlotPresentation(plots: readonly PlotSpec[], tables: readonly DataTable[] = []): string | null {
+  if (plots.length === 0) return null;
+  const primary = plots[0]!;
+  const sentence = describePrimaryPlot(primary);
+  // Horizontal error bars of an XY graph whose X was entered as mean ± error.
+  const source = primary.kind === 'xy' ? tables.find((t) => t.id === primary.sourceId) : undefined;
+  const xKind = source?.kind === 'xy' ? xyXErrorBarKind(source) : null;
+  const xSentence = xKind
+    ? `Horizontal error bars show the X mean ± ${xKind === '95% CI' ? 'its 95% confidence interval' : xKind}, as entered.`
+    : null;
+  if (!sentence) return xSentence;
+  return xSentence ? `${sentence} ${xSentence}` : sentence;
+}
+
+function describePrimaryPlot(primary: PlotSpec): string | null {
+  if (primary.kind === 'superplot' || primary.representation === 'superplot') {
+    const eb = primary.errorBar === 'sem' ? 'SEM' : primary.errorBar === 'ci95' ? '95% confidence interval' : primary.errorBar === 'none' ? null : 'SD';
+    return eb
+      ? `Data are presented as SuperPlots showing color-coded technical observations overlaid with biological replicate means and the mean ± ${eb} of those means.`
+      : 'Data are presented as SuperPlots showing color-coded technical observations overlaid with biological replicate means and their mean.';
+  }
+  if (primary.kind === 'survival') {
+    return 'Survival curves are displayed as Kaplan-Meier product-limit estimates with right-censoring ticks, asymmetric log-log 95% confidence bands, and aligned number-at-risk tables.';
+  }
+  const errMap: Record<PlotSpec['errorBar'], string> = {
+    sd: 'mean ± SD',
+    sem: 'mean ± SEM',
+    ci95: 'mean with 95% confidence interval',
+    iqr: 'median with interquartile range (IQR)',
+    range: 'mean with range (smallest to largest value)',
+    none: 'summary centers without error bars',
+  };
+  const showsPoints =
+    primary.representation === 'points_mean_sd' ||
+    primary.representation === 'points_mean_sem' ||
+    primary.representation === 'points_median_iqr' ||
+    primary.representation === 'bar_points_sd' ||
+    primary.representation === 'bar_points_sem' ||
+    primary.representation === 'box_points' ||
+    primary.representation === 'violin_points' ||
+    primary.representation === 'raincloud';
+
+  if (primary.representation === 'box_points' || primary.representation === 'raincloud') {
+    return 'Continuous data are plotted as individual observations with box plots (median, interquartile range, whiskers to the most extreme values within 1.5 × IQR).';
+  }
+  if (primary.representation === 'violin_points') {
+    return 'Continuous data are plotted as individual observations with violin plots (kernel density) and the median.';
+  }
+  // Points and bar styles: the error bar actually drawn (a style named "SD" draws SEM when SEM is chosen, and so on).
+  const drawn = primary.kind === 'xy' ? primary.errorBar : columnErrorMode(primary.representation, primary.errorBar);
+  if (showsPoints) {
+    return `Continuous data are plotted as individual observations overlaid with ${errMap[drawn]}.`;
+  }
+  return `Summary values are plotted as ${errMap[drawn]}.`;
+}
+
+/**
+ * Generate a publication-ready Methods paragraph for a single AnalysisNode & AnalysisResult.
+ */
+export function generateMethodsParagraph(
+  node: AnalysisNode,
+  result: AnalysisResult,
+  context: {
+    readonly table?: DataTable;
+    readonly linkedPlots?: readonly PlotSpec[];
+    readonly options?: MethodsProseOptions;
+  } = {},
+): string {
+  const version = context.options?.softwareVersion ?? '1.0.0';
+  const includeExclusions = context.options?.includeExclusions ?? true;
+  const includePresentation = context.options?.includeDataPresentation ?? true;
+  const includeMethodProvenance = context.options?.includeMethodProvenance ?? true;
+
+  const sentences: string[] = [];
+  sentences.push(
+    `Statistical analysis ("${node.name}") was performed using Panelwise (v${version}).`,
+  );
+
+  switch (result.kind) {
+    case 'descriptive': {
+      const nList = result.groups.map((g) => `${g.groupName} (n = ${g.n})`).join(', ');
+      sentences.push(
+        `Descriptive statistics including mean, SD, SEM, median, IQR, and ${(result.ciLevel * 100).toFixed(0)}% confidence intervals were computed for ${nList}.`,
+      );
+      break;
+    }
+
+    case 'assumptions': {
+      const testsUsed: string[] = [];
+      if (result.perGroup.some((g) => g.shapiroWilk)) testsUsed.push('Shapiro-Wilk');
+      if (result.perGroup.some((g) => g.dagostinoPearson)) testsUsed.push("D'Agostino-Pearson K²");
+      if (result.perGroup.some((g) => g.andersonDarling)) testsUsed.push('Anderson-Darling');
+      if (result.perGroup.some((g) => g.kolmogorovSmirnov)) testsUsed.push('Kolmogorov-Smirnov (Lilliefors P value)');
+      if (testsUsed.length > 0) {
+        sentences.push(
+          `Normality was evaluated per group using the ${testsUsed.join(', ')} test${testsUsed.length > 1 ? 's' : ''} (alpha = ${result.alpha}).`,
+        );
+      }
+      if (result.perGroup.some((g) => g.lognormal && !g.lognormal.notTested)) {
+        sentences.push('Lognormality was evaluated by applying the same tests to the natural logarithms of the values.');
+      }
+      const varTests: string[] = [];
+      if (result.homoscedasticity?.brownForsythe) varTests.push('Brown-Forsythe');
+      if (result.homoscedasticity?.levene) varTests.push('Levene');
+      if (result.homoscedasticity?.bartlett) varTests.push("Bartlett's");
+      if (varTests.length > 0) {
+        sentences.push(
+          `Homogeneity of variances across groups was assessed via ${varTests.join(' and ')} test${varTests.length > 1 ? 's' : ''}.`,
+        );
+      }
+      break;
+    }
+
+    case 'outliers': {
+      const totalFlagged = result.perGroup.reduce(
+        (acc, g) => acc + g.detected.filter((d) => d.flagged).length,
+        0,
+      );
+      if (result.method === 'rout') {
+        sentences.push(
+          `Potential outliers were screened using the ROUT method (Motulsky & Brown, 2006) with Lorentzian robust fitting and a false discovery rate threshold of Q = ${result.qPercent ?? 1}%, identifying ${totalFlagged} candidate outlier${totalFlagged === 1 ? '' : 's'}.`,
+        );
+      } else if (result.method === 'iterative_grubbs') {
+        sentences.push(
+          `Outlier screening was conducted using the iterative Grubbs' test (two-sided alpha = ${result.alpha ?? 0.05}, repeated after removing each outlier), identifying ${totalFlagged} candidate outlier${totalFlagged === 1 ? '' : 's'}.`,
+        );
+      } else {
+        sentences.push(
+          `Outlier screening was conducted using Grubbs' extreme Studentized deviate test (two-sided alpha = ${result.alpha ?? 0.05}), identifying ${totalFlagged} candidate outlier${totalFlagged === 1 ? '' : 's'}.`,
+        );
+      }
+      break;
+    }
+
+    case 'one_sample_test': {
+      const methodLabel =
+        result.method === 'one_sample_t'
+          ? 'one-sample Student t-test'
+          : result.method === 'one_sample_ratio_t'
+            ? 'one sample ratio t test (t test on the logarithms, comparing the geometric mean with the hypothetical value)'
+            : 'one-sample Wilcoxon signed-rank test';
+      const tailLabel = result.tail === 'two_sided' ? 'two-sided' : `one-sided (${result.tail})`;
+      sentences.push(
+        `Group distributions were compared against the hypothetical value using a ${tailLabel} ${methodLabel} (alpha = ${result.alpha}).`,
+      );
+      break;
+    }
+
+    case 'two_sample_test': {
+      const methodNames: Record<typeof result.method, string> = {
+        student_t: "unpaired two-sample Student's t-test (assuming equal variances)",
+        welch_t: "unpaired Welch's t-test (not assuming equal variances; Welch-Satterthwaite degrees of freedom)",
+        paired_t: 'paired Student t-test',
+        ratio_paired_t: 'ratio paired t-test on log-transformed pairs (reporting geometric mean ratio)',
+        mann_whitney: 'nonparametric Mann-Whitney U test with Hodges-Lehmann shift estimate',
+        wilcoxon_signed_rank: 'nonparametric Wilcoxon matched-pairs signed-rank test',
+        kolmogorov_smirnov:
+          'two-sample Kolmogorov-Smirnov test comparing the cumulative distributions (D statistic)',
+      };
+      const tailLabel = result.tail === 'two_sided' ? 'two-sided' : `one-sided (${result.tail})`;
+      const effectParts: string[] = [];
+      if (result.effectSize.hedgesG !== undefined && Number.isFinite(result.effectSize.hedgesG)) {
+        effectParts.push(`Hedges' g = ${fmtNum(result.effectSize.hedgesG, 2)}`);
+      } else if (result.effectSize.cohensD !== undefined && Number.isFinite(result.effectSize.cohensD)) {
+        effectParts.push(`Cohen's d = ${fmtNum(result.effectSize.cohensD, 2)}`);
+      }
+      if (result.effectSize.rankBiserialR !== undefined && Number.isFinite(result.effectSize.rankBiserialR)) {
+        effectParts.push(`rank-biserial r = ${fmtNum(result.effectSize.rankBiserialR, 2)}`);
+      }
+      if (result.effectSize.geometricMeanRatio !== undefined && Number.isFinite(result.effectSize.geometricMeanRatio)) {
+        effectParts.push(`geometric mean ratio = ${fmtNum(result.effectSize.geometricMeanRatio, 3)}`);
+      }
+      const statStr =
+        result.df !== undefined
+          ? `${result.statisticName}(${fmtNum(result.df, 2)}) = ${fmtNum(result.statistic, 3)}`
+          : `${result.statisticName} = ${fmtNum(result.statistic, 3)}`;
+      sentences.push(
+        `Comparison between ${result.groupAName} (n = ${result.nA}) and ${result.groupBName} (n = ${result.nB}) used a ${tailLabel} ${methodNames[result.method]} (alpha = ${result.alpha}), yielding ${statStr}, p ${fmtP(result.pValue)}${effectParts.length > 0 ? ` (${effectParts.join(', ')})` : ''}.`,
+      );
+      break;
+    }
+
+    case 'one_way_anova': {
+      const methodNames: Record<typeof result.method, string> = {
+        ordinary: 'ordinary one-way ANOVA',
+        welch: "Welch's one-way ANOVA",
+        brown_forsythe: 'Brown-Forsythe one-way ANOVA',
+        rm_one_way: 'one-way repeated-measures ANOVA',
+        kruskal_wallis: 'nonparametric Kruskal-Wallis test',
+        friedman: 'nonparametric Friedman repeated-measures test',
+      };
+      const k = result.groupSummaries.length;
+      const nRange = result.groupSummaries.map((g) => g.n);
+      const minN = minOfAll(nRange);
+      const maxN = maxOfAll(nRange);
+      const nDesc = minN === maxN ? `n = ${minN} per group` : `n = ${minN}–${maxN} per group`;
+
+      let sphDesc = '';
+      if (result.sphericity && result.sphericity.appliedCorrection !== 'none') {
+        const label =
+          result.sphericity.appliedCorrection === 'geisser_greenhouse'
+            ? `Geisser-Greenhouse correction (epsilon = ${result.sphericity.epsilonGG.toFixed(3)})`
+            : `Huynh-Feldt correction (epsilon = ${result.sphericity.epsilonHF.toFixed(3)})`;
+        sphDesc = ` with ${label}`;
+      }
+
+      const dfStr =
+        result.omnibus.df2 !== undefined
+          ? `(${fmtNum(result.omnibus.df1, 2)}, ${fmtNum(result.omnibus.df2, 2)})`
+          : `(${fmtNum(result.omnibus.df1, 2)})`;
+      const effStr =
+        result.effectSize?.etaSquared !== undefined
+          ? `, eta² = ${result.effectSize.etaSquared.toFixed(3)}`
+          : '';
+      sentences.push(
+        `Differences across ${k} groups (${nDesc}) were analyzed by ${methodNames[result.method]}${sphDesc} (${result.omnibus.statisticName}${dfStr} = ${fmtNum(result.omnibus.statistic, 3)}, p ${fmtP(result.omnibus.pValue)}${effStr}; alpha = ${result.alpha}).`,
+      );
+      if (result.postHoc) {
+        sentences.push(
+          `Post-hoc multiple comparisons were adjusted using ${POST_HOC_LABELS[result.postHoc.method]} correction (family-wise alpha = ${result.postHoc.alpha}).`,
+        );
+      }
+      break;
+    }
+
+    case 'two_way_anova': {
+      const modeDesc =
+        result.method === 'ordinary_type3'
+          ? 'ordinary two-way ANOVA using Type III sums of squares'
+          : `two-way repeated-measures ANOVA (${result.method.replace('_', ' ')}) with Type III sums of squares`;
+      const interaction = result.effects.find((e) => e.source === 'interaction');
+      const interDesc =
+        interaction && interaction.f !== undefined && interaction.pValue !== undefined
+          ? ` (interaction F = ${fmtNum(interaction.f, 3)}, p ${fmtP(interaction.pValue)})`
+          : '';
+      sentences.push(
+        `Two-factor comparisons were evaluated via ${modeDesc}${interDesc} at alpha = ${result.alpha}.`,
+      );
+      if (result.postHoc) {
+        sentences.push(twoWayPostHocSentence(result.postHoc));
+      }
+      break;
+    }
+
+    case 'multiple_t_tests': {
+      const test = result.nonparametric
+        ? result.paired
+          ? 'Wilcoxon matched-pairs signed-rank tests'
+          : 'Mann-Whitney tests'
+        : result.paired
+          ? 'paired t tests'
+          : result.welch
+            ? "Welch's unpaired t tests"
+            : 'unpaired t tests';
+      const scatter = result.pooledSd ? ', assuming the same scatter in every row (one SD pooled over all rows)' : '';
+      const corr: Record<string, string> = {
+        bky_fdr: `the two-stage step-up method of Benjamini, Krieger and Yekutieli (Q = ${result.fdrQ * 100}%)`,
+        bh_fdr: `the Benjamini-Hochberg false discovery rate method (Q = ${result.fdrQ * 100}%)`,
+        by_fdr: `the Benjamini-Yekutieli false discovery rate method (Q = ${result.fdrQ * 100}%)`,
+        holm_sidak: `the Holm-Sidak method (alpha = ${result.alpha})`,
+        sidak: `the Sidak method (alpha = ${result.alpha})`,
+        bonferroni: `the Bonferroni method (alpha = ${result.alpha})`,
+        none: 'no correction for multiple comparisons',
+      };
+      sentences.push(
+        `${result.groupAName} and ${result.groupBName} were compared at each of ${result.rows.length} rows with ${test}${scatter}; P values were corrected for multiple comparisons with ${corr[result.correction]}.`,
+      );
+      break;
+    }
+
+    case 'reml_mixed': {
+      const dfLabel =
+        result.dfMethod === 'satterthwaite'
+          ? 'Satterthwaite denominator degrees of freedom'
+          : 'Geisser-Greenhouse degrees of freedom';
+      sentences.push(
+        `Repeated-measures data (accommodating missing observations) were analyzed by restricted maximum likelihood (REML) linear mixed-effects modeling (${result.design.replace(/_/g, ' ')}) with subject random effects and ${dfLabel} (alpha = ${result.alpha}).`,
+      );
+      if (result.singularBoundary) {
+        sentences.push(
+          'Random-effect variance converged at the zero boundary (singular fit), which was retained without dropping the random-effect specification.',
+        );
+      }
+      if (result.postHoc) {
+        sentences.push(
+          result.design === 'one_way_rm'
+            ? `Estimated marginal means were contrasted with ${POST_HOC_LABELS[result.postHoc.method]} multiplicity adjustment.`
+            : `Estimated marginal means from the model were compared. ${twoWayPostHocSentence(result.postHoc)}`,
+        );
+      }
+      break;
+    }
+
+    case 'nested_model': {
+      const testLabel =
+        result.method === 'nested_t' ? 'hierarchical nested t-test' : 'hierarchical nested one-way ANOVA';
+      const nBioTotal = result.groupSummaries.reduce((a, g) => a + g.nBioReplicates, 0);
+      const nTechTotal = result.groupSummaries.reduce((a, g) => a + g.nTechTotal, 0);
+      sentences.push(
+        `To avoid pseudoreplication, nested observations (${nTechTotal} technical measurements across ${nBioTotal} biological replicates in ${result.groupSummaries.length} groups) were analyzed with a REML ${testLabel} (ICC = ${(result.icc * 100).toFixed(1)}%, ${result.fixedEffect.statisticName}(${fmtNum(result.fixedEffect.dfNum, 1)}, ${fmtNum(result.fixedEffect.dfDen, 1)}) = ${fmtNum(result.fixedEffect.statistic, 3)}, p ${fmtP(result.fixedEffect.pValue)}; alpha = ${result.alpha}).`,
+      );
+      if (result.postHoc) {
+        sentences.push(
+          `Between-group contrasts were adjusted with ${POST_HOC_LABELS[result.postHoc.method]}.`,
+        );
+      }
+      break;
+    }
+
+    case 'contingency': {
+      const methodLabel =
+        result.method === 'fisher_exact'
+          ? "Fisher's exact test"
+          : result.method === 'chi_square_trend'
+            ? 'Cochran-Armitage chi-square test for trend'
+            : "Pearson's chi-square test";
+      const ctLevel = `${Number(((1 - result.alpha) * 100).toFixed(4))}%`;
+      const orDesc = result.effectSizes?.oddsRatio
+        ? ` (OR = ${fmtNum(result.effectSizes.oddsRatio.estimate, 3)}, ${ctLevel} CI [${fmtNum(result.effectSizes.oddsRatio.ciLower, 3)}, ${fmtNum(result.effectSizes.oddsRatio.ciUpper, 3)}] via ${result.effectSizes.oddsRatio.method === 'baptista_pike' ? 'Baptista-Pike exact conditional' : 'Woolf logit'} method)`
+        : '';
+      sentences.push(
+        `Categorical associations in the ${result.rows}×${result.cols} contingency table (N = ${result.totalN}) were tested using ${methodLabel} (${result.tails === 'one' ? 'one-sided ' : ''}p ${fmtP(result.pValue)}, alpha = ${result.alpha})${orDesc}.`,
+      );
+      break;
+    }
+
+    case 'survival': {
+      const testLabel =
+        result.comparisonTest === 'gehan_breslow_wilcoxon'
+          ? 'Gehan-Breslow-Wilcoxon test'
+          : result.comparisonTest === 'log_rank_trend'
+            ? 'log-rank test for trend'
+            : 'Mantel-Cox log-rank test';
+      const armDesc = result.curves
+        .map((c) => `${c.armName} (n = ${c.nTotal}, ${c.nEvents} events)`)
+        .join(' vs. ');
+      let compStr = '';
+      if (result.comparison) {
+        compStr = ` Groups were compared via the ${testLabel} (chi² = ${fmtNum(result.comparison.chi2, 3)}, df = ${result.comparison.df}, p ${fmtP(result.comparison.pValue)}).`;
+      }
+      let hrStr = '';
+      if (result.hazardRatio) {
+        const mh = result.hazardRatio.mantelHaenszel;
+        hrStr = ` The Mantel-Haenszel hazard ratio was ${fmtNum(mh.hr, 3)} (${Number(((1 - result.alpha) * 100).toFixed(4))}% CI ${fmtNum(mh.ciLower, 3)}–${fmtNum(mh.ciUpper, 3)}).`;
+      }
+      if (result.multiGroupPMethod === 'prism5' && result.comparisonTest !== 'gehan_breslow_wilcoxon') {
+        compStr += ' The P value for three or more groups was computed from Σ(O−E)²/E, which is conservative.';
+      }
+      if (result.pairwise) {
+        compStr += ` Each pair of curves was compared with the ${result.pairwise.test === 'log_rank' ? 'log-rank' : 'Gehan-Breslow-Wilcoxon'} test, correcting for ${result.pairwise.comparisons.length} comparisons (${result.pairwise.correction.replace('_', ' ')}).`;
+      }
+      sentences.push(
+        `Time-to-event outcomes for ${armDesc} were estimated by the Kaplan-Meier product-limit method with Greenwood standard errors and ${Number(((1 - result.alpha) * 100).toFixed(4))}% confidence bands.${compStr}${hrStr}`,
+      );
+      break;
+    }
+
+    case 'roc': {
+      const seLabel = result.seMethod === 'delong' ? 'DeLong' : 'Hanley-McNeil';
+      const curveSummary = result.curves
+        .map(
+          (c) =>
+            `${c.name} (AUC = ${c.auc.toFixed(3)}, 95% CI ${c.ciLower.toFixed(3)}–${c.ciUpper.toFixed(3)}, n_control = ${c.nControl}, n_case = ${c.nCase})`,
+        )
+        .join('; ');
+      let cmp = '';
+      if (result.comparison) {
+        cmp = ` Paired AUC comparison used the two-sided DeLong test (z = ${fmtNum(result.comparison.z, 3)}, p ${fmtP(result.comparison.pValue)}).`;
+      }
+      sentences.push(
+        `Diagnostic discrimination was quantified by receiver operating characteristic (ROC) analysis using ${seLabel} standard errors and Youden's J optimal threshold: ${curveSummary}.${cmp}`,
+      );
+      break;
+    }
+
+    case 'correlation': {
+      const methodLabel =
+        result.method === 'pearson'
+          ? 'Pearson product-moment correlation (r)'
+          : result.method === 'spearman'
+            ? 'Spearman rank-order correlation (rho)'
+            : "Kendall's rank correlation (tau-b)";
+      const corrNames: Record<string, string> = {
+        bh_fdr: 'Benjamini-Hochberg FDR adjustment',
+        by_fdr: 'Benjamini-Yekutieli FDR adjustment',
+        bky_fdr: 'two-stage Benjamini-Krieger-Yekutieli FDR adjustment',
+        holm_sidak: 'Holm-Šídák adjustment',
+        sidak: 'Šídák adjustment',
+        bonferroni: 'Bonferroni adjustment',
+      };
+      const corr = result.correction ?? (result.qMatrix ? 'bh_fdr' : 'none');
+      const fdrNote = `${corrNames[corr] ? ` with ${corrNames[corr]} for multiple pairs` : ''}${result.tails === 'one' ? ', one-tailed P values' : ''}${result.missing === 'listwise' ? `, using only the ${result.nComplete ?? ''} rows with no missing value` : ''}`;
+      sentences.push(
+        `Pairwise associations across ${result.variableIds.length} variables were evaluated using ${methodLabel}${fdrNote} (alpha = ${result.alpha}).`,
+      );
+      break;
+    }
+
+    case 'pca': {
+      const prep = result.standardize
+        ? 'z-standardized (mean-centered and unit-variance scaled)'
+        : 'mean-centered';
+      const pc1 = result.varianceExplained[0] !== undefined ? (result.varianceExplained[0] * 100).toFixed(1) : 'N/A';
+      const pc2 = result.varianceExplained[1] !== undefined ? (result.varianceExplained[1] * 100).toFixed(1) : 'N/A';
+      sentences.push(
+        `Principal component analysis (PCA) was performed via singular value decomposition on ${prep} variables (${result.nSamples} samples × ${result.nVariables} variables), with PC1 and PC2 explaining ${pc1}% and ${pc2}% of total variance, respectively.`,
+      );
+      if (result.selection) {
+        const sel = result.selection;
+        const how =
+          sel.method === 'parallel'
+            ? `parallel analysis (${sel.simulations} simulated data sets, ${sel.percentile}th percentile)`
+            : sel.method === 'kaiser'
+              ? "Kaiser's rule (eigenvalue > 1)"
+              : sel.method === 'eigenvalue'
+                ? `eigenvalue > ${sel.cutoff}`
+                : sel.method === 'variance'
+                  ? `${sel.percent}% of total variance`
+                  : sel.method === 'first_k'
+                    ? 'a fixed number of components'
+                    : 'keeping all components';
+        sentences.push(`${result.selectedComponents} component(s) were selected by ${how}.`);
+      }
+      if (result.pcr) {
+        sentences.push(
+          `${result.pcr.responseName} was regressed on the selected component scores (principal component regression, R² = ${fmtNum(result.pcr.rSquared, 3)}).`,
+        );
+      }
+      break;
+    }
+
+    case 'nonlinear_regression': {
+      const ciLabel =
+        result.ciMethod === 'profile_likelihood'
+          ? 'asymmetrical profile-likelihood'
+          : 'asymptotic Wald';
+      const weightNote =
+        result.weighting !== 'none' ? ` with ${result.weighting} weighting` : '';
+      // Per-series fits run ROUT with Lorentzian (Q = 1% unless set) and with Huber / Tukey when a
+      // Q is set: outliers are removed and the rest fitted by least squares (dag/evaluator.ts).
+      const nlSpec = node.spec.kind === 'nonlinear_regression' ? node.spec : undefined;
+      const routApplied =
+        !result.isGlobalFit &&
+        result.robustLoss !== 'none' &&
+        (result.robustLoss === 'lorentzian' || nlSpec?.routQPercent !== undefined);
+      const nRemoved = result.fits.reduce((a, f) => a + f.residuals.filter((r) => r.outlierFlagged).length, 0);
+      const robustNote = routApplied
+        ? `; outliers were identified with the ROUT method (Motulsky & Brown, 2006; ${result.robustLoss === 'lorentzian' ? 'Lorentzian' : result.robustLoss} robust fit, Q = ${nlSpec?.routQPercent ?? 1}%), ${nRemoved === 0 ? 'none were found' : `${nRemoved} point${nRemoved === 1 ? ' was' : 's were'} removed`}, and the ${nRemoved === 0 ? '' : 'remaining '}points were fitted by least squares`
+        : result.robustLoss !== 'none'
+          ? ` using iteratively reweighted ${result.robustLoss} robust regression`
+          : '';
+      const globalNote =
+        result.isGlobalFit && result.globalFit && result.globalFit.sharedParameters.length > 0
+          ? ` Curves were fit globally with shared ${result.globalFit.sharedParameters.join(', ')} parameters.`
+          : '';
+      const compNote = result.modelComparison
+        ? ` Model selection via ${result.modelComparison.method === 'extra_ss_f' ? 'extra sum-of-squares F-test' : 'corrected Akaike information criterion (AICc)'} favored the ${result.modelComparison.preferredModel} model (Delta AICc = ${result.modelComparison.deltaAicc.toFixed(2)}${result.modelComparison.pValue !== undefined ? `, p ${fmtP(result.modelComparison.pValue)}` : ''}).`
+        : '';
+      const r2Vals = result.fits.map((f) => f.rSquared).filter(Number.isFinite);
+      const r2Note =
+        r2Vals.length === 1
+          ? ` (R² = ${r2Vals[0]!.toFixed(4)}, n = ${result.fits[0]!.nPoints})`
+          : r2Vals.length > 1
+            ? ` (R² range ${minOfAll(r2Vals).toFixed(4)}–${maxOfAll(r2Vals).toFixed(4)} across ${r2Vals.length} curves)`
+            : '';
+
+      if (result.equationId === 'deming' || result.equationId === 'passing_bablok') {
+        const regLabel =
+          result.equationId === 'deming'
+            ? 'Deming Type II linear regression accounting for measurement error in both X and Y'
+            : 'Passing-Bablok nonparametric regression with CUSUM linearity testing';
+        sentences.push(
+          `Method comparison was performed by ${regLabel} (${((1 - result.alpha) * 100).toFixed(0)}% confidence intervals; alpha = ${result.alpha}).`,
+        );
+      } else {
+        sentences.push(
+          `Nonlinear curve fitting was performed using damped Levenberg-Marquardt optimization to the ${result.equationName} model (${result.equationFormula})${weightNote}${robustNote}, with ${((1 - result.alpha) * 100).toFixed(0)}% ${ciLabel} confidence intervals${r2Note}.${globalNote}${compNote}`,
+        );
+      }
+      break;
+    }
+  }
+
+  if (includeMethodProvenance) {
+    const sig = result.methodSignature ?? getMethodSignatureForAnalysis(node.spec, result);
+    const variantClean = sig.variant.replace(/\.+$/, '');
+    const citationClean = sig.citation.replace(/\.+$/, '');
+    sentences.push(`Method specification: ${variantClean} (${citationClean}).`);
+  }
+
+  if (includeExclusions) {
+    const exclText = describeExclusions(context.table);
+    if (exclText) sentences.push(exclText);
+  }
+
+  if (includePresentation && context.linkedPlots && context.linkedPlots.length > 0) {
+    const pres = describePlotPresentation(context.linkedPlots, context.table ? [context.table] : []);
+    if (pres) sentences.push(pres);
+  }
+
+  return sentences.join(' ');
+}
+
+/**
+ * Generate a complete manuscript Statistical Methods section covering all
+ * enabled analyses, exclusion audits, and figures in a workspace.
+ */
+export function generateWorkspaceMethodsSection(
+  workspace: SigCurveWorkspace,
+  results: Readonly<Record<string, AnalysisResult>>,
+  resolvedTables: Readonly<Record<string, DataTable>>,
+  options: MethodsProseOptions = {},
+): {
+  readonly fullText: string;
+  readonly perAnalysis: Record<string, string>;
+} {
+  const perAnalysis: Record<string, string> = {};
+  const paragraphs: string[] = [];
+
+  for (const node of workspace.analyses) {
+    if (!node.enabled) continue;
+    const res = results[node.id];
+    if (!res) continue;
+    const table = resolvedTables[node.sourceId] ?? workspace.tables.find((t) => t.id === node.sourceId);
+    const linkedPlots = workspace.plots.filter((p) => plotAnalysisIds(p, workspace.analyses).includes(node.id));
+    const para = generateMethodsParagraph(node, res, {
+      ...(table ? { table } : {}),
+      linkedPlots,
+      options,
+    });
+    perAnalysis[node.id] = para;
+    paragraphs.push(para);
+  }
+
+  // If no analyses ran yet, still report table exclusions & figure conventions cleanly
+  if (paragraphs.length === 0) {
+    const version = options.softwareVersion ?? '1.0.0';
+    const fallback: string[] = [
+      `Data organization and visualization for "${workspace.name}" were performed using Panelwise (v${version}).`,
+    ];
+    const totalExcl = workspace.tables.reduce((acc, t) => acc + countActiveExclusions(t), 0);
+    if (totalExcl > 0) {
+      fallback.push(
+        `${totalExcl} cell observation${totalExcl === 1 ? ' was' : 's were'} excluded non-destructively while preserving all raw source values.`,
+      );
+    }
+    const pres = describePlotPresentation(workspace.plots, workspace.tables);
+    if (pres) fallback.push(pres);
+    paragraphs.push(fallback.join(' '));
+  }
+
+  // Continuous recordings: acquisition, processing chain and measurement sentences.
+  const traceSentences = describeWorkspaceTraces(workspace.traceSets, workspace.traceMeasurements);
+  if (traceSentences.length > 0) paragraphs.push(traceSentences.join(' '));
+
+  return {
+    fullText: paragraphs.join('\n\n'),
+    perAnalysis,
+  };
+}

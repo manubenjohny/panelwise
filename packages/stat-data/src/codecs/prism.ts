@@ -1,0 +1,1325 @@
+/**
+ * Pure-TS GraphPad Prism v10+ `.prism` (ZIP / JSON / CSV) Reader & Writer.
+ *
+ * Uses `fflate` (zero DOM, zero Node builtins — runs identically in Browser, Tauri, CLI, MCP).
+ * Archive structure:
+ * - `document.json`: root manifest (`formatVersion`, `sheets[]`, `metadata`)
+ * - `data/sheets/<sheetUid>/sheet.json`: sheet title, `tableUid`, `tableType`
+ * - `data/tables/<tableUid>/content.json`: structured Prism 10 schema (columns, subcolumns, exclusions, rowTitles)
+ * - `data/tables/<tableUid>/data.csv`: RFC 4180 table grid
+ *
+ * Includes defensive fallback traversal across Prism 10.0–10.4 minor variations and ZIP-bomb/path guards.
+ */
+
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
+import {
+  createEmptyWorkspace,
+  type CellExclusion,
+  type CellValue,
+  type ColumnTable,
+  type ContingencyTable,
+  type DataTable,
+  type GroupedTable,
+  type MultipleVariablesTable,
+  type NestedTable,
+  type PartsOfWholeTable,
+  type SigCurveWorkspace,
+  type SubcolumnFormat,
+  type SurvivalEventStatus,
+  type SurvivalTable,
+  type TableKind,
+  type XColumnFormat,
+  type XYTable,
+} from '@sigcurve/stat-core/schema';
+import { parseCsvGrid, parseLocaleNumber, serializeCsvGrid } from './csv.js';
+import { maxOfAll } from '@sigcurve/stat-core';
+
+const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB safety ceiling
+const MAX_ZIP_ENTRIES = 10_000;
+const MAX_ZIP_RATIO = 200;
+const RATIO_CHECK_MIN_BYTES = 1024 * 1024; // enforce ratio guard for > 1 MB declared entries
+
+type PrismRichTitle = string | { string?: string } | null | undefined;
+
+interface PrismNativeTableRef {
+  '@class'?: string;
+  uid?: string;
+  format?: string;
+  dataFormat?: string;
+  replicatesCount?: number;
+  xDataSet?: string;
+  xDataSetFormat?: string;
+  rowTitlesDataSet?: string;
+  dataSets?: string[];
+}
+
+interface PrismNativeDataSetJson {
+  uid?: string;
+  title?: PrismRichTitle;
+  format?: string;
+  attributes?: string[];
+  replicates?: Array<{
+    valueType?: string;
+    title?: PrismRichTitle;
+  }>;
+  'replicate ranges'?: Array<{
+    range?: string;
+    replicate?: { valueType?: string };
+  }>;
+}
+
+interface PrismDocumentJson {
+  formatVersion?: string;
+  application?: string;
+  title?: PrismRichTitle;
+  sheets?:
+    | Array<{ uid?: string; id?: string; path?: string; tableUid?: string; title?: PrismRichTitle }>
+    | Record<
+        string,
+        | string[]
+        | { uid?: string; title?: PrismRichTitle; tableUid?: string; table_uid?: string }
+      >;
+}
+
+interface PrismSheetJson {
+  uid?: string;
+  title?: PrismRichTitle;
+  name?: PrismRichTitle;
+  tableUid?: string;
+  table_uid?: string;
+  dataTableUid?: string;
+  tableId?: string;
+  tableType?: string;
+  kind?: string;
+  table?: PrismNativeTableRef;
+}
+
+interface PrismTableContentJson {
+  uid?: string;
+  title?: string;
+  tableType?: string;
+  kind?: TableKind;
+  subcolumnFormat?: SubcolumnFormat;
+  subcolumnCount?: number;
+  xFormat?: XColumnFormat;
+  hasXError?: boolean;
+  hasXErrorUpper?: boolean;
+  hasRowTitles?: boolean;
+  hasHeader?: boolean;
+  nativePrism10?: boolean;
+  xTitle?: string;
+  xUnits?: string;
+  yTitle?: string;
+  yUnits?: string;
+  rowFactorName?: string;
+  columnFactorName?: string;
+  rowLabels?: string[];
+  rowTitles?: string[];
+  matchedRows?: boolean;
+  columns?: Array<{
+    id?: string;
+    title?: string;
+    name?: string;
+    subcolumns?: number;
+    subcolumnLabels?: string[];
+    batchIds?: string[];
+    kind?: 'numeric' | 'categorical' | 'ordinal' | 'id';
+  }>;
+  dataSets?: Array<{
+    id?: string;
+    title?: string;
+    name?: string;
+    subcolumns?: number;
+    subcolumnLabels?: string[];
+    batchIds?: string[];
+    kind?: 'numeric' | 'categorical' | 'ordinal' | 'id';
+  }>;
+  exclusions?: CellExclusion[];
+  numberOfColumns?: number;
+  numberOfRows?: number;
+}
+
+export interface PrismArchiveReadResult {
+  workspace: SigCurveWorkspace;
+  formatVersion?: string;
+  warnings: string[];
+}
+
+function assertSafeArchiveEntryPath(name: string): void {
+  const normalized = name.replace(/\\/g, '/');
+  if (
+    normalized.includes('\0') ||
+    normalized.startsWith('/') ||
+    /^[A-Za-z]:/.test(normalized) ||
+    normalized.split('/').some((seg) => seg === '..')
+  ) {
+    throw new Error(`Archive security error: forbidden path "${name}"`);
+  }
+}
+
+function safeUnzipEntries(
+  bytes: Uint8Array,
+  maxUncompressedBytes = MAX_ZIP_UNCOMPRESSED_BYTES,
+): Record<string, Uint8Array> {
+  let plannedBytes = 0;
+  let plannedCompressedBytes = 0;
+  let entryCount = 0;
+  const archiveCompressedBytes = bytes.byteLength;
+  const entries = unzipSync(bytes, {
+    filter(file) {
+      assertSafeArchiveEntryPath(file.name);
+      entryCount++;
+      if (entryCount > MAX_ZIP_ENTRIES) {
+        throw new Error(`Archive security error: entry count exceeds limit (${MAX_ZIP_ENTRIES})`);
+      }
+      if (file.originalSize > maxUncompressedBytes) {
+        throw new Error('Archive security error: entry decompressed size exceeds safety limit');
+      }
+      plannedBytes += file.originalSize;
+      plannedCompressedBytes += file.size;
+      if (plannedBytes > maxUncompressedBytes) {
+        throw new Error('Archive security error: total decompressed size exceeds safety limit');
+      }
+      if (
+        file.originalSize >= RATIO_CHECK_MIN_BYTES &&
+        file.size > 0 &&
+        file.originalSize / file.size > MAX_ZIP_RATIO
+      ) {
+        throw new Error('Archive security error: suspicious decompression ratio (ZIP bomb protection)');
+      }
+      if (
+        plannedBytes >= RATIO_CHECK_MIN_BYTES &&
+        ((plannedCompressedBytes > 0 && plannedBytes / plannedCompressedBytes > MAX_ZIP_RATIO) ||
+          (archiveCompressedBytes > 0 && plannedBytes / archiveCompressedBytes > MAX_ZIP_RATIO))
+      ) {
+        throw new Error('Archive security error: suspicious archive decompression ratio (ZIP bomb protection)');
+      }
+      return true;
+    },
+  });
+
+  // Post-inflate actual-size verification (defends against spoofed ZIP headers)
+  let actualBytes = 0;
+  for (const [name, data] of Object.entries(entries)) {
+    assertSafeArchiveEntryPath(name);
+    actualBytes += data.byteLength;
+    if (actualBytes > maxUncompressedBytes) {
+      throw new Error('Archive security error: decompressed size exceeds safety limit');
+    }
+  }
+  return entries;
+}
+
+function parseJsonEntry<T>(entries: Record<string, Uint8Array>, path: string): T | undefined {
+  const raw = entries[path];
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(strFromU8(raw)) as T;
+  } catch {
+    return undefined;
+  }
+}
+
+function unwrapPrismTitle(raw: PrismRichTitle): string | undefined {
+  if (typeof raw === 'string') {
+    const trimmed = raw.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  if (raw && typeof raw === 'object' && typeof raw.string === 'string') {
+    const trimmed = raw.string.trim();
+    return trimmed.length > 0 ? trimmed : undefined;
+  }
+  return undefined;
+}
+
+function normalizePrismTableKind(raw?: string): TableKind {
+  const s = (raw ?? '').toLowerCase().replace(/[^a-z_]/g, '');
+  if (s === 'xy') return 'xy';
+  if (s === 'grouped' || s === 'twoway') return 'grouped';
+  if (s === 'nested') return 'nested';
+  if (s === 'contingency') return 'contingency';
+  if (s === 'survival') return 'survival';
+  if (s === 'partsofwhole' || s === 'parts_of_whole') return 'parts_of_whole';
+  if (s === 'multiplevariables' || s === 'multiple_variables') return 'multiple_variables';
+  return 'column';
+}
+
+function mapPrism10DataFormat(dataFormat?: string): SubcolumnFormat {
+  const f = (dataFormat ?? '').toLowerCase().trim();
+  if (f === 'y_sd_n' || f === 'y_sd' || f === 'sdn' || f === 'sd' || f === 'mean_sd_n') {
+    return 'mean_sd_n';
+  }
+  if (
+    f === 'y_se_n' ||
+    f === 'y_se' ||
+    f === 'y_sem_n' ||
+    f === 'y_sem' ||
+    f === 'sen' ||
+    f === 'se' ||
+    f === 'semn' ||
+    f === 'sem' ||
+    f === 'mean_sem_n'
+  ) {
+    return 'mean_sem_n';
+  }
+  if (
+    f === 'y_high_low' ||
+    f === 'y_low_high' ||
+    f === 'y_upper_lower' ||
+    f === 'y_plus_minus' ||
+    f === 'y_ci' ||
+    f === 'mean_ci_n'
+  ) {
+    return 'mean_ci_n';
+  }
+  return 'replicates';
+}
+
+function impliedSubcolumnCountForDataFormat(dataFormat?: string): number {
+  const f = (dataFormat ?? '').toLowerCase().trim();
+  if (
+    f === 'y_sd_n' ||
+    f === 'y_se_n' ||
+    f === 'y_sem_n' ||
+    f === 'y_cv_n' ||
+    f === 'y_high_low' ||
+    f === 'y_low_high' ||
+    f === 'y_upper_lower' ||
+    f === 'y_plus_minus'
+  ) {
+    return 3;
+  }
+  if (f === 'y_sd' || f === 'y_se' || f === 'y_sem' || f === 'y_cv') {
+    return 2;
+  }
+  return 1;
+}
+
+function countNativeDataSetSubcolumns(
+  dsJson: PrismNativeDataSetJson | undefined,
+  fallbackReplicates?: number,
+  dataFormat?: string,
+): number {
+  if (Array.isArray(dsJson?.replicates) && dsJson.replicates.length > 0) {
+    return dsJson.replicates.length;
+  }
+  const ranges = dsJson?.['replicate ranges'];
+  if (Array.isArray(ranges) && ranges.length > 0) {
+    let maxEnd = -1;
+    for (const rr of ranges) {
+      const rng = rr?.range;
+      if (typeof rng !== 'string') continue;
+      const tildeIdx = rng.indexOf('~');
+      const endStr = tildeIdx >= 0 ? rng.slice(tildeIdx + 1) : rng;
+      const parsed = Number.parseInt(endStr, 10);
+      if (Number.isFinite(parsed) && parsed > maxEnd) maxEnd = parsed;
+    }
+    if (maxEnd >= 0) {
+      return Math.max(maxEnd + 1, fallbackReplicates ?? 1);
+    }
+  }
+  if (typeof fallbackReplicates === 'number' && fallbackReplicates >= 1) {
+    return Math.floor(fallbackReplicates);
+  }
+  return impliedSubcolumnCountForDataFormat(dsJson?.format ?? dataFormat);
+}
+
+function mapPrism10XFormat(xDataSetFormat: string | undefined, xSubCount: number): XColumnFormat {
+  if (xSubCount >= 3) return 'mean_ci';
+  if (xSubCount === 2) {
+    const f = (xDataSetFormat ?? '').toLowerCase();
+    if (f.includes('se')) return 'mean_sem';
+    return 'mean_sd';
+  }
+  return 'numbers';
+}
+
+function extractPrism10DataSheetUids(docJson: PrismDocumentJson | undefined): string[] | undefined {
+  const sheets = docJson?.sheets;
+  if (!sheets || Array.isArray(sheets) || typeof sheets !== 'object') return undefined;
+  const record = sheets as Record<string, unknown>;
+  if (Array.isArray(record.data)) {
+    return record.data.filter((u): u is string => typeof u === 'string' && u.length > 0);
+  }
+  // Native Prism 10 archives with graphs/info/analyses arrays but no data array (0 data tables)
+  const vals = Object.values(record);
+  if (vals.length > 0 && vals.every((v) => Array.isArray(v))) {
+    return [];
+  }
+  return undefined;
+}
+
+function reconstructTableFromPrismParts(
+  uid: string,
+  title: string,
+  content: PrismTableContentJson | undefined,
+  csvText: string | undefined,
+  warnings: string[],
+): DataTable {
+  const kind = content?.kind ?? normalizePrismTableKind(content?.tableType);
+  const hasHeader = content?.hasHeader ?? true;
+  const grid = csvText ? parseCsvGrid(csvText, { delimiter: ',', hasHeader }) : { headers: [], rows: [] };
+  const exclusions: CellExclusion[] = Array.isArray(content?.exclusions) ? content.exclusions : [];
+  const subcolumnFormat: SubcolumnFormat = content?.subcolumnFormat ?? 'replicates';
+  const normalizedDataSets = content?.dataSets ?? content?.columns;
+
+  const colAt = (colIdx: number): CellValue[] =>
+    grid.rows.map((r) => parseLocaleNumber(r[colIdx], '.'));
+  const rawColAt = (colIdx: number): (string | null)[] =>
+    grid.rows.map((r) => {
+      const s = (r[colIdx] ?? '').trim();
+      return s === '' ? null : s;
+    });
+
+  switch (kind) {
+    case 'xy': {
+      const hasRowTitleCol = grid.headers[0] === '__rowTitle__' || Boolean(content?.hasRowTitles);
+      const offset = hasRowTitleCol ? 1 : 0;
+      const rawRowTitles = hasRowTitleCol ? grid.rows.map((r) => r[0] ?? '') : content?.rowTitles;
+      const rowTitles =
+        grid.headers[0] === '__rowTitle__'
+          ? rawRowTitles
+          : rawRowTitles && rawRowTitles.some((rt) => rt.trim() !== '')
+            ? rawRowTitles
+            : undefined;
+      let cursor = offset;
+      const xValues = colAt(cursor++);
+      let xError: CellValue[] | undefined;
+      let xErrorUpper: CellValue[] | undefined;
+      if (grid.headers[cursor] === '__xError__' || content?.hasXError) {
+        xError = colAt(cursor++);
+      }
+      if (grid.headers[cursor] === '__xErrorUpper__' || content?.hasXErrorUpper) {
+        xErrorUpper = colAt(cursor++);
+      }
+      const xFormat: XColumnFormat =
+        content?.xFormat ?? (xErrorUpper ? 'mean_ci' : xError ? 'mean_sd' : 'numbers');
+
+      const dataSets = normalizedDataSets;
+      const series: XYTable['series'] = [];
+
+      if (dataSets && dataSets.length > 0) {
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          const scCount = Math.max(1, ds.subcolumns ?? content?.subcolumnCount ?? 1);
+          const subcolumns: CellValue[][] = [];
+          for (let sc = 0; sc < scCount; sc++) {
+            subcolumns.push(colAt(cursor++));
+          }
+          series.push({
+            id: ds.id ?? `ser-${i}`,
+            name: ds.name ?? ds.title ?? `Series ${i + 1}`,
+            subcolumns,
+            ...(ds.subcolumnLabels ? { subcolumnLabels: ds.subcolumnLabels } : {}),
+          });
+        }
+      } else {
+        // Fallback: each remaining CSV column is a 1-replicate XY series
+        for (let c = cursor; c < grid.headers.length; c++) {
+          series.push({
+            id: `ser-${c - cursor}`,
+            name: hasHeader ? grid.headers[c] || `Series ${c - cursor + 1}` : `Series ${c - cursor + 1}`,
+            subcolumns: [colAt(c)],
+          });
+        }
+      }
+
+      return {
+        id: uid,
+        name: title,
+        kind: 'xy',
+        xTitle: content?.xTitle ?? (hasHeader ? grid.headers[offset] : undefined) ?? 'X',
+        xUnits: content?.xUnits,
+        yTitle: content?.yTitle,
+        yUnits: content?.yUnits,
+        xFormat,
+        xValues,
+        ...(xError ? { xError } : {}),
+        ...(xErrorUpper ? { xErrorUpper } : {}),
+        subcolumnFormat,
+        subcolumnCount: maxOfAll(1, content?.subcolumnCount ?? 1, series.map((s) => s.subcolumns.length)),
+        series,
+        ...(rowTitles && rowTitles.length > 0 ? { rowTitles } : {}),
+        exclusions,
+      };
+    }
+
+    case 'grouped': {
+      const hasRowCol =
+        grid.headers[0] === '__rowLabel__' || Boolean(content?.hasRowTitles);
+      const rowLabels = hasRowCol
+        ? grid.rows.map((r, i) => r[0] || `Row ${i + 1}`)
+        : (content?.rowLabels ?? grid.rows.map((_, i) => `Row ${i + 1}`));
+      let cursor = hasRowCol ? 1 : 0;
+      const groups: GroupedTable['groups'] = [];
+      const dataSets = normalizedDataSets;
+
+      if (dataSets && dataSets.length > 0) {
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          const scCount = Math.max(1, ds.subcolumns ?? content?.subcolumnCount ?? 1);
+          const subcolumns: CellValue[][] = [];
+          for (let sc = 0; sc < scCount; sc++) subcolumns.push(colAt(cursor++));
+          groups.push({
+            id: ds.id ?? `grp-${i}`,
+            name: ds.name ?? ds.title ?? `Group ${i + 1}`,
+            subcolumns,
+            ...(ds.subcolumnLabels ? { subcolumnLabels: ds.subcolumnLabels } : {}),
+          });
+        }
+      } else {
+        for (let c = cursor; c < grid.headers.length; c++) {
+          groups.push({
+            id: `grp-${c - cursor}`,
+            name: hasHeader ? grid.headers[c] || `Group ${c - cursor + 1}` : `Group ${c - cursor + 1}`,
+            subcolumns: [colAt(c)],
+          });
+        }
+      }
+
+      if (!hasRowCol && !content?.rowLabels && groups.length === 0) {
+        warnings.push(`Grouped table "${title}" had no columns in data.csv.`);
+      }
+
+      return {
+        id: uid,
+        name: title,
+        kind: 'grouped',
+        rowFactorName: content?.rowFactorName,
+        columnFactorName: content?.columnFactorName,
+        yTitle: content?.yTitle,
+        yUnits: content?.yUnits,
+        rowLabels,
+        subcolumnFormat,
+        subcolumnCount: maxOfAll(1, content?.subcolumnCount ?? 1, groups.map((g) => g.subcolumns.length)),
+        groups,
+        exclusions,
+      };
+    }
+
+    case 'nested': {
+      let cursor = content?.hasRowTitles ? 1 : 0;
+      const groups: NestedTable['groups'] = [];
+      const dataSets = normalizedDataSets;
+      if (dataSets && dataSets.length > 0) {
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          const repCount = Math.max(1, ds.subcolumns ?? 1);
+          const replicates = [];
+          for (let ri = 0; ri < repCount; ri++) {
+            const rawVals = colAt(cursor);
+            // Trim trailing nulls from ragged nested replicate lengths
+            let end = rawVals.length;
+            while (end > 0 && rawVals[end - 1] === null) end--;
+            const repLabel =
+              ds.subcolumnLabels?.[ri] ??
+              (hasHeader ? grid.headers[cursor] : undefined) ??
+              `Replicate ${ri + 1}`;
+            replicates.push({
+              id: `${ds.id ?? `grp-${i}`}-rep-${ri}`,
+              name: repLabel,
+              batchId: ds.batchIds?.[ri] ?? repLabel,
+              values: rawVals.slice(0, end),
+            });
+            cursor++;
+          }
+          groups.push({
+            id: ds.id ?? `grp-${i}`,
+            name: ds.name ?? ds.title ?? `Group ${i + 1}`,
+            replicates,
+          });
+        }
+      }
+      return {
+        id: uid,
+        name: title,
+        kind: 'nested',
+        yTitle: content?.yTitle,
+        yUnits: content?.yUnits,
+        groups,
+        exclusions,
+      };
+    }
+
+    case 'contingency': {
+      const hasRowCol = grid.headers[0] === '__rowLabel__' || Boolean(content?.hasRowTitles);
+      const rowLabels = hasRowCol
+        ? grid.rows.map((r, i) => r[0] || `Row ${i + 1}`)
+        : (content?.rowLabels ?? grid.rows.map((_, i) => `Row ${i + 1}`));
+      let cursor = hasRowCol ? 1 : 0;
+      const columns: ContingencyTable['columns'] = [];
+      const dataSets = normalizedDataSets;
+      if (dataSets && dataSets.length > 0) {
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          columns.push({
+            id: ds.id ?? `ccol-${i}`,
+            name: ds.name ?? ds.title ?? `Col ${i + 1}`,
+            counts: colAt(cursor),
+          });
+          cursor += Math.max(1, ds.subcolumns ?? 1);
+        }
+      } else {
+        for (let c = cursor; c < grid.headers.length; c++) {
+          columns.push({
+            id: `ccol-${c - cursor}`,
+            name: hasHeader ? grid.headers[c] ?? `Col ${c - cursor + 1}` : `Col ${c - cursor + 1}`,
+            counts: colAt(c),
+          });
+        }
+      }
+      return {
+        id: uid,
+        name: title,
+        kind: 'contingency',
+        rowFactorName: content?.rowFactorName,
+        columnFactorName: content?.columnFactorName,
+        rowLabels,
+        columns,
+        exclusions,
+      };
+    }
+
+    case 'survival': {
+      const arms: SurvivalTable['arms'] = [];
+      const dataSets = normalizedDataSets;
+      if (content?.nativePrism10) {
+        // Real Prism 10 survival CSV: [optional RowTitle], X Time col, Arm 0..K status cols (0/1/blank)
+        let cursor = content.hasRowTitles ? 1 : 0;
+        const timeCol = colAt(cursor++);
+        if (dataSets && dataSets.length > 0) {
+          for (let i = 0; i < dataSets.length; i++) {
+            const ds = dataSets[i];
+            const stCol = colAt(cursor);
+            cursor += Math.max(1, ds.subcolumns ?? 1);
+            const times: CellValue[] = [];
+            const status: SurvivalEventStatus[] = [];
+            for (let r = 0; r < Math.max(timeCol.length, stCol.length); r++) {
+              if (stCol[r] === null) continue;
+              times.push(timeCol[r] ?? null);
+              status.push(stCol[r] === 1 ? 1 : stCol[r] === 0 ? 0 : null);
+            }
+            arms.push({
+              id: ds.id ?? `arm-${i}`,
+              name: ds.name ?? ds.title ?? `Arm ${i + 1}`,
+              times,
+              status,
+            });
+          }
+        } else {
+          for (let c = cursor; c < grid.headers.length; c++) {
+            const stCol = colAt(c);
+            const times: CellValue[] = [];
+            const status: SurvivalEventStatus[] = [];
+            for (let r = 0; r < timeCol.length; r++) {
+              if (stCol[r] === null) continue;
+              times.push(timeCol[r]);
+              status.push(stCol[r] === 1 ? 1 : 0);
+            }
+            arms.push({
+              id: `arm-${c - cursor}`,
+              name: `Arm ${c - cursor + 1}`,
+              times,
+              status,
+            });
+          }
+        }
+      } else if (dataSets && dataSets.length > 0) {
+        let cursor = 0;
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          const tCol = colAt(cursor++);
+          const sCol = colAt(cursor++);
+          const times: CellValue[] = [];
+          const status: SurvivalEventStatus[] = [];
+          for (let r = 0; r < Math.max(tCol.length, sCol.length); r++) {
+            if (tCol[r] === null && sCol[r] === null) continue;
+            times.push(tCol[r]);
+            status.push(sCol[r] === 1 ? 1 : sCol[r] === 0 ? 0 : null);
+          }
+          arms.push({
+            id: ds.id ?? `arm-${i}`,
+            name: ds.name ?? ds.title ?? `Arm ${i + 1}`,
+            times,
+            status,
+          });
+        }
+      } else if (grid.headers.length >= 2) {
+        // Prism native survival CSV: Col 0 = Time, Col 1..K = Arm event status (0/1/blank)
+        const timeCol = colAt(0);
+        for (let c = 1; c < grid.headers.length; c++) {
+          const stCol = colAt(c);
+          const times: CellValue[] = [];
+          const status: SurvivalEventStatus[] = [];
+          for (let r = 0; r < timeCol.length; r++) {
+            if (stCol[r] === null) continue;
+            times.push(timeCol[r]);
+            status.push(stCol[r] === 1 ? 1 : 0);
+          }
+          arms.push({
+            id: `arm-${c - 1}`,
+            name: grid.headers[c] || `Arm ${c}`,
+            times,
+            status,
+          });
+        }
+      }
+      return {
+        id: uid,
+        name: title,
+        kind: 'survival',
+        timeTitle: content?.xTitle ?? 'Time',
+        timeUnits: content?.xUnits,
+        arms,
+        exclusions,
+      };
+    }
+
+    case 'parts_of_whole': {
+      const labelCol = content?.nativePrism10 && !content.hasRowTitles ? -1 : 0;
+      const valCol = labelCol === 0 ? 1 : 0;
+      const slices: PartsOfWholeTable['slices'] = grid.rows.map((r, i) => {
+        const ds = content?.dataSets?.[i];
+        const label =
+          (labelCol >= 0 ? r[labelCol] : undefined) ||
+          (!content?.nativePrism10 ? ds?.name || ds?.title : undefined) ||
+          `Slice ${i + 1}`;
+        return {
+          id: (!content?.nativePrism10 ? ds?.id : undefined) ?? `slice-${i}`,
+          label,
+          value: parseLocaleNumber(r[valCol], '.'),
+        };
+      });
+      return {
+        id: uid,
+        name: title,
+        kind: 'parts_of_whole',
+        valueTitle:
+          content?.yTitle ??
+          (content?.nativePrism10
+            ? content.dataSets?.[0]?.name ?? content.dataSets?.[0]?.title
+            : grid.headers[1] && grid.headers[1] !== 'Value'
+              ? grid.headers[1]
+              : undefined),
+        valueUnits: content?.yUnits,
+        slices,
+        exclusions,
+      };
+    }
+
+    case 'multiple_variables': {
+      const start = content?.hasRowTitles ? 1 : 0;
+      const dataSets = normalizedDataSets;
+      const columns: MultipleVariablesTable['columns'] =
+        dataSets && dataSets.length > 0
+          ? dataSets.map((ds, i) => {
+              const colIdx = start + i;
+              const colKind =
+                ds.kind ??
+                (() => {
+                  const raw = rawColAt(colIdx).filter((v) => v !== null);
+                  const nums = colAt(colIdx).filter((v) => v !== null);
+                  return raw.length === 0 || nums.length >= raw.length * 0.6 ? 'numeric' : 'categorical';
+                })();
+              return {
+                id: ds.id ?? `var-${i}`,
+                name: ds.name ?? ds.title ?? `Var ${i + 1}`,
+                kind: colKind,
+                values: colKind === 'numeric' ? colAt(colIdx) : rawColAt(colIdx),
+              };
+            })
+          : grid.headers.slice(start).map((h, i) => {
+              const colIdx = start + i;
+              const colKind = (() => {
+                const raw = rawColAt(colIdx).filter((v) => v !== null);
+                const nums = colAt(colIdx).filter((v) => v !== null);
+                return raw.length === 0 || nums.length >= raw.length * 0.6 ? 'numeric' : 'categorical';
+              })();
+              return {
+                id: `var-${i}`,
+                name: hasHeader ? h : `Var ${i + 1}`,
+                kind: colKind,
+                values: colKind === 'numeric' ? colAt(colIdx) : rawColAt(colIdx),
+              };
+            });
+      return {
+        id: uid,
+        name: title,
+        kind: 'multiple_variables',
+        columns,
+        exclusions,
+      };
+    }
+
+    case 'column':
+    default: {
+      const hasRowTitleCol = grid.headers[0] === '__rowTitle__' || Boolean(content?.hasRowTitles);
+      const rawRowTitles = hasRowTitleCol ? grid.rows.map((r) => r[0] ?? '') : content?.rowTitles;
+      const rowTitles =
+        rawRowTitles && rawRowTitles.some((rt) => rt.trim() !== '') ? rawRowTitles : undefined;
+      let cursor = hasRowTitleCol ? 1 : 0;
+      const dataSets = normalizedDataSets;
+      const columns: ColumnTable['columns'] = [];
+
+      if (dataSets && dataSets.length > 0) {
+        for (let i = 0; i < dataSets.length; i++) {
+          const ds = dataSets[i];
+          const vals = colAt(cursor);
+          cursor += Math.max(1, ds.subcolumns ?? 1);
+          let end = vals.length;
+          while (end > 0 && vals[end - 1] === null) end--;
+          columns.push({
+            id: ds.id ?? `col-${i}`,
+            name: ds.name ?? ds.title ?? (hasHeader ? grid.headers[i] : undefined) ?? `Column ${i + 1}`,
+            values: vals.slice(0, end),
+          });
+        }
+      } else {
+        for (let c = cursor; c < grid.headers.length; c++) {
+          const vals = colAt(c);
+          let end = vals.length;
+          while (end > 0 && vals[end - 1] === null) end--;
+          columns.push({
+            id: `col-${c - cursor}`,
+            name: hasHeader ? grid.headers[c] || `Column ${c - cursor + 1}` : `Column ${c - cursor + 1}`,
+            values: vals.slice(0, end),
+          });
+        }
+      }
+      return {
+        id: uid,
+        name: title,
+        kind: 'column',
+        yTitle: content?.yTitle,
+        yUnits: content?.yUnits,
+        ...(content?.matchedRows ? { matchedRows: true } : {}),
+        ...(rowTitles && rowTitles.length > 0 ? { rowTitles } : {}),
+        columns,
+        exclusions,
+      };
+    }
+  }
+}
+
+/**
+ * Read a GraphPad Prism v10+ `.prism` ZIP archive into a `SigCurveWorkspace`.
+ */
+export function readPrismArchive(
+  bytes: Uint8Array,
+  options: { now?: string; workspaceName?: string; maxUncompressedBytes?: number } = {},
+): PrismArchiveReadResult {
+  const entries = safeUnzipEntries(bytes, options.maxUncompressedBytes);
+  const now = options.now ?? new Date().toISOString();
+  const warnings: string[] = [];
+
+  const docJson = parseJsonEntry<PrismDocumentJson>(entries, 'document.json');
+  const tables: DataTable[] = [];
+  const seenTableUids = new Set<string>();
+
+  const SAFE_TABLE_UID_RE = /^[A-Za-z0-9._-]+$/;
+  const isSafeUid = (uid: string): boolean =>
+    SAFE_TABLE_UID_RE.test(uid) && uid !== '.' && uid !== '..' && !uid.includes('..');
+
+  // Detect real GraphPad Prism 10 categorized sheets map: { data: [...], graphs: [...], info: [...], analyses: [...] }
+  const prism10DataSheetUids = extractPrism10DataSheetUids(docJson);
+  const isNativePrism10Doc = prism10DataSheetUids !== undefined;
+
+  // 1. Traverse data/sheets/*/sheet.json, honoring document.json sheet order when present
+  const discoveredSheetPaths = Object.keys(entries)
+    .filter((p) => /^data\/sheets\/[^/]+\/sheet\.json$/i.test(p))
+    .sort((a, b) => a.localeCompare(b, undefined, { numeric: true }));
+
+  const orderedSheetPaths: string[] = [];
+  const addedSheetPaths = new Set<string>();
+  if (isNativePrism10Doc) {
+    for (const uid of prism10DataSheetUids) {
+      if (!isSafeUid(uid)) {
+        warnings.push(`Skipped document.json data sheet with unsafe uid "${uid}".`);
+        continue;
+      }
+      const candidate = `data/sheets/${uid}/sheet.json`;
+      if (entries[candidate] && !addedSheetPaths.has(candidate)) {
+        orderedSheetPaths.push(candidate);
+        addedSheetPaths.add(candidate);
+      }
+    }
+  } else {
+    if (Array.isArray(docJson?.sheets)) {
+      for (const ref of docJson.sheets) {
+        const candidate =
+          ref.path ?? (ref.uid ? `data/sheets/${ref.uid}/sheet.json` : undefined);
+        if (candidate && entries[candidate] && !addedSheetPaths.has(candidate)) {
+          orderedSheetPaths.push(candidate);
+          addedSheetPaths.add(candidate);
+        }
+      }
+    }
+    for (const p of discoveredSheetPaths) {
+      if (!addedSheetPaths.has(p)) {
+        orderedSheetPaths.push(p);
+        addedSheetPaths.add(p);
+      }
+    }
+  }
+
+  for (const sheetPath of orderedSheetPaths) {
+    const sheet = parseJsonEntry<PrismSheetJson>(entries, sheetPath);
+    if (!sheet) continue;
+
+    // Native GraphPad Prism 10 schema: nested sheet.table.{uid, format, dataFormat, dataSets, xDataSet, rowTitlesDataSet}
+    const nativeTable =
+      sheet.table && typeof sheet.table === 'object' ? sheet.table : undefined;
+
+    if (nativeTable) {
+      const tableUid = nativeTable.uid;
+      if (!tableUid) continue;
+      if (!isSafeUid(tableUid)) {
+        warnings.push(`Skipped sheet "${sheetPath}" with unsafe table.uid "${tableUid}".`);
+        continue;
+      }
+      // Record tableUid before skipping view tables so fallback scanning never imports view tables
+      seenTableUids.add(tableUid);
+
+      const rawFormat = (nativeTable.format ?? '').toLowerCase().trim();
+      if (rawFormat === 'view') {
+        continue;
+      }
+
+      const csvEntry = entries[`data/tables/${tableUid}/data.csv`];
+      const storageContent = parseJsonEntry<PrismTableContentJson>(
+        entries,
+        `data/tables/${tableUid}/content.json`,
+      );
+      if (!storageContent && !csvEntry) {
+        warnings.push(
+          `Skipped sheet "${sheetPath}" because table "${tableUid}" data files were missing.`,
+        );
+        continue;
+      }
+
+      // Resolve xDataSet metadata (title & subcolumn count for X error bars)
+      let xTitle: string | undefined;
+      let xSubCount = 0;
+      if (nativeTable.xDataSet && isSafeUid(nativeTable.xDataSet)) {
+        const xDsJson = parseJsonEntry<PrismNativeDataSetJson>(
+          entries,
+          `data/sets/${nativeTable.xDataSet}.json`,
+        );
+        xTitle = unwrapPrismTitle(xDsJson?.title);
+        xSubCount = countNativeDataSetSubcolumns(xDsJson, 1, nativeTable.xDataSetFormat);
+      }
+
+      // Resolve Y dataSets metadata from data/sets/<dsUid>.json
+      const resolvedDataSets: NonNullable<PrismTableContentJson['dataSets']> = [];
+      for (const dsUid of nativeTable.dataSets ?? []) {
+        if (typeof dsUid !== 'string' || !isSafeUid(dsUid)) continue;
+        const dsJson = parseJsonEntry<PrismNativeDataSetJson>(entries, `data/sets/${dsUid}.json`);
+        const scCount = countNativeDataSetSubcolumns(
+          dsJson,
+          nativeTable.replicatesCount,
+          nativeTable.dataFormat,
+        );
+        const dsTitle = unwrapPrismTitle(dsJson?.title);
+        const rawRepTitles = Array.isArray(dsJson?.replicates)
+          ? dsJson.replicates.map((rep) => unwrapPrismTitle(rep?.title))
+          : undefined;
+        const hasAnyRepTitle = Boolean(rawRepTitles && rawRepTitles.some((t) => Boolean(t)));
+        const subcolumnLabels = hasAnyRepTitle
+          ? rawRepTitles!.map((t, idx) => t ?? `Subcol ${idx + 1}`)
+          : undefined;
+        const firstValType = dsJson?.replicates?.[0]?.valueType;
+        resolvedDataSets.push({
+          id: dsUid,
+          ...(dsTitle ? { name: dsTitle, title: dsTitle } : {}),
+          subcolumns: scCount,
+          ...(subcolumnLabels ? { subcolumnLabels } : {}),
+          ...(firstValType === 'string' ? { kind: 'categorical' } : {}),
+        });
+      }
+
+      const sheetTitle =
+        unwrapPrismTitle(sheet.title) ??
+        unwrapPrismTitle(sheet.name) ??
+        storageContent?.title ??
+        tableUid;
+
+      const nativeContent: PrismTableContentJson = {
+        uid: tableUid,
+        title: sheetTitle,
+        tableType: nativeTable.format,
+        kind: normalizePrismTableKind(nativeTable.format),
+        subcolumnFormat: mapPrism10DataFormat(nativeTable.dataFormat),
+        subcolumnCount: maxOfAll(1, nativeTable.replicatesCount ?? 1, resolvedDataSets.map((d) => d.subcolumns ?? 1)),
+        hasHeader: false,
+        nativePrism10: true,
+        hasRowTitles: Boolean(nativeTable.rowTitlesDataSet),
+        ...(xTitle ? { xTitle } : {}),
+        ...(nativeTable.xDataSet
+          ? { xFormat: mapPrism10XFormat(nativeTable.xDataSetFormat, xSubCount) }
+          : {}),
+        ...(xSubCount >= 2 ? { hasXError: true } : {}),
+        ...(xSubCount >= 3 ? { hasXErrorUpper: true } : {}),
+        dataSets: resolvedDataSets,
+      };
+
+      const csvText = csvEntry ? strFromU8(csvEntry) : undefined;
+      tables.push(
+        reconstructTableFromPrismParts(tableUid, sheetTitle, nativeContent, csvText, warnings),
+      );
+      continue;
+    }
+
+    // Legacy / Panelwise writer schema: flat sheet.tableUid + structured content.json + headered CSV
+    const tableUid = sheet.tableUid ?? sheet.table_uid ?? sheet.dataTableUid ?? sheet.tableId;
+    if (!tableUid) continue;
+    if (!isSafeUid(tableUid)) {
+      warnings.push(`Skipped sheet "${sheetPath}" with unsafe tableUid "${tableUid}".`);
+      continue;
+    }
+    seenTableUids.add(tableUid);
+
+    const content = parseJsonEntry<PrismTableContentJson>(entries, `data/tables/${tableUid}/content.json`);
+    const csvEntry = entries[`data/tables/${tableUid}/data.csv`];
+    if (!content && !csvEntry) {
+      warnings.push(`Skipped sheet "${sheetPath}" because table "${tableUid}" data files were missing.`);
+      continue;
+    }
+    const csvText = csvEntry ? strFromU8(csvEntry) : undefined;
+    const title =
+      unwrapPrismTitle(sheet.title) ??
+      unwrapPrismTitle(sheet.name) ??
+      content?.title ??
+      tableUid;
+
+    tables.push(
+      reconstructTableFromPrismParts(
+        content?.uid ?? tableUid,
+        title,
+        { ...content, tableType: content?.tableType ?? sheet.tableType },
+        csvText,
+        warnings,
+      ),
+    );
+  }
+
+  // 2. Fallback scan: pick up any data/tables/*/data.csv not referenced by a sheet.json
+  // Skip fallback for native Prism 10 archives whose document.json explicitly lists data sheets
+  // (their remaining data/tables/* CSVs are analysis views / internal results, not data tables).
+  if (!isNativePrism10Doc) {
+    const tableCsvPaths = Object.keys(entries)
+      .filter((p) => /^data\/tables\/([^/]+)\/data\.csv$/i.test(p))
+      .sort();
+
+    for (const csvPath of tableCsvPaths) {
+      const match = /^data\/tables\/([^/]+)\/data\.csv$/i.exec(csvPath);
+      if (!match) continue;
+      const tableUid = match[1];
+      if (seenTableUids.has(tableUid)) continue;
+      seenTableUids.add(tableUid);
+
+      const content = parseJsonEntry<PrismTableContentJson>(entries, `data/tables/${tableUid}/content.json`);
+      const csvText = strFromU8(entries[csvPath]);
+      tables.push(
+        reconstructTableFromPrismParts(
+          tableUid,
+          content?.title ?? tableUid,
+          content,
+          csvText,
+          warnings,
+        ),
+      );
+    }
+  }
+
+  if (tables.length === 0) {
+    warnings.push('No data tables were found inside the .prism archive.');
+  }
+
+  const wsName =
+    options.workspaceName ??
+    unwrapPrismTitle(docJson?.title) ??
+    (tables.length === 1 ? tables[0].name : 'Prism 10 Import');
+  const ws = createEmptyWorkspace({
+    id: `ws-prism-${wsName.toLowerCase().replace(/[^a-z0-9]+/g, '-').slice(0, 24) || 'import'}`,
+    name: wsName,
+    now,
+  });
+  ws.tables = tables;
+  ws.metadata = {
+    importedFormat: 'prism',
+    ...(docJson?.formatVersion ? { prismFormatVersion: docJson.formatVersion } : {}),
+  };
+  ws.provenance.push({
+    id: 'prov-import-prism',
+    timestamp: now,
+    actor: 'importer',
+    action: 'import_prism',
+    summary: `Imported ${tables.length} table(s) from GraphPad Prism 10 .prism archive`,
+  });
+
+  return {
+    workspace: ws,
+    formatVersion: docJson?.formatVersion,
+    warnings,
+  };
+}
+
+function serializeTableToPrismParts(table: DataTable): {
+  content: PrismTableContentJson;
+  csv: string;
+  prismTableType: string;
+} {
+  const headers: string[] = [];
+  const rows: Array<Array<string | number | null>> = [];
+  let dataSets: PrismTableContentJson['dataSets'] = [];
+  let prismTableType = 'OneWay';
+
+  switch (table.kind) {
+    case 'xy': {
+      prismTableType = 'XY';
+      const hasRowTitles = Boolean(table.rowTitles && table.rowTitles.length > 0);
+      const hasXError = table.xError !== undefined;
+      const hasXErrorUpper = table.xErrorUpper !== undefined;
+      if (hasRowTitles) headers.push('__rowTitle__');
+      headers.push(table.xTitle ?? 'X');
+      if (hasXError) headers.push('__xError__');
+      if (hasXErrorUpper) headers.push('__xErrorUpper__');
+      for (const s of table.series) {
+        const scCount = Math.max(1, s.subcolumns.length);
+        dataSets.push({
+          id: s.id,
+          name: s.name,
+          title: s.name,
+          subcolumns: scCount,
+          subcolumnLabels: s.subcolumnLabels,
+        });
+        for (let sc = 0; sc < scCount; sc++) {
+          headers.push(scCount === 1 ? s.name : `${s.name}_${sc + 1}`);
+        }
+      }
+      const nRows = maxOfAll(table.xValues.length, table.xError?.length ?? 0, table.xErrorUpper?.length ?? 0, table.series.flatMap((s) => s.subcolumns.map((sc) => sc.length)));
+      for (let r = 0; r < nRows; r++) {
+        const row: Array<string | number | null> = [];
+        if (hasRowTitles) row.push(table.rowTitles?.[r] ?? '');
+        row.push(table.xValues[r] ?? null);
+        if (hasXError) row.push(table.xError?.[r] ?? null);
+        if (hasXErrorUpper) row.push(table.xErrorUpper?.[r] ?? null);
+        for (const s of table.series) {
+          for (const sc of s.subcolumns) row.push(sc[r] ?? null);
+        }
+        rows.push(row);
+      }
+      break;
+    }
+
+    case 'grouped': {
+      prismTableType = 'TwoWay';
+      headers.push('__rowLabel__');
+      for (const g of table.groups) {
+        const scCount = Math.max(1, g.subcolumns.length);
+        dataSets.push({
+          id: g.id,
+          name: g.name,
+          title: g.name,
+          subcolumns: scCount,
+          subcolumnLabels: g.subcolumnLabels,
+        });
+        for (let sc = 0; sc < scCount; sc++) {
+          headers.push(`${g.name}_${sc + 1}`);
+        }
+      }
+      for (let r = 0; r < table.rowLabels.length; r++) {
+        const row: Array<string | number | null> = [table.rowLabels[r]];
+        for (const g of table.groups) {
+          for (const sc of g.subcolumns) row.push(sc[r] ?? null);
+        }
+        rows.push(row);
+      }
+      break;
+    }
+
+    case 'nested': {
+      prismTableType = 'Nested';
+      let maxRows = 0;
+      for (const g of table.groups) {
+        dataSets.push({
+          id: g.id,
+          name: g.name,
+          title: g.name,
+          subcolumns: g.replicates.length,
+          subcolumnLabels: g.replicates.map((rep) => rep.name),
+          batchIds: g.replicates.map((rep) => rep.batchId ?? rep.name),
+        });
+        for (const rep of g.replicates) {
+          headers.push(`${g.name}:${rep.name}`);
+          if (rep.values.length > maxRows) maxRows = rep.values.length;
+        }
+      }
+      for (let r = 0; r < maxRows; r++) {
+        const row: Array<string | number | null> = [];
+        for (const g of table.groups) {
+          for (const rep of g.replicates) row.push(rep.values[r] ?? null);
+        }
+        rows.push(row);
+      }
+      break;
+    }
+
+    case 'contingency': {
+      prismTableType = 'Contingency';
+      headers.push('__rowLabel__');
+      for (const c of table.columns) {
+        headers.push(c.name);
+        dataSets.push({ id: c.id, name: c.name, title: c.name, subcolumns: 1 });
+      }
+      for (let r = 0; r < table.rowLabels.length; r++) {
+        rows.push([table.rowLabels[r], ...table.columns.map((c) => c.counts[r] ?? null)]);
+      }
+      break;
+    }
+
+    case 'survival': {
+      prismTableType = 'Survival';
+      let maxRows = 0;
+      for (const arm of table.arms) {
+        headers.push(`${arm.name}_Time`, `${arm.name}_Status`);
+        dataSets.push({ id: arm.id, name: arm.name, title: arm.name, subcolumns: 2 });
+        maxRows = Math.max(maxRows, arm.times.length, arm.status.length);
+      }
+      for (let r = 0; r < maxRows; r++) {
+        const row: Array<string | number | null> = [];
+        for (const arm of table.arms) {
+          row.push(arm.times[r] ?? null, arm.status[r] ?? null);
+        }
+        rows.push(row);
+      }
+      break;
+    }
+
+    case 'parts_of_whole': {
+      prismTableType = 'PartsOfWhole';
+      headers.push('Label', table.valueTitle ?? 'Value');
+      for (const sl of table.slices) {
+        dataSets.push({ id: sl.id, name: sl.label, title: sl.label, subcolumns: 1 });
+        rows.push([sl.label, sl.value]);
+      }
+      break;
+    }
+
+    case 'multiple_variables': {
+      prismTableType = 'MultipleVariables';
+      let maxRows = 0;
+      for (const c of table.columns) {
+        headers.push(c.name);
+        dataSets.push({ id: c.id, name: c.name, title: c.name, kind: c.kind, subcolumns: 1 });
+        if (c.values.length > maxRows) maxRows = c.values.length;
+      }
+      for (let r = 0; r < maxRows; r++) {
+        rows.push(table.columns.map((c) => c.values[r] ?? null));
+      }
+      break;
+    }
+
+    case 'column':
+    default: {
+      prismTableType = 'OneWay';
+      let maxRows = 0;
+      for (const c of table.columns) {
+        headers.push(c.name);
+        dataSets.push({ id: c.id, name: c.name, title: c.name, subcolumns: 1 });
+        if (c.values.length > maxRows) maxRows = c.values.length;
+      }
+      for (let r = 0; r < maxRows; r++) {
+        rows.push(table.columns.map((c) => c.values[r] ?? null));
+      }
+      break;
+    }
+  }
+
+  const content: PrismTableContentJson = {
+    uid: table.id,
+    title: table.name,
+    tableType: prismTableType,
+    kind: table.kind,
+    ...('subcolumnFormat' in table ? { subcolumnFormat: table.subcolumnFormat } : {}),
+    ...('subcolumnCount' in table ? { subcolumnCount: table.subcolumnCount } : {}),
+    ...(table.kind === 'xy' ? { xFormat: table.xFormat } : {}),
+    ...(table.kind === 'xy' && table.xError !== undefined ? { hasXError: true } : {}),
+    ...(table.kind === 'xy' && table.xErrorUpper !== undefined ? { hasXErrorUpper: true } : {}),
+    ...('xTitle' in table && table.xTitle ? { xTitle: table.xTitle } : {}),
+    ...('xUnits' in table && table.xUnits ? { xUnits: table.xUnits } : {}),
+    ...('timeTitle' in table && table.timeTitle ? { xTitle: table.timeTitle } : {}),
+    ...('timeUnits' in table && table.timeUnits ? { xUnits: table.timeUnits } : {}),
+    ...('yTitle' in table && table.yTitle ? { yTitle: table.yTitle } : {}),
+    ...('yUnits' in table && table.yUnits ? { yUnits: table.yUnits } : {}),
+    ...('valueTitle' in table && table.valueTitle ? { yTitle: table.valueTitle } : {}),
+    ...('valueUnits' in table && table.valueUnits ? { yUnits: table.valueUnits } : {}),
+    ...('rowFactorName' in table && table.rowFactorName ? { rowFactorName: table.rowFactorName } : {}),
+    ...('columnFactorName' in table && table.columnFactorName ? { columnFactorName: table.columnFactorName } : {}),
+    ...('rowLabels' in table ? { rowLabels: table.rowLabels } : {}),
+    ...('matchedRows' in table && table.matchedRows ? { matchedRows: true } : {}),
+    ...(table.rowTitles ? { rowTitles: table.rowTitles } : {}),
+    dataSets,
+    exclusions: table.exclusions,
+  };
+
+  return {
+    content,
+    csv: serializeCsvGrid(headers, rows, { delimiter: ',' }),
+    prismTableType,
+  };
+}
+
+/**
+ * Write a `SigCurveWorkspace` (or `DataTable[]`) to a Prism 10–compatible `.prism` ZIP `Uint8Array`.
+ */
+export function writePrismArchive(input: SigCurveWorkspace | readonly DataTable[]): Uint8Array {
+  const tables = Array.isArray(input) ? input : (input as SigCurveWorkspace).tables;
+  const title = Array.isArray(input) ? 'Panelwise Export' : (input as SigCurveWorkspace).name;
+
+  const files: Zippable = {};
+  const sheetRefs: NonNullable<PrismDocumentJson['sheets']> = [];
+  const usedUids = new Set<string>();
+
+  for (let i = 0; i < tables.length; i++) {
+    const tbl = tables[i];
+    const baseUid = tbl.id.replace(/[^a-zA-Z0-9_-]/g, '_') || `table_${i}`;
+    let tableUid = baseUid;
+    let suffix = 2;
+    while (usedUids.has(tableUid)) {
+      tableUid = `${baseUid}_${suffix++}`;
+    }
+    usedUids.add(tableUid);
+    const sheetUid = `sheet_${i}_${tableUid}`;
+    const { content, csv, prismTableType } = serializeTableToPrismParts(tbl);
+
+    const sheetJson: PrismSheetJson = {
+      uid: sheetUid,
+      title: tbl.name,
+      tableUid,
+      tableType: prismTableType,
+      kind: tbl.kind,
+    };
+
+    sheetRefs.push({
+      uid: sheetUid,
+      path: `data/sheets/${sheetUid}/sheet.json`,
+      tableUid,
+      title: tbl.name,
+    });
+
+    files[`data/sheets/${sheetUid}/sheet.json`] = strToU8(JSON.stringify(sheetJson, null, 2) + '\n');
+    files[`data/tables/${tableUid}/content.json`] = strToU8(JSON.stringify(content, null, 2) + '\n');
+    files[`data/tables/${tableUid}/data.csv`] = strToU8(csv);
+  }
+
+  const docJson: PrismDocumentJson = {
+    formatVersion: '1.0',
+    application: 'Panelwise 0.1.0 (Prism 10 Compatible)',
+    title,
+    sheets: sheetRefs,
+  };
+  files['document.json'] = strToU8(JSON.stringify(docJson, null, 2) + '\n');
+
+  return zipSync(files, { level: 6 });
+}

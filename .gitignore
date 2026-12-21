@@ -1,0 +1,49 @@
+node_modules/
+dist/
+build/
+out/
+coverage/
+.turbo/
+*.tsbuildinfo
+
+# Python virtualenvs & caches
+.venv/
+__pycache__/
+*.pyc
+
+# Tauri / Rust
+target/
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/
+apps/desktop/src-tauri/resources/
+*.dmg
+
+# Testing & Playwright
+playwright-report/
+test-results/
+blob-report/
+playwright/.cache/
+
+# Environment & local config
+.env
+.env.local
+.env.*
+!.env.example
+
+# OS & Editor
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+*.bak
+*.log
+npm-debug.log*
+
+# Local only: review notes and probes from other tools, editor/agent settings
+.panelwise-audit/
+.claude/
+docs/Panelwise-review.md
+docs/Panelwise-review.docx
+docs/Panelwise-correctness-performance.md
+docs/Panelwise-recheck-tests.zip
+docs/Panelwise-reproduction.zip

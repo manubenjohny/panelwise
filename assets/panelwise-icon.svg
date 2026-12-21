@@ -1,0 +1,32 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512" role="img" aria-labelledby="app-icon-title app-icon-desc">
+  <title id="app-icon-title">Panelwise</title>
+  <desc id="app-icon-desc">A three-panel figure on a teal tile: a fitted curve through points, a bar chart, and a recorded trace with a scale bar.</desc>
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="0.6" y2="1">
+      <stop offset="0" stop-color="#14858A"/>
+      <stop offset="1" stop-color="#0B5559"/>
+    </linearGradient>
+  </defs>
+  <rect x="16" y="16" width="480" height="480" rx="112" fill="url(#tile)"/>
+  <g fill="#FFFFFF">
+    <rect x="76" y="76" width="172" height="172" rx="26"/>
+    <rect x="264" y="76" width="172" height="172" rx="26"/>
+    <rect x="76" y="264" width="360" height="172" rx="26"/>
+  </g>
+  <!-- a: points with a fitted curve -->
+  <path d="M100 216 C150 216 152 120 222 112" fill="none" stroke="#17323A" stroke-width="12" stroke-linecap="round"/>
+  <g fill="#14858A">
+    <circle cx="110" cy="210" r="12"/>
+    <circle cx="148" cy="182" r="12"/>
+    <circle cx="176" cy="132" r="12"/>
+    <circle cx="214" cy="116" r="12"/>
+  </g>
+  <!-- b: three bars -->
+  <rect x="290" y="150" width="34" height="74" rx="6" fill="#14858A"/>
+  <rect x="333" y="108" width="34" height="116" rx="6" fill="#F2A93B"/>
+  <rect x="376" y="172" width="34" height="52" rx="6" fill="#17323A"/>
+  <path d="M286 224 H414" fill="none" stroke="#17323A" stroke-width="8" stroke-linecap="round"/>
+  <!-- c: recorded trace with a scale bar -->
+  <path d="M102 318 H186 C196 318 198 404 212 404 C232 404 246 318 300 318 H340" fill="none" stroke="#17323A" stroke-width="12" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M376 352 V402 H412" fill="none" stroke="#14858A" stroke-width="9" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

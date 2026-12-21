@@ -1,0 +1,237 @@
+/* ==========================================================================
+   Plain look, loaded last. A working tool, not a showcase: square-ish corners,
+   no frosted glass, no motion, no tinted pills or sparkle icons, labels in
+   normal case. Colour is kept for meaning (errors, warnings, selection).
+   ========================================================================== */
+
+.app {
+  --radius-sm: 2px;
+  --radius: 3px;
+  --radius-md: 3px;
+  --radius-lg: 4px;
+  --radius-pill: 3px;
+  --shadow-sm: none;
+  --shadow-md: 0 1px 3px rgba(17, 17, 20, 0.1);
+  --shadow-lg: 0 6px 20px rgba(17, 17, 20, 0.16);
+  --glass-bg: var(--panel);
+  --fit-bg: transparent;
+  --success-bg: transparent;
+}
+.app[data-theme='dark'] {
+  --shadow-md: 0 1px 3px rgba(0, 0, 0, 0.4);
+  --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+
+/* No entrance springs, pulses, flashes or slide-ins. */
+body *,
+body *::before,
+body *::after {
+  animation: none !important;
+}
+
+/* No frosted glass. */
+body * {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
+/* Labels in normal case, normal spacing. */
+.sc-popover-label,
+.sc-nav-group-header,
+.sc-kpi-label,
+.sc-cmdk-group,
+.sc-provenance-k,
+.sc-grid-th-banner,
+.app [class*='-label'] {
+  text-transform: none !important;
+  letter-spacing: 0 !important;
+}
+
+/* Badges and chips: small plain tags, not tinted pills. */
+.app .sc-badge,
+.app .sc-badge-pill,
+.app .sc-badge-accent,
+.app .sc-badge-fit,
+.app .sc-badge-success {
+  background: none !important;
+  border: 1px solid var(--edge) !important;
+  border-radius: 2px !important;
+  color: var(--mute) !important;
+  box-shadow: none !important;
+}
+.app .sc-badge-warn {
+  background: none !important;
+  border: 1px solid var(--warning-line) !important;
+  border-radius: 2px !important;
+  color: var(--amber) !important;
+}
+.app .sc-badge-error {
+  background: none !important;
+  border-radius: 2px !important;
+  color: var(--error) !important;
+}
+.app .sc-chip {
+  border-radius: 3px;
+  box-shadow: none;
+}
+
+/* Buttons: one primary colour, everything else ordinary. */
+.app .sc-btn-fit,
+.app .sc-btn-fit:hover:not(:disabled) {
+  background: var(--elev);
+  border-color: var(--edge);
+  color: var(--ink);
+}
+.app .sc-btn-fit:hover:not(:disabled) {
+  background: var(--hover-bg);
+}
+
+/* Sparkles say "AI" and nothing else. */
+.sc-btn svg[data-icon='sparkle'],
+.sc-chip svg[data-icon='sparkle'],
+.sc-badge svg[data-icon='sparkle'] {
+  display: none;
+}
+
+/* "Guardrails clear" is a whole bar announcing nothing: show the bar only when there is a warning. */
+.sc-guardrail-ribbon.empty {
+  display: none;
+}
+
+/* Cards and panels: a hairline border, no lift. */
+.app .sc-card,
+.app .sc-kpi-card,
+.app .sc-kpi {
+  box-shadow: none !important;
+}
+
+/* ---------------------------------------------------------------------------
+   Colour only where it means something. The teal accent marks: the one main
+   button on a screen, the current tab, the current item in the navigator,
+   the cell being edited and keyboard focus. Everything else is ink and grey.
+   --------------------------------------------------------------------------- */
+
+.app {
+  --prism-ink: #3a3a42;
+  --ribbon-bg: #f6f6f5;
+  --active: rgba(17, 17, 20, 0.07);
+}
+.app[data-theme='dark'] {
+  --accent: #56a8a2;
+  --prism-ink: #c9c9d1;
+  --ribbon-bg: #16161b;
+  --active: rgba(255, 255, 255, 0.09);
+}
+
+/* Selected toggles (Side by side, Grid, a, b, c, Normal, journal size, chips): grey, not green. */
+.app .pr-btn.active,
+.app .sc-btn-active,
+.app .sc-chip[aria-pressed='true'],
+.app .sc-magic-pill:is(.sc-magic-active, [aria-pressed='true']):not(:disabled),
+.app .sc-popover-item.active,
+.app .sc-float-btn[aria-pressed='true'],
+.app .sc-rep-btn.active,
+.app .sc-visual-tile[aria-selected='true'],
+.app .sc-swatch-row[aria-pressed='true'],
+.app .sc-step-pill.active,
+.app .sc-sub-card:is(.active, [aria-pressed='true'], [aria-selected='true']),
+.app .sc-choice-card[aria-selected='true'],
+.app .sc-provenance-pill[aria-expanded='true'],
+.app .sc-pipeline-step-badge,
+.app .sc-badge-accent {
+  color: var(--ink);
+  border-color: var(--soft);
+}
+.app .pr-btn.active .pr-btn-icon,
+.app .sc-choice-card.selected .sc-choice-card-icon,
+.app .sc-cmdk-item[data-selected='true'] svg,
+.app .sc-workflow-step[aria-selected='true'] svg {
+  color: inherit;
+}
+.app .sc-choice-card.recommended {
+  border-color: var(--edge);
+}
+
+/* Menus: a grey highlight, like any desktop app. */
+.app .pm-item:hover:not(:disabled),
+.app .pm-item.open {
+  background: var(--hover-bg);
+  color: var(--ink);
+}
+.app[data-theme='dark'] .pm-item:hover:not(:disabled),
+.app[data-theme='dark'] .pm-item.open {
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--ink);
+}
+.app .pm-top.open {
+  color: var(--ink);
+}
+
+/* Panel letters (a, b, c): plain outlined tags. */
+.app .pn-panel-letter,
+.app .ps-panel-letter,
+.app[data-theme='dark'] .pn-panel-letter {
+  background: transparent;
+  color: var(--ink);
+  border: 1px solid var(--soft);
+}
+
+/* Data sheet: grey data-set banding and dividers, not teal. */
+.app .sc-grid-table {
+  --set-divider: var(--soft);
+  --set-tint-even: var(--panel);
+  --set-tint-odd: color-mix(in srgb, var(--ink) 4%, var(--panel));
+}
+.app .sc-grid-th-banner.set-even,
+.app .sc-grid-th-banner.set-odd {
+  color: var(--text);
+}
+.app .sc-grid-sub-prefix {
+  color: var(--mute);
+}
+.app .sc-grid-table tbody tr.sc-grid-row-active .sc-grid-row-idx {
+  color: var(--ink);
+}
+
+/* Code and formula colouring: one muted tone. */
+.app .sc-tok-kw,
+.app .sc-tok-fn {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* Welcome dialog: a light side list instead of a teal slab. */
+.app .pw-side {
+  background: var(--panel) !important;
+  color: var(--text);
+  border-right: 1px solid var(--edge);
+}
+.app .pw-side-head {
+  color: var(--mute);
+  font-size: 13px;
+}
+.app .pw-side-item {
+  color: var(--text);
+}
+.app .pw-side-item:hover {
+  background: var(--hover-bg);
+}
+.app .pw-side-item.active {
+  background: var(--elev);
+  color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.app .pw-headline {
+  color: var(--ink);
+}
+.app .pw-sample-desc {
+  border-left-color: var(--edge);
+}
+
+/* Analyze Data and Parameters dialogs: the chosen analysis is the only coloured row. */
+.app .sc-ad-cathead.own {
+  color: var(--ink);
+}
+.app .sc-ap-arrangement th.fmt strong {
+  color: var(--ink);
+}

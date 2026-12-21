@@ -1,0 +1,754 @@
+/**
+ * Data deposition package (`.zip`): everything a data repository needs for the figures of a
+ * project, laid out so a reader can find the data behind each panel.
+ *
+ *   README.md          title, authors, description, figure list (which file is which panel),
+ *                      legends, Methods text, software, licence
+ *   metadata.json      DataCite-style metadata (titles, creators with ORCID, rights, …)
+ *   .zenodo.json       Zenodo upload metadata
+ *   figures/           each figure as vector PDF and as TIFF (600 dpi by default)
+ *   source-data/       each figure's source data workbook (.xlsx, legend included)
+ *   data/tables/       every data table as tidy CSV
+ *   data/recordings/   every recording channel as CSV (time, one column per sweep / ROI)
+ *   data/pictures/     pictures and diagrams as stored in the project (original bytes)
+ *   data/structures/   chemical structures as MOL files
+ *   project/           the project file, which opens in Panelwise
+ *
+ * Pure TypeScript (zero DOM, zero Node builtins).
+ */
+
+import {
+  decodeSamples,
+  evaluateWorkspace,
+  generateWorkspaceMethodsSection,
+  isLetteredPanel,
+  layoutPanelLetters,
+  TRACE_TIME_UNIT_LABEL,
+  maxOfAll,
+  pushAll,
+} from '@sigcurve/stat-core';
+import type {
+  DepositionAuthor,
+  DepositionMetadata,
+  LayoutPanel,
+  LayoutSpec,
+  MoleculePanelContent,
+  SigCurveWorkspace,
+  TraceSet,
+  WorkspaceAsset,
+} from '@sigcurve/stat-core/schema';
+import { strToU8, zipSync, type Zippable } from 'fflate';
+import { serializeTableToTidyCsv, formatCsvField } from '../codecs/csv.js';
+import { packWorkspace } from '../codecs/project-package.js';
+import { base64ToBytes } from '../image/base64.js';
+import { buildExportScene } from './figure-check.js';
+import { draftFigureLegend, figureNumberAndTitle } from './figure-legend.js';
+import { exportSceneToPdf } from './pdf.js';
+import { exportSceneToTiff } from './raster.js';
+import { buildFigureSourceData } from './source-data.js';
+
+// ============================================================================
+// Licences, ORCID, DOI
+// ============================================================================
+
+export interface DepositionLicense {
+  /** SPDX id, e.g. `CC-BY-4.0`. */
+  id: string;
+  /** Short name, e.g. `CC BY 4.0`. */
+  label: string;
+  /** Full name. */
+  name: string;
+  url: string;
+}
+
+/** Licences offered for data (default first). */
+export const DEPOSITION_LICENSES: readonly DepositionLicense[] = [
+  { id: 'CC-BY-4.0', label: 'CC BY 4.0', name: 'Creative Commons Attribution 4.0 International', url: 'https://creativecommons.org/licenses/by/4.0/' },
+  { id: 'CC0-1.0', label: 'CC0 1.0', name: 'Creative Commons Zero v1.0 Universal', url: 'https://creativecommons.org/publicdomain/zero/1.0/' },
+  { id: 'CC-BY-SA-4.0', label: 'CC BY-SA 4.0', name: 'Creative Commons Attribution Share Alike 4.0 International', url: 'https://creativecommons.org/licenses/by-sa/4.0/' },
+  { id: 'CC-BY-NC-4.0', label: 'CC BY-NC 4.0', name: 'Creative Commons Attribution Non Commercial 4.0 International', url: 'https://creativecommons.org/licenses/by-nc/4.0/' },
+];
+
+export const DEFAULT_DEPOSITION_LICENSE = 'CC-BY-4.0';
+
+export function depositionLicense(id: string | undefined): DepositionLicense {
+  const key = (id ?? DEFAULT_DEPOSITION_LICENSE).toLowerCase();
+  return (
+    DEPOSITION_LICENSES.find((l) => l.id.toLowerCase() === key) ?? {
+      id: id ?? DEFAULT_DEPOSITION_LICENSE,
+      label: id ?? DEFAULT_DEPOSITION_LICENSE,
+      name: id ?? DEFAULT_DEPOSITION_LICENSE,
+      url: '',
+    }
+  );
+}
+
+/** Bare ORCID iD (`0000-0002-1825-0097`) from an iD or ORCID URL; null when it is not one. */
+export function normalizeOrcid(value: string | undefined): string | null {
+  const m = /(\d{4})-?(\d{4})-?(\d{4})-?(\d{3}[\dX])/i.exec(value?.trim() ?? '');
+  if (!m) return null;
+  const id = `${m[1]}-${m[2]}-${m[3]}-${m[4]!.toUpperCase()}`;
+  // ISO 7064 11,2 check digit.
+  const digits = id.replace(/-/g, '');
+  let total = 0;
+  for (let i = 0; i < 15; i++) total = (total + Number(digits[i])) * 2;
+  const check = (12 - (total % 11)) % 11;
+  const expected = check === 10 ? 'X' : String(check);
+  return digits[15] === expected ? id : null;
+}
+
+/** Bare DOI (`10.1234/abcd`) from a DOI, `doi:` form or doi.org link; null when it is not one. */
+export function normalizeDoi(value: string | undefined): string | null {
+  const t = (value ?? '').trim().replace(/^doi:\s*/i, '').replace(/^https?:\/\/(dx\.)?doi\.org\//i, '');
+  return /^10\.\d{4,9}\/\S+$/.test(t) ? t : null;
+}
+
+// ============================================================================
+// Metadata files
+// ============================================================================
+
+export interface DepositionSoftware {
+  name: string;
+  version: string;
+}
+
+const DEFAULT_SOFTWARE: DepositionSoftware = { name: 'Panelwise', version: '1.0.0' };
+
+/** "Jane Doe" → family "Doe", given "Jane"; "Doe, Jane" is kept as written. */
+function splitName(name: string): { full: string; given?: string; family?: string } {
+  const t = name.trim().replace(/\s+/g, ' ');
+  if (t.includes(',')) {
+    const [family, given] = t.split(',', 2).map((s) => s.trim());
+    return { full: given ? `${family}, ${given}` : family!, ...(given ? { given } : {}), family };
+  }
+  const parts = t.split(' ');
+  if (parts.length < 2) return { full: t, family: t };
+  const family = parts[parts.length - 1]!;
+  const given = parts.slice(0, -1).join(' ');
+  return { full: `${family}, ${given}`, given, family };
+}
+
+function usableAuthors(meta: DepositionMetadata): DepositionAuthor[] {
+  return (meta.authors ?? []).filter((a) => a.name.trim());
+}
+
+function depositionTitle(ws: SigCurveWorkspace, meta: DepositionMetadata): string {
+  return meta.title?.trim() || ws.name;
+}
+
+function depositionKeywords(meta: DepositionMetadata): string[] {
+  return (meta.keywords ?? []).map((k) => k.trim()).filter(Boolean);
+}
+
+/** DataCite-style metadata (Metadata Schema 4) for the package. */
+export function buildDataCiteMetadata(
+  ws: SigCurveWorkspace,
+  meta: DepositionMetadata,
+  options: { software?: DepositionSoftware; date?: string; methods?: string; formats?: string[] } = {},
+): Record<string, unknown> {
+  const software = options.software ?? DEFAULT_SOFTWARE;
+  const date = (options.date ?? ws.updatedAt).slice(0, 10);
+  const lic = depositionLicense(meta.license);
+  const doi = normalizeDoi(meta.relatedDoi);
+  const creators = usableAuthors(meta).map((a) => {
+    const n = splitName(a.name);
+    const orcid = normalizeOrcid(a.orcid);
+    return {
+      name: n.full,
+      nameType: 'Personal',
+      ...(n.given ? { givenName: n.given } : {}),
+      ...(n.family ? { familyName: n.family } : {}),
+      ...(a.affiliation?.trim() ? { affiliation: [{ name: a.affiliation.trim() }] } : {}),
+      ...(orcid
+        ? { nameIdentifiers: [{ nameIdentifier: `https://orcid.org/${orcid}`, nameIdentifierScheme: 'ORCID', schemeUri: 'https://orcid.org' }] }
+        : {}),
+    };
+  });
+  const descriptions: Array<Record<string, string>> = [];
+  if (meta.description?.trim()) descriptions.push({ description: meta.description.trim(), descriptionType: 'Abstract' });
+  if (options.methods?.trim()) descriptions.push({ description: options.methods.trim(), descriptionType: 'Methods' });
+  descriptions.push({ description: `Made with ${software.name} ${software.version}.`, descriptionType: 'TechnicalInfo' });
+  return {
+    schemaVersion: 'http://datacite.org/schema/kernel-4',
+    types: { resourceTypeGeneral: 'Dataset', resourceType: 'Figure data' },
+    titles: [{ title: depositionTitle(ws, meta) }],
+    creators,
+    publicationYear: date.slice(0, 4),
+    subjects: depositionKeywords(meta).map((subject) => ({ subject })),
+    dates: [{ date, dateType: 'Created' }],
+    language: 'en',
+    descriptions,
+    rightsList: [
+      {
+        rights: lic.name,
+        ...(lic.url ? { rightsUri: lic.url } : {}),
+        rightsIdentifier: lic.id.toLowerCase(),
+        rightsIdentifierScheme: 'SPDX',
+        schemeUri: 'https://spdx.org/licenses/',
+      },
+    ],
+    relatedIdentifiers: doi ? [{ relatedIdentifier: doi, relatedIdentifierType: 'DOI', relationType: 'IsSupplementTo' }] : [],
+    ...(options.formats?.length ? { formats: options.formats } : {}),
+    version: '1',
+  };
+}
+
+function escapeHtml(s: string): string {
+  return s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+}
+
+/** Zenodo's upload metadata (`.zenodo.json`). */
+export function buildZenodoMetadata(
+  ws: SigCurveWorkspace,
+  meta: DepositionMetadata,
+  options: { software?: DepositionSoftware; date?: string } = {},
+): Record<string, unknown> {
+  const software = options.software ?? DEFAULT_SOFTWARE;
+  const lic = depositionLicense(meta.license);
+  const doi = normalizeDoi(meta.relatedDoi);
+  const description = meta.description?.trim() || `Data and figures of "${depositionTitle(ws, meta)}".`;
+  return {
+    upload_type: 'dataset',
+    title: depositionTitle(ws, meta),
+    description: description
+      .split(/\n{2,}/)
+      .map((p) => `<p>${escapeHtml(p.trim()).replace(/\n/g, '<br>')}</p>`)
+      .join(''),
+    creators: usableAuthors(meta).map((a) => {
+      const orcid = normalizeOrcid(a.orcid);
+      return {
+        name: splitName(a.name).full,
+        ...(a.affiliation?.trim() ? { affiliation: a.affiliation.trim() } : {}),
+        ...(orcid ? { orcid } : {}),
+      };
+    }),
+    keywords: depositionKeywords(meta),
+    license: lic.id.toLowerCase(),
+    access_right: 'open',
+    publication_date: (options.date ?? ws.updatedAt).slice(0, 10),
+    ...(doi
+      ? { related_identifiers: [{ identifier: doi, relation: 'isSupplementTo', resource_type: 'publication-article', scheme: 'doi' }] }
+      : {}),
+    notes: `Made with ${software.name} ${software.version}.`,
+  };
+}
+
+// ============================================================================
+// Chemical structures as MOL files
+// ============================================================================
+
+/** A MOL (V2000) file for a structure: the file it was read from, or one written from its drawing. */
+export function moleculeToMolfile(content: MoleculePanelContent, title?: string): string {
+  if (content.format === 'molfile' && /V2000|V3000/.test(content.input)) {
+    return content.input.endsWith('\n') ? content.input : `${content.input}\n`;
+  }
+  const { atoms, bonds } = content.structure;
+  const pad = (v: string | number, w: number) => String(v).padStart(w, ' ');
+  const coord = (v: number) => pad(v.toFixed(4), 10);
+  const lines: string[] = [];
+  lines.push((title ?? content.caption ?? '').replace(/[\r\n]+/g, ' ').slice(0, 80));
+  lines.push('  Panelwise');
+  lines.push(content.format === 'smiles' ? `SMILES ${content.input}`.slice(0, 80) : '');
+  lines.push(`${pad(atoms.length, 3)}${pad(bonds.length, 3)}  0  0  0  0  0  0  0  0999 V2000`);
+  // Drawing coordinates are in bond lengths with y down; MOL files use about 1.5 Å bonds, y up.
+  for (const a of atoms) {
+    const el = a.el === '*' ? 'R#' : a.el;
+    lines.push(`${coord(a.x * 1.5)}${coord(-a.y * 1.5)}${coord(0)} ${el.padEnd(3, ' ')} 0  0  0  0  0  0  0  0  0  0  0  0`);
+  }
+  for (const b of bonds) {
+    const stereo = b.stereo === 'wedge' ? 1 : b.stereo === 'hash' ? 6 : b.stereo === 'wavy' ? 4 : 0;
+    lines.push(`${pad(b.a + 1, 3)}${pad(b.b + 1, 3)}${pad(b.order, 3)}${pad(stereo, 3)}`);
+  }
+  const prop = (tag: string, entries: Array<[number, number]>) => {
+    for (let i = 0; i < entries.length; i += 8) {
+      const chunk = entries.slice(i, i + 8);
+      lines.push(`M  ${tag}${pad(chunk.length, 3)}${chunk.map(([idx, v]) => `${pad(idx, 4)}${pad(v, 4)}`).join('')}`);
+    }
+  };
+  prop('CHG', atoms.flatMap((a, i): Array<[number, number]> => (a.charge ? [[i + 1, a.charge]] : [])));
+  prop('ISO', atoms.flatMap((a, i): Array<[number, number]> => (a.isotope ? [[i + 1, a.isotope]] : [])));
+  prop('RAD', atoms.flatMap((a, i): Array<[number, number]> => (a.radicals ? [[i + 1, a.radicals === 1 ? 2 : 3]] : [])));
+  lines.push('M  END');
+  return `${lines.join('\n')}\n`;
+}
+
+// ============================================================================
+// Recordings as CSV
+// ============================================================================
+
+/** One CSV per channel of a recording: time, then one column per sweep / ROI (raw samples). */
+export function traceSetToCsvFiles(set: TraceSet): Array<{ channelName: string; csv: string }> {
+  const tu = TRACE_TIME_UNIT_LABEL[set.timeUnit] ?? set.timeUnit;
+  const out: Array<{ channelName: string; csv: string }> = [];
+  for (const ch of set.channels) {
+    const columns = set.sweeps.map((_, i) => decodeSamples(ch.data[i] ?? ''));
+    const n = maxOfAll(0, columns.map((c) => c.length));
+    const unit = ch.unit ? ` (${ch.unit})` : '';
+    const header = [`Time (${tu})`, ...set.sweeps.map((s, i) => `${s.label || `Sweep ${i + 1}`}${unit}`)];
+    const lines: string[] = [header.map((h) => formatCsvField(h)).join(',')];
+    for (let i = 0; i < n; i++) {
+      const row: string[] = [String(Number((set.t0 + i * set.samplingInterval).toPrecision(12)))];
+      for (const col of columns) {
+        const v = i < col.length ? col[i]! : NaN;
+        row.push(Number.isFinite(v) ? String(Number(v.toPrecision(7))) : '');
+      }
+      lines.push(row.join(','));
+    }
+    out.push({ channelName: ch.name || 'signal', csv: `${lines.join('\n')}\n` });
+  }
+  return out;
+}
+
+// ============================================================================
+// The package
+// ============================================================================
+
+export interface DepositionPackageOptions {
+  software?: DepositionSoftware;
+  /** TIFF resolution of the figures. Default 600 dpi. */
+  tiffDpi?: number;
+  /** Leave the TIFFs out (PDFs only). Default false. */
+  skipTiff?: boolean;
+  /** Date written in the metadata (ISO). Default: the project's last change. */
+  date?: string;
+  /** Called before each slow step, e.g. "Figure 2 (TIFF)". */
+  onProgress?: (step: string) => void;
+}
+
+export interface DepositionPackageResult {
+  filename: string;
+  bytes: Uint8Array;
+  /** Paths in the zip, in the order written. */
+  files: string[];
+  /** Things that could not be included (e.g. a figure too large for a TIFF). */
+  warnings: string[];
+}
+
+const MIME_EXT: Record<string, string> = {
+  'image/png': 'png',
+  'image/jpeg': 'jpg',
+  'image/tiff': 'tif',
+  'image/svg+xml': 'svg',
+  'application/pdf': 'pdf',
+  'application/postscript': 'eps',
+};
+
+const VECTOR_MIME = 'application/vnd.sigcurve.vector+json';
+
+function slug(name: string, fallback: string): string {
+  const s = name
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 60)
+    .replace(/-+$/g, '');
+  return s || fallback;
+}
+
+class PathSet {
+  private used = new Set<string>();
+  /** `dir/base.ext`, with `-2`, `-3`… added when taken. */
+  take(dir: string, base: string, ext: string): string {
+    let path = `${dir}/${base}.${ext}`;
+    for (let k = 2; this.used.has(path.toLowerCase()); k++) path = `${dir}/${base}-${k}.${ext}`;
+    this.used.add(path.toLowerCase());
+    return path;
+  }
+}
+
+interface FigureEntry {
+  layout: LayoutSpec;
+  heading: string;
+  title: string;
+  legend: string;
+  files: string[];
+  panels: Array<{ letter: string; content: string; data: string[] }>;
+}
+
+/** Build the deposition package of a project (all figures, data, project file, metadata). */
+export function buildDepositionPackage(workspace: SigCurveWorkspace, options: DepositionPackageOptions = {}): DepositionPackageResult {
+  const software = options.software ?? DEFAULT_SOFTWARE;
+  const meta: DepositionMetadata = workspace.deposition ?? {};
+  const date = options.date ?? workspace.updatedAt;
+  const progress = options.onProgress ?? (() => undefined);
+  const files: Zippable = {};
+  const order: string[] = [];
+  const warnings: string[] = [];
+  const paths = new PathSet();
+  const put = (path: string, data: Uint8Array | string, compress = true) => {
+    files[path] = [typeof data === 'string' ? strToU8(data) : data, { level: compress ? 6 : 0 }];
+    order.push(path);
+  };
+
+  // Results and resolved tables (for legends, source data, Methods).
+  let evaluation: ReturnType<typeof evaluateWorkspace> | null = null;
+  try {
+    evaluation = evaluateWorkspace(workspace, { generateMethods: false, now: workspace.updatedAt });
+  } catch {
+    evaluation = null;
+  }
+  const ws: SigCurveWorkspace = workspace.computedSnapshot || !evaluation ? workspace : { ...workspace, computedSnapshot: evaluation.snapshot };
+
+  // --- Data files -----------------------------------------------------------
+  progress('Data tables');
+  const tableFiles = new Map<string, string>();
+  for (const t of ws.tables) {
+    const path = paths.take('data/tables', slug(t.name, t.id), 'csv');
+    put(path, serializeTableToTidyCsv(t));
+    tableFiles.set(t.id, path);
+  }
+  progress('Recordings');
+  const recordingFiles = new Map<string, string[]>();
+  for (const set of ws.traceSets ?? []) {
+    const list: string[] = [];
+    for (const f of traceSetToCsvFiles(set)) {
+      const path = paths.take('data/recordings', `${slug(set.name, set.id)}-${slug(f.channelName, 'signal')}`, 'csv');
+      put(path, f.csv);
+      list.push(path);
+    }
+    recordingFiles.set(set.id, list);
+  }
+  progress('Pictures');
+  const assetFiles = new Map<string, string>();
+  const derived = derivedAssetIds(ws);
+  for (const a of ws.assets ?? []) {
+    if (derived.has(a.id) || !a.data || a.mimeType === VECTOR_MIME) continue;
+    const path = assetPath(paths, a);
+    try {
+      put(path, base64ToBytes(a.data), !/^image\/(png|jpeg)$/i.test(a.mimeType));
+      assetFiles.set(a.id, path);
+    } catch {
+      warnings.push(`Could not read the file of ${a.name}.`);
+    }
+  }
+  progress('Structures');
+  const structureFiles = new Map<string, string>();
+  for (const layout of ws.layouts) {
+    for (const panel of layout.panels) {
+      const molecules: Array<{ key: string; content: MoleculePanelContent }> = [];
+      if (panel.content?.kind === 'molecule') molecules.push({ key: panel.id, content: panel.content });
+      for (const inset of panel.insets ?? []) molecules.push({ key: `${panel.id}/${inset.id}`, content: inset.content });
+      for (const m of molecules) {
+        const name = m.content.caption?.trim() || m.content.identifiers?.formula || m.content.fileName?.replace(/\.[^.]+$/, '') || 'structure';
+        const path = paths.take('data/structures', slug(name, 'structure'), 'mol');
+        put(path, moleculeToMolfile(m.content, name));
+        structureFiles.set(m.key, path);
+      }
+    }
+  }
+
+  // --- Figures --------------------------------------------------------------
+  const figures: FigureEntry[] = [];
+  ws.layouts.forEach((layout, index) => {
+    const { number, title } = figureNumberAndTitle(layout.name, index + 1);
+    const base = slug(`figure-${number}${title ? `-${title}` : ''}`, `figure-${index + 1}`);
+    progress(`Figure ${number}`);
+    let scene;
+    try {
+      scene = buildExportScene(ws, layout);
+    } catch (err) {
+      warnings.push(`Figure ${number} could not be drawn: ${err instanceof Error ? err.message : String(err)}`);
+    }
+    let legend = layout.legend?.text?.trim() ?? '';
+    if (!legend) {
+      try {
+        legend = draftFigureLegend(ws, layout.id, scene ? { scene } : {}).text;
+      } catch {
+        legend = '';
+      }
+    }
+    const figFiles: string[] = [];
+    if (scene) {
+      try {
+        const path = paths.take('figures', base, 'pdf');
+        put(path, exportSceneToPdf(scene));
+        figFiles.push(path);
+      } catch (err) {
+        warnings.push(`Figure ${number}: PDF not made (${err instanceof Error ? err.message : String(err)}).`);
+      }
+      if (!options.skipTiff) {
+        progress(`Figure ${number} (TIFF)`);
+        const dpi = options.tiffDpi ?? 600;
+        try {
+          const path = paths.take('figures', base, 'tif');
+          put(path, exportSceneToTiff(scene, { dpi, supersample: dpi <= 300 ? 2 : 1, compression: 'lzw' }), false);
+          figFiles.push(path);
+        } catch (err) {
+          warnings.push(`Figure ${number}: TIFF not made (${err instanceof Error ? err.message : String(err)}).`);
+        }
+      }
+    }
+    try {
+      const src = buildFigureSourceData(ws, layout.id, legend ? { legendText: legend } : {});
+      const path = paths.take('source-data', `${base}-source-data`, 'xlsx');
+      put(path, src.bytes, false);
+      figFiles.push(path);
+    } catch (err) {
+      warnings.push(`Figure ${number}: source data not made (${err instanceof Error ? err.message : String(err)}).`);
+    }
+    figures.push({
+      layout,
+      heading: `Figure ${number}`,
+      title,
+      legend,
+      files: figFiles,
+      panels: panelRows(ws, layout, { tableFiles, recordingFiles, assetFiles, structureFiles }),
+    });
+  });
+
+  // --- Project file ---------------------------------------------------------
+  progress('Project file');
+  const projectPath = paths.take('project', slug(ws.name, 'project'), 'panelwise');
+  put(projectPath, packWorkspace(workspace, { stripComputedSnapshot: true }), true);
+
+  // --- Text and metadata ----------------------------------------------------
+  let methods = '';
+  try {
+    const results = ws.computedSnapshot?.results ?? {};
+    const resolved = evaluation?.resolvedTables ?? Object.fromEntries(ws.tables.map((t) => [t.id, t]));
+    methods = generateWorkspaceMethodsSection(ws, results, resolved, {
+      softwareVersion: software.version,
+      includeExclusions: true,
+      includeDataPresentation: true,
+    }).fullText;
+  } catch {
+    methods = '';
+  }
+
+  const dataFiles = describeDataFiles(ws, { tableFiles, recordingFiles, assetFiles, structureFiles });
+  const formats = [...new Set(order.map(formatOf).filter((f): f is string => Boolean(f)))];
+  const readme = buildReadme(ws, meta, { software, date, figures, methods, dataFiles, projectPath, warnings });
+  const head: Zippable = {};
+  head['README.md'] = [strToU8(readme), { level: 6 }];
+  head['metadata.json'] = [
+    strToU8(`${JSON.stringify(buildDataCiteMetadata(ws, meta, { software, date, methods, formats }), null, 2)}\n`),
+    { level: 6 },
+  ];
+  head['.zenodo.json'] = [strToU8(`${JSON.stringify(buildZenodoMetadata(ws, meta, { software, date }), null, 2)}\n`), { level: 6 }];
+  const all: Zippable = { ...head, ...files };
+  const bytes = zipSync(all, { mtime: new Date('2000-01-01T00:00:00Z') });
+  return {
+    filename: `${slug(depositionTitle(ws, meta), 'project')}-deposition.zip`,
+    bytes,
+    files: ['README.md', 'metadata.json', '.zenodo.json', ...order],
+    warnings,
+  };
+}
+
+/** Assets made by the app from others (rendered merges, single-channel tiles, converted drawings). */
+function derivedAssetIds(ws: SigCurveWorkspace): Set<string> {
+  const out = new Set<string>();
+  for (const layout of ws.layouts) {
+    for (const p of layout.panels) {
+      const c = p.content;
+      if (c?.kind === 'image' && c.channels?.length) {
+        out.add(c.assetId);
+        for (const ch of c.channels) if (ch.renderAssetId) out.add(ch.renderAssetId);
+      }
+      if (c?.kind === 'diagram' && c.drawingAssetId) out.add(c.drawingAssetId);
+    }
+  }
+  return out;
+}
+
+function assetPath(paths: PathSet, a: WorkspaceAsset): string {
+  const ext = MIME_EXT[a.mimeType.toLowerCase()] ?? 'bin';
+  const stem = a.name.replace(/\.[^./\\]+$/, '');
+  const dir = a.mimeType === 'image/svg+xml' || a.mimeType === 'application/pdf' || a.mimeType === 'application/postscript' ? 'data/diagrams' : 'data/pictures';
+  return paths.take(dir, slug(stem, a.id), ext);
+}
+
+interface FileMaps {
+  tableFiles: Map<string, string>;
+  recordingFiles: Map<string, string[]>;
+  assetFiles: Map<string, string>;
+  structureFiles: Map<string, string>;
+}
+
+function rootTableId(ws: SigCurveWorkspace, sourceId: string): string | undefined {
+  const seen = new Set<string>();
+  let cur = sourceId;
+  while (!seen.has(cur)) {
+    seen.add(cur);
+    if (ws.tables.some((t) => t.id === cur)) return cur;
+    const t = ws.transforms.find((x) => x.id === cur);
+    if (!t) return undefined;
+    cur = t.sourceId;
+  }
+  return undefined;
+}
+
+function panelRows(ws: SigCurveWorkspace, layout: LayoutSpec, maps: FileMaps): FigureEntry['panels'] {
+  const letters = layoutPanelLetters(layout, { forNavigation: true });
+  const rows: FigureEntry['panels'] = [];
+  for (const panel of layout.panels) {
+    if (panel.unplaced || !isLetteredPanel(panel)) continue;
+    const letter = letters.get(panel.id) ?? '';
+    const { content, data } = panelContent(ws, panel, maps);
+    for (const inset of panel.insets ?? []) {
+      const f = maps.structureFiles.get(`${panel.id}/${inset.id}`);
+      if (f) data.push(f);
+    }
+    rows.push({ letter, content, data });
+  }
+  return rows;
+}
+
+function panelContent(ws: SigCurveWorkspace, panel: LayoutPanel, maps: FileMaps): { content: string; data: string[] } {
+  const c = panel.content;
+  const asset = (id: string | undefined) => (id ? ws.assets?.find((a) => a.id === id) : undefined);
+  if (c?.kind === 'image') {
+    const ids = c.channels?.length ? c.channels.map((ch) => ch.assetId) : c.pieces?.length ? c.pieces.map((p) => p.assetId) : [c.assetId];
+    const data = ids.map((id) => maps.assetFiles.get(id)).filter((p): p is string => Boolean(p));
+    const what = c.channels?.length ? `Fluorescence image (${c.channels.map((ch) => ch.name).join(', ')})` : `Image ${asset(c.assetId)?.name ?? ''}`.trim();
+    return { content: what, data };
+  }
+  if (c?.kind === 'diagram') {
+    const f = maps.assetFiles.get(c.assetId);
+    return { content: `Diagram ${asset(c.assetId)?.name ?? ''}`.trim(), data: f ? [f] : [] };
+  }
+  if (c?.kind === 'molecule') {
+    const f = maps.structureFiles.get(panel.id);
+    return { content: `Chemical structure ${c.caption?.trim() || c.identifiers?.formula || ''}`.trim(), data: f ? [f] : [] };
+  }
+  if (c?.kind === 'text') return { content: 'Text', data: [] };
+  if (c?.kind === 'shape') return { content: 'Shape', data: [] };
+  const plot = ws.plots.find((p) => p.id === panel.plotId);
+  if (!plot) return { content: 'Graph (missing)', data: [] };
+  if (plot.kind === 'trace') {
+    const set = ws.traceSets?.find((t) => t.id === plot.sourceId);
+    return { content: `Recording ${set?.name ?? ''}`.trim(), data: maps.recordingFiles.get(plot.sourceId) ?? [] };
+  }
+  const root = rootTableId(ws, plot.sourceId);
+  const f = root ? maps.tableFiles.get(root) : undefined;
+  return { content: `Graph ${plot.name}`, data: f ? [f] : [] };
+}
+
+function describeDataFiles(ws: SigCurveWorkspace, maps: FileMaps): string[] {
+  const lines: string[] = [];
+  for (const t of ws.tables) {
+    const f = maps.tableFiles.get(t.id);
+    if (f) lines.push(`- \`${f}\`: ${t.name} (${t.kind.replace(/_/g, ' ')} table; one row per value, with excluded values marked)`);
+  }
+  for (const set of ws.traceSets ?? []) {
+    for (const f of maps.recordingFiles.get(set.id) ?? []) {
+      lines.push(`- \`${f}\`: recording ${set.name} (${set.sweeps.length} ${set.modality === 'imaging' ? 'ROIs' : 'sweeps'}, raw samples; time in the first column)`);
+    }
+  }
+  for (const a of ws.assets ?? []) {
+    const f = maps.assetFiles.get(a.id);
+    if (!f) continue;
+    const conv = a.sourceMimeType && a.sourceMimeType !== a.mimeType ? `; converted from ${a.sourceMimeType} when added` : '';
+    lines.push(`- \`${f}\`: ${a.name}${a.widthPx && a.heightPx ? ` (${a.widthPx} × ${a.heightPx} px${conv})` : conv ? ` (${conv.slice(2)})` : ''}`);
+  }
+  for (const f of maps.structureFiles.values()) lines.push(`- \`${f}\`: chemical structure (MOL file)`);
+  return lines;
+}
+
+function formatOf(path: string): string | null {
+  const ext = path.split('.').pop()?.toLowerCase();
+  switch (ext) {
+    case 'pdf':
+      return 'application/pdf';
+    case 'tif':
+      return 'image/tiff';
+    case 'png':
+      return 'image/png';
+    case 'jpg':
+      return 'image/jpeg';
+    case 'svg':
+      return 'image/svg+xml';
+    case 'csv':
+      return 'text/csv';
+    case 'xlsx':
+      return 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+    case 'mol':
+      return 'chemical/x-mdl-molfile';
+    case 'panelwise':
+      return 'application/zip';
+    default:
+      return null;
+  }
+}
+
+function buildReadme(
+  ws: SigCurveWorkspace,
+  meta: DepositionMetadata,
+  info: {
+    software: DepositionSoftware;
+    date: string;
+    figures: FigureEntry[];
+    methods: string;
+    dataFiles: string[];
+    projectPath: string;
+    warnings: string[];
+  },
+): string {
+  const lic = depositionLicense(meta.license);
+  const doi = normalizeDoi(meta.relatedDoi);
+  const out: string[] = [];
+  out.push(`# ${depositionTitle(ws, meta)}`, '');
+  const authors = usableAuthors(meta);
+  if (authors.length) {
+    out.push(
+      authors
+        .map((a) => {
+          const orcid = normalizeOrcid(a.orcid);
+          const extra = [a.affiliation?.trim(), orcid ? `ORCID ${orcid}` : ''].filter(Boolean).join('; ');
+          return `${a.name.trim()}${extra ? ` (${extra})` : ''}`;
+        })
+        .join(', '),
+      '',
+    );
+  }
+  if (meta.description?.trim()) out.push(meta.description.trim(), '');
+  const keywords = depositionKeywords(meta);
+  if (keywords.length) out.push(`Keywords: ${keywords.join(', ')}`, '');
+  if (doi) out.push(`Related paper: https://doi.org/${doi}`, '');
+  out.push(`Licence: ${lic.label}${lic.url ? ` (${lic.url})` : ''}`, '');
+  out.push(`Made with ${info.software.name} ${info.software.version} on ${info.date.slice(0, 10)}.`, '');
+
+  out.push('## Contents', '');
+  out.push('| Folder | What it holds |', '| --- | --- |');
+  out.push('| `figures/` | Each figure as vector PDF and as TIFF |');
+  out.push('| `source-data/` | The numbers behind each panel, one workbook per figure (one sheet per panel letter) |');
+  out.push('| `data/` | Data tables (CSV), recordings (CSV), pictures and diagrams (as stored in the project), chemical structures (MOL) |');
+  out.push('| `project/` | The project file, with every table, analysis, graph and figure; it opens in Panelwise |');
+  out.push('| `metadata.json`, `.zenodo.json` | Metadata for data repositories |', '');
+
+  out.push('## Figures', '');
+  if (info.figures.length === 0) out.push('This project has no figures.', '');
+  for (const f of info.figures) {
+    out.push(`### ${f.heading}${f.title ? `. ${f.title}` : ''}`, '');
+    if (f.files.length) out.push(`Files: ${f.files.map((p) => `\`${p}\``).join(', ')}`, '');
+    if (f.panels.length) {
+      out.push('| Panel | Content | Data |', '| --- | --- | --- |');
+      for (const p of f.panels) {
+        out.push(`| ${p.letter} | ${mdCell(p.content)} | ${p.data.length ? p.data.map((d) => `\`${d}\``).join(', ') : 'none'} |`);
+      }
+      out.push('');
+    }
+    if (f.legend) out.push(`Legend: ${f.legend}`, '');
+  }
+
+  if (info.dataFiles.length) {
+    pushAll(out, ['## Data files'], [''], info.dataFiles, ['']);
+  }
+  if (info.methods.trim()) {
+    out.push('## Methods', '', info.methods.trim(), '');
+  }
+  out.push('## Project file', '');
+  out.push(`\`${info.projectPath}\` holds the whole project: raw data with excluded values marked (not deleted), analyses, graphs and figures. Open it in ${info.software.name} ${info.software.version} or later.`, '');
+  if (info.warnings.length) {
+    pushAll(out, ['## Not included'], [''], info.warnings.map((w) => `- ${w}`), ['']);
+  }
+  out.push('## Licence', '');
+  out.push(`${lic.name}${lic.url ? ` (${lic.url})` : ''}.`, '');
+  return out.join('\n');
+}
+
+function mdCell(s: string): string {
+  return s.replace(/\|/g, '\\|').replace(/\n/g, ' ');
+}

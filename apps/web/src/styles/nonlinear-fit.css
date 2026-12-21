@@ -1,0 +1,397 @@
+/* Nonlinear regression (curve fit) dialog */
+
+[data-testid='nonlinear-fit-dialog'] .sc-modal {
+  width: min(1040px, 96vw);
+  height: min(660px, 90dvh);
+}
+
+[data-testid='nonlinear-fit-dialog'] .sc-modal-body {
+  gap: 12px;
+  padding: 14px 18px;
+  overflow: hidden;
+}
+
+.sc-nlf-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sc-nlf-inline {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12px;
+  color: var(--mute);
+}
+
+.sc-nlf-inline .sc-select {
+  min-width: 220px;
+}
+
+.sc-nlf-tabs {
+  display: flex;
+  gap: 2px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sc-nlf-tab {
+  appearance: none;
+  border: 0;
+  background: none;
+  padding: 7px 12px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--mute);
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  cursor: pointer;
+}
+
+.sc-nlf-tab:hover {
+  color: var(--ink);
+}
+
+.sc-nlf-tab.active {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  font-weight: 600;
+}
+
+.sc-nlf-tab.needs::after {
+  content: '';
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-left: 5px;
+  border-radius: 50%;
+  background: #d97706;
+  vertical-align: middle;
+}
+
+.sc-nlf-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 290px;
+  gap: 16px;
+}
+
+.sc-nlf-main {
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.sc-nlf-explain {
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius, 6px);
+  background: color-mix(in srgb, var(--accent) 5%, var(--panel));
+  padding: 12px 14px;
+  font-size: 12px;
+  line-height: 1.45;
+}
+
+.sc-nlf-explain h4 {
+  margin: 0 0 8px;
+  font-size: 12.5px;
+  color: var(--accent);
+}
+
+.sc-nlf-explain dl {
+  margin: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sc-nlf-explain dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sc-nlf-explain dd {
+  margin: 1px 0 0;
+  color: var(--text);
+}
+
+.sc-nlf-models {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr);
+  gap: 14px;
+  height: 100%;
+  min-height: 0;
+}
+
+.sc-nlf-model-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.sc-nlf-search {
+  width: 100%;
+}
+
+.sc-nlf-model-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius, 6px);
+  padding: 4px;
+}
+
+.sc-nlf-group-label {
+  padding: 8px 8px 3px;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--mute);
+}
+
+.sc-nlf-model {
+  display: block;
+  width: 100%;
+  text-align: left;
+  appearance: none;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--text);
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.sc-nlf-model:hover {
+  background: var(--active);
+}
+
+.sc-nlf-model.active {
+  background: var(--accent);
+  color: var(--prism-on-brand, #fff);
+}
+
+.sc-nlf-model-detail {
+  overflow-y: auto;
+  font-size: 12.5px;
+}
+
+.sc-nlf-model-detail h4,
+.sc-nlf-sections h4 {
+  margin: 0 0 6px;
+  font-size: 13px;
+  color: var(--ink);
+}
+
+.sc-nlf-formula {
+  display: block;
+  padding: 8px 10px;
+  margin-bottom: 10px;
+  border-radius: 4px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  font-size: 12px;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.sc-nlf-expr {
+  width: 100%;
+  resize: vertical;
+  min-height: 60px;
+}
+
+.sc-nlf-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+}
+
+.sc-nlf-table th {
+  text-align: left;
+  font-weight: 600;
+  color: var(--mute);
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--line);
+}
+
+.sc-nlf-table td {
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+
+.sc-nlf-table td small {
+  display: block;
+  color: var(--mute);
+}
+
+.sc-nlf-table .sc-input,
+.sc-nlf-table .sc-select {
+  width: 100%;
+  min-width: 0;
+}
+
+.sc-nlf-params td:first-child {
+  width: 34%;
+}
+
+.sc-nlf-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+}
+
+.sc-nlf-flag {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 6px;
+  border-radius: 8px;
+  font-size: 10.5px;
+  background: color-mix(in srgb, #d97706 14%, transparent);
+  color: #b45309;
+}
+
+.sc-nlf-sections {
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+.sc-nlf-sections section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-nlf-radios {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.sc-nlf-radios label {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.sc-nlf-radios label.disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.sc-nlf-radios small {
+  display: block;
+  color: var(--mute);
+}
+
+.sc-nlf-seg {
+  display: inline-flex;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  overflow: hidden;
+  align-self: flex-start;
+}
+
+.sc-nlf-seg button {
+  appearance: none;
+  border: 0;
+  background: var(--elev);
+  font: inherit;
+  font-size: 12px;
+  padding: 5px 14px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.sc-nlf-seg button + button {
+  border-left: 1px solid var(--edge);
+}
+
+.sc-nlf-seg button.active {
+  background: var(--accent);
+  color: var(--prism-on-brand, #fff);
+}
+
+.sc-nlf-row {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+
+.sc-nlf-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.sc-nlf-checks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 16px;
+}
+
+.sc-nlf-muted {
+  margin: 0;
+  font-size: 12px;
+  color: var(--mute);
+  line-height: 1.45;
+}
+
+.sc-nlf-note {
+  margin: 0;
+  font-size: 11.5px;
+  color: #b45309;
+}
+
+.sc-nlf-error {
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--danger, #c0392b);
+}
+
+.sc-nlf-foot-msg {
+  margin-right: auto;
+  font-size: 12px;
+  color: #b45309;
+}
+
+.sc-nlf-empty {
+  margin: 24px 0;
+  text-align: center;
+  color: var(--mute);
+}
+
+/* "How this curve was fitted" card in the results view */
+.sc-fit-howto dl {
+  margin: 0;
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 6px 14px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+.sc-fit-howto dt {
+  font-weight: 600;
+  color: var(--ink);
+}
+
+.sc-fit-howto dd {
+  margin: 0;
+}

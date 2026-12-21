@@ -1,0 +1,483 @@
+/* ============================================================================
+ * Import Excel dialog (rule-based, sheet by sheet). Builds on the .pw-* window
+ * styles of the welcome dialog in prism-shell.css.
+ * ============================================================================ */
+
+.xi-window {
+  width: min(1240px, 97vw);
+  height: min(800px, 95vh);
+  position: relative;
+  --xi-x: #b45309;
+  --xi-x-bg: #fff3df;
+  --xi-y: #0f6e73;
+  --xi-y-bg: #e1f3f1;
+  --xi-label: #475569;
+  --xi-label-bg: #eceff4;
+}
+
+.xi-body {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+}
+
+.xi-muted {
+  color: #6b6b75;
+  font-weight: 400;
+}
+.xi-warn {
+  color: #a15c07;
+}
+.xi-pad {
+  padding: 10px 12px;
+}
+.xi-grow {
+  flex: 1;
+  min-width: 0 !important;
+}
+
+/* ── Left: recipe ─────────────────────────────────────────────────────────── */
+.xi-rules {
+  width: 420px;
+  flex: 0 0 420px;
+  overflow-y: auto;
+  padding: 12px 16px 18px;
+  border-right: 1px solid #e3e3e8;
+  background: #fbfbfc;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.xi-recipe-bar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.xi-status {
+  font-size: 12px;
+  color: #0f6e73;
+}
+
+.xi-group {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 2px 0 4px 4px;
+}
+.xi-group .pw-radio {
+  flex-wrap: nowrap;
+}
+.xi-indent {
+  padding-left: 24px;
+}
+.xi-check {
+  font-size: 12.5px;
+}
+.xi-label {
+  width: 92px;
+  flex: 0 0 92px;
+  color: #44444c;
+}
+.pw-select.xi-narrow {
+  min-width: 0;
+  width: 120px;
+}
+.pw-select.xi-wide {
+  min-width: 0;
+  flex: 1;
+}
+.pw-select.xi-sel {
+  min-width: 0;
+  height: 24px;
+  padding: 0 4px;
+  font-size: 12.5px;
+}
+.pw-input.xi-rename {
+  min-width: 0;
+  width: 96px;
+  flex: 0 0 96px;
+}
+.pw-btn.xi-btn-sm {
+  min-width: 0;
+  height: 26px;
+  padding: 0 10px;
+}
+
+.xi-link {
+  border: 0;
+  background: transparent;
+  padding: 0 2px;
+  color: #0b5cad;
+  font-size: 12.5px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.xi-link:hover {
+  text-decoration: underline;
+}
+.xi-danger {
+  color: #b42318;
+}
+
+.xi-empty {
+  margin: 0;
+  font-size: 12.5px;
+  color: #55555f;
+  line-height: 1.45;
+}
+
+.xi-rule-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.xi-rule {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 6px 8px;
+  border: 1px solid #dcdce2;
+  border-left: 4px solid var(--xi-y);
+  border-radius: 4px;
+  background: #fff;
+}
+.xi-rule-x {
+  border-left-color: var(--xi-x);
+}
+.xi-rule-label {
+  border-left-color: var(--xi-label);
+}
+.xi-rule-line {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.xi-remove {
+  margin-left: auto;
+  width: 22px;
+  height: 22px;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: #77777f;
+  font-size: 16px;
+  line-height: 1;
+}
+.xi-remove:hover {
+  background: #f1d6d6;
+  color: #b42318;
+}
+
+.xi-add-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+}
+.xi-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 12px;
+  border: 1px solid currentColor;
+  background: #fff;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.xi-chip-x {
+  color: var(--xi-x);
+}
+.xi-chip-y {
+  color: var(--xi-y);
+}
+.xi-chip-label {
+  color: var(--xi-label);
+}
+.xi-chip:hover {
+  background: #f4f4f6;
+}
+
+/* ── Right: preview ───────────────────────────────────────────────────────── */
+.xi-preview {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  padding: 10px 14px 12px;
+  gap: 8px;
+}
+
+.xi-sheet-tabs {
+  display: flex;
+  gap: 2px;
+  overflow-x: auto;
+  border-bottom: 1px solid #d4d4da;
+  flex: 0 0 auto;
+}
+.xi-sheet-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 28px;
+  padding: 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 5px 5px 0 0;
+  background: transparent;
+  color: #44444c;
+  font-size: 12.5px;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.xi-sheet-tab:hover {
+  background: #f1f1f4;
+}
+.xi-sheet-tab.active {
+  background: #fff;
+  border-color: #d4d4da;
+  color: #1d1d22;
+  font-weight: 600;
+  margin-bottom: -1px;
+}
+.xi-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #b9b9c2;
+}
+.xi-sheet-ok .xi-dot {
+  background: #16a34a;
+}
+.xi-sheet-warn .xi-dot {
+  background: #d97706;
+}
+.xi-sheet-off {
+  color: #9a9aa4;
+  text-decoration: line-through;
+}
+
+.xi-sheet-status {
+  font-size: 12.5px;
+  color: #33333b;
+  min-height: 18px;
+}
+
+.xi-grid-wrap {
+  flex: 1;
+  min-height: 120px;
+  overflow: auto;
+  border: 1px solid #d4d4da;
+  border-radius: 3px;
+  background: #fff;
+}
+.xi-grid {
+  border-collapse: separate;
+  border-spacing: 0;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+.xi-grid th,
+.xi-grid td {
+  height: 22px;
+  padding: 0 6px;
+  border-right: 1px solid #ececf0;
+  border-bottom: 1px solid #ececf0;
+  white-space: nowrap;
+  max-width: 150px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.xi-colhead,
+.xi-rowhead,
+.xi-corner {
+  position: sticky;
+  background: #f3f3f6;
+  color: #6b6b75;
+  font-weight: 500;
+  text-align: center;
+  z-index: 1;
+}
+.xi-colhead {
+  top: 0;
+  min-width: 56px;
+}
+.xi-rowhead {
+  left: 0;
+  min-width: 34px;
+}
+.xi-corner {
+  top: 0;
+  left: 0;
+  z-index: 2;
+}
+.xi-clickable {
+  cursor: pointer;
+}
+.xi-colhead.xi-clickable:hover,
+.xi-rowhead.xi-clickable:hover,
+td.xi-clickable:hover {
+  outline: 2px solid var(--xi-y);
+  outline-offset: -2px;
+}
+.xi-num {
+  text-align: right;
+}
+
+.xi-cell.xi-out {
+  color: #a6a6ae;
+}
+.xi-cell.xi-in {
+  color: #6b6b75;
+}
+.xi-hdr {
+  font-weight: 700;
+  color: #1d1d22;
+  background: #f6f2e6;
+}
+.xi-units {
+  color: #8a8a94;
+  background: repeating-linear-gradient(135deg, #f7f7f9 0 4px, #eeeef2 4px 8px);
+}
+.xi-role-x {
+  background: var(--xi-x-bg);
+  color: #5b2c06;
+}
+.xi-role-y {
+  background: var(--xi-y-bg);
+  color: #0b3f42;
+}
+.xi-role-label {
+  background: var(--xi-label-bg);
+  color: #1f2937;
+}
+.xi-hdr-x {
+  background: var(--xi-x) !important;
+  color: #fff !important;
+}
+.xi-hdr-y {
+  background: var(--xi-y) !important;
+  color: #fff !important;
+}
+.xi-hdr-label {
+  background: var(--xi-label) !important;
+  color: #fff !important;
+}
+
+.xi-legend {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 11.5px;
+}
+.xi-key {
+  display: inline-block;
+  padding: 1px 7px;
+  border-radius: 3px;
+  border: 1px solid #e3e3e8;
+}
+
+.xi-result {
+  flex: 0 0 auto;
+  max-height: 34%;
+  overflow-y: auto;
+  padding: 8px 10px;
+  border: 1px solid #d4d4da;
+  border-radius: 3px;
+  background: #fafafb;
+  font-size: 12.5px;
+}
+.xi-result-head {
+  font-weight: 700;
+  margin-bottom: 4px;
+}
+.xi-result-list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+.xi-panel-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 16px;
+  height: 16px;
+  margin-right: 6px;
+  border-radius: 3px;
+  background: var(--prism-brand, #0f6e73);
+  color: var(--prism-on-brand, #fff);
+  font-size: 10.5px;
+  font-weight: 700;
+}
+.xi-warnings {
+  margin-top: 6px;
+  color: #7a4a05;
+}
+.xi-warnings summary {
+  cursor: pointer;
+}
+.xi-warnings ul {
+  margin: 4px 0 0;
+  padding-left: 18px;
+}
+
+/* ── Footer & popover ─────────────────────────────────────────────────────── */
+.xi-footer-left {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.pw-input.xi-figure-name {
+  min-width: 0;
+  width: 220px;
+}
+.pw-btn:disabled {
+  opacity: 0.45;
+}
+
+.xi-popover {
+  position: absolute;
+  z-index: 200;
+  min-width: 180px;
+  padding: 4px;
+  border: 1px solid #c9c9d1;
+  border-radius: 6px;
+  background: #fff;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.22);
+  display: flex;
+  flex-direction: column;
+}
+.xi-popover-head {
+  padding: 4px 8px 6px;
+  font-size: 12px;
+  font-weight: 700;
+  color: #33333b;
+  max-width: 260px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xi-popover-item {
+  height: 26px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  text-align: left;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #33333b;
+  cursor: pointer;
+}
+.xi-popover-item:hover {
+  background: #f1f1f4;
+}
+.xi-popover-item.current::after {
+  content: '  ✓';
+}
