@@ -367,6 +367,11 @@ jobs:
     permissions:
       contents: write
     steps:
+      - name: Check out the release notes
+        uses: actions/checkout@v4
+        with:
+          sparse-checkout: docs/releases
+
       - name: Download all installer artifacts
         uses: actions/download-artifact@v4
         with:
@@ -446,4 +451,9 @@ jobs:
 
           </details>
           EOF
+          # Keep this version's "What's new" (docs/releases/<tag>.md) above the downloads.
+          if [ -f "docs/releases/${TAG}.md" ]; then
+            { cat "docs/releases/${TAG}.md"; echo; cat /tmp/release-notes.md; } > /tmp/release-notes-full.md
+            mv /tmp/release-notes-full.md /tmp/release-notes.md
+          fi
           gh release edit "$TAG" --draft=false --latest --notes-file /tmp/release-notes.md
