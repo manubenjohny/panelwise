@@ -29,6 +29,32 @@ import { resolveExportTarget } from './export-target.js';
 import { chooseNonlinearRoute, planNonlinearExport } from './eject-models.js';
 import { buildGenericNonlinearR, buildUnsupportedNonlinearR } from './eject-nlreg-scripts.js';
 
+/** R function for the exact Dunnett many-to-one P value (multivariate t; unequal n allowed). */
+const DUNNETT_EXACT_P_R: readonly string[] = [
+  'dunnett_exact_p_r <- function(t_abs, lambdas, df) {',
+  '  # Exact deterministic Dunnett multivariate-t p-value (handles unequal n, avoids emmeans dunnettx approximation)',
+  '  rt <- sqrt(1 - lambdas^2)',
+  '  log_c <- 0.5 * df * log(0.5 * df) - lgamma(0.5 * df)',
+  '  inner_z <- function(z, s) {',
+  '    vapply(z, function(zi) {',
+  '      hi <- (t_abs * s + lambdas * zi) / rt; lo <- (-t_abs * s + lambdas * zi) / rt',
+  '      q <- pmin(pmax(pnorm(-hi) + pnorm(lo), 0), 1 - 1e-15)',
+  '      (-expm1(sum(log1p(-q)))) * dnorm(zi)',
+  '    }, numeric(1))',
+  '  }',
+  '  outer_s <- function(s_vec) {',
+  '    vapply(s_vec, function(s) {',
+  '      if (s <= 0) return(0)',
+  '      iv <- integrate(inner_z, -8, 8, s = s, rel.tol = 1e-9, abs.tol = 1e-12)$value',
+  '      iv * exp(log(2) + log_c + (df - 1) * log(s) - 0.5 * df * s^2)',
+  '    }, numeric(1))',
+  '  }',
+  '  val <- integrate(outer_s, 0, Inf, rel.tol = 1e-8, abs.tol = 1e-12)$value',
+  '  max(0, min(1, val))',
+  '}',
+];
+
+
 export interface EjectROptions {
   tableId?: string;
   analysisId?: string;
@@ -1604,9 +1630,14 @@ function buildAnalysisBlockR(table: DataTable, analysis?: AnalysisNode, result?:
           ? colTable.columns.filter((c) => spec.columnIds!.includes(c.id)).map((c) => c.name)
           : colTable.columns.map((c) => c.name);
 
-      pushAll(lines, [`# 1-Way Repeated-Measures ANOVA (subject error stratum + exact GG & Lecoutre HF sphericity, correction = ${sphCorr})`], [`rm_levels <- ${rVecStr(selectedCols)}`], ['df_rm_sub <- df[as.character(df$group) %in% rm_levels & is.finite(df$value), , drop = FALSE]'], ['df_rm_sub$group <- factor(as.character(df_rm_sub$group), levels = rm_levels)'], ['subj_ids <- unique(as.character(df_rm_sub$subject))'], ['k_rm <- length(rm_levels)'], ['Y_rows <- list(); complete_subjs <- character(0)'], ['for (sid in subj_ids) {'], ['  s_sub <- df_rm_sub[as.character(df_rm_sub$subject) == sid, , drop = FALSE]'], ['  if (nrow(s_sub) == k_rm && length(unique(as.character(s_sub$group))) == k_rm) {'], ['    ord_g <- match(rm_levels, as.character(s_sub$group))'], ['    vals <- s_sub$value[ord_g]'], ['    if (all(is.finite(vals))) {'], ['      Y_rows[[length(Y_rows) + 1L]] <- vals'], ['      complete_subjs <- c(complete_subjs, sid)'], ['    }'], ['  }'], ['}'], ['n_subj <- length(complete_subjs)'], ['if (n_subj >= 2L && k_rm >= 2L) {'], ['  Y_mat <- do.call(rbind, Y_rows)'], ['  colnames(Y_mat) <- rm_levels'], ['  df_rm <- df_rm_sub[as.character(df_rm_sub$subject) %in% complete_subjs, , drop = FALSE]'], ['  df_rm$subject <- factor(as.character(df_rm$subject), levels = complete_subjs)'], ['  fit_rm <- aov(value ~ group + Error(subject / group), data = df_rm)'], ['  sm_rm <- summary(fit_rm)'], ['  print(sm_rm)'], ['  within_tbl <- sm_rm[["Error: subject:group"]][[1]]'], ['  ss_cond <- unname(within_tbl["group", "Sum Sq"])'], ['  df1_raw <- unname(within_tbl["group", "Df"])'], ['  ss_err <- unname(within_tbl["Residuals", "Sum Sq"])'], ['  df2_raw <- unname(within_tbl["Residuals", "Df"])'], ['  ms_err <- unname(within_tbl["Residuals", "Mean Sq"])'], ['  f_val <- unname(within_tbl["group", "F value"])'], ['  # Exact Geisser-Greenhouse & Lecoutre (1991) Huynh-Feldt sphericity via orthonormal Helmert contrasts'], ['  q_sph <- k_rm - 1L'], ['  if (q_sph <= 1L) {'], ['    eps_gg <- 1.0; eps_hf <- 1.0'], ['  } else {'], ['    C_h <- matrix(0, nrow = q_sph, ncol = k_rm)'], ['    for (ri in seq_len(q_sph)) {'], ['      nrm <- sqrt(ri * (ri + 1))'], ['      C_h[ri, seq_len(ri)] <- 1 / nrm'], ['      C_h[ri, ri + 1L] <- -ri / nrm'], ['    }'], ['    Yc <- scale(Y_mat, center = TRUE, scale = FALSE)'], ['    Z_mat <- Yc %*% t(C_h)'], ['    E_ssp <- crossprod(Z_mat)'], ['    tr_e <- sum(diag(E_ssp)); tr_e2 <- sum(E_ssp * E_ssp)'], ['    raw_gg <- if (tr_e2 > 0) (tr_e * tr_e) / (q_sph * tr_e2) else 1.0'], ['    eps_gg <- max(1 / q_sph, min(1.0, raw_gg))'], ['    df_s <- n_subj - 1'], ['    hf_num <- (df_s + 1) * q_sph * eps_gg - 2'], ['    hf_den <- q_sph * (df_s - q_sph * eps_gg)'], ['    raw_hf <- if (hf_den > 0) hf_num / hf_den else eps_gg'], ['    eps_hf <- max(eps_gg, min(1.0, raw_hf))'], ['  }'], ['  p_uncorr <- if (is.finite(f_val)) pf(f_val, df1_raw, df2_raw, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], ['  p_gg <- if (is.finite(f_val)) pf(f_val, df1_raw * eps_gg, df2_raw * eps_gg, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], ['  p_hf <- if (is.finite(f_val)) pf(f_val, df1_raw * eps_hf, df2_raw * eps_hf, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], [`  sph_corr <- ${rStr(sphCorr)}`], ['  active_eps <- if (sph_corr == "geisser_greenhouse") eps_gg else if (sph_corr == "huynh_feldt") eps_hf else 1.0'], ['  active_p <- if (sph_corr == "geisser_greenhouse") p_gg else if (sph_corr == "huynh_feldt") p_hf else p_uncorr'], ['  df1_eff <- df1_raw * active_eps; df2_eff <- df2_raw * active_eps'], ['  cat(sprintf("1-Way RM ANOVA (n=%d subjects, k=%d conditions): F(%.3f, %.3f) = %.4f, p(%s) = %.6g [uncorr p=%.6g, GG eps=%.4f p=%.6g, HF eps=%.4f p=%.6g]\\n", n_subj, k_rm, df1_eff, df2_eff, f_val, sph_corr, active_p, p_uncorr, eps_gg, p_gg, eps_hf, p_hf))'], (postHocMethod
+      pushAll(lines, postHocMethod === 'dunnett' ? DUNNETT_EXACT_P_R : [], [`# 1-Way Repeated-Measures ANOVA (subject error stratum + exact GG & Lecoutre HF sphericity, correction = ${sphCorr})`], [`rm_levels <- ${rVecStr(selectedCols)}`], ['df_rm_sub <- df[as.character(df$group) %in% rm_levels & is.finite(df$value), , drop = FALSE]'], ['df_rm_sub$group <- factor(as.character(df_rm_sub$group), levels = rm_levels)'], ['subj_ids <- unique(as.character(df_rm_sub$subject))'], ['k_rm <- length(rm_levels)'], ['Y_rows <- list(); complete_subjs <- character(0)'], ['for (sid in subj_ids) {'], ['  s_sub <- df_rm_sub[as.character(df_rm_sub$subject) == sid, , drop = FALSE]'], ['  if (nrow(s_sub) == k_rm && length(unique(as.character(s_sub$group))) == k_rm) {'], ['    ord_g <- match(rm_levels, as.character(s_sub$group))'], ['    vals <- s_sub$value[ord_g]'], ['    if (all(is.finite(vals))) {'], ['      Y_rows[[length(Y_rows) + 1L]] <- vals'], ['      complete_subjs <- c(complete_subjs, sid)'], ['    }'], ['  }'], ['}'], ['n_subj <- length(complete_subjs)'], ['if (n_subj >= 2L && k_rm >= 2L) {'], ['  Y_mat <- do.call(rbind, Y_rows)'], ['  colnames(Y_mat) <- rm_levels'], ['  df_rm <- df_rm_sub[as.character(df_rm_sub$subject) %in% complete_subjs, , drop = FALSE]'], ['  df_rm$subject <- factor(as.character(df_rm$subject), levels = complete_subjs)'], ['  fit_rm <- aov(value ~ group + Error(subject / group), data = df_rm)'], ['  sm_rm <- summary(fit_rm)'], ['  print(sm_rm)'], ['  within_tbl <- sm_rm[["Error: subject:group"]][[1]]'], ['  ss_cond <- unname(within_tbl["group", "Sum Sq"])'], ['  df1_raw <- unname(within_tbl["group", "Df"])'], ['  ss_err <- unname(within_tbl["Residuals", "Sum Sq"])'], ['  df2_raw <- unname(within_tbl["Residuals", "Df"])'], ['  ms_err <- unname(within_tbl["Residuals", "Mean Sq"])'], ['  f_val <- unname(within_tbl["group", "F value"])'], ['  # Exact Geisser-Greenhouse & Lecoutre (1991) Huynh-Feldt sphericity via orthonormal Helmert contrasts'], ['  q_sph <- k_rm - 1L'], ['  if (q_sph <= 1L) {'], ['    eps_gg <- 1.0; eps_hf <- 1.0'], ['  } else {'], ['    C_h <- matrix(0, nrow = q_sph, ncol = k_rm)'], ['    for (ri in seq_len(q_sph)) {'], ['      nrm <- sqrt(ri * (ri + 1))'], ['      C_h[ri, seq_len(ri)] <- 1 / nrm'], ['      C_h[ri, ri + 1L] <- -ri / nrm'], ['    }'], ['    Yc <- scale(Y_mat, center = TRUE, scale = FALSE)'], ['    Z_mat <- Yc %*% t(C_h)'], ['    E_ssp <- crossprod(Z_mat)'], ['    tr_e <- sum(diag(E_ssp)); tr_e2 <- sum(E_ssp * E_ssp)'], ['    raw_gg <- if (tr_e2 > 0) (tr_e * tr_e) / (q_sph * tr_e2) else 1.0'], ['    eps_gg <- max(1 / q_sph, min(1.0, raw_gg))'], ['    df_s <- n_subj - 1'], ['    hf_num <- (df_s + 1) * q_sph * eps_gg - 2'], ['    hf_den <- q_sph * (df_s - q_sph * eps_gg)'], ['    raw_hf <- if (hf_den > 0) hf_num / hf_den else eps_gg'], ['    eps_hf <- max(eps_gg, min(1.0, raw_hf))'], ['  }'], ['  p_uncorr <- if (is.finite(f_val)) pf(f_val, df1_raw, df2_raw, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], ['  p_gg <- if (is.finite(f_val)) pf(f_val, df1_raw * eps_gg, df2_raw * eps_gg, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], ['  p_hf <- if (is.finite(f_val)) pf(f_val, df1_raw * eps_hf, df2_raw * eps_hf, lower.tail = FALSE) else if (f_val == Inf) 0 else 1'], [`  sph_corr <- ${rStr(sphCorr)}`], ['  active_eps <- if (sph_corr == "geisser_greenhouse") eps_gg else if (sph_corr == "huynh_feldt") eps_hf else 1.0'], ['  active_p <- if (sph_corr == "geisser_greenhouse") p_gg else if (sph_corr == "huynh_feldt") p_hf else p_uncorr'], ['  df1_eff <- df1_raw * active_eps; df2_eff <- df2_raw * active_eps'], ['  cat(sprintf("1-Way RM ANOVA (n=%d subjects, k=%d conditions): F(%.3f, %.3f) = %.4f, p(%s) = %.6g [uncorr p=%.6g, GG eps=%.4f p=%.6g, HF eps=%.4f p=%.6g]\\n", n_subj, k_rm, df1_eff, df2_eff, f_val, sph_corr, active_p, p_uncorr, eps_gg, p_gg, eps_hf, p_hf))'], (postHocMethod
           ? [
-              '  # Within-subjects pairwise post-hoc using MS_error and df2_raw',
+              '  # Pairwise comparisons. With a sphericity correction (GG / HF) sphericity is not assumed, so each',
+              '  # comparison uses only the two columns compared: SE = SD of the paired differences / sqrt(n),',
+              '  # df = n - 1 (as Prism). Without one, every comparison uses the pooled MS_error and df2.',
+              '  pooled_ph <- sph_corr == "none"',
+              '  df_ph <- if (pooled_ph) df2_raw else n_subj - 1',
+              '  se_pair <- function(i, j) if (pooled_ph) sqrt(ms_err * (2 / n_subj)) else sd(Y_mat[, i] - Y_mat[, j]) / sqrt(n_subj)',
               '  ms_c <- colMeans(Y_mat)',
               `  ctrl_idx <- match(${rStr(ctrlName)}, rm_levels); if (is.na(ctrl_idx)) ctrl_idx <- 1L`,
               '  pairs_i <- integer(0); pairs_j <- integer(0)',
@@ -1616,16 +1647,16 @@ function buildAnalysisBlockR(table: DataTable, analysis?: AnalysisNode, result?:
               '  m_cmp <- length(pairs_i)',
               '  diffs <- numeric(m_cmp); stats_v <- numeric(m_cmp); raw_ps <- numeric(m_cmp); adj_ps <- rep(1, m_cmp)',
               `  ph_method <- ${rStr(postHocMethod)}`,
-              '  se_rm <- sqrt(ms_err * (2 / n_subj))',
               '  for (idx_ in seq_len(m_cmp)) {',
               '    i <- pairs_i[idx_]; j <- pairs_j[idx_]',
               '    diffs[idx_] <- ms_c[i] - ms_c[j]',
+              '    se_rm <- se_pair(i, j)',
               '    if (ph_method == "tukey") {',
-              '      q_v <- if (se_rm > 0) abs(diffs[idx_]) / sqrt(ms_err / n_subj) else 0',
-              '      stats_v[idx_] <- q_v; raw_ps[idx_] <- ptukey(q_v, k_rm, df2_raw, lower.tail = FALSE); adj_ps[idx_] <- raw_ps[idx_]',
+              '      q_v <- if (se_rm > 0) abs(diffs[idx_]) / (se_rm / sqrt(2)) else if (diffs[idx_] == 0) 0 else Inf',
+              '      stats_v[idx_] <- q_v; raw_ps[idx_] <- ptukey(q_v, k_rm, df_ph, lower.tail = FALSE); adj_ps[idx_] <- raw_ps[idx_]',
               '    } else {',
-              '      t_v <- if (se_rm > 0) diffs[idx_] / se_rm else 0',
-              '      stats_v[idx_] <- t_v; raw_ps[idx_] <- min(1, 2 * pt(abs(t_v), df = df2_raw, lower.tail = FALSE))',
+              '      t_v <- if (se_rm > 0) diffs[idx_] / se_rm else if (diffs[idx_] == 0) 0 else sign(diffs[idx_]) * Inf',
+              '      stats_v[idx_] <- t_v; raw_ps[idx_] <- min(1, 2 * pt(abs(t_v), df = df_ph, lower.tail = FALSE))',
               '    }',
               '  }',
               '  if (ph_method == "bonferroni") {',
@@ -1647,6 +1678,10 @@ function buildAnalysisBlockR(table: DataTable, analysis?: AnalysisNode, result?:
               '      r1 <- if (length(hits) > 0L) max(hits) else 0L; m0 <- m_cmp - r1',
               '      adj_ps <- if (m0 == 0L) rep(0, m_cmp) else pmin(1, bh * (m0 / m_cmp) * (1 + q_tgt))',
               '    }',
+              '  } else if (ph_method == "dunnett") {',
+              '    # Equal n in every column: each comparison with the control has correlation 1/2.',
+              '    lambdas_rm <- rep(sqrt(0.5), m_cmp)',
+              '    adj_ps <- vapply(stats_v, function(t_v) dunnett_exact_p_r(abs(t_v), lambdas_rm, df_ph), numeric(1))',
               '  } else if (ph_method != "tukey") {',
               '    adj_ps <- raw_ps',
               '  }',
@@ -1701,27 +1736,7 @@ function buildAnalysisBlockR(table: DataTable, analysis?: AnalysisNode, result?:
 
       if (effPostHoc === 'dunnett') {
         lines.push(
-          'dunnett_exact_p_r <- function(t_abs, lambdas, df) {',
-          '  # Exact deterministic Dunnett multivariate-t p-value (handles unequal n, avoids emmeans dunnettx approximation)',
-          '  rt <- sqrt(1 - lambdas^2)',
-          '  log_c <- 0.5 * df * log(0.5 * df) - lgamma(0.5 * df)',
-          '  inner_z <- function(z, s) {',
-          '    vapply(z, function(zi) {',
-          '      hi <- (t_abs * s + lambdas * zi) / rt; lo <- (-t_abs * s + lambdas * zi) / rt',
-          '      q <- pmin(pmax(pnorm(-hi) + pnorm(lo), 0), 1 - 1e-15)',
-          '      (-expm1(sum(log1p(-q)))) * dnorm(zi)',
-          '    }, numeric(1))',
-          '  }',
-          '  outer_s <- function(s_vec) {',
-          '    vapply(s_vec, function(s) {',
-          '      if (s <= 0) return(0)',
-          '      iv <- integrate(inner_z, -8, 8, s = s, rel.tol = 1e-9, abs.tol = 1e-12)$value',
-          '      iv * exp(log(2) + log_c + (df - 1) * log(s) - 0.5 * df * s^2)',
-          '    }, numeric(1))',
-          '  }',
-          '  val <- integrate(outer_s, 0, Inf, rel.tol = 1e-8, abs.tol = 1e-12)$value',
-          '  max(0, min(1, val))',
-          '}',
+          ...DUNNETT_EXACT_P_R,
           'if (nrow(df) > 0 && nlevels(droplevels(df$group)) >= 2) {',
           '  fit_aov <- aov(value ~ group, data = df)',
           '  sm <- summary(fit_aov)[[1]]',

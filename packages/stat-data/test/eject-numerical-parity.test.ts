@@ -1287,5 +1287,5 @@ describe('Hard Numerical Parity: Panelwise stat-core vs Executed Python & R Scri
       expectClose(pyS.profileCiLower, scS.ciLower!, { rel: 2e-2, abs: 2e-3, label: '5PL 1/Y2 Py vs SC S ciLo' });
       expectClose(pyS.profileCiUpper, scS.ciUpper!, { rel: 2e-2, abs: 2e-3, label: '5PL 1/Y2 Py vs SC S ciHi' });
     }
-  });
+  }, 180_000); // runs seven Python / R script pairs, each loading its statistics packages
 });
