@@ -3855,6 +3855,8 @@ function applyCopiedPlotStyle(
             lineStyle: src.lineStyle ?? ss.lineStyle,
             lineWidthPt: src.lineWidthPt ?? ss.lineWidthPt,
             symbolSizePt: src.symbolSizePt ?? ss.symbolSizePt,
+            symbolFill: src.symbolFill ?? ss.symbolFill,
+            symbolEdgeWidthPt: src.symbolEdgeWidthPt ?? ss.symbolEdgeWidthPt,
             fillOpacity: src.fillOpacity ?? ss.fillOpacity,
           };
         })

@@ -1,6 +1,7 @@
 /**
  * Graph Inspector controls for how each axis is drawn (axis line, scale bar or hidden), offset
- * ("exploded") axes, the baseline line, and resetting a dragged legend.
+ * ("exploded") axes, where each axis and its numbers and title go, the baseline line, and
+ * resetting a dragged legend.
  *
  * The components take the plot and an `onUpdate(updater, summary)` callback, so the Inspector
  * passes `s.updatePlot` through and every committed change is one undo step.
@@ -271,6 +272,7 @@ export function AxisDisplayControls({
     return (plot.axisStyle ?? 'scale_bars') === 'axes' ? (
       <div style={blockStyle} data-testid={`${axisKey}-axis-display`}>
         <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+        <AxisPlacementControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
       </div>
     ) : null;
   }
@@ -341,6 +343,7 @@ export function AxisDisplayControls({
       {style === 'axis' && (
         <>
           <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+          <AxisPlacementControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
           <label
             className="sc-row"
             style={{ ...checkRowStyle, ...(crossing ? { opacity: 0.45, cursor: 'not-allowed' } : null) }}
@@ -584,6 +587,243 @@ export function BaselineControls({
             <span>Dashed</span>
           </label>
         </>
+      )}
+    </div>
+  );
+}
+
+/** A small segmented choice (radio group) in the Inspector's style. */
+function Segmented<T extends string>({
+  label,
+  ariaLabel,
+  testId,
+  value,
+  options,
+  disabled,
+  title,
+  onPick,
+}: {
+  label: string;
+  ariaLabel: string;
+  testId: string;
+  value: T;
+  options: ReadonlyArray<{ id: T; label: string; title?: string }>;
+  disabled?: boolean;
+  title?: string;
+  onPick: (id: T) => void;
+}) {
+  return (
+    <div className="sc-field-row-2" title={title}>
+      <span className="sc-field-label">{label}</span>
+      <div
+        className="sc-subtabs full"
+        role="radiogroup"
+        aria-label={ariaLabel}
+        style={{ padding: 2, ...(disabled ? { opacity: 0.45 } : null) }}
+      >
+        {options.map((opt) => {
+          const active = value === opt.id;
+          return (
+            <button
+              key={opt.id}
+              type="button"
+              role="radio"
+              aria-checked={active}
+              disabled={disabled}
+              title={opt.title ?? opt.label}
+              data-testid={`${testId}-${opt.id}`}
+              className={`sc-subtab ${active ? 'active' : ''}`}
+              onClick={() => {
+                if (!active) onPick(opt.id);
+              }}
+              style={{ minHeight: 22, padding: '0 3px', fontSize: 11, ...(disabled ? { cursor: 'not-allowed' } : null) }}
+            >
+              {opt.label}
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+type NumbersSide = NonNullable<AxisSpec['numbersSide']>;
+type TitleAlign = NonNullable<NonNullable<AxisSpec['titlePlacement']>['align']>;
+
+/** Drop an empty title placement so a reset axis saves as automatic. */
+export function tidyTitlePlacement(tp: AxisSpec['titlePlacement']): AxisSpec['titlePlacement'] {
+  if (!tp) return undefined;
+  const next = compact({ ...tp });
+  if (next.side === 'auto') delete next.side;
+  if (next.align === 'center') delete next.align;
+  if (next.offsetMm && next.offsetMm.x === 0 && next.offsetMm.y === 0) delete next.offsetMm;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/**
+ * Where the axis goes (X: bottom / top, Y: left / right), which side of its line the numbers go,
+ * and where its title sits (side and alignment; dragging the title on the graph fine-tunes it).
+ * Everything is automatic until changed; "Automatic" puts it all back.
+ */
+export function AxisPlacementControls({
+  plot,
+  axisKey,
+  onUpdate,
+}: {
+  plot: PlotSpec;
+  axisKey: AxisKey;
+  onUpdate: PlotUpdate;
+}) {
+  const name = axisKey.toUpperCase();
+  const axis = axisKey === 'x' ? plot.xAxis : plot.yAxis;
+  const isX = axisKey === 'x';
+  const crossing = axisCanCross(plot.kind, axisKey) && axis.crossesAt !== null && axis.crossesAt !== undefined;
+  const update = (patch: (a: AxisSpec) => AxisSpec, summary: string) =>
+    onUpdate((p) => withAxis(p, axisKey, patch), summary);
+  const setTitle = (patch: Partial<NonNullable<AxisSpec['titlePlacement']>>, summary: string) =>
+    update((a) => ({ ...a, titlePlacement: tidyTitlePlacement({ ...(a.titlePlacement ?? {}), ...patch }) }), summary);
+
+  const sides = isX
+    ? ([
+        { id: 'bottom', label: 'Bottom', title: 'X axis along the bottom of the graph' },
+        { id: 'top', label: 'Top', title: 'X axis along the top of the graph' },
+      ] as const)
+    : ([
+        { id: 'left', label: 'Left', title: 'Y axis on the left of the graph' },
+        { id: 'right', label: 'Right', title: 'Y axis on the right of the graph' },
+      ] as const);
+  const defaultSide = isX ? 'bottom' : 'left';
+  const side = axis.side ?? defaultSide;
+  const numberOptions: ReadonlyArray<{ id: NumbersSide; label: string; title: string }> = isX
+    ? [
+        { id: 'auto', label: 'Auto', title: 'Outside the graph' },
+        { id: 'below', label: 'Below', title: 'Numbers below the axis line' },
+        { id: 'above', label: 'Above', title: 'Numbers above the axis line' },
+      ]
+    : [
+        { id: 'auto', label: 'Auto', title: 'Outside the graph' },
+        { id: 'left', label: 'Left', title: 'Numbers to the left of the axis line' },
+        { id: 'right', label: 'Right', title: 'Numbers to the right of the axis line' },
+      ];
+  const titleSideOptions: ReadonlyArray<{ id: NumbersSide; label: string; title: string }> = isX
+    ? [
+        { id: 'auto', label: 'Auto', title: 'Beyond the numbers' },
+        { id: 'below', label: 'Below', title: 'Title below the axis line' },
+        { id: 'above', label: 'Above', title: 'Title above the axis line' },
+      ]
+    : [
+        { id: 'auto', label: 'Auto', title: 'Beyond the numbers' },
+        { id: 'left', label: 'Left', title: 'Title to the left of the axis line' },
+        { id: 'right', label: 'Right', title: 'Title to the right of the axis line' },
+      ];
+  const alignOptions: ReadonlyArray<{ id: TitleAlign; label: string; title: string }> = isX
+    ? [
+        { id: 'start', label: 'Left', title: 'Title at the left end of the axis' },
+        { id: 'center', label: 'Centre', title: 'Title centred on the axis' },
+        { id: 'end', label: 'Right', title: 'Title at the right end of the axis' },
+      ]
+    : [
+        { id: 'start', label: 'Bottom', title: 'Title at the bottom end of the axis' },
+        { id: 'center', label: 'Middle', title: 'Title centred on the axis' },
+        { id: 'end', label: 'Top', title: 'Title at the top end of the axis' },
+      ];
+  const numbersSide = axis.numbersSide ?? 'auto';
+  const tp = axis.titlePlacement;
+  const dragged = !!tp?.offsetMm && (tp.offsetMm.x !== 0 || tp.offsetMm.y !== 0);
+  const custom = axis.side !== undefined || numbersSide !== 'auto' || tp !== undefined;
+  const label = (opts: ReadonlyArray<{ id: string; label: string }>, id: string) =>
+    (opts.find((o) => o.id === id)?.label ?? id).toLowerCase();
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid={`${axisKey}-axis-placement`}>
+      <Segmented
+        label="Position"
+        ariaLabel={`${name} axis position`}
+        testId={`${axisKey}-axis-side`}
+        value={side}
+        options={sides}
+        disabled={crossing}
+        title={crossing ? `The ${name} axis runs through its crossing value; clear "Crosses at" to place it on an edge` : undefined}
+        onPick={(id) =>
+          update(
+            (a) => ({ ...a, side: id === defaultSide ? undefined : id }),
+            `Moved the ${name} axis to the ${id}`,
+          )
+        }
+      />
+      <Segmented
+        label="Numbers"
+        ariaLabel={`${name} axis numbers side`}
+        testId={`${axisKey}-axis-numbers`}
+        value={numbersSide}
+        options={numberOptions}
+        onPick={(id) =>
+          update(
+            (a) => ({ ...a, numbersSide: id === 'auto' ? undefined : id }),
+            id === 'auto'
+              ? `${name} axis numbers placed automatically`
+              : `Put the ${name} axis numbers ${label(numberOptions, id)} the line`,
+          )
+        }
+      />
+      <Segmented
+        label="Title"
+        ariaLabel={`${name} axis title side`}
+        testId={`${axisKey}-axis-title-side`}
+        value={tp?.side ?? 'auto'}
+        options={titleSideOptions}
+        onPick={(id) =>
+          setTitle(
+            { side: id },
+            id === 'auto'
+              ? `${name} axis title placed automatically`
+              : `Put the ${name} axis title ${label(titleSideOptions, id)} the line`,
+          )
+        }
+      />
+      <Segmented
+        label="Align"
+        ariaLabel={`${name} axis title alignment`}
+        testId={`${axisKey}-axis-title-align`}
+        value={tp?.align ?? 'center'}
+        options={alignOptions}
+        onPick={(id) =>
+          setTitle({ align: id }, `Aligned the ${name} axis title: ${label(alignOptions, id)}`)
+        }
+      />
+      <span className="sc-section-muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
+        Drag the axis title on the graph to fine-tune it.
+      </span>
+      {(dragged || custom) && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          {dragged && (
+            <button
+              type="button"
+              className="sc-btn sc-btn-sm"
+              data-testid={`${axisKey}-axis-title-reset`}
+              title={`Undo dragging the ${name} axis title`}
+              onClick={() => setTitle({ offsetMm: undefined }, `Reset the ${name} axis title position`)}
+            >
+              Reset title position
+            </button>
+          )}
+          {custom && (
+            <button
+              type="button"
+              className="sc-btn sc-btn-sm"
+              data-testid={`${axisKey}-axis-placement-reset`}
+              title={`Put the ${name} axis, its numbers and its title back where they go automatically`}
+              onClick={() =>
+                update(
+                  (a) => ({ ...a, side: undefined, numbersSide: undefined, titlePlacement: undefined }),
+                  `${name} axis placed automatically`,
+                )
+              }
+            >
+              Automatic
+            </button>
+          )}
+        </div>
       )}
     </div>
   );

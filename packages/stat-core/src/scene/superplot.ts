@@ -39,6 +39,12 @@ import {
   type SceneDocument,
 } from './types.js';
 import { tQuantile } from '../math/distributions.js';
+import {
+  resolveSeriesMarkerStyle,
+  sameSeriesSymbolStyle,
+  seriesLegendMarkerStyle,
+  type SeriesSymbolStyle,
+} from './marker-style.js';
 
 export interface SuperPlotBioReplicate {
   id: string;
@@ -53,6 +59,11 @@ export interface SuperPlotCondition {
   id: string;
   label: string;
   replicates: SuperPlotBioReplicate[];
+  /**
+   * Open / filled experiment-mean symbols and their fill & edge colours for this condition. The
+   * symbols keep each experiment's colour unless a fill / edge colour is set.
+   */
+  symbolStyle?: SeriesSymbolStyle;
 }
 
 export interface SuperPlotRenderInput {
@@ -206,12 +217,23 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
     }
   }
 
-  const legendItems: LegendItem[] = [...bioRegistry.values()].map((reg) => ({
-    label: reg.label,
-    color: bioColors[reg.idx % bioColors.length],
-    swatch: 'circle',
-    markerShape: bioShapes[reg.idx % bioShapes.length],
-  }));
+  // The legend lists experiments, drawn in every condition: its swatches follow the conditions'
+  // symbol settings when all conditions share them.
+  const firstSymbolStyle = input.conditions[0]?.symbolStyle;
+  const sharedSymbolStyle = input.conditions.every((c) => sameSeriesSymbolStyle(c.symbolStyle, firstSymbolStyle))
+    ? firstSymbolStyle
+    : undefined;
+  const legendItems: LegendItem[] = [...bioRegistry.values()].map((reg): LegendItem => {
+    const color = bioColors[reg.idx % bioColors.length];
+    const markerStyle = seriesLegendMarkerStyle(sharedSymbolStyle, color);
+    return {
+      label: reg.label,
+      color,
+      swatch: 'circle',
+      markerShape: bioShapes[reg.idx % bioShapes.length],
+      ...(markerStyle ? { markerStyle } : {}),
+    };
+  });
 
   // Running min / max: spreading a data-sized array overflows the call stack.
   const rawMin = allVals.length > 0 ? allVals.reduce((m, v) => Math.min(m, v), Infinity) : 0;
@@ -486,9 +508,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
 
         pointsLayer.nodes.push(
           createMarkerNode(shape, bx, by, bioR, {
-            fill: color,
-            stroke: '#FFFFFF',
-            strokeWidth: 0.75 * PT_TO_MM,
+            ...resolveSeriesMarkerStyle(cond.symbolStyle, color, { stroke: '#FFFFFF', strokeWidth: 0.75 * PT_TO_MM }),
             dataAttr: { role: 'bio-replicate-mean', condition: cond.label, replicate: b.label },
           }),
         );

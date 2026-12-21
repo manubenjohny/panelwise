@@ -15,6 +15,7 @@ import {
   isTableFigureKind,
   plotResults,
   renderSceneToSvg,
+  sceneNodeBounds,
   type AnalysisResult,
   type ColumnRepresentation,
   type CvdSimulationMode,
@@ -35,6 +36,7 @@ import {
 import { downloadSceneExport, downloadWorkspaceExport, type SceneExportFormat } from '../store/importers';
 import { plotOptionProfile, withXyConnect, withXyShow } from '../store/plotOptions';
 import { useStudio, type InspectorSectionId } from '../store/workspaceStore';
+import { tidyTitlePlacement, withAxis } from './inspector/AxisStyleControls';
 import { fmtNum, Icon } from './UI';
 
 const BASE_PX_PER_MM = 3.7795275591; // 96 CSS px / 25.4 mm
@@ -261,14 +263,15 @@ function resolveAxisValueFromMm(
     for (const node of axesLayer.nodes) {
       if (node.kind !== 'text') continue;
       if (node.id === 'axis-x-title' || node.id === 'axis-y-title') continue;
+      // Tick labels left / right of the plot (Y) or below / above it (X).
       const isTargetTick =
         axis === 'y'
-          ? node.textAnchor === 'end' &&
+          ? ((node.textAnchor === 'end' && node.x < plotBox.x) ||
+              (node.textAnchor === 'start' && node.x > plotBox.x + plotBox.width)) &&
             node.dominantBaseline === 'central' &&
-            node.x < plotBox.x &&
             node.y >= plotBox.y - 1 &&
             node.y <= plotBox.y + plotBox.height + 1
-          : node.y > plotBox.y + plotBox.height &&
+          : (node.y > plotBox.y + plotBox.height || node.y < plotBox.y - 0.5) &&
             node.x >= plotBox.x - 1 &&
             node.x <= plotBox.x + plotBox.width + 1;
       if (!isTargetTick) continue;
@@ -370,14 +373,41 @@ interface RefLineHitBox {
   posMm: number;
 }
 
+/** Area an axis title covers on the sheet (all its lines), in mm. */
+interface AxisTitleHitBox {
+  minX: number;
+  minY: number;
+  maxX: number;
+  maxY: number;
+}
+
 function extractInteractiveGeometry(doc: SceneDocument): {
   brackets: BracketHitBox[];
   legend: LegendHitBox | null;
   refLines: RefLineHitBox[];
+  axisTitles: { x: AxisTitleHitBox | null; y: AxisTitleHitBox | null };
 } {
   const brackets: BracketHitBox[] = [];
   let legend: LegendHitBox | null = null;
   const refLines: RefLineHitBox[] = [];
+  const axisTitles: { x: AxisTitleHitBox | null; y: AxisTitleHitBox | null } = { x: null, y: null };
+
+  // Axis titles may sit inside translated groups (graphs laid out again for moved axes).
+  const walkTitles = (nodes: readonly SceneNode[], tx: number, ty: number) => {
+    for (const n of nodes) {
+      if (n.kind === 'group') {
+        walkTitles(n.children, tx + (n.translateX ?? 0), ty + (n.translateY ?? 0));
+      } else if (n.kind === 'text' && (n.dataAttr?.role === 'axis-x-title' || n.dataAttr?.role === 'axis-y-title')) {
+        const b = sceneNodeBounds(n, tx, ty);
+        if (!b) continue;
+        const key = n.dataAttr.role === 'axis-x-title' ? 'x' : 'y';
+        const cur = axisTitles[key];
+        axisTitles[key] = cur
+          ? { minX: Math.min(cur.minX, b.minX), minY: Math.min(cur.minY, b.minY), maxX: Math.max(cur.maxX, b.maxX), maxY: Math.max(cur.maxY, b.maxY) }
+          : { ...b };
+      }
+    }
+  };
 
   const walk = (nodes: readonly SceneNode[]) => {
     for (const n of nodes) {
@@ -415,8 +445,9 @@ function extractInteractiveGeometry(doc: SceneDocument): {
 
   for (const layer of doc.layers) {
     walk(layer.nodes);
+    walkTitles(layer.nodes, 0, 0);
   }
-  return { brackets, legend, refLines };
+  return { brackets, legend, refLines, axisTitles };
 }
 
 type DragSession =
@@ -467,6 +498,18 @@ type DragSession =
       origPosMm: number;
       curPosMm: number;
       moved: boolean;
+    }
+  | {
+      /** Dragging an axis title: its offset from the automatic position, in mm. */
+      kind: 'axis-title';
+      axis: 'x' | 'y';
+      startClientX: number;
+      startClientY: number;
+      origOffset: { x: number; y: number };
+      curOffset: { x: number; y: number };
+      moved: boolean;
+      lockX: number | null;
+      lockY: number | null;
     }
   | {
       kind: 'inset';
@@ -827,7 +870,10 @@ export function PlotCanvas({
   }, [scene]);
 
   const hitGeom = useMemo(
-    () => (scene ? extractInteractiveGeometry(scene) : { brackets: [], legend: null, refLines: [] }),
+    () =>
+      scene
+        ? extractInteractiveGeometry(scene)
+        : { brackets: [], legend: null, refLines: [], axisTitles: { x: null, y: null } },
     [scene],
   );
 
@@ -1011,7 +1057,10 @@ export function PlotCanvas({
       if (rect) {
         const xMm = (e.clientX - rect.left) / pxPerMm;
         const yMm = (e.clientY - rect.top) / pxPerMm;
-        if (Math.abs(xMm - plotBox.x) < Math.abs(yMm - (plotBox.y + plotBox.height))) {
+        // Nearest axis edge (an X axis may run along the top, a Y axis on the right).
+        const toY = Math.min(Math.abs(xMm - plotBox.x), Math.abs(xMm - (plotBox.x + plotBox.width)));
+        const toX = Math.min(Math.abs(yMm - (plotBox.y + plotBox.height)), Math.abs(yMm - plotBox.y));
+        if (toY < toX) {
           s.setSelectedElement({ kind: 'axis_y' });
           focus = 'y_axis';
         } else {
@@ -1164,6 +1213,23 @@ export function PlotCanvas({
       nextGuides =
         curDrag.axis === 'y' ? { xMm: null, yMm: nextPos } : { xMm: nextPos, yMm: null };
       nextDrag = { ...curDrag, moved: true, curPosMm: nextPos };
+    } else if (curDrag.kind === 'axis-title') {
+      // Snaps back to the automatic position (offset 0) on each axis; Alt drags freely.
+      const snapX = resolveMagneticSnap(curDrag.origOffset.x + dxMm, [{ valueMm: 0, kind: 'anchor' }], pxPerMm, {
+        bypass,
+        previousLockMm: curDrag.lockX,
+      });
+      const snapY = resolveMagneticSnap(curDrag.origOffset.y + dyMm, [{ valueMm: 0, kind: 'anchor' }], pxPerMm, {
+        bypass,
+        previousLockMm: curDrag.lockY,
+      });
+      nextDrag = {
+        ...curDrag,
+        moved: true,
+        curOffset: { x: clampMm(snapX.valueMm, -60, 60), y: clampMm(snapY.valueMm, -60, 60) },
+        lockX: snapX.snapped ? snapX.guideMm : null,
+        lockY: snapY.snapped ? snapY.guideMm : null,
+      };
     } else if (curDrag.kind === 'inset') {
       const nextBox =
         curDrag.mode === 'move'
@@ -1294,6 +1360,20 @@ export function PlotCanvas({
           ),
         }),
         `Dragged ${finished.axis.toUpperCase()} reference line to ${roundedVal}`,
+      );
+    } else if (finished.kind === 'axis-title') {
+      const name = finished.axis.toUpperCase();
+      const off = { x: Math.round(finished.curOffset.x * 10) / 10, y: Math.round(finished.curOffset.y * 10) / 10 };
+      s.updatePlot(
+        plot.id,
+        (p) =>
+          withAxis(p, finished.axis, (a) => ({
+            ...a,
+            titlePlacement: tidyTitlePlacement({ ...(a.titlePlacement ?? {}), offsetMm: off }),
+          })),
+        off.x === 0 && off.y === 0
+          ? `Moved the ${name} axis title back to its automatic position`
+          : `Moved the ${name} axis title`,
       );
     } else if (finished.kind === 'inset') {
       s.updatePlot(
@@ -1457,6 +1537,14 @@ export function PlotCanvas({
       anchorXMm = drag.axis === 'y' ? plotBox.x + plotBox.width / 2 : drag.curPosMm;
       anchorYMm = drag.axis === 'y' ? drag.curPosMm - 2.4 : plotBox.y + 4;
       snapped = false;
+    } else if (drag.kind === 'axis-title') {
+      const box = hitGeom.axisTitles[drag.axis];
+      text = `Δ ${fmtSignedMm(drag.curOffset.x - drag.origOffset.x)}, ${fmtSignedMm(drag.curOffset.y - drag.origOffset.y)} mm`;
+      if (box) {
+        anchorXMm = (box.minX + box.maxX) / 2 + drag.curOffset.x - drag.origOffset.x;
+        anchorYMm = box.minY + drag.curOffset.y - drag.origOffset.y - 2.2;
+      }
+      snapped = drag.lockX !== null || drag.lockY !== null;
     } else if (drag.kind === 'inset') {
       if (drag.mode === 'move') {
         const dx = drag.curBox.x - drag.origBox.x;
@@ -2169,6 +2257,74 @@ export function PlotCanvas({
                     </g>
                   );
                 })()}
+
+              {/* Draggable axis titles (offset from their automatic place; double-click edits the axis) */}
+              {(['x', 'y'] as const).map((axisKey) => {
+                const box = hitGeom.axisTitles[axisKey];
+                if (!box) return null;
+                const axisSpec = axisKey === 'x' ? plot.xAxis : plot.yAxis;
+                const saved = axisSpec.titlePlacement?.offsetMm ?? { x: 0, y: 0 };
+                const isDragging = drag?.kind === 'axis-title' && drag.axis === axisKey;
+                const ddx = isDragging ? drag.curOffset.x - drag.origOffset.x : 0;
+                const ddy = isDragging ? drag.curOffset.y - drag.origOffset.y : 0;
+                const selKind = axisKey === 'x' ? 'axis_x' : 'axis_y';
+                const isSel = s.selectedElement?.kind === selKind;
+                const key = `axis-title:${axisKey}`;
+                const isHovered = !drag && hoveredKey === key;
+                const rx = box.minX - 0.6 + ddx;
+                const ry = box.minY - 0.5 + ddy;
+                const rw = box.maxX - box.minX + 1.2;
+                const rh = box.maxY - box.minY + 1.0;
+                return (
+                  <g key={key}>
+                    <rect
+                      className="sc-overlay-hit"
+                      data-testid={`drag-axis-${axisKey}-title`}
+                      aria-label={`${axisKey.toUpperCase()} axis title: drag to move, double-click to edit`}
+                      x={rx}
+                      y={ry}
+                      width={rw}
+                      height={rh}
+                      fill={isDragging ? 'rgba(15, 118, 110, 0.08)' : isHovered ? 'rgba(29, 78, 216, 0.03)' : 'transparent'}
+                      stroke={isDragging ? 'var(--fit)' : isHovered || isSel ? 'var(--accent)' : 'transparent'}
+                      strokeOpacity={isHovered && !isSel && !isDragging ? 0.5 : 1}
+                      strokeWidth={isDragging ? 1.25 : 1}
+                      strokeDasharray={isDragging ? '3 2' : undefined}
+                      vectorEffect="non-scaling-stroke"
+                      rx={0.6}
+                      style={{ cursor: 'move' }}
+                      onPointerEnter={() => setHoveredKey(key)}
+                      onPointerLeave={() => setHoveredKey((cur) => (cur === key ? null : cur))}
+                      onPointerDown={(ev) => {
+                        ev.stopPropagation();
+                        try {
+                          ev.currentTarget.setPointerCapture(ev.pointerId);
+                        } catch {
+                          /* ignore */
+                        }
+                        s.setSelectedElement({ kind: selKind });
+                        startDrag({
+                          kind: 'axis-title',
+                          axis: axisKey,
+                          startClientX: ev.clientX,
+                          startClientY: ev.clientY,
+                          origOffset: { x: saved.x, y: saved.y },
+                          curOffset: { x: saved.x, y: saved.y },
+                          moved: false,
+                          lockX: null,
+                          lockY: null,
+                        });
+                      }}
+                      onDoubleClick={(ev) => {
+                        ev.stopPropagation();
+                        s.setSelectedElement({ kind: selKind });
+                        if (s.section !== 'graphs') s.setSelection('graphs', plot.id);
+                        s.focusInspectorSection(axisKey === 'x' ? 'x_axis' : 'y_axis');
+                      }}
+                    />
+                  </g>
+                );
+              })}
 
               {/* Draggable Text Annotations & Curve Callouts */}
               {plot.annotations.map((ann) => {

@@ -2225,6 +2225,35 @@ export interface AxisSpec {
    * of the plot area (bottom for X, left for Y). Values outside the axis range sit at its edge.
    */
   crossesAt?: number | null;
+  /**
+   * Which edge of the plot the axis runs along when it does not cross at a value: the X axis at
+   * the 'bottom' (default) or 'top', the Y axis on the 'left' (default) or 'right'. The room for
+   * its numbers and title moves with it.
+   */
+  side?: AxisSide;
+  /**
+   * Which side of the axis line the numbers and ticks go. 'auto' (default): outside the plot (an
+   * axis crossing inside the plot: below for X, left for Y). X axis: 'below' | 'above';
+   * Y axis: 'left' | 'right'.
+   */
+  numbersSide?: AxisLabelSide;
+  /** Where the axis title goes; every part is optional and unset means automatic. */
+  titlePlacement?: AxisTitlePlacement;
+}
+
+/** The plot edge an axis runs along: 'bottom' / 'top' for X, 'left' / 'right' for Y. */
+export type AxisSide = 'bottom' | 'top' | 'left' | 'right';
+
+/** A side of the axis line: 'below' / 'above' for X, 'left' / 'right' for Y; 'auto' decides. */
+export type AxisLabelSide = 'auto' | 'below' | 'above' | 'left' | 'right';
+
+export interface AxisTitlePlacement {
+  /** Side of the axis line. 'auto' (default): beyond the numbers. */
+  side?: AxisLabelSide;
+  /** Along the axis: 'start' (left / bottom end), 'center' (default) or 'end' (right / top end). */
+  align?: 'start' | 'center' | 'end';
+  /** Fine adjustment set by dragging the title on the graph, in mm (+x right, +y down). */
+  offsetMm?: { x: number; y: number };
 }
 
 export type AxisDisplayStyle = 'axis' | 'scale_bar' | 'hidden';
@@ -2332,6 +2361,23 @@ export interface SeriesStyleOverride {
   fillOpacity?: number;
   symbol?: PlotMarkerShape;
   symbolSizePt?: number;
+  /**
+   * Filled (the default) or open symbols. An open symbol is hollow: no fill, its edge drawn in
+   * the data set's colour (or `symbolEdgeColor`).
+   */
+  symbolFill?: 'filled' | 'open';
+  /** Fill colour of filled symbols. Absent: the data set's colour. */
+  symbolFillColor?: string;
+  /**
+   * Edge (outline) colour of the symbols. Absent: filled symbols keep their thin white edge,
+   * open symbols take the data set's colour.
+   */
+  symbolEdgeColor?: string;
+  /**
+   * Edge width in pt; 0 draws no edge. Absent: 0.75 pt on open symbols, 0.5 pt on filled
+   * symbols given an edge colour, otherwise the thin default edge.
+   */
+  symbolEdgeWidthPt?: number;
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'none';
   lineWidthPt?: number;
   visible?: boolean;

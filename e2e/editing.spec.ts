@@ -378,14 +378,15 @@ test.describe('Graph direct manipulation and inspector focus', () => {
       )
       .not.toBe(fillsBefore);
 
-    // Double-click the X axis title from the Style tab → Axes & Fit, X Axis open.
-    await svg.locator('[data-role="axis-x-title"]').dblclick();
+    // Double-click the X axis title (its drag handle sits on it) from the Style tab → Axes & Fit, X Axis open.
+    await expect(svg.locator('[data-role="axis-x-title"]')).toBeVisible();
+    await page.getByTestId('drag-axis-x-title').dblclick();
     await expect(axesFitTab).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-section-id="x_axis"] .sc-section-trigger')).toHaveAttribute('aria-expanded', 'true');
     await expect(inspector).toContainText('axis_x');
 
     // Y axis title → Y Axis open.
-    await svg.locator('[data-role="axis-y-title"]').dblclick();
+    await page.getByTestId('drag-axis-y-title').dblclick();
     await expect(axesFitTab).toHaveAttribute('aria-selected', 'true');
     await expect(page.locator('[data-section-id="y_axis"] .sc-section-trigger')).toHaveAttribute('aria-expanded', 'true');
     await expect(inspector).toContainText('axis_y');

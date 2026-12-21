@@ -102,6 +102,7 @@ import {
   type MarkerShape,
   type PathCommand,
   type SceneDocument,
+  type SceneNode,
 } from './types.js';
 import { plotResults } from './plot-results.js';
 import { tQuantile } from '../math/distributions.js';
@@ -114,6 +115,12 @@ import { buildFigureGraphScene, drawsAsFigureGraph } from './figure-graphs.js';
 import { buildCytometryPlotScene } from './cytometry-plot.js';
 import type { CytometrySet } from '../schema/cytometry-types.js';
 import { referenceLineDash, renderPlotOverlays } from './plot-overlays.js';
+import {
+  resolveSeriesMarkerStyle,
+  seriesLegendMarkerStyle,
+  type FilledMarkerDefaults,
+  type SeriesSymbolStyle,
+} from './marker-style.js';
 import { buildFigureScene } from './figure-scene.js';
 import { drawPlotBaseline } from './plot-baseline.js';
 import {
@@ -218,6 +225,19 @@ function applyCvdHex(hex: string, mode?: CvdSimulationMode): string {
     nb = lum;
   }
   return toHexRgb(l2s(nr), l2s(ng), l2s(nb));
+}
+
+/** A data set's symbol fill / edge settings, its own colours shown through the colour-blind preview. */
+function cvdSymbolStyle(
+  style: SeriesSymbolStyle | undefined,
+  mode: CvdSimulationMode | undefined,
+): SeriesSymbolStyle | undefined {
+  if (!style || !mode || mode === 'none' || (!style.symbolFillColor && !style.symbolEdgeColor)) return style;
+  return {
+    ...style,
+    symbolFillColor: style.symbolFillColor ? applyCvdHex(style.symbolFillColor, mode) : undefined,
+    symbolEdgeColor: style.symbolEdgeColor ? applyCvdHex(style.symbolEdgeColor, mode) : undefined,
+  };
 }
 
 function resolvePaletteColors(
@@ -522,6 +542,9 @@ function toSceneAxisSpec(axis?: SchemaAxisSpec, fallbackLabel?: string): SceneAx
     // Offset axes are trimmed to their tick range unless the user turned trimming off.
     trimToTicks: axis.trimToTicks ?? ((axis.offsetMm ?? 0) > 0 ? true : undefined),
     crossesAt: axis.crossesAt ?? undefined,
+    side: axis.side,
+    numbersSide: axis.numbersSide,
+    titlePlacement: axis.titlePlacement,
   };
 }
 
@@ -1154,12 +1177,14 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
         : override?.lineStyle === 'dotted'
           ? [0.4, 0.7]
           : undefined;
+    const markerStyle = seriesLegendMarkerStyle(cvdSymbolStyle(override, spec?.cvdSimulation), color);
     legendItems.push({
       label: override?.label ?? s.name,
       color,
       swatch: hasFit || hasConnectLine ? 'line-circle' : 'circle',
       markerShape: shape,
       dashArray: dash,
+      ...(markerStyle ? { markerStyle } : {}),
     });
   }
 
@@ -1256,6 +1281,10 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
     const radiusMm = override?.symbolSizePt ? override.symbolSizePt * 0.5 * PT_TO_MM : typo.markerRadiusMm;
     seriesColorMap.set(s.id, color);
     seriesShapeMap.set(s.id, shape);
+    // Open / filled symbols and their fill & edge colours (unchanged styles when the data set sets none).
+    const symbolStyle = cvdSymbolStyle(override, spec?.cvdSimulation);
+    const markerStyle = (defaults: FilledMarkerDefaults, edgeOpacity?: number) =>
+      resolveSeriesMarkerStyle(symbolStyle, color, defaults, { edgeOpacity });
 
     const hasFit = fits.some((nl) => nl.fits.some((f) => f.seriesId === s.id && f.curvePoints.length > 1));
     // A per-series line style keeps its old rule (no line under a fitted curve); the graph-wide
@@ -1324,10 +1353,14 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
             if (xErr && !showMean) pushXErrorBar(xv, yAxis.toMm(iy), xErr, color, s.id, xCapHalfH);
             pointsLayer.nodes.push(
               createMarkerNode(shape, px, yAxis.toMm(iy), behindMean ? radiusMm * 0.7 : radiusMm, {
-                fill: color,
-                fillOpacity: behindMean ? 0.35 : (override?.fillOpacity ?? 0.85),
-                stroke: behindMean ? undefined : '#FFFFFF',
-                strokeWidth: behindMean ? 0 : 0.16,
+                ...markerStyle(
+                  {
+                    fillOpacity: behindMean ? 0.35 : (override?.fillOpacity ?? 0.85),
+                    stroke: behindMean ? undefined : '#FFFFFF',
+                    strokeWidth: behindMean ? 0 : 0.16,
+                  },
+                  behindMean ? 0.5 : undefined,
+                ),
                 clipId,
                 dataAttr: { role: behindMean ? 'replicate-point' : 'data-point', seriesId: s.id },
               }),
@@ -1358,10 +1391,7 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
 
           if (centerDrawable) pointsLayer.nodes.push(
             createMarkerNode(shape, px, py, radiusMm, {
-              fill: color,
-              fillOpacity: override?.fillOpacity ?? 0.9,
-              stroke: '#FFFFFF',
-              strokeWidth: 0.18,
+              ...markerStyle({ fillOpacity: override?.fillOpacity ?? 0.9, stroke: '#FFFFFF', strokeWidth: 0.18 }),
               clipId,
               dataAttr: { role: 'data-point', seriesId: s.id },
             }),
@@ -1402,10 +1432,7 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
         }
         pointsLayer.nodes.push(
           createMarkerNode(shape, px, py, radiusMm, {
-            fill: color,
-            fillOpacity: override?.fillOpacity ?? 0.9,
-            stroke: '#FFFFFF',
-            strokeWidth: 0.18,
+            ...markerStyle({ fillOpacity: override?.fillOpacity ?? 0.9, stroke: '#FFFFFF', strokeWidth: 0.18 }),
             clipId,
             dataAttr: { role: 'data-point', seriesId: s.id },
           }),
@@ -1534,13 +1561,16 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
             Number.isFinite(midYVal) && !(xLog && ecX <= 0) && !(yLog && midYVal <= 0);
           if (ecDrawable && exMm >= box.x && exMm <= box.x + box.width && eyMm >= box.y && eyMm <= box.y + box.height) {
             const guideDash = [2 * PT_TO_MM, 2 * PT_TO_MM];
+            // Guides run to the axes: the X axis may be along the top, the Y axis on the right.
+            const guideXAxisY = spec?.xAxis?.side === 'top' ? box.y : box.y + box.height;
+            const guideYAxisX = spec?.yAxis?.side === 'right' ? box.x + box.width : box.x;
             curveLayer.nodes.push(
               {
                 kind: 'line',
                 x1: exMm,
                 y1: eyMm,
                 x2: exMm,
-                y2: box.y + box.height,
+                y2: guideXAxisY,
                 stroke: color,
                 strokeWidth: 0.5 * PT_TO_MM,
                 strokeDasharray: guideDash,
@@ -1549,7 +1579,7 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
               },
               {
                 kind: 'line',
-                x1: box.x,
+                x1: guideYAxisX,
                 y1: eyMm,
                 x2: exMm,
                 y2: eyMm,
@@ -1654,6 +1684,8 @@ function renderDistributionGroup(
     summary?: GroupDistSummary;
     /** Entered summary data for this group (Mean / error / N tables); `values` then holds just the mean. */
     summaryRow?: { mean: number; err: number | null; n: number | null; format: SubcolumnFormat };
+    /** The data set's open / filled symbol, fill and edge settings (colours already CVD-mapped). */
+    symbolStyle?: SeriesSymbolStyle;
   },
 ): { topYMm: number; hiddenNonPositive: number } {
   const bandLayer = getOrCreateLayer(doc, 'confidence-bands');
@@ -1901,10 +1933,7 @@ function renderDistributionGroup(
       if (py < topYMm) topYMm = py;
       pointsLayer.nodes.push(
         createMarkerNode(shape, px, py, pointR, {
-          fill: color,
-          fillOpacity: 0.85,
-          stroke: '#FFFFFF',
-          strokeWidth: 0.14,
+          ...resolveSeriesMarkerStyle(meta.symbolStyle, color, { fillOpacity: 0.85, stroke: '#FFFFFF', strokeWidth: 0.14 }),
           dataAttr: { role: 'data-point', groupId: meta.groupId },
         }),
       );
@@ -1985,6 +2014,7 @@ export function buildColumnPlotScene(input: ColumnPlotRenderInput): SceneDocumen
       color: applyCvdHex(ov?.color ?? col.color ?? palette[idx % palette.length], spec?.cvdSimulation),
       shape: ov?.symbol ?? MARKER_SHAPES[idx % MARKER_SHAPES.length],
       symbolSizePt: ov?.symbolSizePt,
+      symbolStyle: cvdSymbolStyle(ov, spec?.cvdSimulation),
     };
   });
 
@@ -2019,12 +2049,16 @@ export function buildColumnPlotScene(input: ColumnPlotRenderInput): SceneDocumen
       representation === 'bar_points_sem' ||
       representation === 'bar_only');
 
-  const colLegendItems: LegendItem[] = groupData.map((g) => ({
-    label: g.label,
-    color: g.color,
-    swatch: representation.startsWith('bar') ? 'square' : 'circle',
-    markerShape: g.shape,
-  }));
+  const colLegendItems: LegendItem[] = groupData.map((g): LegendItem => {
+    const markerStyle = seriesLegendMarkerStyle(g.symbolStyle, g.color);
+    return {
+      label: g.label,
+      color: g.color,
+      swatch: representation.startsWith('bar') ? 'square' : 'circle',
+      markerShape: g.shape,
+      ...(markerStyle ? { markerStyle } : {}),
+    };
+  });
   const legendOutsideRight =
     Boolean(spec?.legend?.visible) &&
     spec?.legend?.position === 'outside_right' &&
@@ -2142,7 +2176,7 @@ export function buildColumnPlotScene(input: ColumnPlotRenderInput): SceneDocumen
       yAxis,
       box,
       withSymbolSize(typo, g.symbolSizePt),
-      { groupId: g.id, groupLabel: g.label, showExcluded, summary: g.summary },
+      { groupId: g.id, groupLabel: g.label, showExcluded, summary: g.summary, symbolStyle: g.symbolStyle },
     );
     groupTopMap.set(g.id, topYMm);
     hiddenNonPositive += hiddenHere;
@@ -2344,12 +2378,19 @@ export function buildGroupedPlotScene(input: GroupedPlotRenderInput): SceneDocum
   const groupTypo = table.groups.map((grp) =>
     withSymbolSize(typo, spec?.seriesStyles?.find((s) => s.seriesId === grp.id)?.symbolSizePt),
   );
-  const groupedLegendItems: LegendItem[] = table.groups.map((g, gi) => ({
-    label: spec?.seriesStyles?.find((s) => s.seriesId === g.id)?.label ?? g.name,
-    color: groupColors[gi],
-    swatch: representation.startsWith('bar') ? 'square' : 'circle',
-    markerShape: groupShapes[gi],
-  }));
+  const groupSymbolStyles = table.groups.map((grp) =>
+    cvdSymbolStyle(spec?.seriesStyles?.find((s) => s.seriesId === grp.id), spec?.cvdSimulation),
+  );
+  const groupedLegendItems: LegendItem[] = table.groups.map((g, gi): LegendItem => {
+    const markerStyle = seriesLegendMarkerStyle(groupSymbolStyles[gi], groupColors[gi]);
+    return {
+      label: spec?.seriesStyles?.find((s) => s.seriesId === g.id)?.label ?? g.name,
+      color: groupColors[gi],
+      swatch: representation.startsWith('bar') ? 'square' : 'circle',
+      markerShape: groupShapes[gi],
+      ...(markerStyle ? { markerStyle } : {}),
+    };
+  });
 
   const legendOutsideRight =
     spec?.legend?.visible !== false &&
@@ -2454,7 +2495,7 @@ export function buildGroupedPlotScene(input: GroupedPlotRenderInput): SceneDocum
         yAxis,
         box,
         groupTypo[g] ?? typo,
-        { groupId: `${table.rowLabels[r]}::${grp.id}`, groupLabel: grp.name, showExcluded, summary: cellStats[r][g], summaryRow: cellSummary[r]?.[g] },
+        { groupId: `${table.rowLabels[r]}::${grp.id}`, groupLabel: grp.name, showExcluded, summary: cellStats[r][g], summaryRow: cellSummary[r]?.[g], symbolStyle: groupSymbolStyles[g] },
       ).hiddenNonPositive;
     }
   }
@@ -3752,22 +3793,62 @@ export function buildPlotScene(
   analyses: readonly AnalysisResult[] = [],
   options: BuildPlotSceneOptions = {},
 ): SceneDocument {
+  // An axis moved to the top / right edge (or its numbers or title moved): lay the graph out
+  // again with the room for it on that side.
+  const withMovedAxes = (natural: SceneDocument, render: (w: number, h: number) => SceneDocument): SceneDocument =>
+    natural.metadata?.axisPlacement
+      ? pinGraphTitle(renderAtPlotInsets(render, spec.widthMm, spec.heightMm, axisStyleInsets(spec, natural), natural) ?? natural, natural)
+      : natural;
   // Trace graphs draw their own scale bars from the graph-wide settings.
-  if (spec.kind === 'trace') return buildPlotSceneCore(spec, table, analyses, options);
+  if (spec.kind === 'trace') {
+    return withMovedAxes(buildPlotSceneCore(spec, table, analyses, options), (w, h) =>
+      buildPlotSceneCore({ ...spec, widthMm: w, heightMm: h }, table, analyses, options),
+    );
+  }
   // Cytometry graphs draw their own framed axes.
   if (spec.kind === 'cytometry') return buildPlotSceneCore(spec, table, analyses, options);
   // Volcano, forest, spectrum and raster graphs lay out their own axes.
-  if (drawsAsFigureGraph(spec)) return buildFigureGraphScene(spec, table, options.typography);
-  const resolved = normalizePlotAxisStyles(spec);
-  if (!hasCustomAxisLayout(resolved)) {
-    return drawPlotBaseline(buildPlotSceneCore(resolved, table, analyses, options), resolved);
+  if (drawsAsFigureGraph(spec)) {
+    return withMovedAxes(buildFigureGraphScene(spec, table, options.typography), (w, h) =>
+      buildFigureGraphScene({ ...spec, widthMm: w, heightMm: h }, table, options.typography),
+    );
   }
+  const resolved = normalizePlotAxisStyles(spec);
   // Hidden / scale-bar / offset axes: reclaim or add margin so the plot area uses the space well.
   const render = (w: number, h: number) =>
     drawPlotBaseline(buildPlotSceneCore({ ...resolved, widthMm: w, heightMm: h }, table, analyses, options), resolved);
+  if (!hasCustomAxisLayout(resolved)) {
+    return withMovedAxes(drawPlotBaseline(buildPlotSceneCore(resolved, table, analyses, options), resolved), render);
+  }
   const natural = render(resolved.widthMm, resolved.heightMm);
   const target = axisStyleInsets(resolved, natural);
-  return renderAtPlotInsets(render, resolved.widthMm, resolved.heightMm, target, natural) ?? natural;
+  const out = renderAtPlotInsets(render, resolved.widthMm, resolved.heightMm, target, natural) ?? natural;
+  return natural.metadata?.axisPlacement ? pinGraphTitle(out, natural) : out;
+}
+
+/**
+ * After a graph was laid out again for an axis moved to the top / right, keep its title where the
+ * natural layout put it (at the top, centred on the graph) instead of shifted with the plot.
+ */
+function pinGraphTitle(out: SceneDocument, natural: SceneDocument): SceneDocument {
+  if (out === natural) return out;
+  const want = new Map<string, { x: number; y: number }>();
+  const collect = (n: SceneNode, dx: number, dy: number) => {
+    if (n.kind === 'group') n.children.forEach((c) => collect(c, dx + (n.translateX ?? 0), dy + (n.translateY ?? 0)));
+    else if (n.kind === 'text' && n.dataAttr?.role === 'plot-title' && n.id) want.set(n.id, { x: n.x + dx, y: n.y + dy });
+  };
+  for (const l of natural.layers) l.nodes.forEach((n) => collect(n, 0, 0));
+  if (want.size === 0) return out;
+  const pin = (n: SceneNode, dx: number, dy: number) => {
+    if (n.kind === 'group') n.children.forEach((c) => pin(c, dx + (n.translateX ?? 0), dy + (n.translateY ?? 0)));
+    else if (n.kind === 'text' && n.dataAttr?.role === 'plot-title' && n.id && want.has(n.id)) {
+      const w = want.get(n.id)!;
+      n.x = w.x - dx;
+      n.y = w.y - dy;
+    }
+  };
+  for (const l of out.layers) l.nodes.forEach((n) => pin(n, 0, 0));
+  return out;
 }
 
 function buildPlotSceneCore(
@@ -3809,6 +3890,7 @@ function buildPlotSceneCore(
     const conditions: SuperPlotCondition[] = nested.groups.map((grp) => ({
       id: grp.id,
       label: grp.name,
+      symbolStyle: cvdSymbolStyle(spec.seriesStyles?.find((st) => st.seriesId === grp.id), spec.cvdSimulation),
       replicates: grp.replicates.map((rep, rIdx) => {
         const active: number[] = [];
         const excluded: number[] = [];

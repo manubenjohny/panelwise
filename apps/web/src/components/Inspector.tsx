@@ -49,6 +49,7 @@ import { PictureInspector } from './figure/PictureInspector';
 import { useOpenPicture } from '../store/pictureEditor';
 import { AxisDisplayControls, BaselineControls, LegendPositionReset } from './inspector/AxisStyleControls';
 import { ReferenceLineStyleControls } from './inspector/ReferenceLineControls';
+import { CLEARED_SYMBOL_STYLE, SeriesSymbolStyleControls, hasCustomSeriesStyle } from './inspector/SeriesSymbolStyleControls';
 import { NumField } from './traces/traceControls';
 
 type PlotInspectorTab = 'style' | 'axes_fit' | 'export';
@@ -920,6 +921,12 @@ function PlotInspector({
     );
   };
 
+  // Graphs whose data sets draw symbols that can be open / filled with their own fill & edge colours.
+  const drawsSeriesSymbols =
+    plot.kind === 'xy' ||
+    plot.kind === 'superplot' ||
+    ((plot.kind === 'column' || plot.kind === 'grouped') && plot.representation !== 'bar_only');
+
   const firstSeriesId = seriesEntries[0]?.id ?? plot.seriesStyles[0]?.seriesId ?? 'series-1';
   const primarySeriesOverride =
     plot.seriesStyles.find((st) => st.seriesId === firstSeriesId) ?? plot.seriesStyles[0];
@@ -1610,8 +1617,8 @@ function PlotInspector({
                 <SubAccordion
                   title="Per-Series Color & Symbol"
                   badge={
-                    plot.seriesStyles.filter((st) => st.color || st.symbol || st.lineStyle || st.symbolSizePt).length > 0
-                      ? `${plot.seriesStyles.filter((st) => st.color || st.symbol || st.lineStyle || st.symbolSizePt).length} custom`
+                    plot.seriesStyles.filter(hasCustomSeriesStyle).length > 0
+                      ? `${plot.seriesStyles.filter(hasCustomSeriesStyle).length} custom`
                       : `${seriesEntries.length}`
                   }
                   testId="per-series-style-accordion"
@@ -1673,7 +1680,7 @@ function PlotInspector({
                                   cursor: 'pointer',
                                 }}
                               />
-                              {(ov?.color || ov?.symbol || ov?.lineStyle || ov?.symbolSizePt) && (
+                              {hasCustomSeriesStyle(ov) && (
                                 <button
                                   type="button"
                                   className="sc-btn sc-btn-ghost sc-btn-sm"
@@ -1682,7 +1689,13 @@ function PlotInspector({
                                   onClick={() =>
                                     updateSeriesStyleById(
                                       ser.id,
-                                      { color: undefined, symbol: undefined, lineStyle: undefined, symbolSizePt: undefined },
+                                      {
+                                        color: undefined,
+                                        symbol: undefined,
+                                        lineStyle: undefined,
+                                        symbolSizePt: undefined,
+                                        ...CLEARED_SYMBOL_STYLE,
+                                      },
                                       `Reset ${ser.name} style`,
                                     )
                                   }
@@ -1781,6 +1794,15 @@ function PlotInspector({
                               <span className="sc-field-unit">pt</span>
                             </label>
                           </div>
+                          {drawsSeriesSymbols && (
+                            <SeriesSymbolStyleControls
+                              name={ser.name}
+                              index={idx}
+                              override={ov}
+                              seriesColor={curColor}
+                              onChange={(patch, summary) => updateSeriesStyleById(ser.id, patch, summary)}
+                            />
+                          )}
                         </div>
                       );
                     })}

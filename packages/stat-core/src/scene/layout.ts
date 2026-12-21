@@ -15,6 +15,7 @@ import {
   type SceneDocument,
   type SceneLayer,
   type SceneNode,
+  type SceneStyle,
   getOrCreateLayer,
 } from './types.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
@@ -72,6 +73,16 @@ export interface SceneAxisSpec {
    * Y axis: an X value). Absent: the plot edge. Ignored for a categorical other axis.
    */
   crossesAt?: number;
+  /** Plot edge the axis runs along: X 'bottom' (default) | 'top'; Y 'left' (default) | 'right'. */
+  side?: 'bottom' | 'top' | 'left' | 'right';
+  /** Side of the axis line for ticks and numbers; 'auto' (default) = outside the plot. */
+  numbersSide?: 'auto' | 'below' | 'above' | 'left' | 'right';
+  /** Axis title side, alignment along the axis, and a dragged offset in mm. */
+  titlePlacement?: {
+    side?: 'auto' | 'below' | 'above' | 'left' | 'right';
+    align?: 'start' | 'center' | 'end';
+    offsetMm?: { x: number; y: number };
+  };
 }
 
 export interface ComputedTick {
@@ -913,13 +924,18 @@ export function renderAxesToScene(
   const yLineCrossX = yStyle === 'axis' && !categoricalX
     ? crossMm(ySpec.crossesAt, xAxis, plotBox.x, plotBox.x + plotBox.width)
     : null;
+  // The edge each axis runs along when it does not cross at a value: X at the bottom (default)
+  // or top, Y on the left (default) or right.
+  const xTopSide = xSpec.side === 'top';
+  const yRightSide = ySpec.side === 'right';
   // Offset ("exploded") axes: the axis lines (with their ticks and labels) stand away from the
-  // plot area; the data region itself is unchanged. An axis that crosses inside the plot has none.
+  // plot area on their side; the data region itself is unchanged. An axis that crosses inside the
+  // plot has none.
   const yOffsetMm = yStyle === 'axis' && yLineCrossX === null ? Math.max(0, Math.min(20, ySpec.offsetMm ?? 0)) : 0;
   const xOffsetMm = xStyle === 'axis' && xLineCrossY === null ? Math.max(0, Math.min(20, xSpec.offsetMm ?? 0)) : 0;
   const box: PlotBoxMm = {
-    x: plotBox.x - yOffsetMm,
-    y: plotBox.y,
+    x: yRightSide ? plotBox.x : plotBox.x - yOffsetMm,
+    y: xTopSide ? plotBox.y - xOffsetMm : plotBox.y,
     width: plotBox.width + yOffsetMm,
     height: plotBox.height + xOffsetMm,
   };
@@ -928,12 +944,22 @@ export function renderAxesToScene(
   const minorTickLen = tickLen * 0.5;                // 1.5 pt outward
   const minorTickWidth = 0.5 * PT_TO_MM;
   const bottomY = box.y + box.height;
+  const rightX = box.x + box.width;
   /** Where the axis lines run: the edges, or the crossing values. */
-  const yLineX = yLineCrossX ?? box.x;
-  const xLineY = xLineCrossY ?? bottomY;
+  const yLineX = yLineCrossX ?? (yRightSide ? rightX : box.x);
+  const xLineY = xLineCrossY ?? (xTopSide ? box.y : bottomY);
+  // Which side of its line each axis puts its ticks and numbers: +1 below / right, -1 above /
+  // left. Automatic: outside the plot, so an axis on (or crossing at) the top edge reads above
+  // it and one on the right edge reads to the right; inside the plot, below and left.
+  const xDir =
+    xSpec.numbersSide === 'above' ? -1 : xSpec.numbersSide === 'below' ? 1 : xLineY <= box.y + 0.5 ? -1 : 1;
+  const yDir =
+    ySpec.numbersSide === 'right' ? 1 : ySpec.numbersSide === 'left' ? -1 : yLineX >= rightX - 0.5 ? 1 : -1;
   // When both axes cross inside the plot, the tick labels where they meet would sit on the other
   // axis line, so they are left out (the origin of an I–V plot reads without them).
-  const crossInside = yLineCrossX !== null && yLineX > box.x + 0.5 && xLineCrossY !== null && xLineY < bottomY - 0.5;
+  const xLineInside = xLineCrossY !== null && (xDir > 0 ? xLineY < bottomY - 0.5 : xLineY > box.y + 0.5);
+  const yLineInside = yLineCrossX !== null && (yDir < 0 ? yLineX > box.x + 0.5 : yLineX < rightX - 0.5);
+  const crossInside = xLineInside && yLineInside;
 
   // Optional grid lines (subtle, behind everything)
   if (ySpec.showGrid) {
@@ -1099,7 +1125,7 @@ export function renderAxesToScene(
     const len = t.major ? tickLen : minorTickLen;
     axesLayer.nodes.push({
       kind: 'line',
-      x1: yLineX - len,
+      x1: yLineX + yDir * len,
       y1: t.positionMm,
       x2: yLineX,
       y2: t.positionMm,
@@ -1114,13 +1140,13 @@ export function renderAxesToScene(
       );
       axesLayer.nodes.push({
         kind: 'text',
-        x: yLineX - tickLen - 1.1,
+        x: yLineX + yDir * (tickLen + 1.1),
         y: t.positionMm,
         text: t.label,
         fontFamily: typo.fontFamily,
         fontSizePt: typo.tickLabelSizePt,
         fill: typo.inkColor,
-        textAnchor: 'end',
+        textAnchor: yDir < 0 ? 'end' : 'start',
         dominantBaseline: 'central',
       });
     }
@@ -1149,10 +1175,44 @@ export function renderAxesToScene(
 
     const lineStepMm = yTitlePt * PT_TO_MM * 1.15;
     const halfSpanX = ((yLines.length - 1) * lineStepMm) / 2;
-    const baseTitleX = Math.max(
-      yTitlePt * PT_TO_MM * 0.7 + halfSpanX + 0.5,
-      box.x - tickLen - maxYTickWidthMm - 3.0,
-    );
+    const tp = ySpec.titlePlacement;
+    const tSide = tp?.side === 'left' ? -1 : tp?.side === 'right' ? 1 : yDir;
+    const align = tp?.align ?? 'center';
+    // A crossing axis keeps its title at the plot edge unless the title is placed.
+    const followLine = yLineCrossX !== null && ((tp?.side !== undefined && tp.side !== 'auto') || align !== 'center');
+    const edgePad = yTitlePt * PT_TO_MM * 0.7 + halfSpanX + 0.5;
+    let baseTitleX: number;
+    if (tSide === yDir) {
+      // Beyond the numbers.
+      const ref = followLine || yLineCrossX === null ? yLineX : tSide < 0 ? box.x : rightX;
+      // (On the right it may run past the edge: the graph is then laid out again with room for it.)
+      baseTitleX = tSide < 0
+        ? Math.max(edgePad, ref - tickLen - maxYTickWidthMm - 3.0)
+        : ref + tickLen + maxYTickWidthMm + 3.0;
+    } else {
+      // On the other side of the line from the numbers, next to the line.
+      baseTitleX = yLineX + tSide * (yTitlePt * PT_TO_MM * 0.6 + halfSpanX + 1.2);
+    }
+    // Along the axis: rotated text reads upward, so 'start' sits at the bottom end.
+    let titleY = yTitleY;
+    let titleAnchor: 'start' | 'middle' | 'end' = 'middle';
+    if (align === 'start') {
+      titleY = plotBox.y + plotBox.height;
+      titleAnchor = 'start';
+    } else if (align === 'end') {
+      titleY = plotBox.y;
+      titleAnchor = 'end';
+    }
+    const off = tp?.offsetMm;
+    if (off && (off.x !== 0 || off.y !== 0)) {
+      // Dragged: move by the offset, kept inside the artboard.
+      const len = maxOfAll(yLines.map((l) => estimateTextWidthMm(l, yTitlePt, true)));
+      const minX = yTitlePt * PT_TO_MM * 0.5 + halfSpanX + 0.3;
+      baseTitleX = Math.max(minX, Math.min(doc.widthMm - minX, baseTitleX + (Number.isFinite(off.x) ? off.x : 0)));
+      const lo = titleAnchor === 'start' ? len + 0.8 : titleAnchor === 'middle' ? len / 2 + 0.8 : 0.8;
+      const hi = titleAnchor === 'start' ? doc.heightMm - 0.8 : titleAnchor === 'middle' ? doc.heightMm - len / 2 - 0.8 : doc.heightMm - len - 0.8;
+      titleY = Math.max(lo, Math.min(Math.max(lo, hi), titleY + (Number.isFinite(off.y) ? off.y : 0)));
+    }
 
     for (let li = 0; li < yLines.length; li++) {
       const lineX = baseTitleX - halfSpanX + li * lineStepMm;
@@ -1160,13 +1220,13 @@ export function renderAxesToScene(
         kind: 'text',
         id: li === 0 ? 'axis-y-title' : `axis-y-title-line-${li + 1}`,
         x: lineX,
-        y: yTitleY,
+        y: titleY,
         text: yLines[li],
         fontFamily: typo.fontFamily,
         fontSizePt: yTitlePt,
         fontWeight: 'normal',
         fill: typo.inkColor,
-        textAnchor: 'middle',
+        textAnchor: titleAnchor,
         dominantBaseline: 'central',
         rotateDeg: -90,
         dataAttr: { role: 'axis-y-title' },
@@ -1178,10 +1238,14 @@ export function renderAxesToScene(
 
   // X ticks & labels (numeric or categorical)
   const xTickFontPt = options.xTickFontSizePt ?? typo.tickLabelSizePt;
-  const xTickBaselineY = bottomY + tickLen + xTickFontPt * PT_TO_MM * 1.15 + 0.5;
-  // Numeric tick labels follow a crossing X axis; category labels stay along the bottom edge.
-  const xLineTickBaselineY = xLineY + tickLen + xTickFontPt * PT_TO_MM * 1.15 + 0.5;
-  let xLabelBottomY = xTickBaselineY;
+  const xFontMm = xTickFontPt * PT_TO_MM;
+  /** Baseline of unrotated tick labels on the numbers' side of a line at y = ref. */
+  const xBaselineFrom = (ref: number) =>
+    xDir > 0 ? ref + tickLen + xFontMm * 1.15 + 0.5 : ref - tickLen - xFontMm * 0.43 - 0.5;
+  // Numeric tick labels follow a crossing X axis; category labels stay along the plot edge.
+  const xCatRefY = xLineCrossY !== null ? (xDir > 0 ? bottomY : box.y) : xLineY;
+  /** How far the tick labels reach from their line (to the baseline below, to the top above). */
+  let xLabelReach = tickLen + xFontMm * 1.15 + 0.5;
   if (options.xCategories && options.xCategories.length > 0) {
     const rot = options.rotateXLabelsDeg ?? 0;
     const rad = (Math.abs(rot) * Math.PI) / 180;
@@ -1193,26 +1257,25 @@ export function renderAxesToScene(
         x1: cat.xMm,
         y1: xLineY,
         x2: cat.xMm,
-        y2: xLineY + tickLen,
+        y2: xLineY + xDir * tickLen,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
       });
       axesLayer.nodes.push({
         kind: 'text',
         x: cat.xMm,
-        y: rot ? bottomY + tickLen + 1.4 : xTickBaselineY,
+        y: rot ? xCatRefY + xDir * (tickLen + 1.4) : xBaselineFrom(xCatRefY),
         text: cat.label,
         fontFamily: typo.fontFamily,
         fontSizePt: xTickFontPt,
         fill: typo.inkColor,
-        textAnchor: rot < 0 ? 'end' : rot > 0 ? 'start' : 'middle',
-        dominantBaseline: rot ? 'hanging' : 'auto',
+        textAnchor: rot === 0 ? 'middle' : (rot < 0) === (xDir > 0) ? 'end' : 'start',
+        dominantBaseline: rot && xDir > 0 ? 'hanging' : 'auto',
         rotateDeg: rot || undefined,
       });
     }
     if (rot !== 0) {
-      xLabelBottomY =
-        bottomY + tickLen + 1.4 + maxCatW * Math.sin(rad) + xTickFontPt * PT_TO_MM * Math.cos(rad);
+      xLabelReach = tickLen + 1.4 + maxCatW * Math.sin(rad) + xFontMm * Math.cos(rad);
     }
   } else if (xAxis) {
     for (const t of xAxis.ticks) {
@@ -1223,7 +1286,7 @@ export function renderAxesToScene(
         x1: t.positionMm,
         y1: xLineY,
         x2: t.positionMm,
-        y2: xLineY + len,
+        y2: xLineY + xDir * len,
         stroke: typo.inkColor,
         strokeWidth: t.major ? typo.axisLineWidthMm : minorTickWidth,
       });
@@ -1231,7 +1294,7 @@ export function renderAxesToScene(
         axesLayer.nodes.push({
           kind: 'text',
           x: t.positionMm,
-          y: xLineTickBaselineY,
+          y: xBaselineFrom(xLineY),
           text: t.label,
           fontFamily: typo.fontFamily,
           fontSizePt: typo.tickLabelSizePt,
@@ -1243,25 +1306,49 @@ export function renderAxesToScene(
   }
 
   // X-axis title (auto-shrunk and centered within artboard bounds so it never overflows)
+  let xTitleNodeY: number | null = null;
   if (xSpec.label) {
     const labelText = xSpec.unit ? `${xSpec.label} (${xSpec.unit})` : xSpec.label;
-    const extraOffset = options.rotateXLabelsDeg ? 2.4 : 4.2;
-    const xTitleY = Math.min(
-      doc.heightMm - 1.5,
-      xLabelBottomY + extraOffset,
-    );
     const maxTitleW = Math.max(16, doc.widthMm - 3.0);
     let xTitlePt = typo.axisTitleSizePt;
     const rawW = estimateTextWidthMm(labelText, xTitlePt, true);
     if (rawW > maxTitleW) {
       xTitlePt = Math.max(6.0, xTitlePt * (maxTitleW / rawW));
     }
+    const titleMm = xTitlePt * PT_TO_MM;
+    const tp = xSpec.titlePlacement;
+    const tSide = tp?.side === 'above' ? -1 : tp?.side === 'below' ? 1 : xDir;
+    const align = tp?.align ?? 'center';
+    // A crossing axis keeps its title at the plot edge unless the title is placed.
+    const followLine = xLineCrossY !== null && ((tp?.side !== undefined && tp.side !== 'auto') || align !== 'center');
+    let xTitleY: number;
+    if (tSide === xDir) {
+      // Beyond the tick labels.
+      const ref = followLine || xLineCrossY === null ? xLineY : tSide > 0 ? bottomY : box.y;
+      if (tSide > 0) {
+        const extraOffset = options.rotateXLabelsDeg ? 2.4 : 4.2;
+        xTitleY = Math.min(doc.heightMm - 1.5, ref + xLabelReach + extraOffset);
+      } else {
+        xTitleY = ref - xLabelReach - 1.4 - 0.2 * titleMm;
+      }
+    } else {
+      // On the other side of the line from the numbers, next to the line.
+      xTitleY = tSide > 0 ? xLineY + 1.2 + 0.72 * titleMm : xLineY - 1.2 - 0.2 * titleMm;
+    }
     const finalW = estimateTextWidthMm(labelText, xTitlePt, true);
-    const idealX = box.x + box.width / 2;
-    const clampedX = Math.max(
-      finalW / 2 + 1.2,
-      Math.min(doc.widthMm - finalW / 2 - 1.2, idealX),
-    );
+    const titleAnchor: 'start' | 'middle' | 'end' = align === 'start' ? 'start' : align === 'end' ? 'end' : 'middle';
+    const idealX = align === 'start' ? plotBox.x : align === 'end' ? plotBox.x + plotBox.width : box.x + box.width / 2;
+    const off = tp?.offsetMm;
+    const dx = off && Number.isFinite(off.x) ? off.x : 0;
+    const dy = off && Number.isFinite(off.y) ? off.y : 0;
+    const lo = titleAnchor === 'start' ? 1.2 : titleAnchor === 'middle' ? finalW / 2 + 1.2 : finalW + 1.2;
+    const hi = doc.widthMm - (titleAnchor === 'start' ? finalW + 1.2 : titleAnchor === 'middle' ? finalW / 2 + 1.2 : 1.2);
+    const clampedX = Math.max(lo, Math.min(hi, idealX + dx));
+    if (dy !== 0) {
+      // Dragged: keep it inside the artboard.
+      xTitleY = Math.max(0.8 + 0.75 * titleMm, Math.min(doc.heightMm - 0.8 - 0.22 * titleMm, xTitleY + dy));
+    }
+    xTitleNodeY = xTitleY;
     axesLayer.nodes.push({
       kind: 'text',
       id: 'axis-x-title',
@@ -1272,9 +1359,43 @@ export function renderAxesToScene(
       fontSizePt: xTitlePt,
       fontWeight: 'normal',
       fill: typo.inkColor,
-      textAnchor: 'middle',
+      textAnchor: titleAnchor,
       dataAttr: { role: 'axis-x-title' },
     });
+  }
+
+  // Record where the axes ended up when they left their usual bottom / left edges, so the graph
+  // can be laid out again with the room moved to the top / right (see axisStyleInsets), and so
+  // a legend beside or above the plot stands clear of them.
+  const xCustom =
+    xSpec.side !== undefined || (xSpec.numbersSide ?? 'auto') !== 'auto' || xSpec.titlePlacement !== undefined || xDir < 0;
+  const yCustom =
+    ySpec.side !== undefined || (ySpec.numbersSide ?? 'auto') !== 'auto' || ySpec.titlePlacement !== undefined || yDir > 0;
+  if ((xStyle === 'axis' && xCustom) || (yStyle === 'axis' && yCustom)) {
+    const yTitleNode = axesLayer.nodes
+      .slice(axesStartIdx)
+      .find((n): n is Extract<SceneNode, { kind: 'text' }> => n.kind === 'text' && n.id === 'axis-y-title');
+    const xAbove = (xDir < 0 && xLineY <= box.y + 0.5) || (xTitleNodeY !== null && xTitleNodeY < box.y);
+    const xBelow = (xDir > 0 && xLineY >= bottomY - 0.5) || (xTitleNodeY !== null && xTitleNodeY > bottomY);
+    const yRight = (yDir > 0 && yLineX >= rightX - 0.5) || (yTitleNode !== undefined && yTitleNode.x > rightX);
+    const yLeft = (yDir < 0 && yLineX <= box.x + 0.5) || (yTitleNode !== undefined && yTitleNode.x < box.x);
+    const placement = {
+      x: xStyle !== 'axis' ? undefined : xAbove ? ('top' as const) : xBelow ? ('bottom' as const) : ('none' as const),
+      y: yStyle !== 'axis' ? undefined : yRight ? ('right' as const) : yLeft ? ('left' as const) : ('none' as const),
+    };
+    // Room the axes take beyond the plot's top and right edges.
+    let topMm = 0;
+    let rightMm = 0;
+    for (let i = axesStartIdx; i < axesLayer.nodes.length; i++) {
+      const b = sceneNodeExtent(axesLayer.nodes[i]);
+      if (!b) continue;
+      if (placement.x === 'top') topMm = Math.max(topMm, plotBox.y - b.minY);
+      if (placement.y === 'right') rightMm = Math.max(rightMm, b.maxX - (plotBox.x + plotBox.width));
+    }
+    doc.metadata = {
+      ...doc.metadata,
+      axisPlacement: { ...placement, topBandMm: Math.max(0, topMm), rightBandMm: Math.max(0, rightMm) },
+    };
   }
 
   finishAxisStyles(doc, axesLayer, {
@@ -1291,6 +1412,29 @@ export function renderAxesToScene(
     xCategories: options.xCategories,
     ranges: { start: axesStartIdx, ySpineEnd, xSpineEnd, yPartEnd },
   });
+}
+
+/** Rough extent of an axis line or label (text measured as the exporters estimate it). */
+function sceneNodeExtent(n: SceneNode): { minX: number; minY: number; maxX: number; maxY: number } | null {
+  if (n.kind === 'line') {
+    return { minX: Math.min(n.x1, n.x2), maxX: Math.max(n.x1, n.x2), minY: Math.min(n.y1, n.y2), maxY: Math.max(n.y1, n.y2) };
+  }
+  if (n.kind !== 'text') return null;
+  const w = estimateTextWidthMm(n.text, n.fontSizePt, n.fontWeight === 'bold');
+  const h = n.fontSizePt * PT_TO_MM;
+  const a0 = n.textAnchor === 'middle' ? -w / 2 : n.textAnchor === 'end' ? -w : 0;
+  const base = n.dominantBaseline ?? 'auto';
+  const b0 = base === 'hanging' ? 0 : base === 'middle' || base === 'central' ? -h / 2 : -0.78 * h;
+  const rad = ((n.rotateDeg ?? 0) * Math.PI) / 180;
+  const c = Math.cos(rad);
+  const s = Math.sin(rad);
+  const xs: number[] = [];
+  const ys: number[] = [];
+  for (const [u, v] of [[a0, b0], [a0 + w, b0], [a0, b0 + h], [a0 + w, b0 + h]] as const) {
+    xs.push(n.x + u * c - v * s);
+    ys.push(n.y + u * s + v * c);
+  }
+  return { minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
 }
 
 /**
@@ -1796,6 +1940,12 @@ export interface LegendItem {
   swatch: 'line' | 'circle' | 'square' | 'line-circle' | 'dashed' | 'none';
   markerShape?: MarkerShape;
   dashArray?: number[];
+  /**
+   * Fill and edge of the symbol swatch ('circle' / 'line-circle') when the data set draws open
+   * symbols or sets its own fill / edge colours (`seriesLegendMarkerStyle`). Absent: filled in
+   * `color` with a thin white edge.
+   */
+  markerStyle?: SceneStyle;
 }
 
 export interface ComputedLegendMetrics {
@@ -1959,11 +2109,13 @@ export function renderLegendToScene(
     lx = box.x + 2.0;
     ly = box.y + box.height - legH - 1.5;
   } else if (pos === 'right') {
-    lx = box.x + box.width + 2.0;
+    // Beyond a Y axis drawn on the right.
+    lx = box.x + box.width + 2.0 + (doc.metadata?.axisPlacement?.rightBandMm ?? 0);
     ly = box.y;
   } else if (pos === 'top') {
+    // Above an X axis drawn along the top.
     lx = box.x;
-    ly = Math.max(1.5, box.y - legH - 1.2);
+    ly = Math.max(1.5, box.y - (doc.metadata?.axisPlacement?.topBandMm ?? 0) - legH - 1.2);
   }
 
   const hasOverrideX = options.overrideXMm !== undefined && Number.isFinite(options.overrideXMm);
@@ -2031,7 +2183,7 @@ export function renderLegendToScene(
           sx + swatchW / 2,
           cy,
           Math.max(0.75, typo.markerRadiusMm * 0.9),
-          {
+          it.markerStyle ?? {
             fill: it.color,
             stroke: '#FFFFFF',
             strokeWidth: 0.15,

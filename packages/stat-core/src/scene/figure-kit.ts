@@ -78,6 +78,9 @@ export function figureAxisSpec(axis: AxisSpec | undefined, fallbackLabel: string
     style: axis?.style,
     scaleBar: axis?.scaleBar,
     crossesAt: axis?.crossesAt ?? undefined,
+    side: axis?.side,
+    numbersSide: axis?.numbersSide,
+    titlePlacement: axis?.titlePlacement,
   };
 }
 

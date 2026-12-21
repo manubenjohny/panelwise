@@ -511,6 +511,9 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     max: xMax,
     showGrid: false,
     crossesAt: spec?.xAxis?.crossesAt ?? undefined,
+    side: spec?.xAxis?.side,
+    numbersSide: spec?.xAxis?.numbersSide,
+    titlePlacement: spec?.xAxis?.titlePlacement,
   };
   const ySpec: SceneAxisSpec = {
     label: spec?.yAxis?.title || `${processed.channelName}${unit ? ` (${unit})` : ''}`,
@@ -518,6 +521,9 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     max: yMax,
     showGrid: spec?.yAxis?.showGrid,
     crossesAt: spec?.yAxis?.crossesAt ?? undefined,
+    side: spec?.yAxis?.side,
+    numbersSide: spec?.yAxis?.numbersSide,
+    titlePlacement: spec?.yAxis?.titlePlacement,
   };
   let yToMm = (v: number) => box.y + box.height - ((v - yMin) / (yMax - yMin)) * box.height;
   if (axisStyle === 'axes') {

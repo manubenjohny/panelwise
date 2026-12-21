@@ -251,6 +251,17 @@ export interface SceneMetadata {
   dpiHint?: number;
   /** Physical plot frame bounds in mm for interactive UI hit-testing & snap guides */
   plotBoxMm?: { x: number; y: number; width: number; height: number };
+  /**
+   * Set when an axis was placed away from its usual edge (X along the top, Y on the right,
+   * numbers or title moved): where its labels ended up ('none' = inside the plot only) and how
+   * far the axes reach beyond the plot's top and right edges, in mm.
+   */
+  axisPlacement?: {
+    x?: 'bottom' | 'top' | 'none';
+    y?: 'left' | 'right' | 'none';
+    topBandMm: number;
+    rightBandMm: number;
+  };
   /** Rendered axis domains for interactive UI hit-testing (e.g. ref-line drag) */
   xDomain?: SceneAxisDomainMeta;
   yDomain?: SceneAxisDomainMeta;

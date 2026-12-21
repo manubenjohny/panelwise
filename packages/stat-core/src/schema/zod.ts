@@ -2055,6 +2055,15 @@ export const AxisSpecSchema = z.object({
   offsetMm: z.number().min(0).max(20).finite().optional(),
   trimToTicks: z.boolean().optional(),
   crossesAt: z.number().finite().nullable().optional(),
+  side: z.enum(['bottom', 'top', 'left', 'right']).optional(),
+  numbersSide: z.enum(['auto', 'below', 'above', 'left', 'right']).optional(),
+  titlePlacement: z
+    .object({
+      side: z.enum(['auto', 'below', 'above', 'left', 'right']).optional(),
+      align: z.enum(['start', 'center', 'end']).optional(),
+      offsetMm: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
+    })
+    .optional(),
 });
 
 export const SignificanceBracketOverrideSchema = z.object({
@@ -2140,6 +2149,10 @@ export const SeriesStyleOverrideSchema = z.object({
   fillOpacity: z.number().min(0).max(1).optional(),
   symbol: PlotMarkerShapeSchema.optional(),
   symbolSizePt: z.number().positive().optional(),
+  symbolFill: z.enum(['filled', 'open']).optional(),
+  symbolFillColor: z.string().max(64).optional(),
+  symbolEdgeColor: z.string().max(64).optional(),
+  symbolEdgeWidthPt: z.number().min(0).max(20).optional(),
   lineStyle: z.enum(['solid', 'dashed', 'dotted', 'none']).optional(),
   lineWidthPt: z.number().min(0).optional(),
   visible: z.boolean().optional(),

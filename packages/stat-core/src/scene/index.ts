@@ -7,6 +7,7 @@
  */
 
 export * from './types.js';
+export * from './marker-style.js';
 export * from './vector.js';
 export * from './layout.js';
 export * from './superplot.js';

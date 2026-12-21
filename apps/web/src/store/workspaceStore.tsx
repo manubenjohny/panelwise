@@ -382,6 +382,10 @@ export function applyPlotStylePatch(plot: PlotSpec, style: Partial<PlotSpec>): P
             lineStyle: src.lineStyle ?? ss.lineStyle,
             lineWidthPt: src.lineWidthPt ?? ss.lineWidthPt,
             symbolSizePt: src.symbolSizePt ?? ss.symbolSizePt,
+            symbolFill: src.symbolFill ?? ss.symbolFill,
+            symbolFillColor: src.symbolFillColor ?? ss.symbolFillColor,
+            symbolEdgeColor: src.symbolEdgeColor ?? ss.symbolEdgeColor,
+            symbolEdgeWidthPt: src.symbolEdgeWidthPt ?? ss.symbolEdgeWidthPt,
             fillOpacity: src.fillOpacity ?? ss.fillOpacity,
           };
         })

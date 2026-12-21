@@ -186,11 +186,12 @@ export function neededPlotInsets(doc: SceneDocument, padMm = 0.4): PlotInsetsMm 
       n.kind === 'text' && (n.dataAttr?.role === 'axis-y-title' || n.dataAttr?.role === 'axis-x-title');
     const inner = sceneContentBounds(doc, isTitle);
     if (inner) {
-      if (yTitle) {
+      // (Only for titles on the usual left / bottom sides.)
+      if (yTitle && yTitle.x < box.x) {
         const h = yTitle.fontSizePt * PT_TO_MM;
         need.left = Math.max(need.left, box.x - (inner.minX - 1.9 - 0.55 * h) + padMm);
       }
-      if (xTitle) {
+      if (xTitle && xTitle.y > box.y + box.height) {
         const h = xTitle.fontSizePt * PT_TO_MM;
         const tickBaseline = inner.maxY - 0.22 * h;
         const bottomOfTitle = tickBaseline + 4.2 + 0.25 * h;
@@ -350,13 +351,31 @@ export function axisStyleInsets(
   if (!b) return {};
   const xDrawn = (spec.xAxis?.style ?? 'axis') === 'axis';
   const yDrawn = (spec.yAxis?.style ?? 'axis') === 'axis';
+  // An X axis moved to the top (or a Y axis to the right) leaves its usual edge to the content.
+  const placement = natural.metadata?.axisPlacement;
+  const xAtBottom = xDrawn && (placement?.x ?? 'bottom') === 'bottom';
+  const yAtLeft = yDrawn && (placement?.y ?? 'left') === 'left';
   const target: Partial<PlotInsetsMm> = {};
   const left = nat.left - (b.minX - padMm);
   const bottom = nat.bottom - (H - padMm - b.maxY);
   const right = nat.right + Math.max(0, b.maxX - (W - padMm));
-  const top = nat.top + Math.max(0, padMm * 0.5 - b.minY);
-  target.left = yDrawn ? Math.max(nat.left, left) : Math.max(padMm, left);
-  target.bottom = xDrawn ? Math.max(nat.bottom, bottom) : Math.max(padMm, bottom);
+  let top = nat.top + Math.max(0, padMm * 0.5 - b.minY);
+  if (placement?.x === 'top') {
+    // Keep an X axis along the top clear of the graph title above it.
+    let titleBottom = -Infinity;
+    const walk = (n: SceneNode) => {
+      if (n.kind === 'text' && n.dataAttr?.role === 'plot-title') {
+        titleBottom = Math.max(titleBottom, n.y + 0.25 * n.fontSizePt * PT_TO_MM);
+      } else if (n.kind === 'group') n.children.forEach(walk);
+    };
+    for (const l of natural.layers) l.nodes.forEach(walk);
+    if (Number.isFinite(titleBottom)) {
+      const rest = sceneContentBounds(natural, (n) => n.kind === 'text' && n.dataAttr?.role === 'plot-title');
+      if (rest) top = Math.max(top, nat.top + (titleBottom + 1.2 - rest.minY));
+    }
+  }
+  target.left = yAtLeft ? Math.max(nat.left, left) : Math.max(padMm, left);
+  target.bottom = xAtBottom ? Math.max(nat.bottom, bottom) : Math.max(padMm, bottom);
   if (right > nat.right + 0.05) target.right = right;
   if (top > nat.top + 0.05) target.top = top;
   return target;
