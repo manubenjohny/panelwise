@@ -1320,7 +1320,9 @@ mod tests {
             Some("../../web/dist")
         );
 
-        let expected_csp = "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:47841 ws://localhost:47841 http://127.0.0.1:47842 http://localhost:47842 ipc: http://ipc.localhost; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none';";
+        // 'wasm-unsafe-eval' lets the app compile WebAssembly (RDKit draws chemical structures from
+        // SMILES / MOL); it does not allow eval() of JavaScript.
+        let expected_csp = "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ws://127.0.0.1:47841 ws://localhost:47841 http://127.0.0.1:47842 http://localhost:47842 ipc: http://ipc.localhost; img-src 'self' data: blob:; font-src 'self' data:; worker-src 'self' blob:; base-uri 'none'; form-action 'none'; object-src 'none'; frame-ancestors 'none';";
         assert_eq!(conf["app"]["security"]["csp"].as_str(), Some(expected_csp));
 
         let main_win = &conf["app"]["windows"][0];
