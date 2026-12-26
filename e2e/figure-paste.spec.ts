@@ -5,7 +5,7 @@
 import { plotEmf, plotPdf } from '../apps/web/test/drawings';
 import { expect, openSample, test, type Page } from './support';
 
-/** A made-up plot, 60 × 45 mm, whose axes box is 40 × 30 mm and drawn in a colour of its own. */
+/** A made-up plot on a 60 × 45 mm page, whose axes box is 40 × 30 mm and drawn in a colour of its own. */
 const plotSvg = (color: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="45mm" viewBox="0 0 60 45"><rect x="10" y="5" width="40" height="30" fill="none" stroke="${color}" stroke-width="0.2"/><text x="24" y="42" font-size="3" font-family="Arial">Time (s)</text></svg>`;
 const styledSvg =
@@ -89,6 +89,9 @@ async function drawnMm(page: Page, color: string) {
 }
 
 test.describe('pasting and dropping onto a figure', () => {
+  /** What the plots above measure without the white space around them. */
+  const ARTWORK = '41.2 × 38.9 mm';
+
   test('Ctrl+V adds a copied plot as vector at its original size, off the other panels, in one undo step', async ({ page }) => {
     await openFigure(page);
     const before = await panels(page);
@@ -96,7 +99,7 @@ test.describe('pasting and dropping onto a figure', () => {
     await page.keyboard.press('Control+V');
 
     await expect(status(page)).toContainText('3 panels');
-    await expect(page.getByText('at its original size (60 × 45 mm)')).toBeVisible();
+    await expect(page.getByText(`at its original size (${ARTWORK}), cropped to the artwork`)).toBeVisible();
     const axes = await drawnMm(page, '#0b7285');
     expect(axes).toHaveLength(1);
     expect(axes[0].w).toBeCloseTo(40, 1);
@@ -109,11 +112,11 @@ test.describe('pasting and dropping onto a figure', () => {
     const id = after[2].id;
     await page.getByTestId(`composer-panel-${id}`).click();
     await page.getByTestId('composer-panel-properties').click();
-    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (60 × 45 mm)');
+    await expect(page.getByTestId('diagram-size')).toHaveText(`At original size (${ARTWORK})`);
     await page.getByTestId('composer-layout-autofit').click();
     await expect(page.getByTestId('diagram-size')).toContainText('% of original size');
     await page.getByTestId('diagram-original-size').click();
-    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (60 × 45 mm)');
+    await expect(page.getByTestId('diagram-size')).toHaveText(`At original size (${ARTWORK})`);
     expect((await drawnMm(page, '#0b7285'))[0].w).toBeCloseTo(40, 1);
     expect(overlapping(await panels(page))).toEqual([]);
 
@@ -146,12 +149,12 @@ test.describe('pasting and dropping onto a figure', () => {
     await copyDrawing(page, null);
     await asDesktopApp(page, { pdf: plotPdf('#0b7285'), emf: plotEmf('#c2185b') });
     await page.keyboard.press('Control+V');
-    await expect(page.getByText('Added "Pasted drawing.pdf" at its original size (60 × 45 mm)')).toBeVisible();
+    await expect(page.getByText(/Added "Pasted drawing\.pdf" at its original size \(4\d(\.\d)? × 3\d(\.\d)? mm\), cropped to the artwork/)).toBeVisible();
     await expect(status(page)).toContainText('3 panels');
 
     await asDesktopApp(page, { emf: plotEmf('#c2185b') });
     await page.keyboard.press('Control+V');
-    await expect(page.getByText('Added "Pasted drawing.emf" at its original size (60 × 45 mm)')).toBeVisible();
+    await expect(page.getByText(/Added "Pasted drawing\.emf" at its original size \(4\d(\.\d)? × 3\d(\.\d)? mm\), cropped to the artwork/)).toBeVisible();
     await expect(status(page)).toContainText('4 panels');
 
     for (const color of ['#0b7285', '#c2185b']) {
@@ -161,6 +164,47 @@ test.describe('pasting and dropping onto a figure', () => {
       expect(axes[0].h).toBeCloseTo(30, 1);
     }
     expect(overlapping(await panels(page))).toEqual([]);
+  });
+
+  test('an illustration saved on a full page comes in without the page, which can be shown again', async ({ page }) => {
+    await openFigure(page);
+    const before = await panels(page);
+    // A letter-size page, as Canvas X and Illustrator save it, with a small drawing near one corner.
+    const art = '<rect width="216" height="279" fill="#ffffff"/><rect x="20" y="25" width="50" height="40" fill="none" stroke="#0b7285" stroke-width="0.4"/><text x="30" y="50" font-size="3" font-family="Arial">Channel</text>';
+    await copyDrawing(page, `<svg xmlns="http://www.w3.org/2000/svg" width="216mm" height="279mm" viewBox="0 0 216 279">${art}</svg>`);
+    await page.keyboard.press('Control+V');
+    await expect(page.getByText('at its original size (51.4 × 41.4 mm), cropped to the artwork')).toBeVisible();
+    const added = (await panels(page))[2];
+    expect(added.w).toBeLessThan(52);
+    expect(added.h).toBeLessThan(48);
+    expect((await drawnMm(page, '#0b7285'))[0].w).toBeCloseTo(50, 1);
+
+    await page.getByTestId(`composer-panel-${added.id}`).click();
+    await page.getByTestId('composer-panel-properties').click();
+    const shown = page.getByRole('radiogroup', { name: 'Part of the drawing shown' });
+    await expect(shown.getByRole('radio', { name: 'Artwork' })).toBeChecked();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/artwork.png` });
+    await shown.getByRole('radio', { name: 'Whole page' }).click();
+    await expect(shown.getByRole('radio', { name: 'Whole page' })).toBeChecked();
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/wholepage.png` });
+    const whole = (await panels(page))[2];
+    expect(whole.w).toBeLessThanOrEqual(174);
+    expect(whole.h / whole.w).toBeGreaterThan(1.2);
+    // Neither choice changes the size of anything else.
+    const sizes = (list: Box[]) => list.slice(0, 2).map((p) => [p.w, p.h]);
+    expect(sizes(await panels(page))).toEqual(sizes(before));
+
+    await shown.getByRole('radio', { name: 'Artwork' }).click();
+    const back = (await panels(page))[2];
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/artwork-again.png` });
+    expect(back.w / back.h).toBeCloseTo(added.w / added.h, 1);
+    expect(sizes(await panels(page))).toEqual(sizes(before));
+
+    // A crop of the user's own is neither.
+    await page.getByLabel('Crop left percent').fill('0');
+    await page.getByLabel('Crop left percent').press('Enter');
+    await expect(shown.getByRole('radio', { name: 'Artwork' })).not.toBeChecked();
+    await expect(shown.getByRole('radio', { name: 'Whole page' })).not.toBeChecked();
   });
 
   test('pasting text into a field, or cells onto a figure, adds no panel', async ({ page }) => {

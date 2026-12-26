@@ -19,6 +19,8 @@ import {
   maxWidthMmAt,
   panelPictureResolution,
   PRINT_MIN_PPI,
+  drawingAreaShown,
+  drawingArtworkCrop,
   drawingKeepScale,
   drawingOriginalSizeMm,
   drawingTextSizePt,
@@ -69,7 +71,7 @@ function CropFields({ crop, onChange }: { crop: PanelImageCrop | undefined; onCh
       {(['left', 'top', 'right', 'bottom'] as const).map((k) => (
         <label key={k} style={{ display: 'flex', flexDirection: 'column', gap: 2, fontSize: 10.5, color: 'var(--mute)' }}>
           <span>{k[0].toUpperCase() + k.slice(1)} %</span>
-          <NumberInput value={pct(c[k])} min={0} max={90} step={1} ariaLabel={`Crop ${k} percent`} onCommit={(v) => set(k, v)} />
+          <NumberInput value={pct(c[k])} min={0} max={90} step={1} ariaLabel={`Crop ${k} percent`} compact onCommit={(v) => set(k, v)} />
         </label>
       ))}
     </div>
@@ -374,7 +376,8 @@ export function PanelPropertiesCard({
     const atOriginal = originalSize ? setPanelToOriginalSize(layout, panel.id, ws) : null;
     const mm = (v: number) => (Math.round(v * 10) / 10).toString();
     const keep = c.keepSizes;
-    const drawing = keep ? resolveDiagramDrawing(ws, c) : null;
+    const drawing = resolveDiagramDrawing(ws, c);
+    const artwork = drawing ? drawingArtworkCrop(drawing) : null;
     const textPt = keep && drawing ? drawingTextSizePt(drawing, keep.scale) : null;
     const shown = keep ? panelKeptTextShare(layout, panel, ws) : null;
     const setKeep = (next: DiagramPanelContent['keepSizes'], summary: string) =>
@@ -449,6 +452,19 @@ export function PanelPropertiesCard({
               </div>
             )}
           </>
+        )}
+        {drawing && artwork && (
+          <Row label="Show">
+            <Segmented<'artwork' | 'page' | 'custom'>
+              label="Part of the drawing shown"
+              value={drawingAreaShown(drawing, c.crop)}
+              options={[
+                { id: 'artwork', label: 'Artwork', title: 'Only the drawing itself, without the empty page around it' },
+                { id: 'page', label: 'Whole page', title: 'The page as it was saved, with its white space' },
+              ]}
+              onChange={(area) => onContent({ ...c, crop: area === 'artwork' ? artwork : undefined }, area === 'artwork' ? 'Cropped to the artwork' : 'Showed the whole page')}
+            />
+          </Row>
         )}
         <div className="sc-field-label">Crop</div>
         <CropFields crop={c.crop} onChange={(crop) => onContent({ ...c, crop }, 'Cropped diagram')} />

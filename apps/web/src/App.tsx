@@ -269,7 +269,7 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     tab: 'plot',
     icon: 'layout',
     title: 'Paste or Drop Plots, Drawings and Pictures onto a Figure',
-    description: 'Copy in Illustrator, Canvas X, Prism, PowerPoint or a plotting program and paste on the figure page. SVG, PDF, AI and EMF drawings stay vector and keep their size. BioRender does not copy to other programs: export the figure and drop the file.',
+    description: 'Copy in Illustrator, Canvas X, Prism, PowerPoint or a plotting program and paste on the figure page. SVG, PDF, AI and EMF drawings stay vector and keep their size, and come in without the empty page around them (Properties > Show: Whole page brings it back). BioRender does not copy to other programs: export the figure and drop the file.',
     shortcut: '⌘V',
   },
   {

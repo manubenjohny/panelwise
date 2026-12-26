@@ -44,13 +44,17 @@ import {
   renderSceneToSvg,
   renderWorkspaceGraph,
   resolveDiagramDrawing,
+  drawingAreaShown,
+  drawingArtworkCrop,
   setLayoutCellSpan,
   swapLayoutPanels,
   type CvdSimulationMode,
   type FigureLayoutTemplate,
   type JournalPresetId,
   type LayoutPanel,
+  type DiagramPanelContent,
   type LayoutPanelContent,
+  type SigCurveWorkspace,
   type LayoutSpec,
   type MoleculePanelContent,
   type PanelInset,
@@ -67,7 +71,7 @@ import {
   exportSceneToSvg,
   JOURNAL_PRESETS,
 } from '@sigcurve/stat-data';
-import { importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
+import { cropAlike, importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
 import { figurePasteFiles, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
@@ -625,6 +629,13 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
     try {
       const imported = await importFigureFile(file);
+      // A drawing that showed just its artwork does so with the new file too; the user's own crop stays.
+      const cropOf = (content: DiagramPanelContent, assets: SigCurveWorkspace['assets']) => {
+        const old = resolveDiagramDrawing({ assets }, content);
+        if (!old || imported.content.kind !== 'diagram') return content.crop;
+        const shown = drawingAreaShown(old, content.crop);
+        return shown === 'artwork' || (shown === 'page' && !drawingArtworkCrop(old)) ? imported.content.crop : content.crop;
+      };
       s.commitWorkspace(
         (prev) => ({
           ...prev,
@@ -641,8 +652,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                           content: {
                             ...p.content,
                             assetId: (imported.content as { assetId: string }).assetId,
-                            ...(imported.content.kind === 'diagram'
-                              ? { drawingAssetId: imported.content.drawingAssetId }
+                            ...(imported.content.kind === 'diagram' && p.content.kind === 'diagram'
+                              ? { drawingAssetId: imported.content.drawingAssetId, crop: cropOf(p.content, prev.assets) }
                               : {}),
                             // Fluorescence channels come (or go) with the new file.
                             ...(imported.content.kind === 'image'
@@ -711,6 +722,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       s.notify(problems.join('. ') || 'Nothing to add');
       return;
     }
+    if (read.length > 1) cropAlike(read.map((r) => r.imported)).forEach((imported, i) => (read[i].imported = imported));
     const pictures = read.map(({ id, imported }) => ({ id, content: imported.content, aspect: imported.aspect }));
     const newAssets = read.flatMap((r) => r.imported.assets);
     const options = { cellIndex: target.cellIndex, atMm: target.atMm };
@@ -741,6 +753,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const mm = size ? `${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm` : '';
       done = `Added "${only.name}"`;
       if (placed && panel) done += isAtOriginalSize(placed, panel, ws) ? ` at its original size (${mm})` : `, scaled to fit (original size ${mm})`;
+      if (only.imported.content.kind === 'diagram' && only.imported.content.crop) done += ', cropped to the artwork';
     }
     const notes = noteCount(read.reduce((n, r) => n + r.imported.warnings.length, 0));
     s.notify([done + notes, target.note, ...problems].filter(Boolean).join('. '));

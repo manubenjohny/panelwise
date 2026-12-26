@@ -10,6 +10,7 @@ export * from './types.js';
 export * from './marker-style.js';
 export * from './vector.js';
 export * from './drawing-resize.js';
+export * from './drawing-artwork.js';
 export * from './layout.js';
 export * from './superplot.js';
 export * from './survival-plot.js';

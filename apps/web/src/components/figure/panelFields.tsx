@@ -50,6 +50,7 @@ export function NumberInput({
   placeholder,
   ariaLabel,
   testId,
+  compact,
 }: {
   value: number | undefined;
   onCommit: (v: number | undefined) => void;
@@ -59,6 +60,8 @@ export function NumberInput({
   placeholder?: string;
   ariaLabel: string;
   testId?: string;
+  /** Less space beside the number, for narrow columns. */
+  compact?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
@@ -76,6 +79,7 @@ export function NumberInput({
     <input
       type="number"
       className="sc-input"
+      style={compact ? { paddingLeft: 5, paddingRight: 2 } : undefined}
       aria-label={ariaLabel}
       data-testid={testId}
       min={min}

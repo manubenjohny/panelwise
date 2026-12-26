@@ -9,8 +9,12 @@
 import {
   VECTOR_DRAWING_MIME,
   applyRasterFallbacks,
+  drawingArtworkCrop,
+  drawingArtworkCrops,
   parseSvgDiagram,
+  resolveDiagramDrawing,
   type LayoutPanelContent,
+  type PanelImageCrop,
   type PendingRaster,
   type RasterFallbackResult,
   type VectorDrawing,
@@ -98,9 +102,10 @@ function drawingAsset(drawing: VectorDrawing, name: string): WorkspaceAsset {
   };
 }
 
-function aspectOf(drawing: VectorDrawing): number {
-  const vb = drawing.viewBox;
-  return vb.width > 0 && vb.height > 0 ? vb.height / vb.width : 0.75;
+function aspectOf(drawing: VectorDrawing, crop: PanelImageCrop | null): number {
+  const w = drawing.viewBox.width * (1 - (crop ? crop.left + crop.right : 0));
+  const h = drawing.viewBox.height * (1 - (crop ? crop.top + crop.bottom : 0));
+  return w > 0 && h > 0 ? h / w : 0.75;
 }
 
 /** Convert an SVG/PDF/EMF/EPS original into a vector drawing (SVG filters/masks drawn at 600 dpi). */
@@ -194,16 +199,31 @@ export async function importFigureFile(file: File): Promise<ImportedFigureAsset>
       note: drawing.sourceApp ? `Made with ${drawing.sourceApp}` : undefined,
     };
     const converted = drawingAsset(drawing, name);
+    // Only the artwork, not the page around it (Properties can show the whole page again).
+    const crop = drawingArtworkCrop(drawing);
     return {
       kind: 'diagram',
       assets: [original, converted],
-      content: { kind: 'diagram', assetId: original.id, drawingAssetId: converted.id, fit: 'contain' },
-      aspect: aspectOf(drawing),
+      content: { kind: 'diagram', assetId: original.id, drawingAssetId: converted.id, fit: 'contain', ...(crop ? { crop } : {}) },
+      aspect: aspectOf(drawing, crop),
       warnings: diagramWarnings(drawing),
     };
   }
 
   throw new Error(`"${name}" is not a ${PICTURE_TYPES} file`);
+}
+
+/** Files added together: drawings on pages of the same size are cropped alike, so matching plots stay in line. */
+export function cropAlike(read: readonly ImportedFigureAsset[]): ImportedFigureAsset[] {
+  const drawings = read.map((r) => (r.content.kind === 'diagram' ? resolveDiagramDrawing({ assets: r.assets }, r.content) : null));
+  const crops = drawingArtworkCrops(drawings.filter((d): d is VectorDrawing => d !== null));
+  let next = 0;
+  return read.map((r, i) => {
+    const drawing = drawings[i];
+    if (!drawing || r.content.kind !== 'diagram') return r;
+    const crop = crops[next++];
+    return { ...r, content: { ...r.content, crop: crop ?? undefined }, aspect: aspectOf(drawing, crop) };
+  });
 }
 
 /** True for files the figure composer can place as a picture or diagram. */

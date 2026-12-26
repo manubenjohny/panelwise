@@ -217,7 +217,7 @@ test.describe('panels on a figure', () => {
     const d = (await panels(page))[2];
     await page.getByTestId(`composer-panel-${d.id}`).click();
     await page.getByTestId('composer-panel-properties').click();
-    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (90 × 60 mm)');
+    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (71.3 × 55 mm)');
     const original = await drawn(page);
     expect(original.text[0]).toBeCloseTo(3, 2);
     expect(original.axes[0].line).toBeCloseTo(0.3, 2);
@@ -246,7 +246,8 @@ test.describe('panels on a figure', () => {
     await page.getByTestId('diagram-text-size').press('Enter');
     expect((await drawn(page)).text[0]).toBeCloseTo((6 * 25.4) / 72, 2);
 
+    // Scaled as a whole again: 60 mm of the 71.3 mm drawing.
     await page.getByTestId('diagram-keep-sizes').uncheck();
-    expect((await drawn(page)).text[0]).toBeLessThan(2.2);
+    expect((await drawn(page)).text[0]).toBeCloseTo((3 * 60) / 71.3, 1);
   });
 });

@@ -18,7 +18,7 @@
   - Graphs from data tables (XY, column, grouped, nested, contingency, survival, parts of whole, multiple variables).
   - Continuous recordings (electrophysiology sweeps, ΔF/F and other imaging traces) drawn with scale bars instead of axes.
   - Images such as blots, gels and micrographs (PNG, JPEG, TIFF), with crop and scale bar.
-  - Vector diagrams from Illustrator, Inkscape or BioRender (SVG, PDF, EPS), which can keep their text, line and symbol sizes while the panel is resized.
+  - Vector diagrams from Illustrator, Inkscape or BioRender (SVG, PDF, EPS), which come in without the empty page around them and can keep their text, line and symbol sizes while the panel is resized.
   - Text, arrows, lines, boxes and brackets.
 - **Analysis next to the figure.**
   - t tests, one- and two-way ANOVA with the usual multiple-comparison methods, mixed-effects models, nonparametric tests, survival, ROC and contingency analyses.

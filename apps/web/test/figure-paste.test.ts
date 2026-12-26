@@ -82,7 +82,9 @@ describe('drawings copied in other programs (desktop app)', () => {
     desktop({ emf: plotEmf('#0b7285') });
     const out = await paste({}, new Set(['Pasted drawing.emf']));
     expect(names(out)).toEqual(['Pasted drawing 2.emf']);
-    expect(out.imported?.aspect).toBeCloseTo(0.75, 5);
+    // Its 40 × 30 mm axes, half a line and 0.5 mm of margin: not the page they were on.
+    expect(out.imported?.content).toMatchObject({ crop: { left: expect.any(Number), bottom: expect.any(Number) } });
+    expect(out.imported?.aspect).toBeCloseTo(31.2 / 41.2, 2);
   });
 
   it('goes on to the next form when one cannot be read', async () => {
