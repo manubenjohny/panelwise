@@ -3377,6 +3377,7 @@ dependencies = [
  "tokio-tungstenite",
  "toml_edit 0.22.27",
  "url",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

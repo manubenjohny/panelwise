@@ -22,6 +22,7 @@ export * from './plot-insets.js';
 export * from './figure-scene.js';
 export * from './image-annotations.js';
 export * from './figure-squaring.js';
+export * from './figure-pictures.js';
 export * from './picture-pieces.js';
 export * from './figure-layouts.js';
 export * from './plot-baseline.js';

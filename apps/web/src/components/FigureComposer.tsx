@@ -11,6 +11,9 @@ import {
 import {
   addPanelToLayout,
   applyLayoutTemplate,
+  addFigurePictures,
+  drawingOriginalSizeMm,
+  isAtOriginalSize,
   respacePicturePanel,
   squareUpLayout,
   findFreePanelRect,
@@ -57,7 +60,8 @@ import {
   exportSceneToSvg,
   JOURNAL_PRESETS,
 } from '@sigcurve/stat-data';
-import { importFigureFile, isFigureFileName, PICTURE_ACCEPT } from '../store/figureAssets';
+import { importFigureFile, isFigureFileName, PICTURE_ACCEPT, type ImportedFigureAsset } from '../store/figureAssets';
+import { figurePasteFiles, freeAssetName, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
@@ -120,6 +124,11 @@ const CVD_OPTIONS: Array<{ id: CvdSimulationMode; label: string; title: string }
 function canHoldStructure(p: LayoutPanel): boolean {
   const k = p.content?.kind;
   return k ? k === 'image' || k === 'diagram' : Boolean(p.plotId);
+}
+
+/** " (2 notes in its properties)" when the importer had something to say. */
+function noteCount(n: number): string {
+  return n > 0 ? ` (${n} note${n > 1 ? 's' : ''} in the properties)` : '';
 }
 
 function formatMm(value: number): string {
@@ -570,78 +579,126 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     return panel.id;
   };
 
+  /** Swap the file behind a picture or diagram panel, keeping its fit, crop, scale bar and border. */
+  const replaceFigureFile = async (file: File, panelId: string) => {
+    if (!isFigureFileName(file.name)) {
+      s.notify(`"${file.name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
+      return;
+    }
+    try {
+      const imported = await importFigureFile(file);
+      s.commitWorkspace(
+        (prev) => ({
+          ...prev,
+          assets: [...(prev.assets ?? []), ...imported.assets],
+          layouts: prev.layouts.map((l) =>
+            l.id === layout.id
+              ? {
+                  ...l,
+                  panels: l.panels.map((p) =>
+                    p.id === panelId && p.content?.kind === imported.content.kind
+                      ? {
+                          ...p,
+                          // New file, same fit / crop / scale bar / border.
+                          content: {
+                            ...p.content,
+                            assetId: (imported.content as { assetId: string }).assetId,
+                            ...(imported.content.kind === 'diagram'
+                              ? { drawingAssetId: imported.content.drawingAssetId }
+                              : {}),
+                            // Fluorescence channels come (or go) with the new file.
+                            ...(imported.content.kind === 'image'
+                              ? { channels: imported.content.channels, channelView: imported.content.channels ? (imported.content.channelView ?? { mode: 'merge' }) : undefined }
+                              : {}),
+                            // A spliced picture: the new file replaces the first piece.
+                            ...(p.content.kind === 'image' && p.content.pieces?.length
+                              ? {
+                                  pieces: p.content.pieces.map((pc, i) =>
+                                    i === 0 ? { ...pc, assetId: (imported.content as { assetId: string }).assetId } : pc,
+                                  ),
+                                }
+                              : {}),
+                          } as LayoutPanelContent,
+                        }
+                      : p,
+                  ),
+                }
+              : l,
+          ),
+        }),
+        { action: 'edit_layout', targetId: layout.id, summary: `Replaced with "${file.name}"` },
+      );
+      s.notify(`Added "${file.name}"${noteCount(imported.warnings.length)}`);
+    } catch (err) {
+      s.notify(`Could not add "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
+  /**
+   * Add picture and drawing files as panels, in one undo step. Several go side by side; a drawing
+   * that states its real size is placed at that size when it fits the page.
+   */
   const addFigureFiles = async (
     files: File[],
-    target: { cellIndex?: number | null; atMm?: { x: number; y: number }; replacePanelId?: string } = {},
+    target: { cellIndex?: number | null; atMm?: { x: number; y: number }; replacePanelId?: string; note?: string | null } = {},
   ) => {
-    for (const file of files) {
+    if (target.replacePanelId) {
+      if (files[0]) await replaceFigureFile(files[0], target.replacePanelId);
+      return;
+    }
+    // By name (plot 2 before plot 10), so the panel letters follow the file names.
+    const ordered = files.length > 1 ? [...files].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true })) : files;
+    const read: Array<{ id: string; name: string; imported: ImportedFigureAsset }> = [];
+    const problems: string[] = [];
+    for (const file of ordered) {
       if (!isFigureFileName(file.name)) {
-        s.notify(`"${file.name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
+        problems.push(`"${file.name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
         continue;
       }
       try {
         const imported = await importFigureFile(file);
-        if (target.replacePanelId) {
-          const panelId = target.replacePanelId;
-          s.commitWorkspace(
-            (prev) => ({
-              ...prev,
-              assets: [...(prev.assets ?? []), ...imported.assets],
-              layouts: prev.layouts.map((l) =>
-                l.id === layout.id
-                  ? {
-                      ...l,
-                      panels: l.panels.map((p) =>
-                        p.id === panelId && p.content?.kind === imported.content.kind
-                          ? {
-                              ...p,
-                              // New file, same fit / crop / scale bar / border.
-                              content: {
-                                ...p.content,
-                                assetId: (imported.content as { assetId: string }).assetId,
-                                ...(imported.content.kind === 'diagram'
-                                  ? { drawingAssetId: imported.content.drawingAssetId }
-                                  : {}),
-                                // Fluorescence channels come (or go) with the new file.
-                                ...(imported.content.kind === 'image'
-                                  ? { channels: imported.content.channels, channelView: imported.content.channels ? (imported.content.channelView ?? { mode: 'merge' }) : undefined }
-                                  : {}),
-                                // A spliced picture: the new file replaces the first piece.
-                                ...(p.content.kind === 'image' && p.content.pieces?.length
-                                  ? {
-                                      pieces: p.content.pieces.map((pc, i) =>
-                                        i === 0 ? { ...pc, assetId: (imported.content as { assetId: string }).assetId } : pc,
-                                      ),
-                                    }
-                                  : {}),
-                              } as LayoutPanelContent,
-                            }
-                          : p,
-                      ),
-                    }
-                  : l,
-              ),
-            }),
-            { action: 'edit_layout', targetId: layout.id, summary: `Replaced with "${file.name}"` },
-          );
-        } else {
-          const avail = layout.widthMm - layout.marginMm.left - layout.marginMm.right;
-          const w = Math.min(80, Math.max(30, (avail - gapMm) / 2));
-          const panelId = addContentPanel(
-            imported.content,
-            { widthMm: w, heightMm: Math.max(15, Math.min(120, w * imported.aspect)) },
-            `Added ${imported.kind === 'image' ? 'picture' : 'diagram'} "${file.name}"`,
-            { assets: imported.assets, cellIndex: target.cellIndex, atMm: target.atMm },
-          );
-          // One picture added: open it on its own page, ready for labels.
-          if (imported.kind === 'image' && files.length === 1) openPictureEditor(layout.id, panelId);
-        }
-        const note = imported.warnings.length ? ` (${imported.warnings.length} note${imported.warnings.length > 1 ? 's' : ''} in its properties)` : '';
-        s.notify(`Added "${file.name}"${note}`);
+        read.push({ id: `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: file.name, imported });
       } catch (err) {
-        s.notify(`Could not add "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
+        problems.push(`Could not add "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
       }
     }
+    if (read.length === 0) {
+      s.notify(problems.join('. ') || 'Nothing to add');
+      return;
+    }
+    const pictures = read.map(({ id, imported }) => ({ id, content: imported.content, aspect: imported.aspect }));
+    const newAssets = read.flatMap((r) => r.imported.assets);
+    const options = { cellIndex: target.cellIndex, atMm: target.atMm };
+    const only = read.length === 1 ? read[0] : null;
+    s.commitWorkspace(
+      (prev) => {
+        const assets = [...(prev.assets ?? []), ...newAssets];
+        return { ...prev, assets, layouts: prev.layouts.map((l) => (l.id === layout.id ? addFigurePictures(l, pictures, { assets }, options) : l)) };
+      },
+      {
+        action: 'edit_layout',
+        targetId: layout.id,
+        summary: only ? `Added ${only.imported.kind === 'image' ? 'picture' : 'diagram'} "${only.name}"` : `Added ${read.length} pictures`,
+      },
+    );
+    s.setSelectedElement({ kind: 'panel', id: read[read.length - 1].id });
+    setAddTargetCell(null);
+    setAddMenuOpen(false);
+    // One picture added: open it on its own page, ready for labels.
+    if (only?.imported.kind === 'image') openPictureEditor(layout.id, only.id);
+
+    let done = `Added ${read.length} pictures`;
+    if (only) {
+      const ws = { assets: newAssets };
+      const size = drawingOriginalSizeMm(only.imported.content, ws);
+      const placed = size ? addFigurePictures(layout, pictures, { assets: [...(s.workspace.assets ?? []), ...newAssets] }, options) : null;
+      const panel = placed?.panels.find((p) => p.id === only.id);
+      const mm = size ? `${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm` : '';
+      done = `Added "${only.name}"`;
+      if (placed && panel) done += isAtOriginalSize(placed, panel, ws) ? ` at its original size (${mm})` : `, scaled to fit (original size ${mm})`;
+    }
+    const notes = noteCount(read.reduce((n, r) => n + r.imported.warnings.length, 0));
+    s.notify([done + notes, target.note, ...problems].filter(Boolean).join('. '));
   };
 
   /** Fluorescence channels: one multi-channel file, or one file per channel, as one picture. */
@@ -683,6 +740,41 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     window.addEventListener(FIGURE_PICTURE_EVENT, check);
     return () => window.removeEventListener(FIGURE_PICTURE_EVENT, check);
   }, [layout.id]);
+
+  // Ctrl+V on the figure: a copied drawing, picture or file becomes a panel, as if dropped.
+  const pasteRef = useRef<(e: ClipboardEvent) => void>(() => {});
+  pasteRef.current = (e) => {
+    if (e.defaultPrevented || pasteBelongsElsewhere(e.target)) return;
+    const paste = readFigurePaste(e.clipboardData);
+    if (!paste) return;
+    e.preventDefault();
+    if (paste.cells) {
+      s.notify('Copied cells go in a data table: open a table and paste there');
+      return;
+    }
+    const cellIndex = addTargetCell;
+    void (async () => {
+      const { files, note } = await figurePasteFiles(paste);
+      const chem = files.find((f) => isStructureFileName(f.name));
+      if (chem) {
+        const text = await chem.text();
+        setStructureDialog({ mode: 'add', cellIndex, seed: { text, fileName: chem.name } });
+        return;
+      }
+      if (files.length === 0) {
+        if (note) s.notify(note);
+        return;
+      }
+      const taken = new Set((s.workspace.assets ?? []).map((a) => a.name));
+      const named = files.map((f) => (/^Pasted /.test(f.name) ? new File([f], freeAssetName(f.name, taken), { type: f.type }) : f));
+      await addFigureFiles(named, { cellIndex, note });
+    })();
+  };
+  useEffect(() => {
+    const onPaste = (e: ClipboardEvent) => pasteRef.current(e);
+    window.addEventListener('paste', onPaste);
+    return () => window.removeEventListener('paste', onPaste);
+  }, []);
 
   const addTextPanel = () =>
     addContentPanel({ kind: 'text', text: 'Text' }, { widthMm: 30, heightMm: 8 }, 'Added text', {
@@ -1536,6 +1628,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     Adding to the empty cell you clicked.
                   </div>
                 )}
+                <div className="sc-section-muted" style={{ fontSize: 11, marginBottom: 6 }} data-testid="composer-paste-hint">
+                  You can also drop files on the page, or copy a plot or picture and press Ctrl+V (⌘V on a Mac).
+                </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
                   <button
                     type="button"

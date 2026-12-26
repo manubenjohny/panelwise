@@ -18,6 +18,9 @@ import {
   maxWidthMmAt,
   panelPictureResolution,
   PRINT_MIN_PPI,
+  drawingOriginalSizeMm,
+  panelDrawingScale,
+  setPanelToOriginalSize,
   type PictureResolution,
 } from '@sigcurve/stat-core';
 import { isLowResolution } from '../../store/pictureResolution';
@@ -358,12 +361,37 @@ export function PanelPropertiesCard({
         warnings = [];
       }
     }
+    const ws = { assets: [...assets] };
+    const originalSize = drawingOriginalSizeMm(c, ws);
+    const scale = panelDrawingScale(layout, panel, ws);
+    const scalePct = scale === null ? null : Math.abs(scale - 1) < 0.005 ? 100 : Math.round(scale * 1000) / 10;
+    const atOriginal = originalSize ? setPanelToOriginalSize(layout, panel.id, ws) : null;
+    const mm = (v: number) => (Math.round(v * 10) / 10).toString();
     return (
       <>
         {asset && (
           <div className="sc-section-muted" style={{ fontSize: 11 }}>
             {asset.name}
             {asset.note ? ` · ${asset.note}` : ''}
+          </div>
+        )}
+        {originalSize && (
+          <div className="sc-spread" style={{ gap: 8 }}>
+            <span style={{ fontSize: 11, color: 'var(--mute)' }} data-testid="diagram-size">
+              {scalePct === 100 ? 'At original size' : scalePct !== null ? `${scalePct}% of original size` : 'Original size'} ({mm(originalSize.widthMm)} × {mm(originalSize.heightMm)} mm)
+            </span>
+            {scalePct !== 100 && (
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="diagram-original-size"
+                disabled={!atOriginal || !onLayout}
+                title={atOriginal ? 'Show the drawing at the size it was made. Other panels keep their size.' : 'The drawing is larger than the page'}
+                onClick={() => onLayout?.((l) => setPanelToOriginalSize(l, panel.id, { assets: [...assets] }) ?? l, 'Set drawing to its original size')}
+              >
+                Use original size
+              </button>
+            )}
           </div>
         )}
         <Row label="Fit">

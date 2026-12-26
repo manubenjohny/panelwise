@@ -96,6 +96,52 @@ export function panelPictureShape(
   return { k, c: strip + (split?.c ?? 0) + m.top + m.bottom - (m.left + m.right) * k };
 }
 
+/** The real size (mm) of a drawing as cropped, or null when its file does not state one. */
+export function drawingOriginalSizeMm(
+  content: LayoutPanel['content'],
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+): { widthMm: number; heightMm: number } | null {
+  if (content?.kind !== 'diagram') return null;
+  const d = resolveDiagramDrawing(ws, content);
+  const w = d?.intrinsicWidthMm ?? 0;
+  const h = d?.intrinsicHeightMm ?? 0;
+  if (!(w > 0 && h > 0 && Number.isFinite(w) && Number.isFinite(h))) return null;
+  // Same clamping as fitPicture.
+  const cl = Math.max(0, Math.min(0.95, content.crop?.left ?? 0));
+  const ct = Math.max(0, Math.min(0.95, content.crop?.top ?? 0));
+  const cr = Math.max(0, Math.min(0.95 - cl, content.crop?.right ?? 0));
+  const cb = Math.max(0, Math.min(0.95 - ct, content.crop?.bottom ?? 0));
+  return { widthMm: w * (1 - cl - cr), heightMm: h * (1 - ct - cb) };
+}
+
+/**
+ * How large a drawing shown whole is drawn compared with its original size (1 = the same), or
+ * null when its file states no size, or it is stretched or filled.
+ */
+export function panelDrawingScale(
+  layout: LayoutSpec,
+  panel: LayoutPanel,
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+  letters: ReadonlyMap<string, string> = layoutPanelLetters(layout),
+): number | null {
+  if (panel.content?.kind !== 'diagram' || (panel.content.fit ?? 'contain') !== 'contain') return null;
+  const size = drawingOriginalSizeMm(panel.content, ws);
+  if (!size) return null;
+  const r = figurePanelContentRect(layout, panel, letters);
+  return Math.min(r.w / size.widthMm, r.h / size.heightMm);
+}
+
+/** Is the panel a drawing shown at its original size (within half a percent)? */
+export function isAtOriginalSize(
+  layout: LayoutSpec,
+  panel: LayoutPanel,
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+  letters?: ReadonlyMap<string, string>,
+): boolean {
+  const scale = panelDrawingScale(layout, panel, ws, letters);
+  return scale !== null && Math.abs(scale - 1) < 0.005;
+}
+
 /** Did the picture's shape change (so the figure needs re-spacing)? */
 export function pictureShapeChanged(a: PanelShape | null, b: PanelShape | null): boolean {
   if (!a || !b) return Boolean(a) !== Boolean(b);
@@ -397,13 +443,16 @@ export function respaceAfterPictureChange(
 /**
  * Fit a picture panel to its picture and keep the figure boxy (a newly added picture, or one
  * whose shape changed). A layout grid with empty cells is left alone: those cells are still
- * waiting for panels, and squaring up would remove them.
+ * waiting for panels, and squaring up would remove them. So is a figure with a drawing at its
+ * original size, which squaring up would rescale.
  */
 export function respacePicturePanel(layout: LayoutSpec, panelId: string, ws: Pick<SigCurveWorkspace, 'assets'>): LayoutSpec {
   const panel = layout.panels.find((p) => p.id === panelId);
   if (!panel || panel.unplaced || !panelPictureShape(layout, panel, ws)) return layout;
   if (layout.template?.cells.some((c) => !c.panelId)) return layout;
-  if (layout.keepBoxy !== false) {
+  const letters = layoutPanelLetters(layout);
+  const keepsSizes = layout.panels.some((p) => !p.unplaced && isAtOriginalSize(layout, p, ws, letters));
+  if (layout.keepBoxy !== false && !keepsSizes) {
     const squared = squareUpLayout(layout, ws, { requireGrid: true });
     if (squared) return squared;
   }

@@ -264,6 +264,14 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     demoFixtureId: 'showcase-multipanel',
     demoLabel: 'Try Multi-Panel',
   },
+  {
+    id: 'help-paste-figures',
+    tab: 'plot',
+    icon: 'layout',
+    title: 'Paste or Drop Plots and Pictures onto a Figure',
+    description: 'Copy a plot, picture or file and paste it on the figure page. SVG, PDF and EPS plots stay vector and keep the size they were made at.',
+    shortcut: '⌘V',
+  },
   // 4. R/Python, ELN & AI
   {
     id: 'help-code-studio',

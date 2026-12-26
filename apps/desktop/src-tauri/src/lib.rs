@@ -1,4 +1,5 @@
 pub mod agent_installer;
+pub mod clipboard;
 pub mod integrations;
 pub mod vault;
 pub mod ws_bridge;
@@ -1154,6 +1155,14 @@ pub mod commands {
         }
     }
 
+    /// The SVG drawing on the clipboard as the other program wrote it (the page asks on paste).
+    /// Off the main thread: the other program may take a moment to hand it over.
+    #[tauri::command(async)]
+    pub fn read_clipboard_svg(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+        require_main_window(&window)?;
+        Ok(crate::clipboard::read_svg())
+    }
+
     #[tauri::command]
     pub fn get_platform_info() -> PlatformInfo {
         PlatformInfo {
@@ -1259,6 +1268,7 @@ pub fn run() {
                 commands::save_project_to_path,
                 commands::open_file_with_dialog,
                 commands::get_platform_info,
+                commands::read_clipboard_svg,
             ])
             .build(tauri::generate_context!())
             .expect("error while building Panelwise desktop application");
