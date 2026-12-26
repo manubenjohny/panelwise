@@ -2616,6 +2616,7 @@ export const LayoutPanelContentSchema = z.discriminatedUnion('kind', [
       })
       .optional(),
     border: z.boolean().optional(),
+    keepSizes: z.object({ scale: z.number().positive().finite(), symbols: z.boolean().optional() }).optional(),
   }),
   z.object({
     kind: z.literal('shape'),
@@ -2664,6 +2665,17 @@ export const LayoutPanelSchema = z
           background: z.boolean().optional(),
         }),
       )
+      .optional(),
+    title: z
+      .object({
+        text: z.string(),
+        fill: z.string().optional(),
+        color: z.string().optional(),
+        fontSizePt: z.number().positive().finite().optional(),
+        bold: z.boolean().optional(),
+        italic: z.boolean().optional(),
+        align: z.enum(['left', 'center', 'right']).optional(),
+      })
       .optional(),
   })
   .refine((p) => p.plotId.length > 0 || p.content !== undefined, {

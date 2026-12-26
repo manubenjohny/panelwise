@@ -1,0 +1,252 @@
+/**
+ * Panels on a figure page: resizing by any side, exact sizes, shaded titles, drawings that keep
+ * their text, line and symbol sizes, and cropping that leaves every other panel's size alone.
+ * All drawings and pictures here are made up.
+ */
+import { expect, openSample, test, type Page } from './support';
+
+/** A made-up plot, 90 × 60 mm: 3 mm text, 0.3 mm lines and 2 mm symbols. */
+const plotSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="60mm" viewBox="0 0 90 60">
+<path d="M15 5V48H85" fill="none" stroke="#0b7285" stroke-width="0.3"/>
+${[20, 40, 60, 80].map((x) => `<path d="M${x} 48V49.5" stroke="#444444" stroke-width="0.3"/><text x="${x}" y="53" font-size="3" text-anchor="middle" font-family="Arial">${x}</text>`).join('')}
+<path d="M20 40L40 25L60 16L80 12" fill="none" stroke="#c2185b" stroke-width="0.4"/>
+${[[20, 40], [40, 25], [60, 16], [80, 12]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1" fill="#c2185b"/>`).join('')}
+<text x="50" y="58" font-size="3" text-anchor="middle" font-family="Arial">Time (s)</text></svg>`;
+
+const status = (page: Page) => page.getByTestId('status-bar');
+
+async function openFigure(page: Page) {
+  await openSample(page, 'showcase-multipanel', { layout: 'layout-fig1' });
+  await expect(page.getByTestId('figure-composer')).toBeVisible();
+  await expect(status(page)).toContainText('2 panels');
+}
+
+async function panels(page: Page) {
+  return page.locator('[data-testid^="composer-panel-"].sc-overlay-hit').evaluateAll((els) =>
+    els.map((el) => {
+      const [x, y, w, h] = ['x', 'y', 'width', 'height'].map((a) => Number(el.getAttribute(a)));
+      return { id: el.getAttribute('data-testid')!.replace('composer-panel-', ''), x, y, w, h };
+    }),
+  );
+}
+
+/** Drop a file on the figure; a picture of `px` pixels is drawn first when no text is given. */
+async function drop(page: Page, name: string, content: { svg: string } | { px: [number, number] }) {
+  await page.getByTestId('composer-artboard').evaluate(
+    async (board, [fileName, c]) => {
+      let file: File;
+      if ('svg' in c) file = new File([c.svg], fileName, { type: 'image/svg+xml' });
+      else {
+        const canvas = document.createElement('canvas');
+        [canvas.width, canvas.height] = c.px;
+        const g = canvas.getContext('2d')!;
+        g.fillStyle = '#204060';
+        g.fillRect(0, 0, ...c.px);
+        g.fillStyle = '#ffd43b';
+        g.fillRect(c.px[0] / 4, c.px[1] / 4, c.px[0] / 2, c.px[1] / 2);
+        file = new File([await new Promise<Blob>((done) => canvas.toBlob((b) => done(b!), 'image/png'))], fileName, { type: 'image/png' });
+      }
+      const dt = new DataTransfer();
+      dt.items.add(file);
+      const r = board.getBoundingClientRect();
+      const at = { clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true, dataTransfer: dt };
+      board.dispatchEvent(new DragEvent('dragover', at));
+      board.dispatchEvent(new DragEvent('drop', at));
+    },
+    [name, content] as const,
+  );
+}
+
+/** Drag a handle of the selected panel by millimetres, without snapping. */
+async function dragHandle(page: Page, testId: string, dx: number, dy: number) {
+  const k = await page.getByTestId('composer-artboard').locator('svg.sc-overlay-svg').evaluate((svg) => (svg as SVGSVGElement).getScreenCTM()!.a);
+  const b = (await page.getByTestId(testId).boundingBox())!;
+  const x = b.x + b.width / 2;
+  const y = b.y + b.height / 2;
+  await page.keyboard.down('Alt');
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + (dx * k) / 2, y + (dy * k) / 2, { steps: 4 });
+  await page.mouse.move(x + dx * k, y + dy * k, { steps: 4 });
+  await page.mouse.up();
+  await page.keyboard.up('Alt');
+}
+
+/** Sizes (mm) of what is drawn in one colour, and of the text, on the page. */
+async function drawn(page: Page) {
+  return page
+    .getByTestId('composer-artboard')
+    .locator('svg.sc-scene-svg')
+    .first()
+    .evaluate((svg) => {
+      const k = (svg as SVGSVGElement).getScreenCTM()!.a;
+      const size = (el: Element) => {
+        const own = (el as SVGGraphicsElement).getBBox();
+        const m = (el as SVGGraphicsElement).getScreenCTM()!;
+        return { w: (own.width * m.a) / k, h: (own.height * m.d) / k, scale: m.a / k };
+      };
+      const byColor = (attr: string, color: string) => [...svg.querySelectorAll('*')].filter((el) => (el.getAttribute(attr) ?? '').toLowerCase() === color);
+      return {
+        axes: byColor('stroke', '#0b7285').map((el) => ({ ...size(el), line: Number(el.getAttribute('stroke-width')) * size(el).scale })),
+        symbols: byColor('fill', '#c2185b').map(size),
+        text: [...svg.querySelectorAll('text')]
+          .filter((t) => t.textContent === 'Time (s)')
+          .map((t) => parseFloat(getComputedStyle(t).fontSize) * size(t).scale),
+      };
+    });
+}
+
+const shot = async (page: Page, name: string) => {
+  if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/${name}.png` });
+};
+
+test.describe('panels on a figure', () => {
+  test('a graph is resized by any side or corner and by exact size; the page grows; one undo each', async ({ page }) => {
+    await openFigure(page);
+    const before = await panels(page);
+    const [a, b] = before;
+    await page.getByTestId(`composer-panel-${b.id}`).click();
+    await expect(page.getByTestId('composer-resize-handles')).toBeVisible();
+    await shot(page, 'handles');
+
+    // Left edge: the right edge stays.
+    await dragHandle(page, `composer-resize-w-${b.id}`, 10, 0);
+    let now = (await panels(page))[1];
+    expect(now.w).toBeCloseTo(b.w - 10, 0);
+    expect(now.x + now.w).toBeCloseTo(b.x + b.w, 1);
+    expect([now.y, now.h]).toEqual([b.y, b.h]);
+
+    // Bottom edge, past the end of the page.
+    const board = page.getByTestId('composer-artboard');
+    const tall = (await board.boundingBox())!.height;
+    await dragHandle(page, `composer-resize-s-${b.id}`, 0, 25);
+    now = (await panels(page))[1];
+    expect(now.h).toBeCloseTo(b.h + 25, 0);
+    expect((await board.boundingBox())!.height).toBeGreaterThan(tall);
+    expect((await panels(page))[0]).toEqual(a);
+
+    // Top-left corner, down to a small panel.
+    await dragHandle(page, `composer-resize-nw-${b.id}`, 300, 300);
+    now = (await panels(page))[1];
+    expect(now.w).toBeCloseTo(30, 1);
+    expect(now.h).toBeCloseTo(25, 1);
+    await shot(page, 'small');
+
+    // An exact size.
+    await page.getByLabel('Selected panel W (mm)').fill('42.5');
+    await page.getByLabel('Selected panel W (mm)').press('Enter');
+    await page.getByLabel('Selected panel H (mm)').fill('31');
+    await page.getByLabel('Selected panel H (mm)').press('Enter');
+    now = (await panels(page))[1];
+    expect([now.w, now.h]).toEqual([42.5, 31]);
+
+    await page.getByTestId('composer-panel-properties').focus();
+    for (let i = 0; i < 5; i++) await page.keyboard.press('Control+Z');
+    expect(await panels(page)).toEqual(before);
+  });
+
+  test('a picture keeps its shape while resized, and cropping it changes no other panel', async ({ page }) => {
+    await openFigure(page);
+    await drop(page, 'cells.png', { px: [800, 600] });
+    await page.getByTestId('sheet-tab-figure').click();
+    await expect(status(page)).toContainText('3 panels');
+    const pic = (await panels(page))[2];
+    await page.getByTestId(`composer-panel-${pic.id}`).click();
+    await dragHandle(page, `composer-resize-${pic.id}`, -12, -9);
+    const small = (await panels(page))[2];
+    expect(small.w).toBeCloseTo(pic.w - 12, 0);
+    const image = page.getByTestId('composer-artboard').locator('svg.sc-scene-svg image').first();
+    const k = async () => page.getByTestId('composer-artboard').locator('svg.sc-overlay-svg').evaluate((svg) => (svg as SVGSVGElement).getScreenCTM()!.a);
+    const shown = (await image.boundingBox())!;
+    expect(shown.width / (await k())).toBeCloseTo(small.w, 0);
+    expect(shown.width / shown.height).toBeCloseTo(4 / 3, 1);
+
+    // Crop a quarter off the left: the kept part stays as large as it was.
+    const sizes = (await panels(page)).map((p) => [p.w, p.h]);
+    await page.getByTestId('composer-panel-properties').click();
+    await page.getByLabel('Crop left percent').fill('25');
+    await page.getByLabel('Crop left percent').press('Enter');
+    const cropped = await panels(page);
+    expect(cropped[2].w).toBeCloseTo(small.w * 0.75, 1);
+    expect(cropped[2].h).toBeCloseTo(small.h, 1);
+    expect(cropped.slice(0, 2).map((p) => [p.w, p.h])).toEqual(sizes.slice(0, 2));
+    await shot(page, 'cropped');
+
+    // Taking the crop off brings back the size it had.
+    await page.getByLabel('Crop left percent').fill('0');
+    await page.getByLabel('Crop left percent').press('Enter');
+    expect((await panels(page))[2].w).toBeCloseTo(small.w, 1);
+  });
+
+  test('each panel can have a shaded title with its own text and colours', async ({ page }) => {
+    await openFigure(page);
+    const [a, b] = await panels(page);
+    await page.getByTestId(`composer-panel-${a.id}`).click();
+    await page.getByTestId('composer-panel-properties').click();
+    await page.getByTestId('panel-title-text').fill('Wild type');
+    await page.getByTestId('panel-title-text').press('Enter');
+    const scene = page.getByTestId('composer-artboard').locator('svg.sc-scene-svg').first();
+    await expect(scene.getByText('Wild type')).toBeVisible();
+
+    await page.getByTestId('panel-title-fill').fill('#1b4f72');
+    const bar = scene.locator('rect[fill="#1B4F72"]');
+    await expect(bar).toHaveCount(1);
+    // White text on a dark bar, unless a colour is chosen.
+    await expect(scene.getByText('Wild type')).toHaveAttribute('fill', '#FFFFFF');
+    await page.getByTestId('panel-title-color').fill('#ffd43b');
+    await expect(scene.getByText('Wild type')).toHaveAttribute('fill', '#FFD43B');
+
+    // The next title starts with the same look.
+    await page.getByTestId(`composer-panel-${b.id}`).click();
+    await page.getByTestId('panel-title-text').fill('Knock-out');
+    await page.getByTestId('panel-title-text').press('Enter');
+    await expect(bar).toHaveCount(2);
+    await shot(page, 'titles');
+    expect(await panels(page)).toEqual([a, b]);
+
+    await page.getByTestId('panel-title-text').fill('');
+    await page.getByTestId('panel-title-text').press('Enter');
+    await expect(scene.getByText('Knock-out')).toHaveCount(0);
+    await expect(bar).toHaveCount(1);
+  });
+
+  test('a drawing can keep its text, line and symbol sizes while its panel is resized', async ({ page }) => {
+    await openFigure(page);
+    await drop(page, 'plot.svg', { svg: plotSvg });
+    await expect(status(page)).toContainText('3 panels');
+    const d = (await panels(page))[2];
+    await page.getByTestId(`composer-panel-${d.id}`).click();
+    await page.getByTestId('composer-panel-properties').click();
+    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (90 × 60 mm)');
+    const original = await drawn(page);
+    expect(original.text[0]).toBeCloseTo(3, 2);
+    expect(original.axes[0].line).toBeCloseTo(0.3, 2);
+
+    await page.getByTestId('diagram-keep-sizes').check();
+    const same = await drawn(page);
+    expect(same.axes[0].w).toBeCloseTo(original.axes[0].w, 1);
+    expect(same.text[0]).toBeCloseTo(3, 2);
+
+    const w0 = (await panels(page))[2].w;
+    await page.getByLabel('Selected panel W (mm)').fill('60');
+    await page.getByLabel('Selected panel W (mm)').press('Enter');
+    const w1 = (await panels(page))[2].w;
+    expect(w1).toBe(60);
+    const small = await drawn(page);
+    expect(small.text[0]).toBeCloseTo(3, 2);
+    expect(small.axes[0].line).toBeCloseTo(0.3, 2);
+    for (const s of small.symbols) expect(s.w).toBeCloseTo(2, 1);
+    // Only the plot area takes up the change.
+    expect(original.axes[0].w - small.axes[0].w).toBeCloseTo(w0 - w1, 0);
+    await shot(page, 'kept');
+
+    await page.getByTestId('diagram-keep-symbols').uncheck();
+    expect((await drawn(page)).symbols[0].w).toBeLessThan(1.7);
+    await page.getByTestId('diagram-text-size').fill('6');
+    await page.getByTestId('diagram-text-size').press('Enter');
+    expect((await drawn(page)).text[0]).toBeCloseTo((6 * 25.4) / 72, 2);
+
+    await page.getByTestId('diagram-keep-sizes').uncheck();
+    expect((await drawn(page)).text[0]).toBeLessThan(2.2);
+  });
+});

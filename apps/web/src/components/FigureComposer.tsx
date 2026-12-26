@@ -29,6 +29,11 @@ import {
   legendOffsetAfterDrag,
   moleculePanelSizeMm,
   isArrangeablePanel,
+  MAX_FIGURE_HEIGHT_MM,
+  minPanelSizeMm,
+  panelShapeAt,
+  resizedPanelBox,
+  setPanelBox,
   layoutPanelLetters,
   layoutTemplateCells,
   movePanelToCell,
@@ -53,6 +58,8 @@ import {
   type PlotSpec,
   type SceneDocument,
   type WorkspaceAsset,
+  type PanelResizeHandle,
+  type ShapeAt,
 } from '@sigcurve/stat-core';
 import {
   buildFigureSourceData,
@@ -67,6 +74,7 @@ import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
 import { LayoutGallery } from './figure/LayoutGallery';
 import { PanelPropertiesCard } from './figure/PanelPropertiesCard';
+import { PanelResizeHandles } from './figure/PanelResizeHandles';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { isStructureFileName } from '../store/chemistry';
@@ -91,6 +99,10 @@ const PUB_GUTTER_MM = 4;
 interface PanelDragState {
   panelId: string;
   mode: 'move' | 'resize';
+  /** Resizing: the edge or corner being dragged. */
+  handle?: PanelResizeHandle;
+  /** Pictures and drawings shown whole keep their shape. */
+  shape?: ShapeAt | null;
   startClientX: number;
   startClientY: number;
   orig: { xMm: number; yMm: number; widthMm: number; heightMm: number };
@@ -310,6 +322,32 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     guidesRef.current = { xMm: null, yMm: null };
     setDrag(session);
     setGuides({ xMm: null, yMm: null });
+  };
+
+  const startPanelResize = (ev: PointerEvent<SVGElement>, p: LayoutPanel, handle: PanelResizeHandle) => {
+    ev.stopPropagation();
+    try {
+      // The page keeps receiving the pointer when this handle is replaced by the selected panel's.
+      (ev.currentTarget.ownerSVGElement ?? ev.currentTarget).setPointerCapture(ev.pointerId);
+    } catch {
+      // ignore synthetic pointer events
+    }
+    s.setSelectedElement({ kind: 'panel', id: p.id });
+    setSelectedInset(null);
+    const box = { xMm: p.xMm, yMm: p.yMm, widthMm: p.widthMm, heightMm: p.heightMm };
+    startPanelDrag({
+      panelId: p.id,
+      mode: 'resize',
+      handle,
+      shape: panelShapeAt(layout, p, s.workspace),
+      startClientX: ev.clientX,
+      startClientY: ev.clientY,
+      orig: box,
+      cur: box,
+      moved: false,
+      lockX: null,
+      lockY: null,
+    });
   };
 
   const cancelPanelDrag = () => {
@@ -1062,45 +1100,65 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         lockY: snapY.snapped ? snapY.guideMm : null,
       };
     } else {
-      const rightTargets: SnapTarget[] = [
-        { valueMm: layout.widthMm - layout.marginMm.right, kind: 'edge' },
-        ...others.flatMap((o) => [
-          { valueMm: o.xMm + o.widthMm, kind: 'anchor' as const },
-          { valueMm: o.xMm - gapMm, kind: 'anchor' as const },
-        ]),
-      ];
-      const bottomTargets: SnapTarget[] = [
-        { valueMm: layout.heightMm - layout.marginMm.bottom, kind: 'edge' },
-        ...others.flatMap((o) => [
-          { valueMm: o.yMm + o.heightMm, kind: 'anchor' as const },
-          { valueMm: o.yMm - gapMm, kind: 'anchor' as const },
-        ]),
-      ];
-      const rawRight = curDrag.orig.xMm + curDrag.orig.widthMm + dxMm;
-      const rawBottom = curDrag.orig.yMm + curDrag.orig.heightMm + dyMm;
-      const snapR = resolveMagneticSnap(rawRight, rightTargets, pxPerMm, {
-        bypass,
-        previousLockMm: curDrag.lockX,
-        gridStepMm: showGrid ? 1 : undefined,
-      });
-      const snapB = resolveMagneticSnap(rawBottom, bottomTargets, pxPerMm, {
-        bypass,
-        previousLockMm: curDrag.lockY,
-        gridStepMm: showGrid ? 1 : undefined,
-      });
-      const nextW = clampMm(snapR.valueMm - curDrag.orig.xMm, 30, layout.widthMm - curDrag.orig.xMm);
-      const nextH = clampMm(snapB.valueMm - curDrag.orig.yMm, 25, layout.heightMm - curDrag.orig.yMm);
-      nextGuides = {
-        xMm: snapR.snapped ? snapR.guideMm : curDrag.orig.xMm + nextW,
-        yMm: snapB.snapped ? snapB.guideMm : curDrag.orig.yMm + nextH,
+      const { orig } = curDrag;
+      const handle = curDrag.handle ?? 'se';
+      const west = handle.includes('w');
+      const north = handle.includes('n');
+      const movesX = west || handle.includes('e');
+      const movesY = north || handle.includes('s');
+      const resized = layout.panels.find((p) => p.id === curDrag.panelId);
+      const options = {
+        shape: curDrag.shape,
+        min: resized ? minPanelSizeMm(resized) : { widthMm: 5, heightMm: 4 },
+        maxW: layout.widthMm,
+        // The page grows with a panel dragged past its bottom.
+        maxH: Math.max(MAX_FIGURE_HEIGHT_MM, layout.heightMm),
       };
-      nextDrag = {
-        ...curDrag,
-        moved: true,
-        cur: { ...curDrag.orig, widthMm: nextW, heightMm: nextH },
-        lockX: snapR.snapped ? snapR.guideMm : null,
-        lockY: snapB.snapped ? snapB.guideMm : null,
-      };
+      const edgeXTargets: SnapTarget[] = west
+        ? [
+            { valueMm: layout.marginMm.left, kind: 'edge' },
+            ...others.flatMap((o) => [
+              { valueMm: o.xMm, kind: 'anchor' as const },
+              { valueMm: o.xMm + o.widthMm + gapMm, kind: 'anchor' as const },
+            ]),
+          ]
+        : [
+            { valueMm: layout.widthMm - layout.marginMm.right, kind: 'edge' },
+            ...others.flatMap((o) => [
+              { valueMm: o.xMm + o.widthMm, kind: 'anchor' as const },
+              { valueMm: o.xMm - gapMm, kind: 'anchor' as const },
+            ]),
+          ];
+      const edgeYTargets: SnapTarget[] = north
+        ? [
+            { valueMm: layout.marginMm.top, kind: 'edge' },
+            ...others.flatMap((o) => [
+              { valueMm: o.yMm, kind: 'anchor' as const },
+              { valueMm: o.yMm + o.heightMm + gapMm, kind: 'anchor' as const },
+            ]),
+          ]
+        : [
+            { valueMm: layout.heightMm - layout.marginMm.bottom, kind: 'edge' },
+            ...others.flatMap((o) => [
+              { valueMm: o.yMm + o.heightMm, kind: 'anchor' as const },
+              { valueMm: o.yMm - gapMm, kind: 'anchor' as const },
+            ]),
+          ];
+      const edgesOf = (b: PanelDragState['cur']) => ({ x: west ? b.xMm : b.xMm + b.widthMm, y: north ? b.yMm : b.yMm + b.heightMm });
+      const from = edgesOf(orig);
+      // Where the pointer alone would put the edges (a picture's shape included), then snap those.
+      const free = edgesOf(resizedPanelBox(orig, handle, from.x + dxMm, from.y + dyMm, options));
+      const snap = (raw: number, targets: SnapTarget[], lock: number | null) =>
+        resolveMagneticSnap(raw, targets, pxPerMm, { bypass, previousLockMm: lock, gridStepMm: showGrid ? 1 : undefined });
+      const snapX = movesX ? snap(free.x, edgeXTargets, curDrag.lockX) : null;
+      const snapY = movesY ? snap(free.y, edgeYTargets, curDrag.lockY) : null;
+      const follow = !curDrag.shape ? null : snapX?.snapped ? 'x' : snapY?.snapped ? 'y' : null;
+      const cur = resizedPanelBox(orig, handle, snapX?.valueMm ?? from.x, snapY?.valueMm ?? from.y, { ...options, follow });
+      const at = edgesOf(cur);
+      const lockX = snapX?.snapped && Math.abs((snapX.guideMm ?? at.x) - at.x) < 0.01 ? snapX.guideMm : null;
+      const lockY = snapY?.snapped && Math.abs((snapY.guideMm ?? at.y) - at.y) < 0.01 ? snapY.guideMm : null;
+      nextGuides = { xMm: movesX ? at.x : null, yMm: movesY ? at.y : null };
+      nextDrag = { ...curDrag, moved: true, cur, lockX, lockY };
     }
 
     dragRef.current = nextDrag;
@@ -1159,6 +1217,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     s.updateLayout(
       layout.id,
       (l) => {
+        if (finished.mode === 'resize') return setPanelBox(l, finished.panelId, finished.cur);
         const moved = {
           ...l,
           panels: l.panels.map((p) => (p.id === finished.panelId ? { ...p, ...finished.cur } : p)),
@@ -1228,7 +1287,12 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       panel,
       tag: panelLetters.get(panel.id) || panelDisplayName(panel),
       rightPx: Math.max(6, boardW - (panel.xMm + panel.widthMm) * pxPerMm + 4),
-      topPx: Math.max(4, panel.yMm * pxPerMm + 4),
+      // Beside a small or titled panel rather than on it, so its title and handles stay in reach.
+      topPx: (() => {
+        const top = panel.yMm * pxPerMm;
+        if (panel.heightMm * pxPerMm >= 110 && !panel.title) return Math.max(4, top + 4);
+        return top >= 40 ? top - 36 : top + panel.heightMm * pxPerMm + 8;
+      })(),
     };
   }, [drag, previewTemplate, s.selectedElement, layout.panels, panelLetters, boardW, pxPerMm]);
 
@@ -2046,7 +2110,6 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                 const isSel = s.selectedElement?.kind === 'panel' && s.selectedElement.id === p.id;
                 const isHov = hoveredPanelId === p.id;
                 const isDraggingThis = drag?.panelId === p.id && drag.moved;
-                const showHandle = isSel || isHov || isDraggingThis;
 
                 return (
                   <g
@@ -2164,43 +2227,35 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                       </g>
                     )}
 
-                    {/* Figma-style bottom-right corner resize handle */}
-                    <rect
-                      className="sc-overlay-hit"
-                      data-testid={`composer-resize-${p.id}`}
-                      style={{ cursor: 'nwse-resize', opacity: showHandle ? 1 : 0.35 }}
-                      x={box.xMm + box.widthMm - 2.6}
-                      y={box.yMm + box.heightMm - 2.6}
-                      width={3.2}
-                      height={3.2}
-                      fill="#ffffff"
-                      stroke={isSel || isDraggingThis ? 'var(--accent)' : 'var(--fit)'}
-                      strokeWidth={0.55}
-                      rx={0.5}
-                      onPointerDown={(ev) => {
-                        ev.stopPropagation();
-                        try {
-                          ev.currentTarget.setPointerCapture(ev.pointerId);
-                        } catch {
-                          // ignore synthetic pointer events
-                        }
-                        s.setSelectedElement({ kind: 'panel', id: p.id });
-                        startPanelDrag({
-                          panelId: p.id,
-                          mode: 'resize',
-                          startClientX: ev.clientX,
-                          startClientY: ev.clientY,
-                          orig: { xMm: p.xMm, yMm: p.yMm, widthMm: p.widthMm, heightMm: p.heightMm },
-                          cur: { xMm: p.xMm, yMm: p.yMm, widthMm: p.widthMm, heightMm: p.heightMm },
-                          moved: false,
-                          lockX: null,
-                          lockY: null,
-                        });
-                      }}
-                    />
+                    {/* Bottom-right resize corner; the selected panel has all its handles below */}
+                    {!isSel && (
+                      <rect
+                        className="sc-overlay-hit"
+                        data-testid={`composer-resize-${p.id}`}
+                        style={{ cursor: 'nwse-resize', opacity: isHov ? 1 : 0.35 }}
+                        x={box.xMm + box.widthMm - 2.6}
+                        y={box.yMm + box.heightMm - 2.6}
+                        width={3.2}
+                        height={3.2}
+                        fill="#ffffff"
+                        stroke="var(--fit)"
+                        strokeWidth={0.55}
+                        rx={0.5}
+                        onPointerDown={(ev) => startPanelResize(ev, p, 'se')}
+                      />
+                    )}
                   </g>
                 );
               })}
+
+              {/* Resize handles of the selected panel, above every other panel */}
+              {selectedPanel && !selectedPanel.unplaced && !previewTemplate && (
+                <PanelResizeHandles
+                  box={drag?.panelId === selectedPanel.id ? drag.cur : selectedPanel}
+                  panelId={selectedPanel.id}
+                  onStart={(ev, handle) => startPanelResize(ev, selectedPanel, handle)}
+                />
+              )}
 
               {/* Structures placed on panels: drag to move, double-click to change */}
               {!drag &&

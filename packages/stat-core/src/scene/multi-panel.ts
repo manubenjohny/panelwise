@@ -189,6 +189,8 @@ export interface MultiPanelPlacement {
   labelYMm?: number;
   /** Panel rectangle reported in metadata (default: placement origin + scene size). */
   frame?: { xMm: number; yMm: number; widthMm: number; heightMm: number };
+  /** The panel's title (figure mm). */
+  title?: SceneNode[];
 }
 
 export interface MultiPanelComposeInput {
@@ -378,6 +380,8 @@ export function composeMultiPanelFigure(input: MultiPanelComposeInput): SceneDoc
         children: nodes.map((n) => namespaceClipIds(n, prefix)),
       });
     }
+
+    if (p.title) for (const n of p.title) annLayer.nodes.push(n);
 
     // Panel label badge (e.g., bold lowercase `a` for Nature, uppercase 12pt `A` for Cell)
     if (badge) {

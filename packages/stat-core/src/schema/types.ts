@@ -2896,6 +2896,28 @@ export interface DiagramPanelContent {
   fit?: PanelImageFit;
   crop?: PanelImageCrop;
   border?: boolean;
+  /**
+   * Text, line widths, dashes, ticks and symbols keep one size when the panel is resized; the
+   * plot scales between them. `scale` is that size in mm per drawing unit. Absent: everything
+   * scales together. Not used with `fit: 'cover'`.
+   */
+  keepSizes?: { scale: number; symbols?: boolean };
+}
+
+/** A title above a panel, on a coloured bar when `fill` is set. */
+export interface PanelTitle {
+  text: string;
+  /** Colour of the bar (`#rrggbb`). Absent: no shading. */
+  fill?: string;
+  /** Text colour. Absent: black or white, whichever reads better on the bar. */
+  color?: string;
+  /** Default 8 pt. */
+  fontSizePt?: number;
+  /** On unless false. */
+  bold?: boolean;
+  italic?: boolean;
+  /** Default `'center'`. */
+  align?: 'left' | 'center' | 'right';
 }
 
 export interface ShapePanelContent {
@@ -3023,6 +3045,8 @@ export interface LayoutPanel {
   unplaced?: boolean;
   /** Chemical structures drawn on top of the panel (a graph, picture, trace...), moving with it. */
   insets?: PanelInset[];
+  /** Title above the panel's content (graphs, pictures, diagrams and structures). */
+  title?: PanelTitle;
 }
 
 /** A chemical structure placed on another panel, at its own bond length. */
@@ -3089,8 +3113,9 @@ export interface LayoutSpec {
   /** Recently applied layout template ids, most recent first. */
   recentTemplates?: string[];
   /**
-   * Re-space the figure when a picture changes shape (crop, labels around it) so rows stay
-   * full width and panels in a row share one height. On unless false.
+   * Re-space the figure when a picture is added or labels are put around it, so rows stay full
+   * width and panels in a row share one height. On unless false. Cropping never does this: it
+   * keeps every panel's size.
    */
   keepBoxy?: boolean;
   /** Figure legend text, drafted from the project and then edited by hand (`edited`). */

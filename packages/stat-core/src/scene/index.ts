@@ -9,6 +9,7 @@
 export * from './types.js';
 export * from './marker-style.js';
 export * from './vector.js';
+export * from './drawing-resize.js';
 export * from './layout.js';
 export * from './superplot.js';
 export * from './survival-plot.js';
@@ -23,6 +24,7 @@ export * from './figure-scene.js';
 export * from './image-annotations.js';
 export * from './figure-squaring.js';
 export * from './figure-pictures.js';
+export * from './panel-resize.js';
 export * from './picture-pieces.js';
 export * from './figure-layouts.js';
 export * from './plot-baseline.js';

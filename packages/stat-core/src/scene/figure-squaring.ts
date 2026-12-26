@@ -11,15 +11,16 @@
  *
  * Pure TypeScript, no DOM.
  */
-import type { ImagePanelContent, LayoutPanel, LayoutSpec, MoleculePanelContent, SigCurveWorkspace } from '../schema/types.js';
-import { figurePanelContentRect, figureTypography, panelLabelStripMm, resolveDiagramDrawing } from './figure-scene.js';
+import type { ImagePanelContent, LayoutPanel, LayoutPanelContent, LayoutSpec, MoleculePanelContent, PanelTitle, SigCurveWorkspace } from '../schema/types.js';
+import { figurePanelContentRect, figureTypography, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
+import { drawingStretch } from './drawing-resize.js';
 import { pictureComposite, workspaceAssetSize } from './picture-pieces.js';
 import { clearLayoutTemplate, isArrangeablePanel } from './figure-layouts.js';
 import { imageAnnotationMargins, layoutImagePanel } from './image-annotations.js';
 import { channelGridGeometry, isSplitChannelView, layoutSplitView, splitViewAnnotations, splitViewShape } from './picture-channels.js';
 import { layoutPanelLetters } from './multi-panel.js';
 import { moleculeNaturalSizeMm, moleculeStyle } from './molecule.js';
-import { frameStripShape, isFrameStrip } from './frame-strip.js';
+import { frameStripColourBarWidthMm, frameStripGrid, frameStripShape, isFrameStrip } from './frame-strip.js';
 import { maxOfAll, minOfAll } from '../math/spread-safe.js';
 
 interface Box {
@@ -33,6 +34,15 @@ interface Box {
 export interface PanelShape {
   k: number;
   c: number;
+}
+
+/**
+ * Panel width as a function of how large the picture is drawn: `w = fixed + units * scale`,
+ * with the scale in mm per pixel (or drawing unit).
+ */
+interface PictureScaling {
+  fixed: number;
+  units: number;
 }
 
 type Node =
@@ -52,6 +62,15 @@ export function panelPictureShape(
   ws: Pick<SigCurveWorkspace, 'assets'>,
   letters: ReadonlyMap<string, string> = layoutPanelLetters(layout),
 ): PanelShape | null {
+  return pictureSizing(layout, panel, ws, letters)?.shape ?? null;
+}
+
+function pictureSizing(
+  layout: LayoutSpec,
+  panel: LayoutPanel,
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+  letters: ReadonlyMap<string, string>,
+): { shape: PanelShape; scaling: PictureScaling } | null {
   const c = panel.content;
   if (!c || (c.kind !== 'image' && c.kind !== 'diagram')) return null;
   // Pictures are never stretched (an old 'stretch' is drawn whole, like 'contain').
@@ -74,6 +93,15 @@ export function panelPictureShape(
   const ct = Math.max(0, Math.min(0.95, c.crop?.top ?? 0));
   const cr = Math.max(0, Math.min(0.95 - cl, c.crop?.right ?? 0));
   const cb = Math.max(0, Math.min(0.95 - ct, c.crop?.bottom ?? 0));
+  const strip = panelTopStripMm(layout, panel, letters);
+  if (c.kind === 'diagram' && c.keepSizes) {
+    const d = resolveDiagramDrawing(ws, c)!;
+    const win = { x: d.viewBox.x + sw * cl, y: d.viewBox.y + sh * ct, w: sw * (1 - cl - cr), h: sh * (1 - ct - cb) };
+    const s = drawingStretch(d, c.keepSizes, win);
+    const fixedW = s.fixedW * c.keepSizes.scale;
+    const k = s.flexH / s.flexW;
+    return { shape: { k, c: strip + s.fixedH * c.keepSizes.scale - fixedW * k }, scaling: { fixed: fixedW, units: s.flexW } };
+  }
   const split =
     c.kind === 'image' && isFrameStrip(c)
       ? frameStripShape(c, sw, sh, figureTypography(layout))
@@ -86,14 +114,20 @@ export function panelPictureShape(
     c.kind === 'image'
       ? imageAnnotationMargins(split ? splitViewAnnotations(c) : (c.annotations ?? []), figureTypography(layout))
       : { top: 0, bottom: 0, left: 0, right: 0 };
-  const lettered = Boolean(letters.get(panel.id));
-  const strip = lettered
-    ? Math.max(
-        panelLabelStripMm(layout),
-        panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true }),
-      )
-    : 0;
-  return { k, c: strip + (split?.c ?? 0) + m.top + m.bottom - (m.left + m.right) * k };
+  let tiles = 1;
+  let between = 0;
+  if (split && c.kind === 'image') {
+    const strips = isFrameStrip(c) ? frameStripGrid(c.frameStrip!) : null;
+    const g = strips ?? channelGridGeometry(c, figureTypography(layout));
+    if (g) {
+      tiles = g.cols;
+      between = (g.cols - 1) * g.gapMm + (strips ? frameStripColourBarWidthMm(c.frameStrip!, figureTypography(layout)) : 0);
+    }
+  }
+  return {
+    shape: { k, c: strip + (split?.c ?? 0) + m.top + m.bottom - (m.left + m.right) * k },
+    scaling: { fixed: m.left + m.right + between, units: tiles * sw * (1 - cl - cr) },
+  };
 }
 
 /** The real size (mm) of a drawing as cropped, or null when its file does not state one. */
@@ -172,6 +206,14 @@ export function fitPanelHeightToPicture(
 }
 
 const round = (v: number) => Math.round(v * 100) / 100;
+
+/** Page height after panels moved: follows a page that ended just below them, else only grows. */
+function pageHeightAfter(before: LayoutSpec, panels: readonly LayoutPanel[]): number {
+  const bottom = (ps: readonly LayoutPanel[]) => maxOfAll(ps.filter((p) => !p.unplaced).map((p) => p.yMm + p.heightMm), 0);
+  const need = Math.max(20, Math.round((bottom(panels) + before.marginMm.bottom) * 10) / 10);
+  const hugged = before.heightMm - before.marginMm.bottom - bottom(before.panels) < 1.05;
+  return hugged ? need : Math.max(before.heightMm, need);
+}
 
 function bbox(items: readonly Item[]): Box {
   const x0 = minOfAll(items.map((i) => i.box.x));
@@ -421,6 +463,169 @@ export function squareUpLayout(
 }
 
 /**
+ * Give one panel a new size and let the others move, but never resize: panels beside it slide
+ * along and panels below move up or down, with the gaps they had. Rows and columns that do not
+ * depend on it stay where they are.
+ */
+export function resizePanelMovingOthers(layout: LayoutSpec, panelId: string, widthMm: number, heightMm: number): LayoutSpec {
+  const panel = layout.panels.find((p) => p.id === panelId);
+  if (!panel) return layout;
+  const arranged = layout.panels.filter((p) => !p.unplaced && isArrangeablePanel(p) && p.widthMm > 0 && p.heightMm > 0);
+  if (!arranged.includes(panel)) return layout;
+  const tree = build(
+    arranged.map((p) => ({ id: p.id, box: { x: p.xMm, y: p.yMm, w: p.widthMm, h: p.heightMm } })),
+    new Map(),
+  );
+  const size = (id: string, b: Box) => (id === panelId ? { w: widthMm, h: heightMm } : { w: b.w, h: b.h });
+  const boxes = new Map<string, Box>();
+  /** Put a subtree at (x, y); returns the size it takes. */
+  const put = (n: Node, x: number, y: number): { w: number; h: number } => {
+    if (n.kind === 'leaf') {
+      const s = size(n.id, n.box);
+      boxes.set(n.id, { x, y, ...s });
+      return s;
+    }
+    let w = 0;
+    let h = 0;
+    if (n.kind === 'frozen') {
+      for (const m of n.members) {
+        const s = size(m.id, m.box);
+        const dx = m.box.x - n.box.x;
+        const dy = m.box.y - n.box.y;
+        boxes.set(m.id, { x: x + dx, y: y + dy, ...s });
+        w = Math.max(w, dx + s.w);
+        h = Math.max(h, dy + s.h);
+      }
+      return { w, h };
+    }
+    const across = n.kind === 'cols';
+    let was = across ? n.box.x : n.box.y;
+    let is = across ? x : y;
+    for (const c of n.children) {
+      const start = (across ? c.box.x : c.box.y) - was + is;
+      const s = across ? put(c, start, y + c.box.y - n.box.y) : put(c, x + c.box.x - n.box.x, start);
+      w = Math.max(w, across ? start - x + s.w : c.box.x - n.box.x + s.w);
+      h = Math.max(h, across ? c.box.y - n.box.y + s.h : start - y + s.h);
+      was = across ? c.box.x + c.box.w : c.box.y + c.box.h;
+      is = start + (across ? s.w : s.h);
+    }
+    return { w, h };
+  };
+  put(tree, tree.box.x, tree.box.y);
+  const panels = layout.panels.map((p) => {
+    const b = boxes.get(p.id);
+    if (b) {
+      const moved = Math.abs(b.x - p.xMm) > 0.004 || Math.abs(b.y - p.yMm) > 0.004;
+      if (p.id === panelId) return { ...p, xMm: round(b.x), yMm: round(b.y), widthMm: round(widthMm), heightMm: round(heightMm) };
+      return moved ? { ...p, xMm: round(b.x), yMm: round(b.y) } : p;
+    }
+    if (p.unplaced) return p;
+    // Text and shapes go with the panel they sit on.
+    const mx = p.xMm + p.widthMm / 2;
+    const my = p.yMm + p.heightMm / 2;
+    const host = arranged.find((a) => mx >= a.xMm && mx <= a.xMm + a.widthMm && my >= a.yMm && my <= a.yMm + a.heightMm);
+    const hb = host && boxes.get(host.id);
+    if (!host || !hb) return p;
+    const dx = hb.x - host.xMm;
+    const dy = hb.y - host.yMm;
+    return Math.abs(dx) > 0.004 || Math.abs(dy) > 0.004 ? { ...p, xMm: round(p.xMm + dx), yMm: round(p.yMm + dy) } : p;
+  });
+  const next = { ...(layout.template ? clearLayoutTemplate(layout) : layout), panels };
+  return { ...next, heightMm: pageHeightAfter(layout, panels) };
+}
+
+/** Did only the visible part of a picture change (its crop, or that of its pieces)? */
+export function isCropChange(before: LayoutPanelContent | undefined, after: LayoutPanelContent | undefined): boolean {
+  type Cropped = Extract<LayoutPanelContent, { kind: 'image' | 'diagram' }>;
+  const isCropped = (c: LayoutPanelContent | undefined): c is Cropped => c?.kind === 'image' || c?.kind === 'diagram';
+  if (!isCropped(before) || !isCropped(after) || before.kind !== after.kind) return false;
+  if ((before.fit ?? 'contain') !== (after.fit ?? 'contain')) return false;
+  const pieces = (c: Cropped) => (c.kind === 'image' ? (c.pieces ?? []) : []);
+  const ids = (c: Cropped) => pieces(c).map((p) => p.id).join('|');
+  const crops = (c: Cropped) =>
+    [c.crop, ...pieces(c).map((p) => p.crop)]
+      .map((k) => [k?.left ?? 0, k?.top ?? 0, k?.right ?? 0, k?.bottom ?? 0].map((v) => Math.round(v * 1e5)).join())
+      .join('|');
+  return ids(before) === ids(after) && crops(before) !== crops(after);
+}
+
+/**
+ * After a change that should not alter how large the picture is drawn (cropping, a title or
+ * labels put above it): its panel is resized around it and the other panels keep their size.
+ * Only a picture that would run off the page is made smaller. A layout grid with empty cells
+ * keeps its cells.
+ */
+export function respaceKeepingPictureScale(
+  before: LayoutSpec,
+  after: LayoutSpec,
+  panelId: string,
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+): LayoutSpec {
+  const p0 = before.panels.find((p) => p.id === panelId);
+  const p1 = after.panels.find((p) => p.id === panelId);
+  if (!p0 || !p1 || p1.unplaced) return after;
+  if (after.template?.cells.some((c) => !c.panelId)) return after;
+  const s0 = pictureSizing(before, p0, ws, layoutPanelLetters(before));
+  const letters = layoutPanelLetters(after);
+  const s1 = pictureSizing(after, p1, ws, letters);
+  if (!s0 || !s1) return after;
+  const drawnW = Math.min(p0.widthMm, (p0.heightMm - s0.shape.c) / s0.shape.k);
+  const scale = (drawnW - s0.scaling.fixed) / s0.scaling.units;
+  if (!(scale > 0)) return respacePicturePanel(after, panelId, ws);
+  const sized = (factor: number): LayoutSpec => {
+    const w = Math.max(4, s1.scaling.fixed + s1.scaling.units * scale * factor);
+    // The title above it may wrap differently at the new width.
+    const shape = pictureSizing(after, { ...p1, widthMm: w }, ws, letters)?.shape ?? s1.shape;
+    return resizePanelMovingOthers(after, panelId, w, Math.max(4, shape.k * w + shape.c));
+  };
+  const rightOf = (l: LayoutSpec) => maxOfAll(l.panels.filter((p) => !p.unplaced && isArrangeablePanel(p)).map((p) => p.xMm + p.widthMm), 0);
+  const limit = Math.max(after.widthMm - after.marginMm.right, rightOf(before)) + 0.02;
+  let out = sized(1);
+  if (rightOf(out) > limit) {
+    let lo = 0.05;
+    let hi = 1;
+    for (let i = 0; i < 24; i++) {
+      const mid = (lo + hi) / 2;
+      if (rightOf(sized(mid)) > limit) hi = mid;
+      else lo = mid;
+    }
+    out = sized(lo);
+  }
+  const q = out.panels.find((p) => p.id === panelId)!;
+  // Text and arrows on the picture stay on the same part of it.
+  const c0 = p0.content;
+  const c1 = p1.content;
+  if ((c0?.kind === 'image' || c0?.kind === 'diagram') && (c1?.kind === 'image' || c1?.kind === 'diagram') && isCropChange(c0, c1) && s1.scaling.units > 0) {
+    const drawn = (q.widthMm - s1.scaling.fixed) / s1.scaling.units;
+    const part = (k: typeof c1.crop) => ({ w: 1 - (k?.left ?? 0) - (k?.right ?? 0), h: 1 - (k?.top ?? 0) - (k?.bottom ?? 0) });
+    const fullW = (s1.scaling.units * drawn) / Math.max(0.05, part(c1.crop).w);
+    const fullH = (fullW * s1.shape.k * part(c1.crop).w) / Math.max(0.05, part(c1.crop).h);
+    const dx = ((c0.crop?.left ?? 0) - (c1.crop?.left ?? 0)) * fullW;
+    const dy = ((c0.crop?.top ?? 0) - (c1.crop?.top ?? 0)) * fullH;
+    const on = (p: LayoutPanel) => {
+      const x = p.xMm + p.widthMm / 2;
+      const y = p.yMm + p.heightMm / 2;
+      return x >= p0.xMm && x <= p0.xMm + p0.widthMm && y >= p0.yMm && y <= p0.yMm + p0.heightMm;
+    };
+    const carried = new Set(before.panels.filter((p) => !p.unplaced && !isArrangeablePanel(p) && on(p)).map((p) => p.id));
+    if (carried.size > 0 && (Math.abs(dx) > 0.01 || Math.abs(dy) > 0.01)) {
+      const within = (v: number, size: number, lo: number, own: number) => Math.max(lo - size / 2, Math.min(v, lo + own - size / 2));
+      out = {
+        ...out,
+        panels: out.panels.map((p) =>
+          carried.has(p.id)
+            ? { ...p, xMm: round(within(p.xMm + dx, p.widthMm, q.xMm, q.widthMm)), yMm: round(within(p.yMm + dy, p.heightMm, q.yMm, q.heightMm)) }
+            : p,
+        ),
+      };
+    }
+  }
+  const same =
+    Math.abs(q.widthMm - p0.widthMm) < 0.02 && Math.abs(q.heightMm - p0.heightMm) < 0.02 && Math.abs(q.xMm - p0.xMm) < 0.02 && Math.abs(q.yMm - p0.yMm) < 0.02;
+  return same ? after : out;
+}
+
+/**
  * After a picture panel's content changed: when its shape changed (crop, fit, labels around
  * it), size the panel to the picture and, unless the figure opted out (`keepBoxy: false`),
  * square the figure up again so it stays boxy.
@@ -434,6 +639,7 @@ export function respaceAfterPictureChange(
   const p0 = before.panels.find((p) => p.id === panelId);
   const p1 = after.panels.find((p) => p.id === panelId);
   if (!p0 || !p1 || p1.unplaced) return after;
+  if (isCropChange(p0.content, p1.content)) return respaceKeepingPictureScale(before, after, panelId, ws);
   const s0 = panelPictureShape(before, p0, ws);
   const s1 = panelPictureShape(after, p1, ws);
   if (!s1 || !pictureShapeChanged(s0, s1)) return after;
@@ -519,12 +725,18 @@ export function respaceChannelViewChange(
  * Panel size (mm) that just holds a structure at its bond length, with the strip for its
  * panel letter when it has one.
  */
-export function moleculePanelSizeMm(layout: LayoutSpec, content: MoleculePanelContent, lettered = true): { widthMm: number; heightMm: number } {
+export function moleculePanelSizeMm(
+  layout: LayoutSpec,
+  content: MoleculePanelContent,
+  lettered = true,
+  title?: PanelTitle,
+): { widthMm: number; heightMm: number } {
   const nat = moleculeNaturalSizeMm(content, figureTypography(layout));
-  const probe: LayoutPanel = { id: '__probe__', plotId: '', xMm: 0, yMm: 0, widthMm: nat.widthMm, heightMm: 1000, content };
-  const strip = lettered ? 1000 - figurePanelContentRect(layout, probe, new Map([['__probe__', 'a']])).h : 0;
-  // The strip is at most 40% of a panel's height.
-  const tall = strip <= 0.4 * (nat.heightMm + strip) ? nat.heightMm + strip : nat.heightMm / 0.6;
+  const probe: LayoutPanel = { id: '__probe__', plotId: '', xMm: 0, yMm: 0, widthMm: nat.widthMm, heightMm: 1000, content, ...(title ? { title } : {}) };
+  const strip = 1000 - figurePanelContentRect(layout, probe, new Map([['__probe__', lettered ? 'a' : '']])).h;
+  // The strip is at most 40% of a panel's height (60% with a title).
+  const most = title ? 0.6 : 0.4;
+  const tall = strip <= most * (nat.heightMm + strip) ? nat.heightMm + strip : nat.heightMm / (1 - most);
   return { widthMm: nat.widthMm, heightMm: Math.ceil(tall * 10 - 1e-6) / 10 };
 }
 
@@ -543,7 +755,7 @@ export function sizeMoleculePanelsToBondLength(layout: LayoutSpec, panelIds: rea
     const { bondLengthMm: _old, ...rest } = p.content;
     void _old;
     const content: MoleculePanelContent = standard ? rest : { ...rest, bondLengthMm: Math.round(bondLengthMm * 100) / 100 };
-    const { widthMm, heightMm } = moleculePanelSizeMm(layout, content, Boolean(letters.get(p.id)));
+    const { widthMm, heightMm } = moleculePanelSizeMm(layout, content, Boolean(letters.get(p.id)), p.title);
     if (Math.abs(widthMm - p.widthMm) < 0.05 && Math.abs(heightMm - p.heightMm) < 0.05 && content.bondLengthMm === p.content.bondLengthMm) return p;
     changed = true;
     return { ...p, content, widthMm, heightMm };

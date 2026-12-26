@@ -1,4 +1,5 @@
 import { exportReady } from '../store/exportReady';
+import { NumberInput } from './figure/panelFields';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   analysisBracketComparisons,
@@ -10,6 +11,7 @@ import {
   getEquation,
   isTableFigureKind,
   plotResults,
+  setPanelSize,
   type AnalysisNode,
   type AxisSpec,
   type ColumnRepresentation,
@@ -3162,21 +3164,23 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
                   style={{ display: 'flex', flexDirection: 'column', gap: 2, minWidth: 0 }}
                 >
                   <span style={{ fontSize: 10, color: 'var(--mute)' }}>{label}</span>
-                  <input
-                    type="number"
-                    step="0.5"
-                    className="sc-input"
-                    aria-label={`Selected panel ${label}`}
-                    value={selPanel[field]}
-                    onChange={(e) =>
-                      s.updateLayout(layout.id, (l) => ({
-                        ...l,
-                        panels: l.panels.map((p) =>
-                          p.id === selPanel.id ? { ...p, [field]: Number(e.target.value) || 0 } : p,
-                        ),
-                      }))
-                    }
-                    style={{ width: '100%', textAlign: 'right' }}
+                  <NumberInput
+                    value={Math.round(selPanel[field] * 10) / 10}
+                    min={0}
+                    step={0.5}
+                    ariaLabel={`Selected panel ${label}`}
+                    onCommit={(v) => {
+                      if (v === undefined) return;
+                      s.updateLayout(
+                        layout.id,
+                        (l) =>
+                          field === 'widthMm' || field === 'heightMm'
+                            ? // Pictures and drawings keep their shape: the other side follows.
+                              setPanelSize(l, selPanel.id, { [field]: v }, s.workspace)
+                            : { ...l, panels: l.panels.map((p) => (p.id === selPanel.id ? { ...p, [field]: v } : p)) },
+                        field === 'widthMm' || field === 'heightMm' ? 'Resized panel' : 'Moved panel',
+                      );
+                    }}
                   />
                 </label>
               ))}

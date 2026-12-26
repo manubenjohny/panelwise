@@ -11,6 +11,7 @@ import { ChannelEditor, ConvertToChannelsButton } from './ChannelEditor';
 import { MoleculeFields } from './MoleculeFields';
 import { ZoomInsetsEditor, usePictureLayoutForZoom } from './ZoomBoxTool';
 import { FrameStripFields, FrameStripFromStackButton } from './FrameStripFields';
+import { PanelTitleFields } from './PanelTitleFields';
 import {
   isChannelPicture,
   isSplicedPicture,
@@ -18,8 +19,13 @@ import {
   maxWidthMmAt,
   panelPictureResolution,
   PRINT_MIN_PPI,
+  drawingKeepScale,
   drawingOriginalSizeMm,
+  drawingTextSizePt,
   panelDrawingScale,
+  panelKeptTextShare,
+  resolveDiagramDrawing,
+  setDrawingKeepSizes,
   setPanelToOriginalSize,
   type PictureResolution,
 } from '@sigcurve/stat-core';
@@ -295,7 +301,7 @@ export interface PanelPropertiesCardProps {
   /** Chemical structures: open the structure dialog. */
   onEditStructure?: () => void;
   /** Change the whole figure (e.g. size every structure to one scale). */
-  onLayout?: (fn: (l: LayoutSpec) => LayoutSpec, summary: string) => void;
+  onLayout?: (fn: (l: LayoutSpec) => LayoutSpec, summary?: string) => void;
 }
 
 export function PanelPropertiesCard({
@@ -367,6 +373,12 @@ export function PanelPropertiesCard({
     const scalePct = scale === null ? null : Math.abs(scale - 1) < 0.005 ? 100 : Math.round(scale * 1000) / 10;
     const atOriginal = originalSize ? setPanelToOriginalSize(layout, panel.id, ws) : null;
     const mm = (v: number) => (Math.round(v * 10) / 10).toString();
+    const keep = c.keepSizes;
+    const drawing = keep ? resolveDiagramDrawing(ws, c) : null;
+    const textPt = keep && drawing ? drawingTextSizePt(drawing, keep.scale) : null;
+    const shown = keep ? panelKeptTextShare(layout, panel, ws) : null;
+    const setKeep = (next: DiagramPanelContent['keepSizes'], summary: string) =>
+      onLayout?.((l) => setDrawingKeepSizes(l, panel.id, next, { assets: [...assets] }), summary);
     return (
       <>
         {asset && (
@@ -397,6 +409,47 @@ export function PanelPropertiesCard({
         <Row label="Fit">
           <Segmented label="Diagram fit" value={c.fit ?? 'contain'} options={FIT_OPTIONS} onChange={(fit) => onContent({ ...c, fit }, 'Changed diagram fit')} />
         </Row>
+        {onLayout && c.fit !== 'cover' && (
+          <>
+            <Check
+              checked={Boolean(keep)}
+              testId="diagram-keep-sizes"
+              label="Keep text and line sizes when resizing"
+              onChange={(on) => {
+                const scale = on ? drawingKeepScale(layout, panel, ws) : null;
+                setKeep(scale ? { scale } : undefined, on ? 'Kept the drawing’s text and line sizes' : 'Scaled the whole drawing again');
+              }}
+            />
+            {keep && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6, paddingLeft: 18 }}>
+                <Check
+                  checked={keep.symbols !== false}
+                  testId="diagram-keep-symbols"
+                  label="Symbols too"
+                  onChange={(on) => setKeep(on ? { scale: keep.scale } : { scale: keep.scale, symbols: false }, on ? 'Kept symbol sizes' : 'Scaled symbols with the plot')}
+                />
+                {textPt !== null && (
+                  <Row label="Text (pt)">
+                    <NumberInput
+                      value={Math.round(textPt * 10) / 10}
+                      min={3}
+                      max={36}
+                      step={0.5}
+                      ariaLabel="Size of the drawing’s text in points"
+                      testId="diagram-text-size"
+                      onCommit={(v) => v && setKeep({ ...keep, scale: (keep.scale * v) / textPt }, `Set the drawing’s text to ${v} pt`)}
+                    />
+                  </Row>
+                )}
+                {shown !== null && shown < 0.985 && (
+                  <div style={{ fontSize: 11, color: '#8a5a00' }} data-testid="diagram-keep-too-small">
+                    Too small for its labels: they are drawn at {textPt !== null ? `${(textPt * shown).toFixed(1)} pt` : `${Math.round(shown * 100)}%`}.
+                  </div>
+                )}
+              </div>
+            )}
+          </>
+        )}
         <div className="sc-field-label">Crop</div>
         <CropFields crop={c.crop} onChange={(crop) => onContent({ ...c, crop }, 'Cropped diagram')} />
         <Check checked={c.border === true} label="Thin border" onChange={(border) => onContent({ ...c, border }, 'Changed diagram border')} />
@@ -554,6 +607,12 @@ export function PanelPropertiesCard({
           label="Same plot-area size as other marked graphs"
           onChange={(on) => onPanel({ plotSizeGroup: on ? SAME_SIZE_GROUP : undefined }, on ? 'Matched plot-area size' : 'Unmatched plot-area size')}
         />
+      )}
+      {onLayout && !panel.unplaced && content?.kind !== 'text' && content?.kind !== 'shape' && (
+        <>
+          <div className="sc-popover-sep" />
+          <PanelTitleFields layout={layout} panel={panel} onLayout={onLayout} />
+        </>
       )}
       {(content?.kind === 'text' || content?.kind === 'shape') && (
         <Check checked={panel.showLabel === true} label="Give it a panel letter" onChange={(showLabel) => onPanel({ showLabel: showLabel || undefined }, 'Changed panel letter')} />

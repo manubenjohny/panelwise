@@ -101,7 +101,7 @@ export function FigureSpacingMenu({ layout, onMargins, onGap, onReserveLabelSpac
         <span>Keep space above panels for letters</span>
       </label>
       {onKeepBoxy && (
-        <label className="sc-row" style={{ gap: 6, fontSize: 12, alignItems: 'flex-start' }} title="When a picture is cropped or labelled, size its panel to fit and even out the rows">
+        <label className="sc-row" style={{ gap: 6, fontSize: 12, alignItems: 'flex-start' }} title="When a picture is added or labels are put around it, size its panel to fit and even out the rows. Cropping never changes the size of other panels.">
           <input
             type="checkbox"
             checked={layout.keepBoxy !== false}
@@ -109,7 +109,7 @@ export function FigureSpacingMenu({ layout, onMargins, onGap, onReserveLabelSpac
             data-testid="figure-keep-boxy"
             style={{ marginTop: 2 }}
           />
-          <span>Keep the figure square when pictures change</span>
+          <span>Even out the rows when pictures are added or labelled</span>
         </label>
       )}
       <div className="sc-popover-sep" />

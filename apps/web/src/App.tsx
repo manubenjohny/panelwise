@@ -272,6 +272,13 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     description: 'Copy in Illustrator, Canvas X, Prism, PowerPoint or a plotting program and paste on the figure page. SVG, PDF, AI and EMF drawings stay vector and keep their size. BioRender does not copy to other programs: export the figure and drop the file.',
     shortcut: '⌘V',
   },
+  {
+    id: 'help-panel-size-title',
+    tab: 'plot',
+    icon: 'grid',
+    title: 'Resize Panels, Add Shaded Titles and Crop',
+    description: 'Select a panel and drag any edge or corner. Properties adds a title with its own shading colour and text, and keeps the text, line and symbol sizes of a drawing while you resize it. Cropping leaves every other panel at its size.',
+  },
   // 4. R/Python, ELN & AI
   {
     id: 'help-code-studio',

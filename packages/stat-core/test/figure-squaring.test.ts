@@ -154,30 +154,71 @@ describe('squaring up a figure', () => {
 describe('re-spacing after a picture changes', () => {
   const start = () => squareUpLayout(figure([picture('p', 'blot', 4, 4, 100, 40), graph('g', 108, 4, 62, 40)]), WS)!;
 
-  it('re-squares the figure when a crop changes the picture shape', () => {
+  const withCrop = (l: LayoutSpec, crop: object | undefined): LayoutSpec => ({
+    ...l,
+    panels: l.panels.map((p) => (p.id === 'p' && p.content?.kind === 'image' ? { ...p, content: { ...p.content, crop: crop as never } } : p)),
+  });
+  /** How large the picture is drawn (mm per pixel). */
+  const drawnAt = (l: LayoutSpec) => {
+    const p = byId(l, 'p');
+    const c = p.content as Extract<NonNullable<LayoutPanel['content']>, { kind: 'image' }>;
+    const a = WS.assets.find((x) => x.id === c.assetId)!;
+    const rect = figurePanelContentRect(l, p);
+    return layoutImagePanel(c, a.widthPx, a.heightPx, rect.w, rect.h, figureTypography(l))!.dest.w / (a.widthPx * (1 - (c.crop?.left ?? 0) - (c.crop?.right ?? 0)));
+  };
+
+  it('a crop keeps the picture as large as it was: its panel shrinks and the others only move', () => {
     const before = start();
-    const cropped = {
-      ...before,
-      panels: before.panels.map((p) => (p.id === 'p' && p.content?.kind === 'image' ? { ...p, content: { ...p.content, crop: { left: 0, top: 0, right: 0.5, bottom: 0 } } } : p)),
-    };
-    const out = respaceAfterPictureChange(before, cropped, 'p', WS);
-    expect(out).not.toBe(cropped);
-    expect(Math.abs(slack(out, 'p').w)).toBeLessThan(0.1);
-    expect(Math.abs(slack(out, 'p').h)).toBeLessThan(0.1);
-    expect(byId(out, 'p').heightMm).toBeCloseTo(byId(out, 'g').heightMm, 1);
-    expect(right(byId(out, 'g'))).toBeCloseTo(170, 1);
+    const [p0, g0] = ['p', 'g'].map((id) => byId(before, id));
+    const out = respaceAfterPictureChange(before, withCrop(before, { left: 0, top: 0, right: 0.5, bottom: 0 }), 'p', WS);
+    const [p, g] = ['p', 'g'].map((id) => byId(out, id));
+    expect(drawnAt(out)).toBeCloseTo(drawnAt(before), 4);
+    expect(p.widthMm).toBeCloseTo(p0.widthMm / 2, 1);
+    expect(p.heightMm).toBeCloseTo(p0.heightMm, 1);
+    expect([g.widthMm, g.heightMm, g.yMm]).toEqual([g0.widthMm, g0.heightMm, g0.yMm]);
+    // Beside it, the graph closes up with the gap it had.
+    expect(g.xMm - right(p)).toBeCloseTo(g0.xMm - right(p0), 1);
+    // Taking the crop off puts everything back.
+    const back = respaceAfterPictureChange(out, withCrop(out, undefined), 'p', WS);
+    for (const id of ['p', 'g']) {
+      expect(byId(back, id).xMm).toBeCloseTo(byId(before, id).xMm, 1);
+      expect(byId(back, id).widthMm).toBeCloseTo(byId(before, id).widthMm, 1);
+      expect(byId(back, id).heightMm).toBeCloseTo(byId(before, id).heightMm, 1);
+    }
   });
 
-  it('only resizes the picture panel when the figure opted out of staying boxy', () => {
+  it('a crop that makes the row shorter moves the rows below up, at their size', () => {
+    const before = squareUpLayout(figure([picture('p', 'cell', 4, 4, 100, 100), graph('g', 4, 110, 100, 40), graph('h', 110, 110, 60, 40)]), WS)!;
+    const out = respaceAfterPictureChange(before, withCrop(before, { left: 0, top: 0.2, right: 0, bottom: 0.2 }), 'p', WS);
+    expect(drawnAt(out)).toBeCloseTo(drawnAt(before), 4);
+    const up = byId(before, 'p').heightMm - byId(out, 'p').heightMm;
+    expect(up).toBeGreaterThan(10);
+    for (const id of ['g', 'h']) {
+      expect(byId(out, id).yMm).toBeCloseTo(byId(before, id).yMm - up, 1);
+      expect([byId(out, id).xMm, byId(out, id).widthMm, byId(out, id).heightMm]).toEqual([byId(before, id).xMm, byId(before, id).widthMm, byId(before, id).heightMm]);
+    }
+  });
+
+  it('text on a cropped picture stays on the same part of it', () => {
+    const base = start();
+    const p0 = byId(base, 'p');
+    const note: LayoutPanel = { id: 'n', plotId: '', xMm: p0.xMm + 0.75 * p0.widthMm - 3, yMm: p0.yMm + 15, widthMm: 6, heightMm: 4, content: { kind: 'text', text: 'x' } };
+    const before = { ...base, panels: [...base.panels, note] };
+    const out = respaceAfterPictureChange(before, withCrop(before, { left: 0.5, top: 0, right: 0, bottom: 0 }), 'p', WS);
+    const [p, n] = ['p', 'n'].map((id) => byId(out, id));
+    expect((n.xMm + n.widthMm / 2 - p.xMm) / p.widthMm).toBeCloseTo(0.5, 1);
+  });
+
+  it('a crop does the same when rows are not evened out', () => {
     const before = { ...start(), keepBoxy: false };
     const cropped = {
       ...before,
       panels: before.panels.map((p) => (p.id === 'p' && p.content?.kind === 'image' ? { ...p, content: { ...p.content, crop: { left: 0, top: 0, right: 0.5, bottom: 0 } } } : p)),
     };
     const out = respaceAfterPictureChange(before, cropped, 'p', WS);
-    expect(byId(out, 'p').widthMm).toBeCloseTo(byId(before, 'p').widthMm, 2);
-    expect(Math.abs(slack(out, 'p').h)).toBeLessThan(0.1);
-    expect(byId(out, 'g')).toEqual(byId(before, 'g'));
+    expect(drawnAt(out)).toBeCloseTo(drawnAt(before), 4);
+    expect(byId(out, 'g').widthMm).toBe(byId(before, 'g').widthMm);
+    expect(byId(out, 'g').heightMm).toBe(byId(before, 'g').heightMm);
   });
 
   it('counts the room labels need: adding lane labels makes the panel taller', () => {

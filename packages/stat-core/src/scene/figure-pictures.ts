@@ -50,7 +50,7 @@ export function originalPanelSizeMm(
   const shape = panelPictureShape(probe, whole, ws);
   if (!shape) return null;
   const widthMm = ceil2(size.widthMm);
-  const heightMm = ceil2(size.heightMm + shape.c);
+  const heightMm = ceil2(shape.k * size.widthMm + shape.c);
   const maxH = Math.max(layout.heightMm, MAX_PAGE_HEIGHT_MM) - layout.marginMm.top - layout.marginMm.bottom;
   if (widthMm > innerWidthMm(layout) + 0.05 || heightMm > maxH + 0.05) return null;
   return { widthMm, heightMm };

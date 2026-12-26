@@ -58,6 +58,7 @@ import {
   type SceneNode,
 } from './types.js';
 import type { VectorDrawing } from './vector.js';
+import { resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
 
 export const DEFAULT_PANEL_GAP_MM = 4;
@@ -494,6 +495,21 @@ export function buildTextPanelScene(
   return doc;
 }
 
+/** The last few sizes each drawing was redrawn at (a panel being dragged asks again and again). */
+const resizedCache = new WeakMap<VectorDrawing, Map<string, ReturnType<typeof resizeDrawingKeepingSizes>>>();
+
+function resizedDrawing(drawing: VectorDrawing, keep: KeepDrawingSizes, win: Rect, w: number, h: number, stretch: boolean) {
+  const key = [keep.scale, keep.symbols !== false, win.x, win.y, win.w, win.h, w, h, stretch].join('|');
+  let sizes = resizedCache.get(drawing);
+  if (!sizes) resizedCache.set(drawing, (sizes = new Map()));
+  let out = sizes.get(key);
+  if (out === undefined) {
+    if (sizes.size > 3) sizes.clear();
+    sizes.set(key, (out = resizeDrawingKeepingSizes(drawing, keep, win, w, h, stretch)));
+  }
+  return out;
+}
+
 export function buildDiagramPanelScene(
   ws: Pick<SigCurveWorkspace, 'assets'>,
   panelId: string,
@@ -512,6 +528,15 @@ export function buildDiagramPanelScene(
   const vb = drawing.viewBox;
   const fitted = fitPicture(vb.width, vb.height, box, content.fit ?? 'contain', content.crop, { x: vb.x, y: vb.y });
   if (!fitted) return doc;
+  let shown = drawing;
+  if (content.keepSizes && content.fit !== 'cover') {
+    const resized = resizedDrawing(drawing, content.keepSizes, fitted.source, widthMm, heightMm, content.fit === 'stretch');
+    if (resized) {
+      shown = resized.drawing;
+      fitted.dest = { x: 0, y: 0, w: resized.widthMm, h: resized.heightMm };
+      fitted.source = { x: 0, y: 0, w: resized.widthMm, h: resized.heightMm };
+    }
+  }
   getOrCreateLayer(doc, 'data-points').nodes.push({
     kind: 'vector',
     id: `${panelId}-diagram`,
@@ -519,7 +544,7 @@ export function buildDiagramPanelScene(
     y: fitted.dest.y,
     width: fitted.dest.w,
     height: fitted.dest.h,
-    drawing,
+    drawing: shown,
     sourceRect: { x: fitted.source.x, y: fitted.source.y, width: fitted.source.w, height: fitted.source.h },
     assetId: content.assetId,
     dataAttr: { role: 'panel-diagram' },
@@ -769,22 +794,98 @@ export function panelLabelStripMm(layout: Pick<LayoutSpec, 'panelLabelFontSizePt
   return layout.reserveLabelSpace ? layout.panelLabelFontSizePt * PT_TO_MM + 1.2 : 0;
 }
 
+/** Black or white, whichever reads better on a colour. */
+export function readableTextColor(fill: string, ink = '#111114'): string {
+  const m = /^#?([0-9a-f]{6})/i.exec(fill.trim());
+  if (!m) return ink;
+  const [r, g, b] = [0, 2, 4].map((i) => {
+    const v = parseInt(m[1].slice(i, i + 2), 16) / 255;
+    return v <= 0.04045 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4;
+  });
+  const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  return (lum + 0.05) / 0.05 >= 1.05 / (lum + 0.05) ? ink : '#FFFFFF';
+}
+
+export interface PanelTitleBox {
+  /** The bar, in figure mm. It starts right of the panel letter. */
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  lines: string[];
+  /** Height taken from the top of the panel, with the space below the bar. */
+  stripMm: number;
+}
+
+/** Where a panel's title goes, or null when it has none (text and shapes never do). */
+export function panelTitleBox(
+  layout: LayoutSpec,
+  panel: LayoutPanel,
+  letters: ReadonlyMap<string, string> = layoutPanelLetters(layout),
+): PanelTitleBox | null {
+  const t = panel.title;
+  const kind = panel.content?.kind;
+  if (!t?.text.trim() || kind === 'text' || kind === 'shape') return null;
+  const letter = letters.get(panel.id) ?? '';
+  const left = letter ? 2 + estimateTextWidthMm(letter, layout.panelLabelFontSizePt, true) : 0;
+  const w = Math.max(5, panel.widthMm - left);
+  const size = t.fontSizePt ?? 8;
+  const lines = wrapTextToWidthMm(t.text.trim(), size, w - (t.fill ? 2 : 0), { bold: t.bold !== false, maxLines: 6, ellipsis: true });
+  const h = lines.length * size * PT_TO_MM * 1.2 + (t.fill ? 1.2 : 0.4);
+  const letterStrip = letter ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true }) : 0;
+  return { x: panel.xMm + left, y: panel.yMm, w, h, lines, stripMm: Math.max(h + 1, letterStrip) };
+}
+
+function panelTitleNodes(panel: LayoutPanel, box: PanelTitleBox, typo: TypographySpec): SceneNode[] {
+  const t = panel.title!;
+  const size = t.fontSizePt ?? 8;
+  const lineH = size * PT_TO_MM * 1.2;
+  const align = t.align ?? 'center';
+  const pad = t.fill ? 1 : 0;
+  const data = { role: 'panel-title', panelId: panel.id };
+  const nodes: SceneNode[] = [];
+  if (t.fill) nodes.push({ kind: 'rect', id: `panel-title-bar-${panel.id}`, x: box.x, y: box.y, width: box.w, height: box.h, fill: t.fill, dataAttr: data });
+  const top = box.y + (box.h - box.lines.length * lineH) / 2;
+  box.lines.forEach((line, i) => {
+    if (!line) return;
+    nodes.push({
+      kind: 'text',
+      id: `panel-title-${panel.id}-${i}`,
+      x: align === 'center' ? box.x + box.w / 2 : align === 'right' ? box.x + box.w - pad : box.x + pad,
+      y: top + (i + 0.5) * lineH + 0.36 * size * PT_TO_MM,
+      text: line,
+      fontFamily: typo.fontFamily,
+      fontSizePt: size,
+      fontWeight: t.bold === false ? 'normal' : 'bold',
+      fontStyle: t.italic ? 'italic' : 'normal',
+      fill: t.color ?? (t.fill ? readableTextColor(t.fill, typo.inkColor) : typo.inkColor),
+      textAnchor: align === 'center' ? 'middle' : align === 'right' ? 'end' : 'start',
+      dataAttr: data,
+    });
+  });
+  return nodes;
+}
+
+/** Height (mm) kept at the top of a panel for its letter and title. */
+export function panelTopStripMm(layout: LayoutSpec, panel: LayoutPanel, letters: ReadonlyMap<string, string> = layoutPanelLetters(layout)): number {
+  // A picture or diagram fills its cell, so its letter always gets a strip above it (a dark
+  // micrograph would hide a black letter); graphs keep theirs in the margin unless asked.
+  const kind = panel.content?.kind;
+  const always = kind === 'image' || kind === 'diagram' || kind === 'molecule' || layout.reserveLabelSpace === true;
+  const letter = letters.get(panel.id) ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: always }) : 0;
+  return Math.max(letter, panelTitleBox(layout, panel, letters)?.stripMm ?? 0);
+}
+
 /**
  * Where a panel's content is drawn (figure mm): the panel minus the strip kept above it for
- * its letter. The figure editor uses it to map clicks onto pictures.
+ * its letter and title. The figure editor uses it to map clicks onto pictures.
  */
 export function figurePanelContentRect(
   layout: LayoutSpec,
   panel: LayoutPanel,
   letters: ReadonlyMap<string, string> = layoutPanelLetters(layout),
 ): { x: number; y: number; w: number; h: number } {
-  const strip = panelLabelStripMm(layout);
-  // A picture or diagram fills its cell, so its letter always gets a strip above it (a dark
-  // micrograph would hide a black letter); graphs keep theirs in the margin unless asked.
-  const pictureStrip = panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true });
-  const lettered = Boolean(letters.get(panel.id));
-  const isPicture = panel.content?.kind === 'image' || panel.content?.kind === 'diagram' || panel.content?.kind === 'molecule';
-  const s = lettered ? Math.min(isPicture ? Math.max(strip, pictureStrip) : strip, panel.heightMm * 0.4) : 0;
+  const s = Math.min(panelTopStripMm(layout, panel, letters), panel.heightMm * (panel.title ? 0.6 : 0.4));
   return { x: panel.xMm, y: panel.yMm + s, w: panel.widthMm, h: Math.max(1, panel.heightMm - s) };
 }
 
@@ -858,6 +959,7 @@ export function buildFigureScene(
     const entry = scenes.get(panel.id);
     if (!entry) continue;
     const rect = contentRect(panel);
+    const title = panelTitleBox(layout, panel, letters);
     placements.push({
       id: panel.id,
       label: letters.get(panel.id) ?? '',
@@ -866,6 +968,7 @@ export function buildFigureScene(
       scene: withPanelInsets(entry.scene, panel, rect, typo),
       labelXMm: panel.xMm,
       labelYMm: panel.yMm,
+      ...(title ? { title: panelTitleNodes(panel, title, typo) } : {}),
       frame: { xMm: panel.xMm, yMm: panel.yMm, widthMm: panel.widthMm, heightMm: panel.heightMm },
     });
   }
