@@ -29,6 +29,7 @@ const EXT_BY_MIME: Record<string, string> = {
   'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/postscript': 'eps',
+  'image/emf': 'emf',
   'application/vnd.sigcurve.vector+json': 'vector.json',
   'application/json': 'json',
 };

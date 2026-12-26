@@ -1155,12 +1155,30 @@ pub mod commands {
         }
     }
 
-    /// The SVG drawing on the clipboard as the other program wrote it (the page asks on paste).
+    /// The kinds of vector drawing on the clipboard, best first (the page asks on paste).
+    #[tauri::command(async)]
+    pub fn clipboard_drawing_formats(
+        window: tauri::WebviewWindow,
+    ) -> Result<Vec<&'static str>, String> {
+        require_main_window(&window)?;
+        Ok(crate::clipboard::formats()
+            .into_iter()
+            .map(|d| d.name())
+            .collect())
+    }
+
+    /// One of those drawings, as the other program wrote it; empty when it is gone.
     /// Off the main thread: the other program may take a moment to hand it over.
     #[tauri::command(async)]
-    pub fn read_clipboard_svg(window: tauri::WebviewWindow) -> Result<Option<String>, String> {
+    pub fn read_clipboard_drawing(
+        window: tauri::WebviewWindow,
+        format: String,
+    ) -> Result<tauri::ipc::Response, String> {
         require_main_window(&window)?;
-        Ok(crate::clipboard::read_svg())
+        let kind = crate::clipboard::Drawing::from_name(&format).ok_or("Unknown drawing format")?;
+        Ok(tauri::ipc::Response::new(
+            crate::clipboard::read(kind).unwrap_or_default(),
+        ))
     }
 
     #[tauri::command]
@@ -1268,7 +1286,8 @@ pub fn run() {
                 commands::save_project_to_path,
                 commands::open_file_with_dialog,
                 commands::get_platform_info,
-                commands::read_clipboard_svg,
+                commands::clipboard_drawing_formats,
+                commands::read_clipboard_drawing,
             ])
             .build(tauri::generate_context!())
             .expect("error while building Panelwise desktop application");

@@ -32,7 +32,7 @@ export function ImageWelcomeCard({ onOpen }: { onOpen: () => void }) {
           Images and diagrams <span className="pw-kind-table">Picture</span>
         </span>
         <span className="pw-kind-use">
-          Blots, gels, micrographs (PNG, JPEG, TIFF) or vector diagrams (SVG, PDF, EPS), with crop and scale bar
+          Blots, gels, micrographs (PNG, JPEG, TIFF) or vector diagrams (SVG, PDF, AI, EMF), with crop and scale bar
         </span>
       </span>
     </button>

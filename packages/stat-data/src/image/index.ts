@@ -25,7 +25,7 @@ export {
 } from './tiff.js';
 export { base64ToBytes, bytesToBase64, parseDataUri, toDataUri } from './base64.js';
 
-export type SniffedImageType = 'png' | 'jpeg' | 'tiff' | 'svg' | 'pdf' | 'eps' | 'gif' | 'webp' | 'bmp' | null;
+export type SniffedImageType = 'png' | 'jpeg' | 'tiff' | 'svg' | 'pdf' | 'eps' | 'emf' | 'gif' | 'webp' | 'bmp' | null;
 
 const SNIFF_TEXT_WINDOW = 65536;
 
@@ -114,6 +114,8 @@ export function sniffImageType(bytes: Uint8Array): SniffedImageType {
     if ([12, 16, 40, 52, 56, 64, 108, 124].includes(dib)) return 'bmp';
   }
   if (bytes.length >= 4 && bytes[0] === 0xc5 && bytes[1] === 0xd0 && bytes[2] === 0xd3 && bytes[3] === 0xc6) return 'eps';
+  // Windows metafile: a header record (type 1) with the signature " EMF".
+  if (bytes.length >= 88 && bytes[0] === 1 && bytes[1] === 0 && startsWithAscii(bytes, 40, ' EMF')) return 'emf';
   let p = 0;
   if (bytes[0] === 0xef && bytes[1] === 0xbb && bytes[2] === 0xbf) p = 3;
   while (p < bytes.length && p < 1024 && (bytes[p] === 0x20 || bytes[p] === 0x09 || bytes[p] === 0x0a || bytes[p] === 0x0d)) p++;
@@ -197,6 +199,7 @@ export function decodeImage(bytes: Uint8Array): DecodedImage {
     case 'svg':
     case 'pdf':
     case 'eps':
+    case 'emf':
       throw new Error(`${type.toUpperCase()} is a vector format and cannot be decoded to pixels here — place it as a vector graphic instead`);
     case 'gif':
     case 'webp':

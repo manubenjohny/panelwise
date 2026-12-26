@@ -1,11 +1,14 @@
 /**
  * Pasting onto a figure page (Ctrl+V): what the clipboard offers and which form to use.
  *
- * Vector first: a copied SVG, then files copied in the file manager, then the picture. A paste
- * event lists an SVG but does not give its content, so it is read separately: through the
- * desktop app, unchanged, or through the browser, which hands over a cleaned copy.
+ * Vector first. In the desktop app, the drawing as the other program copied it: SVG, PDF
+ * (Illustrator, Prism) or a Windows metafile (Canvas X, PowerPoint and Excel charts). A web
+ * page may not see those: a paste event lists an SVG without giving its content, and the browser
+ * then hands over a cleaned copy. Last comes the picture of the drawing.
  */
+import type { VectorItem } from '@sigcurve/stat-core';
 import { invokeDesktop, isDesktopRuntime } from './desktopBridge';
+import { importFigureFile, type ImportedFigureAsset } from './figureAssets';
 
 export interface FigurePaste {
   /** Files copied in the file manager. */
@@ -18,10 +21,17 @@ export interface FigurePaste {
   svgListed: boolean;
   /** Spreadsheet cells: these also carry a picture of themselves, which nobody wants in a figure. */
   cells: boolean;
+  /**
+   * Formatted text was copied (plain and HTML together). Word adds a metafile of the text, which
+   * is not a drawing. A drawing copied with the words in it comes without the HTML.
+   */
+  text: boolean;
 }
 
 export interface PastedFigureFiles {
   files: File[];
+  /** The only file, already read. */
+  imported?: ImportedFigureAsset;
   /** Something the user should know about how it was pasted. */
   note: string | null;
 }
@@ -52,8 +62,9 @@ export function readFigurePaste(data: DataTransfer | null): FigurePaste | null {
   const svgText = isSvgSource(text) ? text : null;
   const svgListed = types.includes(SVG_MIME);
   const cells = files.length === 0 && !svgText && !svgListed && /<table[\s>]/i.test(html);
-  if (files.length === 0 && !bitmap && !svgText && !svgListed && !cells) return null;
-  return { files, bitmap, svgText, svgListed, cells };
+  // The desktop app can look further than the browser, so there an "empty" paste is worth a try.
+  if (files.length === 0 && !bitmap && !svgText && !svgListed && !cells && !isDesktopRuntime()) return null;
+  return { files, bitmap, svgText, svgListed, cells, text: !svgText && text.trim() !== '' && html.trim() !== '' };
 }
 
 /**
@@ -67,15 +78,46 @@ export function lostItsStyles(svg: string): boolean {
   return /\sstyle="[^"]*\borphans\s*:/i.test(root) || /<[a-z][^>]*\sclass\s*=/i.test(svg);
 }
 
-async function readCopiedSvg(listed: boolean): Promise<string | null> {
-  if (isDesktopRuntime()) {
+const DRAWING_MIME: Record<string, string> = { svg: SVG_MIME, pdf: 'application/pdf', emf: 'image/emf' };
+
+/** Is the drawing nothing but a picture (a screenshot wrapped in a metafile)? */
+function holdsOnlyPictures(imported: ImportedFigureAsset): boolean {
+  const asset = imported.assets[1];
+  if (!asset) return false;
+  try {
+    const { items } = JSON.parse(new TextDecoder().decode(Uint8Array.from(atob(asset.data), (c) => c.charCodeAt(0)))) as { items: VectorItem[] };
+    const plain = (list: VectorItem[]): boolean => list.every((i) => i.type === 'image' || (i.type === 'group' && plain(i.items)));
+    return plain(items);
+  } catch {
+    return false;
+  }
+}
+
+/** The drawing the desktop app finds on the clipboard, in the best form that can be read. */
+async function readDesktopDrawing(
+  kinds: readonly string[],
+  paste: FigurePaste,
+  taken: ReadonlySet<string>,
+): Promise<{ found: PastedFigureFiles | null; problem: string | null }> {
+  let problem: string | null = null;
+  for (const kind of kinds) {
     try {
-      const svg = await invokeDesktop<string | null>('read_clipboard_svg');
-      if (svg && isSvgSource(svg)) return svg;
-    } catch {
-      // Fall through to the browser's copy.
+      const data = await invokeDesktop<ArrayBuffer | number[]>('read_clipboard_drawing', { format: kind });
+      const bytes = new Uint8Array(data);
+      if (bytes.length === 0) continue;
+      const file = new File([bytes], freeAssetName(`Pasted drawing.${kind}`, taken), { type: DRAWING_MIME[kind] });
+      const imported = await importFigureFile(file);
+      // The picture itself is better: it can be labelled, cropped and spliced.
+      if (kind === 'emf' && paste.bitmap && holdsOnlyPictures(imported)) return { found: null, problem: null };
+      return { found: { files: [file], imported, note: null }, problem: null };
+    } catch (err) {
+      problem ??= err instanceof Error ? err.message : String(err);
     }
   }
+  return { found: null, problem };
+}
+
+async function readCopiedSvg(listed: boolean): Promise<string | null> {
   if (!listed || typeof navigator === 'undefined' || !navigator.clipboard?.read) return null;
   try {
     for (const item of await navigator.clipboard.read()) {
@@ -89,24 +131,43 @@ async function readCopiedSvg(listed: boolean): Promise<string | null> {
   return null;
 }
 
-const svgFile = (text: string) => new File([text], 'Pasted drawing.svg', { type: SVG_MIME });
-
-/** The files to add for a paste, best form first. */
-export async function figurePasteFiles(paste: FigurePaste): Promise<PastedFigureFiles> {
+/** The files to add for a paste, best form first. `taken`: asset names already in use. */
+export async function figurePasteFiles(paste: FigurePaste, taken: ReadonlySet<string> = new Set()): Promise<PastedFigureFiles> {
   if (paste.files.length > 0) return { files: paste.files, note: null };
+  const svgFile = (text: string) => new File([text], freeAssetName('Pasted drawing.svg', taken), { type: SVG_MIME });
+
+  let kinds: string[] = [];
+  let problem: string | null = null;
+  if (isDesktopRuntime()) {
+    try {
+      kinds = await invokeDesktop<string[]>('clipboard_drawing_formats');
+    } catch {
+      // Use what the browser gives.
+    }
+    const exact = await readDesktopDrawing(kinds.filter((k) => k !== 'emf'), paste, taken);
+    if (exact.found) return exact.found;
+    problem = exact.problem;
+  }
   if (paste.svgText) return { files: [svgFile(paste.svgText)], note: null };
+  if (kinds.includes('emf') && !paste.text) {
+    const metafile = await readDesktopDrawing(['emf'], paste, taken);
+    if (metafile.found) return metafile.found;
+    problem ??= metafile.problem;
+  }
   const svg = await readCopiedSvg(paste.svgListed);
   if (svg) return { files: [svgFile(svg)], note: null };
+
+  const hadDrawing = paste.svgListed || problem !== null;
   if (paste.bitmap) {
     const ext = /\.[a-z]+$/i.exec(paste.bitmap.name)?.[0] ?? '.png';
     return {
-      files: [new File([paste.bitmap], `Pasted picture${ext}`, { type: paste.bitmap.type })],
-      note: paste.svgListed ? 'Pasted as a picture, not vector: drop the SVG file on the page to keep it sharp at any size' : null,
+      files: [new File([paste.bitmap], freeAssetName(`Pasted picture${ext}`, taken), { type: paste.bitmap.type })],
+      note: hadDrawing ? 'Pasted as a picture, not vector: save the drawing as SVG or PDF and drop that file on the page to keep it sharp at any size' : null,
     };
   }
   return {
     files: [],
-    note: paste.svgListed ? 'Could not read the copied drawing: save it as an SVG file and drop that on the page' : null,
+    note: hadDrawing ? 'Could not read the copied drawing: save it as SVG or PDF and drop that file on the page' : null,
   };
 }
 

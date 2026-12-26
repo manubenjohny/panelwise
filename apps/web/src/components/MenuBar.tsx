@@ -305,7 +305,7 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-frame-strip',
         },
         {
-          label: 'Diagram (SVG, PDF, EPS)…',
+          label: 'Diagram (SVG, PDF, AI, EMF)…',
           onSelect: () => ui.addPicture(figureTarget?.id ?? null),
           testId: 'menu-insert-diagram',
         },

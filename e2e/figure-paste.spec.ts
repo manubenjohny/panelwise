@@ -2,6 +2,7 @@
  * Getting plots and pictures onto a figure page: Ctrl+V with a real clipboard, drawings at the
  * size they were made, and several files dropped together. All drawings here are made up.
  */
+import { plotEmf, plotPdf } from '../apps/web/test/drawings';
 import { expect, openSample, test, type Page } from './support';
 
 /** A made-up plot, 60 × 45 mm, whose axes box is 40 × 30 mm and drawn in a colour of its own. */
@@ -31,6 +32,21 @@ async function copyDrawing(page: Page, svg: string | null) {
     if (text) forms['image/svg+xml'] = new Blob([text], { type: 'image/svg+xml' });
     await navigator.clipboard.write([new ClipboardItem(forms)]);
   }, svg);
+}
+
+/** The desktop app's clipboard commands, with these drawings copied (best first). */
+async function asDesktopApp(page: Page, drawings: Record<string, Uint8Array>) {
+  await page.evaluate(
+    (copied) => {
+      const invoke = async (command: string, args?: { format: string }) => {
+        if (command === 'clipboard_drawing_formats') return copied.map(([kind]) => kind);
+        if (command === 'read_clipboard_drawing') return new Uint8Array(copied.find(([kind]) => kind === args!.format)![1]).buffer;
+        return null;
+      };
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+    },
+    Object.entries(drawings).map(([kind, bytes]) => [kind, [...bytes]] as [string, number[]]),
+  );
 }
 
 /** Panels on the page (mm), in order. */
@@ -116,16 +132,34 @@ test.describe('pasting and dropping onto a figure', () => {
     await expect(status(page)).toContainText('3 panels');
 
     // The desktop app hands over the drawing as it was copied.
-    await page.evaluate((svg) => {
-      (window as unknown as { __TAURI__: unknown }).__TAURI__ = {
-        core: { invoke: async (command: string) => (command === 'read_clipboard_svg' ? svg : null) },
-      };
-    }, styledSvg);
+    await asDesktopApp(page, { svg: new TextEncoder().encode(styledSvg) });
     await page.keyboard.press('Control+V');
     await expect(status(page)).toContainText('4 panels');
     const axes = await drawnMm(page, '#c2185b');
     expect(axes).toHaveLength(1);
     expect(axes[0].w).toBeGreaterThan(0);
+    expect(overlapping(await panels(page))).toEqual([]);
+  });
+
+  test('drawings copied in Illustrator (PDF) and Canvas X (metafile) paste as vector at their original size', async ({ page }) => {
+    await openFigure(page);
+    await copyDrawing(page, null);
+    await asDesktopApp(page, { pdf: plotPdf('#0b7285'), emf: plotEmf('#c2185b') });
+    await page.keyboard.press('Control+V');
+    await expect(page.getByText('Added "Pasted drawing.pdf" at its original size (60 × 45 mm)')).toBeVisible();
+    await expect(status(page)).toContainText('3 panels');
+
+    await asDesktopApp(page, { emf: plotEmf('#c2185b') });
+    await page.keyboard.press('Control+V');
+    await expect(page.getByText('Added "Pasted drawing.emf" at its original size (60 × 45 mm)')).toBeVisible();
+    await expect(status(page)).toContainText('4 panels');
+
+    for (const color of ['#0b7285', '#c2185b']) {
+      const axes = await drawnMm(page, color);
+      expect(axes).toHaveLength(1);
+      expect(axes[0].w).toBeCloseTo(40, 1);
+      expect(axes[0].h).toBeCloseTo(30, 1);
+    }
     expect(overlapping(await panels(page))).toEqual([]);
   });
 

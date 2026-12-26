@@ -13,3 +13,4 @@ export * from './codecs/instruments/index.js';
 export * from './export/index.js';
 export * from './image/index.js';
 export * from './import/pdf-vector.js';
+export * from './import/emf-vector.js';

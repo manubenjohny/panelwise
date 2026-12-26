@@ -1,6 +1,7 @@
 /**
  * Turning dropped or chosen files into figure assets: pictures (PNG, JPEG, TIFF) and vector
- * diagrams (SVG from Inkscape / Illustrator / BioRender / Canvas X, PDF, EPS with embedded PDF).
+ * diagrams (SVG from Inkscape / Illustrator / BioRender / Canvas X, PDF and Illustrator .ai files
+ * with PDF inside, Windows metafiles, EPS with embedded PDF).
  *
  * Diagrams stay vector. Only elements the vector model cannot express (SVG filters, masks)
  * are drawn as pictures, at 600 dpi, and each one is listed as a warning.
@@ -19,13 +20,15 @@ import {
   bytesToBase64,
   decodeTiff,
   encodeRgbaToPng,
+  importEmfAsVectorDrawing,
   importEpsAsVectorDrawing,
   importPdfAsVectorDrawing,
   readImageInfo,
   sniffImageType,
 } from '@sigcurve/stat-data';
 
-export const PICTURE_ACCEPT = '.png,.jpg,.jpeg,.tif,.tiff,.svg,.pdf,.eps';
+export const PICTURE_ACCEPT = '.png,.jpg,.jpeg,.tif,.tiff,.svg,.pdf,.ai,.emf,.eps';
+export const PICTURE_TYPES = 'PNG, JPEG, TIFF, SVG, PDF, AI, EMF or EPS';
 
 export interface ImportedFigureAsset {
   kind: 'image' | 'diagram';
@@ -100,7 +103,7 @@ function aspectOf(drawing: VectorDrawing): number {
   return vb.width > 0 && vb.height > 0 ? vb.height / vb.width : 0.75;
 }
 
-/** Convert an SVG/PDF/EPS original into a vector drawing (SVG filters/masks drawn at 600 dpi). */
+/** Convert an SVG/PDF/EMF/EPS original into a vector drawing (SVG filters/masks drawn at 600 dpi). */
 export async function convertDiagram(bytes: Uint8Array, mimeType: string): Promise<VectorDrawing> {
   if (mimeType === 'image/svg+xml') {
     const text = new TextDecoder('utf-8').decode(bytes);
@@ -115,6 +118,7 @@ export async function convertDiagram(bytes: Uint8Array, mimeType: string): Promi
     return drawing;
   }
   if (mimeType === 'application/pdf') return importPdfAsVectorDrawing(bytes).drawing;
+  if (mimeType === 'image/emf') return importEmfAsVectorDrawing(bytes).drawing;
   if (mimeType === 'application/postscript') return importEpsAsVectorDrawing(bytes).drawing;
   throw new Error('Not a diagram file');
 }
@@ -178,8 +182,8 @@ export async function importFigureFile(file: File): Promise<ImportedFigureAsset>
     };
   }
 
-  if (type === 'svg' || type === 'pdf' || type === 'eps') {
-    const mimeType = type === 'svg' ? 'image/svg+xml' : type === 'pdf' ? 'application/pdf' : 'application/postscript';
+  if (type === 'svg' || type === 'pdf' || type === 'emf' || type === 'eps') {
+    const mimeType = { svg: 'image/svg+xml', pdf: 'application/pdf', emf: 'image/emf', eps: 'application/postscript' }[type];
     const drawing = await convertDiagram(bytes, mimeType);
     const original: WorkspaceAsset = {
       id: newAssetId('dia'),
@@ -199,10 +203,10 @@ export async function importFigureFile(file: File): Promise<ImportedFigureAsset>
     };
   }
 
-  throw new Error(`"${name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
+  throw new Error(`"${name}" is not a ${PICTURE_TYPES} file`);
 }
 
 /** True for files the figure composer can place as a picture or diagram. */
 export function isFigureFileName(name: string): boolean {
-  return /\.(png|jpe?g|tiff?|svg|pdf|eps)$/i.test(name);
+  return /\.(png|jpe?g|tiff?|svg|pdf|ai|emf|eps)$/i.test(name);
 }

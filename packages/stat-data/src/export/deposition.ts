@@ -332,6 +332,7 @@ const MIME_EXT: Record<string, string> = {
   'image/svg+xml': 'svg',
   'application/pdf': 'pdf',
   'application/postscript': 'eps',
+  'image/emf': 'emf',
 };
 
 const VECTOR_MIME = 'application/vnd.sigcurve.vector+json';
@@ -557,7 +558,7 @@ function derivedAssetIds(ws: SigCurveWorkspace): Set<string> {
 function assetPath(paths: PathSet, a: WorkspaceAsset): string {
   const ext = MIME_EXT[a.mimeType.toLowerCase()] ?? 'bin';
   const stem = a.name.replace(/\.[^./\\]+$/, '');
-  const dir = a.mimeType === 'image/svg+xml' || a.mimeType === 'application/pdf' || a.mimeType === 'application/postscript' ? 'data/diagrams' : 'data/pictures';
+  const dir = a.mimeType === 'image/svg+xml' || a.mimeType === 'image/emf' || a.mimeType === 'application/pdf' || a.mimeType === 'application/postscript' ? 'data/diagrams' : 'data/pictures';
   return paths.take(dir, slug(stem, a.id), ext);
 }
 

@@ -1,5 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { figurePasteFiles, freeAssetName, isSvgSource, lostItsStyles, readFigurePaste } from '../src/store/figurePaste';
+import { plotEmf, plotPdf } from './drawings';
 
 /** A paste event's data, as Chromium presents it. */
 function clip(data: { files?: File[]; text?: Record<string, string>; types?: string[] }): DataTransfer {
@@ -52,6 +53,61 @@ describe('what a paste offers a figure', () => {
     expect(readFigurePaste(clip({ text: { 'text/plain': 'n = 6 cells' } }))).toBeNull();
     expect(readFigurePaste(clip({}))).toBeNull();
     expect(readFigurePaste(null)).toBeNull();
+  });
+});
+
+describe('drawings copied in other programs (desktop app)', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** The desktop app with these drawings on the clipboard, best first. */
+  function desktop(drawings: Record<string, Uint8Array>): void {
+    const invoke = async (command: string, args?: { format: string }) =>
+      command === 'clipboard_drawing_formats' ? Object.keys(drawings) : drawings[args!.format].slice().buffer;
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke } } });
+  }
+  const text = (s: string) => new TextEncoder().encode(s);
+  const png = [file('image.png', 'image/png')];
+  const paste = async (data: Parameters<typeof clip>[0], taken?: Set<string>) => figurePasteFiles(readFigurePaste(clip(data))!, taken);
+  const names = (r: { files: File[] }) => r.files.map((f) => f.name);
+
+  it('takes the PDF from Illustrator, even with the SVG code as text beside it', async () => {
+    desktop({ pdf: plotPdf('#0b7285'), svg: text(SVG) });
+    const out = await paste({ files: png, text: { 'text/plain': SVG } });
+    expect(names(out)).toEqual(['Pasted drawing.pdf']);
+    expect(out.imported?.kind).toBe('diagram');
+    expect(out.note).toBeNull();
+  });
+
+  it('takes the metafile from Canvas X, though the browser sees nothing at all', async () => {
+    desktop({ emf: plotEmf('#0b7285') });
+    const out = await paste({}, new Set(['Pasted drawing.emf']));
+    expect(names(out)).toEqual(['Pasted drawing 2.emf']);
+    expect(out.imported?.aspect).toBeCloseTo(0.75, 5);
+  });
+
+  it('goes on to the next form when one cannot be read', async () => {
+    desktop({ pdf: text('%PDF-broken'), svg: text(SVG) });
+    expect(names(await paste({ files: png }))).toEqual(['Pasted drawing.svg']);
+  });
+
+  it('falls back to the picture, and says it is not vector', async () => {
+    desktop({ pdf: text('%PDF-broken') });
+    const out = await paste({ files: png });
+    expect(names(out)).toEqual(['Pasted picture.png']);
+    expect(out.note).toContain('not vector');
+  });
+
+  it('prefers a plain picture to a metafile that only wraps one', async () => {
+    desktop({ emf: plotEmf('#0b7285', true) });
+    const out = await paste({ files: png });
+    expect(names(out)).toEqual(['Pasted picture.png']);
+    expect(out.note).toBeNull();
+  });
+
+  it('does not turn copied words into a drawing', async () => {
+    desktop({ emf: plotEmf('#0b7285') });
+    const out = await paste({ text: { 'text/plain': 'Methods', 'text/html': '<p>Methods</p>' } });
+    expect(out).toEqual({ files: [], note: null });
   });
 });
 

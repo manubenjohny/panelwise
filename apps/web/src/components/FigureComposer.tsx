@@ -60,8 +60,8 @@ import {
   exportSceneToSvg,
   JOURNAL_PRESETS,
 } from '@sigcurve/stat-data';
-import { importFigureFile, isFigureFileName, PICTURE_ACCEPT, type ImportedFigureAsset } from '../store/figureAssets';
-import { figurePasteFiles, freeAssetName, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
+import { importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
+import { figurePasteFiles, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
@@ -582,7 +582,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   /** Swap the file behind a picture or diagram panel, keeping its fit, crop, scale bar and border. */
   const replaceFigureFile = async (file: File, panelId: string) => {
     if (!isFigureFileName(file.name)) {
-      s.notify(`"${file.name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
+      s.notify(`"${file.name}" is not a ${PICTURE_TYPES} file`);
       return;
     }
     try {
@@ -640,7 +640,14 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
    */
   const addFigureFiles = async (
     files: File[],
-    target: { cellIndex?: number | null; atMm?: { x: number; y: number }; replacePanelId?: string; note?: string | null } = {},
+    target: {
+      cellIndex?: number | null;
+      atMm?: { x: number; y: number };
+      replacePanelId?: string;
+      note?: string | null;
+      /** The only file, already read (a pasted drawing). */
+      imported?: ImportedFigureAsset;
+    } = {},
   ) => {
     if (target.replacePanelId) {
       if (files[0]) await replaceFigureFile(files[0], target.replacePanelId);
@@ -652,11 +659,11 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const problems: string[] = [];
     for (const file of ordered) {
       if (!isFigureFileName(file.name)) {
-        problems.push(`"${file.name}" is not a PNG, JPEG, TIFF, SVG, PDF or EPS file`);
+        problems.push(`"${file.name}" is not a ${PICTURE_TYPES} file`);
         continue;
       }
       try {
-        const imported = await importFigureFile(file);
+        const imported = (ordered.length === 1 && target.imported) || (await importFigureFile(file));
         read.push({ id: `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: file.name, imported });
       } catch (err) {
         problems.push(`Could not add "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
@@ -754,7 +761,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
     const cellIndex = addTargetCell;
     void (async () => {
-      const { files, note } = await figurePasteFiles(paste);
+      const taken = new Set((s.workspace.assets ?? []).map((a) => a.name));
+      const { files, imported, note } = await figurePasteFiles(paste, taken);
       const chem = files.find((f) => isStructureFileName(f.name));
       if (chem) {
         const text = await chem.text();
@@ -765,9 +773,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         if (note) s.notify(note);
         return;
       }
-      const taken = new Set((s.workspace.assets ?? []).map((a) => a.name));
-      const named = files.map((f) => (/^Pasted /.test(f.name) ? new File([f], freeAssetName(f.name, taken), { type: f.type }) : f));
-      await addFigureFiles(named, { cellIndex, note });
+      await addFigureFiles(files, { cellIndex, note, imported });
     })();
   };
   useEffect(() => {
@@ -1629,7 +1635,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                   </div>
                 )}
                 <div className="sc-section-muted" style={{ fontSize: 11, marginBottom: 6 }} data-testid="composer-paste-hint">
-                  You can also drop files on the page, or copy a plot or picture and press Ctrl+V (⌘V on a Mac).
+                  You can also drop files on the page, or copy a plot, drawing or picture in another program (Illustrator, Canvas X,
+                  PowerPoint) and press Ctrl+V (⌘V on a Mac). From BioRender, export the figure and drop the file here.
                 </div>
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 4, marginBottom: 10 }}>
                   <button
@@ -1657,10 +1664,10 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     role="menuitem"
                     className="sc-btn sc-btn-sm"
                     data-testid="composer-add-diagram"
-                    title="Schematic or cartoon from Illustrator, Inkscape, BioRender and similar: SVG, PDF or EPS, kept as vector"
+                    title="Schematic or cartoon from Illustrator, Canvas X, Inkscape, BioRender and similar: SVG, PDF, AI, EMF or EPS, kept as vector"
                     onClick={() => openFigureFilePicker({ cellIndex: addTargetCell ?? undefined })}
                   >
-                    Diagram (SVG, PDF, EPS)…
+                    Diagram (SVG, PDF, AI, EMF)…
                   </button>
                   <button
                     type="button"

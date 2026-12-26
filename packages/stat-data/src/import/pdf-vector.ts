@@ -78,7 +78,9 @@ export type VectorImportErrorCode =
   | 'corrupt'
   | 'page-out-of-range'
   | 'no-pdf-content'
-  | 'eps-unsupported';
+  | 'eps-unsupported'
+  | 'not-emf'
+  | 'emf-unsupported';
 
 /** Thrown for files that cannot be imported; `message` is written for the end user. */
 export class VectorImportError extends Error {
@@ -723,6 +725,11 @@ function encodingTable(name: string): CharTable {
     };
   }
   return (tableCache[name] ?? tableCache.StandardEncoding).slice();
+}
+
+/** The character a code of the Symbol font stands for (0x6d is μ), if it is a known one. */
+export function symbolFontChar(code: number): string | undefined {
+  return encodingTable('Symbol')[code];
 }
 
 const AGL_SRC =

@@ -268,8 +268,8 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     id: 'help-paste-figures',
     tab: 'plot',
     icon: 'layout',
-    title: 'Paste or Drop Plots and Pictures onto a Figure',
-    description: 'Copy a plot, picture or file and paste it on the figure page. SVG, PDF and EPS plots stay vector and keep the size they were made at.',
+    title: 'Paste or Drop Plots, Drawings and Pictures onto a Figure',
+    description: 'Copy in Illustrator, Canvas X, Prism, PowerPoint or a plotting program and paste on the figure page. SVG, PDF, AI and EMF drawings stay vector and keep their size. BioRender does not copy to other programs: export the figure and drop the file.',
     shortcut: '⌘V',
   },
   // 4. R/Python, ELN & AI
