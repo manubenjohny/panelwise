@@ -47,8 +47,10 @@ interface DownloadedFile {
 }
 
 /** Runs `trigger`, waits for the download it starts and returns the file. */
-async function downloadFrom(page: Page, trigger: () => Promise<unknown>): Promise<DownloadedFile> {
+/** `says`: the message shown with it. It goes after 3 s, and the finished file can take longer to arrive. */
+async function downloadFrom(page: Page, trigger: () => Promise<unknown>, says?: string | RegExp): Promise<DownloadedFile> {
   const [dl] = await Promise.all([page.waitForEvent('download'), trigger()]);
+  if (says) await expect(page.getByTestId('studio-toast')).toContainText(says);
   expect(await dl.failure()).toBeNull();
   const filePath = await dl.path();
   expect(filePath).toBeTruthy();
@@ -429,7 +431,7 @@ test.describe('Graph and figure exports', () => {
 
     // SVG from the graph's Export ▾ menu
     await page.getByTestId('canvas-export-trigger').click();
-    const svgFile = await downloadFrom(page, () => page.getByTestId('canvas-export-svg').click());
+    const svgFile = await downloadFrom(page, () => page.getByTestId('canvas-export-svg').click(), 'Exported Illustrator-clean SVG');
     expect(svgFile.name).toMatch(/\.svg$/);
     const svgText = svgFile.bytes.toString('utf8');
     expect(svgText).toContain('<svg');
@@ -438,15 +440,13 @@ test.describe('Graph and figure exports', () => {
     expect(svgText).toContain(`height="${H}mm"`);
     expect(svgText).toContain('id="layer-fit-curves"');
     expect(svgText).toContain('Log₁₀ [Inhibitor] (M)');
-    await expect(page.getByTestId('studio-toast')).toContainText('Exported Illustrator-clean SVG');
 
     // Vector PDF from File ▸ Export Graph
-    const pdfFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'PDF (vector)'));
+    const pdfFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'PDF (vector)'), 'Exported graph "IC50 Dose-Response Curve" as PDF');
     expect(pdfFile.name).toMatch(/\.pdf$/);
     const pdf = readPdf(pdfFile.bytes);
     expect(pdf.widthPt).toBeCloseTo((W * 72) / 25.4, 1);
     expect(pdf.heightPt).toBeCloseTo((H * 72) / 25.4, 1);
-    await expect(page.getByTestId('studio-toast')).toContainText('Exported graph "IC50 Dose-Response Curve" as PDF');
 
     // PNG 300 dpi from the inspector's Export tab
     await page.getByTestId('inspector-tab-export').click();
@@ -462,8 +462,7 @@ test.describe('Graph and figure exports', () => {
     expect(png.inkedFraction, 'the PNG has a drawn graph on it').toBeGreaterThan(0.01);
 
     // TIFF 600 dpi from File ▸ Export Graph
-    const tiffFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'TIFF (600 dpi)'));
-    await expect(page.getByTestId('studio-toast')).toContainText('as TIFF (600 dpi)');
+    const tiffFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'TIFF (600 dpi)'), 'as TIFF (600 dpi)');
     expect(tiffFile.name).toMatch(/\.tif$/);
     const tiff = readTiff(tiffFile.bytes);
     expect(tiff.width).toBe(pxAt(W, 600));
@@ -487,7 +486,7 @@ test.describe('Graph and figure exports', () => {
     // SVG from the composer's Export ▾ menu
     await page.getByTestId('composer-export-trigger').click();
     await expect(page.getByTestId('composer-export-menu')).toBeVisible();
-    const svgFile = await downloadFrom(page, () => page.getByTestId('composer-export-svg').click());
+    const svgFile = await downloadFrom(page, () => page.getByTestId('composer-export-svg').click(), 'Exported figure as SVG');
     expect(svgFile.name).toMatch(/\.svg$/);
     const svgText = svgFile.bytes.toString('utf8');
     expect(svgText).toContain(`width="${W}mm"`);
@@ -495,7 +494,6 @@ test.describe('Graph and figure exports', () => {
     const letters = [...svgText.matchAll(/data-role="panel-label"[^>]*>([^<]*)</g)].map((m) => m[1]);
     expect(letters).toEqual(['a', 'b']);
     expect(svgText).toContain('layer-fit-curves');
-    await expect(page.getByTestId('studio-toast')).toContainText('Exported figure as SVG');
 
     // Vector PDF from the composer
     await page.getByTestId('composer-export-trigger').click();
@@ -506,9 +504,7 @@ test.describe('Graph and figure exports', () => {
     expect(pdf.heightPt).toBeCloseTo((H * 72) / 25.4, 1);
 
     // PNG 300 dpi from File ▸ Export Figure
-    const pngFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Figure', 'PNG (300 dpi)'));
-    // The message goes after 3 s: look for it before reading the picture, which can take longer.
-    await expect(page.getByTestId('studio-toast')).toContainText(/Exported figure ".*" as PNG \(300 dpi\)/);
+    const pngFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Figure', 'PNG (300 dpi)'), /Exported figure ".*" as PNG \(300 dpi\)/);
     expect(pngFile.name).toMatch(/\.png$/);
     const png = readPng(pngFile.bytes);
     expect(png.dpi).toBeCloseTo(300, 0);
@@ -518,8 +514,7 @@ test.describe('Graph and figure exports', () => {
 
     // TIFF 300 dpi from the composer
     await page.getByTestId('composer-export-trigger').click();
-    const tiffFile = await downloadFrom(page, () => page.getByTestId('composer-export-tiff300').click());
-    await expect(page.getByTestId('studio-toast')).toContainText('Exported figure as TIFF (300 dpi)');
+    const tiffFile = await downloadFrom(page, () => page.getByTestId('composer-export-tiff300').click(), 'Exported figure as TIFF (300 dpi)');
     expect(tiffFile.name).toMatch(/\.tif$/);
     const tiff = readTiff(tiffFile.bytes);
     expect(tiff.width).toBe(pxAt(W, 300));
@@ -626,13 +621,12 @@ test.describe('Windows from the menus', () => {
     for (const file of expectedFiles) {
       await expect(manifest).toContainText(file);
     }
-    const zip = await downloadFrom(page, () => modal.getByTestId('eject-download-bundle').click());
+    const zip = await downloadFrom(page, () => modal.getByTestId('eject-download-bundle').click(), /Downloaded .*\.zip/);
     expect(zip.name).toMatch(/\.zip$/);
     const names = readZipNames(zip.bytes);
     for (const file of expectedFiles) {
       expect(names.some((n) => n === file || n.endsWith(`/${file}`)), `${file} is in the .zip`).toBe(true);
     }
-    await expect(page.getByTestId('studio-toast')).toContainText(/Downloaded .*\.zip/);
 
     await page.keyboard.press('Escape');
     await expect(modal).toBeHidden();
@@ -1025,7 +1019,7 @@ test.describe('Method & validation pill, algorithm registry and SHA-256 validati
     await expect(modal.getByTestId('verify-summary')).toContainText(`${SELF_TEST_CHECKS} / ${SELF_TEST_CHECKS} checks passed`);
 
     // 4. The certificate: schema, results, registry, and a SHA-256 that matches its contents.
-    const certFile = await downloadFrom(page, () => modal.getByTestId('verify-download-json').click());
+    const certFile = await downloadFrom(page, () => modal.getByTestId('verify-download-json').click(), 'Downloaded GxP Validation Certificate');
     expect(certFile.name).toBe('sigcurve-validation-certificate.json');
     const cert = JSON.parse(certFile.bytes.toString('utf8')) as Record<string, unknown>;
     expect(cert.schema).toBe('sigcurve-validation-certificate-v1');
@@ -1054,7 +1048,6 @@ test.describe('Method & validation pill, algorithm registry and SHA-256 validati
     const { sha256, ...payload } = cert;
     expect(sha256).toBe(crypto.createHash('sha256').update(JSON.stringify(payload)).digest('hex'));
     await expect(modal.getByTestId('verify-sha256')).toContainText(String(sha256).slice(0, 16));
-    await expect(page.getByTestId('studio-toast')).toContainText('Downloaded GxP Validation Certificate');
 
     await page.keyboard.press('Escape');
     await expect(modal).toBeHidden();
