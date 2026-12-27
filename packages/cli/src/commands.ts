@@ -2018,7 +2018,7 @@ out["ratio_paired_t_p"] = float(rt.pvalue)
 # 3. 2x2 Fisher exact & sample cross-product OR
 c = payload["contingency"]
 ft = stats.fisher_exact([[c[0], c[1]], [c[2], c[3]]], alternative="two-sided")
-out["fisher_exact_p"] = float(ft.pvalue)
+out["fisher_exact_p"] = float(ft[1])  # a plain pair before SciPy 1.9
 out["fisher_sample_or"] = float((c[0] * c[3]) / (c[1] * c[2]))
 
 # 4. ROC AUC, Welch t-test & Shapiro-Wilk on roc-diagnostic
