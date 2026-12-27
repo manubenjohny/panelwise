@@ -842,6 +842,18 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
     await expectCleanChrome(page, '1024x700 after the drawer');
   });
 
+  test('a project that was never saved offers its own name when saved after a restart', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    await page.goto('/');
+    await waitForDagSettled(page);
+    // Two starts: the first stores "no file yet", the second reads it back.
+    await page.reload();
+    await waitForDagSettled(page);
+    const [file] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    expect(file.suggestedFilename()).toMatch(/^[a-z0-9][a-z0-9-]*\.panelwise(\.json)?$/);
+    await expect(page.getByTestId('status-not-saved')).toHaveCount(0);
+  });
+
   test('rejects empty and corrupt imports and never connects to ws://127.0.0.1:47841', async ({ page }) => {
     // Record every attempt to open the live bridge. (A page-level route: the fixture's context-level
     // route already closes these sockets, and routed sockets do not fire page.on('websocket').)

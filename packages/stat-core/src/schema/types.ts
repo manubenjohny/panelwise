@@ -2443,6 +2443,11 @@ export interface PlotSpec {
   autoBrackets?: boolean;
   defaultBracketLabelMode?: 'stars' | 'exact_p' | 'both';
   seriesStyles: SeriesStyleOverride[];
+  /**
+   * Data set ids in the order the graph draws them (left to right, and in the legend). Absent: the
+   * order of the data table. The table itself and its analyses are not changed by it.
+   */
+  seriesOrder?: string[];
   brackets: SignificanceBracketOverride[];
   legend: LegendSpec;
   annotations: PlotAnnotation[];

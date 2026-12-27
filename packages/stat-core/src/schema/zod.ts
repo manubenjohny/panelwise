@@ -2239,6 +2239,7 @@ export const PlotSpecSchema = z.object({
   autoBrackets: z.boolean().optional(),
   defaultBracketLabelMode: z.enum(['stars', 'exact_p', 'both']).optional(),
   seriesStyles: z.array(SeriesStyleOverrideSchema),
+  seriesOrder: z.array(z.string()).optional(),
   brackets: z.array(SignificanceBracketOverrideSchema),
   legend: LegendSpecSchema,
   annotations: z.array(PlotAnnotationSchema),

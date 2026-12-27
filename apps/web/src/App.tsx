@@ -273,6 +273,13 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     shortcut: '⌘V',
   },
   {
+    id: 'help-group-order',
+    tab: 'plot',
+    icon: 'graph',
+    title: 'Reorder and Colour the Groups on a Graph',
+    description: 'Properties > Style > Color Palette > Per-Series Color, Symbol & Order: the arrows move a group left or right, and each group has its own colour, symbol, fill and edge. Apply to all gives every group the same symbol, with or without its colour. The data table and its analyses keep their order. To reorder the panels of a figure, right-click a panel in the project list and choose Move up or Move down.',
+  },
+  {
     id: 'help-panel-size-title',
     tab: 'plot',
     icon: 'grid',

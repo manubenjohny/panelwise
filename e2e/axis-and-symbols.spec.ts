@@ -115,4 +115,80 @@ test.describe('axis placement and symbol styles', () => {
       .evaluateAll((els) => els.filter((el) => el.getAttribute('fill') === 'none').length);
     expect(after).toBe(0);
   });
+
+  test('groups move left and right on the graph with their own colour; Table order and Undo put them back', async ({ page }) => {
+    await openSample(page, 'qpcr-quantstudio', { plot: 'plot-qpcr-il6' });
+    await page.getByTestId('inspector-tab-style').click();
+    const accordion = page.getByTestId('per-series-style-accordion').locator('button[aria-expanded]').first();
+    if ((await accordion.getAttribute('aria-expanded')) !== 'true') await accordion.click();
+    const rows = page.locator('[data-testid^="series-style-row-"]');
+    /** Group names in the settings list, top to bottom, each with its colour. */
+    const listed = () =>
+      rows.evaluateAll((els) =>
+        els.map((el) => ({ name: el.querySelector('span')!.textContent!, color: el.querySelector<HTMLInputElement>('input[type="color"]')!.value })),
+      );
+    const before = await listed();
+    expect(before.length).toBeGreaterThanOrEqual(3);
+    /** The same names on the graph's axis, left to right. */
+    const drawn = () =>
+      sceneSvg(page).evaluate((svg, names) => {
+        const at = [...svg.querySelectorAll('text')].filter((t) => names.includes(t.textContent ?? ''));
+        return at.sort((a, b) => a.getBoundingClientRect().left - b.getBoundingClientRect().left).map((t) => t.textContent);
+      }, before.map((r) => r.name));
+    expect(await drawn()).toEqual(before.map((r) => r.name));
+
+    await expect(page.getByTestId('series-move-up-0')).toBeDisabled();
+    await expect(page.getByTestId('series-order-reset')).toHaveCount(0);
+    await page.getByTestId('series-move-down-0').click();
+    await waitForDagSettled(page);
+    const swapped = [before[1], before[0], ...before.slice(2)];
+    expect(await listed()).toEqual(swapped);
+    expect(await drawn()).toEqual(swapped.map((r) => r.name));
+
+    await page.getByTestId('series-order-reverse').click();
+    await waitForDagSettled(page);
+    expect(await drawn()).toEqual([...swapped].reverse().map((r) => r.name));
+
+    await page.getByTestId('series-order-reset').click();
+    await waitForDagSettled(page);
+    expect(await listed()).toEqual(before);
+    await page.keyboard.press('Control+z');
+    await waitForDagSettled(page);
+    expect(await drawn()).toEqual([...swapped].reverse().map((r) => r.name));
+  });
+
+  test('one group\'s symbol and size apply to all groups, with or without its colour; one Undo takes it back', async ({ page }) => {
+    await openSample(page, 'qpcr-quantstudio', { plot: 'plot-qpcr-il6' });
+    await page.getByTestId('inspector-tab-style').click();
+    const accordion = page.getByTestId('per-series-style-accordion').locator('button[aria-expanded]').first();
+    if ((await accordion.getAttribute('aria-expanded')) !== 'true') await accordion.click();
+    const settings = () =>
+      page.locator('[data-testid^="series-style-row-"]').evaluateAll((els) =>
+        els.map((el) => ({
+          shape: el.querySelector('select')!.value,
+          size: el.querySelector<HTMLInputElement>('input[type="number"]')!.value,
+          open: el.querySelector('[data-testid^="series-symbol-open-"]')!.getAttribute('aria-checked'),
+          color: el.querySelector<HTMLInputElement>('input[type="color"]')!.value,
+        })),
+      );
+    await page.getByTestId('series-symbol-1').selectOption('diamond');
+    await page.getByTestId('series-symbol-size-1').fill('6');
+    await page.getByTestId('series-symbol-open-1').click();
+    await waitForDagSettled(page);
+    const before = await settings();
+    expect(new Set(before.map((r) => r.color)).size).toBeGreaterThanOrEqual(3);
+
+    await page.getByTestId('series-apply-symbol-1').click();
+    await waitForDagSettled(page);
+    expect(await settings()).toEqual(before.map((r) => ({ shape: 'diamond', size: '6', open: 'true', color: r.color })));
+
+    await page.getByTestId('series-apply-symbol-color-1').click();
+    await waitForDagSettled(page);
+    expect(await settings()).toEqual(before.map(() => ({ shape: 'diamond', size: '6', open: 'true', color: before[1].color })));
+
+    await page.keyboard.press('Control+z');
+    await page.keyboard.press('Control+z');
+    await waitForDagSettled(page);
+    expect(await settings()).toEqual(before);
+  });
 });

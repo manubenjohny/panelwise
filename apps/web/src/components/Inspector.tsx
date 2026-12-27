@@ -5,13 +5,18 @@ import {
   analysisBracketComparisons,
   buildLayoutScene,
   buildPlotScene,
+  canReorderSeries,
   columnErrorMode,
   columnRepresentationForError,
   compileCustomEquation,
   getEquation,
+  inSeriesOrder,
   isTableFigureKind,
+  moveSeries,
   plotResults,
+  reverseSeries,
   setPanelSize,
+  withSeriesLookForAll,
   type AnalysisNode,
   type AxisSpec,
   type ColumnRepresentation,
@@ -846,6 +851,15 @@ function PlotInspector({
   const sourceTable =
     s.resolvedTables[plot.sourceId] ?? s.workspace.tables.find((t) => t.id === plot.sourceId);
   const seriesEntries = extractSeriesEntries(sourceTable);
+  // The rows follow the graph's own order; automatic colours go by the place in the table.
+  const canReorder = canReorderSeries(plot, sourceTable);
+  const seriesRows = (canReorder ? inSeriesOrder(seriesEntries, plot.seriesOrder) : seriesEntries).map((ser) => ({
+    ser,
+    tableIndex: seriesEntries.indexOf(ser),
+  }));
+  const setSeriesOrder = (next: (table: DataTable, order: string[] | undefined) => string[] | undefined, summary: string) => {
+    if (sourceTable) s.updatePlot(plot.id, (p) => ({ ...p, seriesOrder: next(sourceTable, p.seriesOrder) }), summary);
+  };
   // Only offer the plot styles and error bars this graph's data can actually draw.
   const optionProfile = plotOptionProfile(plot, sourceTable);
   const errorChoices = optionProfile.family === 'other' ? [] : optionProfile.errorChoices.filter((c) => c.enabled);
@@ -1617,7 +1631,7 @@ function PlotInspector({
 
               {seriesEntries.length > 0 && (
                 <SubAccordion
-                  title="Per-Series Color & Symbol"
+                  title={canReorder ? 'Per-Series Color, Symbol & Order' : 'Per-Series Color & Symbol'}
                   badge={
                     plot.seriesStyles.filter(hasCustomSeriesStyle).length > 0
                       ? `${plot.seriesStyles.filter(hasCustomSeriesStyle).length} custom`
@@ -1626,9 +1640,38 @@ function PlotInspector({
                   testId="per-series-style-accordion"
                 >
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {seriesEntries.map((ser, idx) => {
+                    {canReorder && (
+                      <div className="sc-spread" style={{ gap: 6 }} data-testid="series-order-row">
+                        <span className="sc-field-label" title="Order on this graph and in its legend. The data table and its analyses stay as they are.">
+                          Order on graph
+                        </span>
+                        <div className="sc-row" style={{ gap: 4 }}>
+                          {plot.seriesOrder && (
+                            <button
+                              type="button"
+                              className="sc-btn sc-btn-ghost sc-btn-sm"
+                              data-testid="series-order-reset"
+                              title="Back to the order of the data table"
+                              onClick={() => setSeriesOrder(() => undefined, 'Reset the order on the graph')}
+                            >
+                              Table order
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            className="sc-btn sc-btn-ghost sc-btn-sm"
+                            data-testid="series-order-reverse"
+                            title="Reverse the order"
+                            onClick={() => setSeriesOrder(reverseSeries, 'Reversed the order on the graph')}
+                          >
+                            Reverse
+                          </button>
+                        </div>
+                      </div>
+                    )}
+                    {seriesRows.map(({ ser, tableIndex }, idx) => {
                       const ov = plot.seriesStyles.find((st) => st.seriesId === ser.id);
-                      const fallbackColor = activePaletteColors[idx % activePaletteColors.length] ?? '#0072B2';
+                      const fallbackColor = activePaletteColors[tableIndex % activePaletteColors.length] ?? '#0072B2';
                       const curColor = ov?.color ?? fallbackColor;
                       return (
                         <div
@@ -1660,6 +1703,24 @@ function PlotInspector({
                               {ser.name}
                             </span>
                             <div className="sc-row" style={{ gap: 4, flexShrink: 0 }}>
+                              {canReorder &&
+                                ([-1, 1] as const).map((delta) => (
+                                  <button
+                                    key={delta}
+                                    type="button"
+                                    className="sc-btn sc-btn-ghost sc-btn-sm"
+                                    aria-label={`Move ${ser.name} ${delta < 0 ? 'up' : 'down'}`}
+                                    title={plot.kind === 'xy' ? (delta < 0 ? 'Move up' : 'Move down') : delta < 0 ? 'Move left on the graph' : 'Move right on the graph'}
+                                    data-testid={`series-move-${delta < 0 ? 'up' : 'down'}-${idx}`}
+                                    disabled={delta < 0 ? idx === 0 : idx === seriesRows.length - 1}
+                                    style={{ height: 20, padding: '0 4px', minWidth: 0 }}
+                                    onClick={() =>
+                                      setSeriesOrder((t, order) => moveSeries(t, order, ser.id, delta), `Moved ${ser.name} on the graph`)
+                                    }
+                                  >
+                                    {delta < 0 ? '↑' : '↓'}
+                                  </button>
+                                ))}
                               <input
                                 type="color"
                                 aria-label={`${ser.name} color`}
@@ -1804,6 +1865,35 @@ function PlotInspector({
                               seriesColor={curColor}
                               onChange={(patch, summary) => updateSeriesStyleById(ser.id, patch, summary)}
                             />
+                          )}
+                          {canReorder && sourceTable && (
+                            <div className="sc-row" style={{ gap: 4, fontSize: 11, color: 'var(--mute)' }}>
+                              <span>Apply to all:</span>
+                              {(
+                                [
+                                  { id: 'symbol', label: 'Symbol', color: false, title: `Give every group ${ser.name}'s symbol: shape, size, open or filled, fill and edge. Each keeps its own color.` },
+                                  { id: 'symbol-color', label: 'Symbol + color', color: true, title: `Give every group ${ser.name}'s symbol and its color` },
+                                ] as const
+                              ).map((opt) => (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  className="sc-btn sc-btn-ghost sc-btn-sm"
+                                  data-testid={`series-apply-${opt.id}-${idx}`}
+                                  title={opt.title}
+                                  style={{ height: 20, padding: '0 5px', fontSize: 11 }}
+                                  onClick={() =>
+                                    s.updatePlot(
+                                      plot.id,
+                                      (p) => withSeriesLookForAll(p, sourceTable, ser.id, { color: opt.color }),
+                                      `Applied ${ser.name}'s symbol${opt.color ? ' and color' : ''} to all groups`,
+                                    )
+                                  }
+                                >
+                                  {opt.label}
+                                </button>
+                              ))}
+                            </div>
                           )}
                         </div>
                       );

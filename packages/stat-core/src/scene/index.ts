@@ -16,6 +16,7 @@ export * from './superplot.js';
 export * from './survival-plot.js';
 export * from './multi-panel.js';
 export * from './plots.js';
+export * from './series-order.js';
 export * from './plot-results.js';
 export * from './svg-renderer.js';
 export * from './svg-import.js';

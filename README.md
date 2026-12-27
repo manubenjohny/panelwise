@@ -13,7 +13,7 @@
 
 ## What it does
 
-- **Figures first.** A figure is a page at a real column width (1 column 85 mm, 1.5 column 120 mm, 2 column 174 mm) with a choice of layouts. Panels snap to a grid, axes can be aligned across panels, and white space is set in millimetres. Panels resize from any edge or corner and can carry a title on a shaded bar. The defaults are 8 pt text, 0.5 pt axes with rounded ends, and symbol sizes that read well in print.
+- **Figures first.** A figure is a page at a real column width (1 column 85 mm, 1.5 column 120 mm, 2 column 174 mm) with a choice of layouts. Panels snap to a grid, axes can be aligned across panels, and white space is set in millimetres. Panels resize from any edge or corner and can carry a title on a shaded bar. The defaults are 8 pt text, 0.5 pt axes with rounded ends, and symbol sizes that read well in print. The groups on a graph can be put in any order, apart from the data table, and keep their colours and symbols.
 - **Any panel type.**
   - Graphs from data tables (XY, column, grouped, nested, contingency, survival, parts of whole, multiple variables).
   - Continuous recordings (electrophysiology sweeps, ΔF/F and other imaging traces) drawn with scale bars instead of axes.

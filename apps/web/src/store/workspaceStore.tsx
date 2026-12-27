@@ -1812,7 +1812,8 @@ export function StudioProvider({
   const [selectedElement, setSelectedElement] = useState<SelectedCanvasElement | null>(null);
   const [panelContext, setPanelContext] = useState<PanelRef | null>(null);
   const [projectFileName, setProjectFileName] = useState<string | null>(() =>
-    !initialWorkspace && initial.fixtureId === 'custom' ? readStorage(STORAGE_PROJECT_FILE_KEY) : null,
+    // Stored as '' while the project has no file yet.
+    !initialWorkspace && initial.fixtureId === 'custom' ? readStorage(STORAGE_PROJECT_FILE_KEY) || null : null,
   );
   const [savedWorkspace, setSavedWorkspace] = useState<SigCurveWorkspace>(initial.workspace);
   const [focusedInspectorSection, setFocusedInspectorSection] = useState<InspectorSectionId | null>(null);
@@ -2209,7 +2210,7 @@ export function StudioProvider({
             }
             // A Panelwise project opened from Explorer: open it as the project (not as an
             // import) and remember its path so File ▸ Save writes back to it.
-            if (isProjectFileName(name)) {
+            if (isProjectFileName(name) || /\.zip$/i.test(name)) {
               setDesktopProjectPath(entry.path);
               const opened = await openProjectFileRef.current(new File([new Uint8Array(bytes)], name));
               if (!opened) setDesktopProjectPath(null);
@@ -3875,16 +3876,19 @@ export function StudioProvider({
           return;
         }
         // A dropped .panelwise package (zip with images/diagrams) opens as the project.
-        if (/\.sigcurve$/i.test(first.name)) {
+        if (/\.(panelwise|sigcurve|zip)$/i.test(first.name)) {
           const parsed = safeReadProjectBytes(bytes);
-          if (!parsed.success) {
+          if (parsed.success) {
+            replaceWorkspace(parsed.data, `Opened "${first.name}"`);
+            setProjectFileName(first.name);
+            setSavedWorkspace(parsed.data);
+            return;
+          }
+          // A .zip may hold something else; the import steps below decide.
+          if (!/\.zip$/i.test(first.name)) {
             notify(`Could not open "${first.name}": ${parsed.error.message}`);
             return;
           }
-          replaceWorkspace(parsed.data, `Opened "${first.name}"`);
-          setProjectFileName(first.name);
-          setSavedWorkspace(parsed.data);
-          return;
         }
         if (!isExplicitWorkspaceOrPrismFile(first.name)) {
           const detected = detectInstrumentFile(bytes, first.name);
@@ -3911,7 +3915,8 @@ export function StudioProvider({
   const openProjectFile = useCallback(
     async (file: File): Promise<boolean> => {
       const lower = file.name.toLowerCase();
-      if (lower.endsWith('.panelwise') || lower.endsWith('.sigcurve') || lower.endsWith('.json')) {
+      // Panelwise 1.1.0 could save a project as .zip by mistake: those open too.
+      if (/\.(panelwise|sigcurve|zip|json)$/.test(lower)) {
         try {
           // A .panelwise package (zip with images/diagrams) or .panelwise.json text.
           const bytes = new Uint8Array(await file.arrayBuffer());

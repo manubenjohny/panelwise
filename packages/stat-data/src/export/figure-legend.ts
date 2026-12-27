@@ -27,6 +27,7 @@ import {
   pictureLevelsLinear,
   plotAnalysisIds,
   primaryTraceChannel,
+  tableInSeriesOrder,
   TRACE_TIME_UNIT_LABEL,
   type SceneDocument,
 } from '@sigcurve/stat-core';
@@ -320,7 +321,8 @@ function describeRoc(ctx: LegendContext, plot: PlotSpec): { text: string; nText?
 }
 
 /** "Peak current against step voltage", "Peak amplitude for Control and TTX". */
-function whatIsPlotted(plot: PlotSpec, table: DataTable | undefined): string {
+function whatIsPlotted(plot: PlotSpec, source: DataTable | undefined): string {
+  const table = source && tableInSeriesOrder(source, plot.seriesOrder);
   const y = stripUnits(plot.yAxis?.title) || stripUnits(tableYTitle(table));
   const x = stripUnits(plot.xAxis?.title) || stripUnits(table?.kind === 'xy' ? table.xTitle : undefined);
   const fallback = plot.title?.trim() || plot.name.trim() || (table ? graphTypeLabel(plot, table) : 'Graph');
@@ -427,7 +429,8 @@ function perGroupText(groups: ReadonlyArray<{ label: string; n: number }>): stri
 }
 
 /** n as the legend writes it; undefined when it cannot be told from the table. */
-function describeN(table: DataTable, plot: PlotSpec): string | undefined {
+function describeN(source: DataTable, plot: PlotSpec): string | undefined {
+  const table = tableInSeriesOrder(source, plot.seriesOrder);
   switch (table.kind) {
     case 'column':
       return perGroupText(table.columns.map((c) => ({ label: seriesName(plot, c.id, c.name), n: countValues(table, c.id, 0, c.values) })));

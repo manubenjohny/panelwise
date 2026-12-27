@@ -32,6 +32,7 @@ import {
   layoutPanelLetters,
   plotAnalysisIds,
   tQuantile,
+  tableInSeriesOrder,
   type WorkspaceEvaluationResult,
   maxOfAll,
   pushAll,
@@ -910,13 +911,13 @@ function panelData(table: DataTable, plot: PlotSpec, sink: CellSink): PanelData 
   const drawnFromValues = !drawnFromAnalysis(plot, table);
   switch (table.kind) {
     case 'column':
-      return columnData(table, plot, sink, drawnFromValues);
+      return columnData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink, drawnFromValues);
     case 'grouped':
-      return groupedData(table, plot, sink);
+      return groupedData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
     case 'xy':
-      return xyData(table, plot, sink);
+      return xyData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
     case 'nested':
-      return nestedData(table, plot, sink);
+      return nestedData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
     case 'survival':
       return survivalData(table, sink);
     case 'contingency':

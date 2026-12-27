@@ -26,7 +26,7 @@ import { slugFilename, triggerFileDownload } from './importers';
 
 export const PROJECT_EXTENSION = '.panelwise.json';
 export const OPEN_ACCEPT =
-  '.panelwise.json,.panelwise,.sigcurve.json,.sigcurve,.json,.pzfx,.prism,.csv,.tsv,.txt,.xlsx,.xls,.xml,.fcs';
+  '.panelwise.json,.panelwise,.sigcurve.json,.sigcurve,.zip,.json,.pzfx,.prism,.csv,.tsv,.txt,.xlsx,.xls,.xml,.fcs';
 
 interface WritableLike {
   write: (data: Blob) => Promise<void>;
@@ -94,6 +94,22 @@ function isPackageFileName(name: string | null | undefined): boolean {
 }
 
 /**
+ * File name a save offers. A project that was never saved is offered its own name. A remembered
+ * name that cannot hold what is written now (`.panelwise.json` once there are pictures, or the
+ * `.zip` that 1.1.0 wrote by mistake) keeps its base and gets the right ending.
+ */
+export function suggestedProjectFileName(ws: SigCurveWorkspace, currentFileName: string | null, asPackage: boolean): string {
+  if (!currentFileName) return defaultProjectFileName(ws);
+  const fits = asPackage ? isPackageFileName(currentFileName) : /\.json$/i.test(currentFileName);
+  if (fits) return currentFileName;
+  const base = currentFileName
+    .replace(/\.(json|zip)$/i, '')
+    .replace(/\.(panelwise|sigcurve)$/i, '')
+    .trim();
+  return base ? base + (asPackage ? PROJECT_PACKAGE_EXTENSION : PROJECT_EXTENSION) : defaultProjectFileName(ws);
+}
+
+/**
  * What a save writes: a `.panelwise` package (one file with images and diagrams) when the
  * project has assets or already lives in a package, else plain `.panelwise.json`. Files saved
  * by SigCurve (`.sigcurve`, `.sigcurve.json`) open the same way.
@@ -131,15 +147,14 @@ export async function saveProject(
   ws: SigCurveWorkspace,
   options: { saveAs?: boolean; currentFileName?: string | null } = {},
 ): Promise<SaveOutcome> {
+  // An empty remembered name means "never saved", the same as none.
+  options = { ...options, currentFileName: options.currentFileName?.trim() || null };
   const payload = projectSavePayload(ws, options.currentFileName);
   const blob = new Blob([new Uint8Array(payload.bytes)], { type: payload.mimeType });
   // A project that gained images/diagrams moves from .panelwise.json to a .panelwise package:
   // never write zip bytes under a .json name, so such a save becomes a Save As.
   const formatChanged = payload.asPackage && !isPackageFileName(options.currentFileName);
-  const suggested =
-    options.currentFileName && formatChanged
-      ? options.currentFileName.replace(/\.(panelwise|sigcurve)\.json$/i, '').replace(/\.json$/i, '') + PROJECT_PACKAGE_EXTENSION
-      : options.currentFileName ?? defaultProjectFileName(ws);
+  const suggested = suggestedProjectFileName(ws, options.currentFileName ?? null, payload.asPackage);
   if (formatChanged) options = { ...options, saveAs: true };
 
   // 1. Overwrite the file we already have a handle for.
@@ -222,7 +237,7 @@ export async function pickFileToOpen(): Promise<File | null> {
             description: 'Panelwise Projects & Data',
             accept: {
               'application/json': ['.json'],
-              'application/octet-stream': ['.panelwise', '.sigcurve', '.pzfx', '.prism', '.xlsx', '.xls', '.fcs'],
+              'application/octet-stream': ['.panelwise', '.sigcurve', '.zip', '.pzfx', '.prism', '.xlsx', '.xls', '.fcs'],
               'text/plain': ['.csv', '.tsv', '.txt', '.xml'],
             },
           },
@@ -230,7 +245,7 @@ export async function pickFileToOpen(): Promise<File | null> {
       });
       if (!handle?.getFile) return null;
       const file = await handle.getFile();
-      currentHandle = /\.(sigcurve(\.json)?|json)$/i.test(file.name) ? handle : null;
+      currentHandle = isProjectFileName(file.name) || /\.json$/i.test(file.name) ? handle : null;
       return file;
     } catch (err) {
       if (isAbort(err)) return null;

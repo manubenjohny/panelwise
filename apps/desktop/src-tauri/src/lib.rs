@@ -279,6 +279,8 @@ pub fn is_supported_sigcurve_file(path: &Path) -> bool {
         || name.ends_with(".sigcurve.json")
         || name.ends_with(".sigcurve-handoff.json")
         || name.ends_with(".sigcurve")
+        // Projects that Panelwise 1.1.0 saved as .zip by mistake.
+        || name.ends_with(".zip")
         || name.ends_with(".pzfx")
         || name.ends_with(".prism")
         || name.ends_with(".csv")
@@ -299,6 +301,33 @@ pub fn is_sigcurve_project_file(path: &Path) -> bool {
         || name.ends_with(".panelwise")
         || name.ends_with(".sigcurve.json")
         || name.ends_with(".sigcurve")
+}
+
+/// The file a project is written to once a name is chosen in the Save As dialog: always one that
+/// Panelwise can open again, so any other ending gets `.panelwise` added. Never picks a file that
+/// is already there, since the dialog did not ask about replacing that one.
+pub fn project_save_target(chosen: &Path) -> Result<PathBuf, String> {
+    if is_sigcurve_project_file(chosen) {
+        return Ok(chosen.to_path_buf());
+    }
+    let name = chosen
+        .file_name()
+        .and_then(|s| s.to_str())
+        .ok_or_else(|| "the project needs a file name".to_string())?;
+    let lower = name.to_ascii_lowercase();
+    let base = if lower.ends_with(".zip") { &name[..name.len() - 4] } else { name };
+    let target = chosen.with_file_name(format!("{base}.panelwise"));
+    if target.exists() {
+        return Err(format!(
+            "\"{base}.panelwise\" is already in that folder. Save again and pick it to replace it, or use another name."
+        ));
+    }
+    Ok(target)
+}
+
+/// True when a save carries a project (rather than an exported figure, table or script).
+fn is_project_payload(filename: &str, mime_type: &str) -> bool {
+    mime_type.eq_ignore_ascii_case("application/vnd.sigcurve+zip") || is_sigcurve_project_file(Path::new(filename))
 }
 
 static EXPORT_TMP_SEQ: AtomicU64 = AtomicU64::new(1);
@@ -431,6 +460,9 @@ pub fn write_export_file_safe(target: &Path, bytes: &[u8]) -> Result<PathBuf, St
 fn export_dialog_filters(filename: &str, mime_type: &str) -> Vec<(&'static str, Vec<&'static str>)> {
     let lower = filename.to_ascii_lowercase();
     let mime = mime_type.to_ascii_lowercase();
+    if is_project_payload(filename, mime_type) {
+        return vec![("Panelwise project", vec!["panelwise", "json", "sigcurve"])];
+    }
     if lower.ends_with(".svg") || mime.contains("svg") {
         vec![("SVG Vector Image", vec!["svg"])]
     } else if lower.ends_with(".pdf") || mime.contains("pdf") {
@@ -441,8 +473,6 @@ fn export_dialog_filters(filename: &str, mime_type: &str) -> Vec<(&'static str, 
         vec![("PNG Image", vec!["png"])]
     } else if lower.ends_with(".tif") || lower.ends_with(".tiff") || mime.contains("tiff") {
         vec![("TIFF Image", vec!["tiff", "tif"])]
-    } else if lower.ends_with(".panelwise.json") || lower.ends_with(".panelwise") || lower.ends_with(".sigcurve.json") || lower.ends_with(".sigcurve") {
-        vec![("Panelwise project", vec!["panelwise", "json", "sigcurve"])]
     } else if lower.ends_with(".pzfx") {
         vec![("GraphPad Prism XML", vec!["pzfx"])]
     } else if lower.ends_with(".prism") {
@@ -475,7 +505,10 @@ fn export_dialog_filters(filename: &str, mime_type: &str) -> Vec<(&'static str, 
 pub struct DesktopState {
     ws_bridge: Mutex<Option<WsBridgeHandle>>,
     vault_root: Mutex<PathBuf>,
+    /// Files the page may read (and, for projects, save over) this session.
     opened_files: Mutex<Vec<PathBuf>>,
+    /// Files handed over by the system that the page has not picked up yet.
+    files_to_open: Mutex<Vec<OpenedFileEntry>>,
     last_export_dir: Mutex<Option<PathBuf>>,
 }
 
@@ -485,6 +518,7 @@ impl Default for DesktopState {
             ws_bridge: Mutex::new(None),
             vault_root: Mutex::new(default_vault_root()),
             opened_files: Mutex::new(Vec::new()),
+            files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
         }
     }
@@ -497,6 +531,7 @@ impl DesktopState {
             ws_bridge: Mutex::new(None),
             vault_root: Mutex::new(valid),
             opened_files: Mutex::new(Vec::new()),
+            files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
         })
     }
@@ -638,22 +673,21 @@ impl DesktopState {
         })
     }
 
-    pub fn get_opened_files(&self) -> Result<Vec<OpenedFileEntry>, String> {
-        let guard = self
-            .opened_files
+    /// Queues a file the system asked Panelwise to open (double-click, startup argument).
+    pub fn queue_file_to_open(&self, entry: OpenedFileEntry) {
+        if let Ok(mut guard) = self.files_to_open.lock() {
+            guard.push(entry);
+        }
+    }
+
+    /// Files waiting to be opened, each handed over once: when the page reloads, the project
+    /// comes back as it was left, not as the file was when it was opened or last saved.
+    pub fn take_files_to_open(&self) -> Result<Vec<OpenedFileEntry>, String> {
+        let mut guard = self
+            .files_to_open
             .lock()
-            .map_err(|_| "failed to lock opened_files state".to_string())?;
-        Ok(guard
-            .iter()
-            .map(|p| OpenedFileEntry {
-                path: p.display().to_string(),
-                name: p
-                    .file_name()
-                    .and_then(|s| s.to_str())
-                    .unwrap_or("unknown")
-                    .to_string(),
-            })
-            .collect())
+            .map_err(|_| "failed to lock files_to_open state".to_string())?;
+        Ok(std::mem::take(&mut *guard))
     }
 
     /// Reads bytes of a file ONLY if it was explicitly allowlisted via OS open events or startup args.
@@ -793,6 +827,7 @@ pub fn register_startup_file_args(state: &DesktopState, args: &[String]) -> Vec<
         }
         let path = PathBuf::from(arg);
         if let Ok(entry) = state.allowlist_opened_file(&path) {
+            state.queue_file_to_open(entry.clone());
             opened.push(entry);
         }
     }
@@ -809,6 +844,16 @@ pub mod commands {
             ));
         }
         Ok(())
+    }
+
+    /// Native file dialog attached to the main window, so it cannot end up hidden behind it.
+    fn file_dialog(window: &tauri::WebviewWindow) -> rfd::AsyncFileDialog {
+        let dialog = rfd::AsyncFileDialog::new();
+        #[cfg(windows)]
+        let dialog = dialog.set_parent(window);
+        #[cfg(not(windows))]
+        let _ = window;
+        dialog
     }
 
     fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
@@ -948,7 +993,8 @@ pub mod commands {
             ));
         }
 
-        let mut dialog = rfd::AsyncFileDialog::new().set_file_name(&clean_name);
+        let is_project = is_project_payload(&clean_name, &mime_type);
+        let mut dialog = file_dialog(&window).set_file_name(&clean_name);
         if let Some(last_dir) = state.get_last_export_dir() {
             dialog = dialog.set_directory(last_dir);
         }
@@ -961,7 +1007,10 @@ pub mod commands {
             return Ok(None);
         };
 
-        let target_path = file_handle.path().to_path_buf();
+        let mut target_path = file_handle.path().to_path_buf();
+        if is_project {
+            target_path = project_save_target(&target_path)?;
+        }
         let written = write_export_file_safe(&target_path, &bytes)?;
         if let Some(parent) = written.parent() {
             state.set_last_export_dir(parent.to_path_buf());
@@ -999,7 +1048,7 @@ pub mod commands {
         kind: Option<String>,
     ) -> Result<Option<OpenedFileEntry>, String> {
         require_main_window(&window)?;
-        let mut dialog = rfd::AsyncFileDialog::new();
+        let mut dialog = file_dialog(&window);
         if let Some(last_dir) = state.get_last_export_dir() {
             dialog = dialog.set_directory(last_dir);
         }
@@ -1008,7 +1057,7 @@ pub mod commands {
             _ => dialog
                 .add_filter(
                     "Panelwise projects & data",
-                    &["panelwise", "sigcurve", "json", "pzfx", "prism", "xlsx", "csv", "tsv", "txt", "xml"],
+                    &["panelwise", "sigcurve", "json", "zip", "pzfx", "prism", "xlsx", "csv", "tsv", "txt", "xml"],
                 )
                 .add_filter("Panelwise project", &["panelwise", "sigcurve", "json"]),
         };
@@ -1197,7 +1246,7 @@ pub mod commands {
         state: tauri::State<'_, DesktopState>,
     ) -> Result<Vec<OpenedFileEntry>, String> {
         require_main_window(&window)?;
-        state.get_opened_files()
+        state.take_files_to_open()
     }
 
     #[tauri::command]
@@ -1304,6 +1353,7 @@ pub fn run() {
                     for url in urls {
                         if let Ok(path) = url.to_file_path() {
                             if let Ok(entry) = state.allowlist_opened_file(&path) {
+                                state.queue_file_to_open(entry.clone());
                                 let _ = app_handle.emit("sigcurve:open-file", &entry);
                             }
                         }
@@ -1568,6 +1618,7 @@ mod tests {
             ws_bridge: Mutex::new(None),
             vault_root: Mutex::new(etc_link),
             opened_files: Mutex::new(Vec::new()),
+            files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
         };
         assert!(raw_etc_state.open_pinned_vault(false).is_err());
@@ -1640,8 +1691,10 @@ mod tests {
         assert_eq!(registered.len(), 1);
         assert_eq!(registered[0].name, "dose_response.pzfx");
 
-        let list = state_startup.get_opened_files().unwrap();
+        let list = state_startup.take_files_to_open().unwrap();
         assert_eq!(list.len(), 1);
+        // Handed over once: a page reload must not open the file again over newer work.
+        assert!(state_startup.take_files_to_open().unwrap().is_empty());
 
         let bytes = state_startup.read_opened_file(&list[0].path).unwrap();
         assert_eq!(bytes, b"<GraphPadPrismFile/>");
@@ -1693,6 +1746,46 @@ mod tests {
             assert!(write_export_file_safe(&link_path, b"PWN").is_err());
             assert_eq!(fs::read(&victim).unwrap(), b"KEEP");
         }
+    }
+
+    #[test]
+    fn a_project_is_always_saved_as_a_file_panelwise_opens_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |name: &str| dir.path().join(name);
+
+        // Good names stay; every other ending gets .panelwise.
+        for (chosen, saved) in [
+            ("My figure.panelwise", "My figure.panelwise"),
+            ("old.sigcurve.json", "old.sigcurve.json"),
+            ("panelwise-export.zip", "panelwise-export.panelwise"),
+            ("Figure 1", "Figure 1.panelwise"),
+            ("Figure v1.2", "Figure v1.2.panelwise"),
+        ] {
+            let target = project_save_target(&at(chosen)).unwrap();
+            assert_eq!(target, at(saved));
+            assert!(is_sigcurve_project_file(&target));
+        }
+
+        // A file the dialog did not ask about is never replaced.
+        fs::write(at("Figure 1.panelwise"), b"KEEP").unwrap();
+        assert!(project_save_target(&at("Figure 1")).is_err());
+        assert_eq!(project_save_target(&at("Figure 1.panelwise")).unwrap(), at("Figure 1.panelwise"));
+
+        // The dialog offers the project type even when the name has no ending.
+        let mime = "application/vnd.sigcurve+zip";
+        assert_eq!(export_dialog_filters("panelwise-export", mime)[0].0, "Panelwise project");
+        assert_eq!(export_dialog_filters("p.panelwise.json", "application/json")[0].0, "Panelwise project");
+        assert_eq!(export_dialog_filters("figures.zip", "application/zip")[0].0, "ZIP Archive");
+
+        // A project saved as .zip by 1.1.0 can be opened, but is not saved over in place.
+        let zip = at("panelwise-export.zip");
+        fs::write(&zip, b"PK").unwrap();
+        let state = DesktopState::default();
+        let entry = state.allowlist_opened_file(&zip).unwrap();
+        assert_eq!(state.read_opened_file(&entry.path).unwrap(), b"PK");
+        assert!(state.save_project_in_place(&entry.path, b"NEW").is_err());
+        // Opened from the dialog, so it is not queued to open again when the page reloads.
+        assert!(state.take_files_to_open().unwrap().is_empty());
     }
 
     #[test]

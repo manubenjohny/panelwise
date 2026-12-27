@@ -53,6 +53,7 @@ import {
   type SurvivalTable,
   type TwoSampleTestResult,
   type XYTable,
+  type SeriesStyleOverride,
 } from '../schema/index.js';
 import {
   DEFAULT_TYPOGRAPHY,
@@ -123,6 +124,7 @@ import {
 } from './marker-style.js';
 import { buildFigureScene } from './figure-scene.js';
 import { drawPlotBaseline } from './plot-baseline.js';
+import { canReorderSeries, tableInSeriesOrder, tableSeries } from './series-order.js';
 import {
   axisStyleInsets,
   hasCustomAxisLayout,
@@ -3788,11 +3790,12 @@ export interface BuildPlotSceneOptions {
  * into a deterministic physical-mm `SceneDocument`.
  */
 export function buildPlotScene(
-  spec: PlotSpec,
-  table: DataTable,
+  plot: PlotSpec,
+  sourceTable: DataTable,
   analyses: readonly AnalysisResult[] = [],
   options: BuildPlotSceneOptions = {},
 ): SceneDocument {
+  const { spec, table } = withSeriesOrder(plot, sourceTable);
   // An axis moved to the top / right edge (or its numbers or title moved): lay the graph out
   // again with the room for it on that side.
   const withMovedAxes = (natural: SceneDocument, render: (w: number, h: number) => SceneDocument): SceneDocument =>
@@ -3824,6 +3827,61 @@ export function buildPlotScene(
   const target = axisStyleInsets(resolved, natural);
   const out = renderAtPlotInsets(render, resolved.widthMm, resolved.heightMm, target, natural) ?? natural;
   return natural.metadata?.axisPlacement ? pinGraphTitle(out, natural) : out;
+}
+
+/**
+ * The graph with one data set's looks given to all of its data sets: symbol shape and size, open or
+ * filled, fill, edge and line style; with `color`, its colour too. What the data set shows
+ * automatically (its shape, its palette colour) is given to the others as drawn. Names, visibility
+ * and order stay each data set's own.
+ */
+export function withSeriesLookForAll(plot: PlotSpec, table: DataTable, fromId: string, options: { color: boolean }): PlotSpec {
+  const all = tableSeries(table);
+  const index = all.findIndex((s) => s.id === fromId);
+  if (index < 0) return plot;
+  const from = plot.seriesStyles.find((st) => st.seriesId === fromId);
+  const palette = resolvePaletteColors(plot.palette, plot.customColors, undefined);
+  const look: Partial<SeriesStyleOverride> = {
+    symbol: from?.symbol ?? MARKER_SHAPES[index % MARKER_SHAPES.length],
+    symbolSizePt: from?.symbolSizePt,
+    symbolFill: from?.symbolFill,
+    symbolFillColor: from?.symbolFillColor,
+    symbolEdgeColor: from?.symbolEdgeColor,
+    symbolEdgeWidthPt: from?.symbolEdgeWidthPt,
+    lineStyle: from?.lineStyle,
+    lineWidthPt: from?.lineWidthPt,
+    ...(options.color ? { color: from?.color ?? all[index]!.color ?? palette[index % palette.length] } : {}),
+  };
+  const ids = new Set(all.map((s) => s.id));
+  return {
+    ...plot,
+    seriesStyles: [
+      ...plot.seriesStyles.filter((st) => !ids.has(st.seriesId)),
+      ...all.map((s) => ({ ...plot.seriesStyles.find((st) => st.seriesId === s.id), seriesId: s.id, ...look })),
+    ],
+  };
+}
+
+/**
+ * The graph and its table with the data sets in the graph's own order. Automatic colours and
+ * symbols go by a data set's place in the table, so they are pinned first: a data set that moves
+ * keeps its looks.
+ */
+function withSeriesOrder(spec: PlotSpec, table: DataTable): { spec: PlotSpec; table: DataTable } {
+  if (!spec.seriesOrder?.length || !canReorderSeries(spec, table)) return { spec, table };
+  const ordered = tableInSeriesOrder(table, spec.seriesOrder);
+  if (ordered === table) return { spec, table };
+  const palette = resolvePaletteColors(spec.palette, spec.customColors, spec.cvdSimulation);
+  const seriesStyles = tableSeries(table).map((s, i) => {
+    const own = spec.seriesStyles.find((st) => st.seriesId === s.id);
+    return {
+      ...own,
+      seriesId: s.id,
+      color: own?.color ?? s.color ?? palette[i % palette.length],
+      symbol: own?.symbol ?? MARKER_SHAPES[i % MARKER_SHAPES.length],
+    };
+  });
+  return { spec: { ...spec, seriesStyles }, table: ordered };
 }
 
 /**
