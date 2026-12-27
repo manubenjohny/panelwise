@@ -1593,6 +1593,8 @@ export interface StudioContextValue {
 
   // Project file (File ▸ Open / Save)
   projectFileName: string | null;
+  /** How many times files were opened from outside (Explorer, Finder) since the start. */
+  outsideOpens: number;
   isDirty: boolean;
   markProjectSaved: (fileName: string | null, saved: SigCurveWorkspace) => void;
   /** Resolves true when the file opened as a Panelwise project (false → routed to import). */
@@ -1805,6 +1807,7 @@ export function StudioProvider({
   const [activeId, setActiveId] = useState<string>(initSel.id);
   const [selectedElement, setSelectedElement] = useState<SelectedCanvasElement | null>(null);
   const [panelContext, setPanelContext] = useState<PanelRef | null>(null);
+  const [outsideOpens, setOutsideOpens] = useState(0);
   const [projectFileName, setProjectFileName] = useState<string | null>(() =>
     // Stored as '' while the project has no file yet.
     !initialWorkspace && initial.fixtureId === 'custom' ? readStorage(STORAGE_PROJECT_FILE_KEY) || null : null,
@@ -2196,6 +2199,7 @@ export function StudioProvider({
 
     return watchDesktopOpenedFiles(
       (entries) => {
+        setOutsideOpens((n) => n + 1);
         void (async () => {
           for (const entry of entries) {
             const { name, bytes } = await readOpenedDesktopFile(entry);
@@ -4452,6 +4456,7 @@ export function StudioProvider({
       removePanel,
       movePanel,
       projectFileName,
+      outsideOpens,
       isDirty: workspace !== savedWorkspace,
       markProjectSaved,
       openProjectFile,
@@ -4571,6 +4576,7 @@ export function StudioProvider({
       removePanel,
       movePanel,
       projectFileName,
+      outsideOpens,
       savedWorkspace,
       markProjectSaved,
       openProjectFile,

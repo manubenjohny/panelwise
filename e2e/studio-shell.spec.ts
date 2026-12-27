@@ -854,6 +854,28 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
     await expect(page.getByTestId('status-not-saved')).toHaveCount(0);
   });
 
+  test('the desktop app shows a project file opened from Explorer, not the New project window over it', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    const bytes = [...fs.readFileSync((await saved.path())!)];
+    // The desktop app started by a person: files that came with the start are listed here.
+    await page.addInitScript((content) => {
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
+      const files = () => (sessionStorage.getItem('opened') ? [{ path: 'C:\\Data\\My cells.panelwise', name: 'My cells.panelwise' }] : []);
+      const invoke = async (command: string) =>
+        command === 'get_opened_files' ? files() : command === 'read_opened_file' ? new Uint8Array(content).buffer : null;
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+    }, bytes);
+    const welcome = page.getByTestId('welcome-dialog');
+    await page.goto('/');
+    await expect(welcome).toBeVisible();
+
+    await page.evaluate(() => sessionStorage.setItem('opened', 'yes'));
+    await page.goto('/');
+    await expect(page).toHaveTitle('My cells — Panelwise');
+    await expect(welcome).toHaveCount(0);
+  });
+
   test('rejects empty and corrupt imports and never connects to ws://127.0.0.1:47841', async ({ page }) => {
     // Record every attempt to open the live bridge. (A page-level route: the fixture's context-level
     // route already closes these sockets, and routed sockets do not fire page.on('websocket').)

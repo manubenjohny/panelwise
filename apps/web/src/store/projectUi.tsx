@@ -138,6 +138,11 @@ export function ProjectUiProvider({
     if (shouldShowWelcomeOnLaunch()) setWelcome({ mode: 'startup', layoutId: null, tab: 'create' });
   }, [disableStartupWelcome]);
 
+  // A project file double-clicked in Explorer shows itself, not the New project window over it.
+  useEffect(() => {
+    if (s.outsideOpens > 0) setWelcome(null);
+  }, [s.outsideOpens]);
+
   // Reflect project name + unsaved marker in the window title like a desktop app.
   useEffect(() => {
     if (typeof document === 'undefined') return;
