@@ -791,6 +791,14 @@
   padding: 0 6px;
   min-width: 0;
 }
+.pn-info-unused {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11px;
+  color: var(--mute);
+}
 .pn-info-card .sc-textarea {
   font-size: 11px;
   padding: 5px 7px;

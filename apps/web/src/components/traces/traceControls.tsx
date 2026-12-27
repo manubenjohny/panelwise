@@ -1,6 +1,8 @@
 /** Small form controls and the scene → SVG view shared by the recording (trace) screens. */
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
 import { renderSceneToSvg, type SceneDocument } from '@sigcurve/stat-core';
+import { screenPicture } from '../../store/screenPictures';
+import { Drawing } from '../Drawing';
 
 /** Number input that commits on blur or Enter (typing "1e" or "-" does not commit). */
 export function NumField({
@@ -114,15 +116,9 @@ export function Choice<T extends string>({
 
 /** Renders a scene document as inline SVG that scales to its container's width. */
 export function SceneSvg({ doc, className, testId }: { doc: SceneDocument; className?: string; testId?: string }) {
-  const markup = useMemo(() => renderSceneToSvg(doc), [doc]);
-  return (
-    <div
-      className={`tr-scene ${className ?? ''}`}
-      data-testid={testId}
-      // The renderer escapes every text node and attribute it writes.
-      dangerouslySetInnerHTML={{ __html: markup }}
-    />
-  );
+  const markup = useMemo(() => renderSceneToSvg(doc, { resolveImageHref: screenPicture }), [doc]);
+  // The renderer escapes every text node and attribute it writes.
+  return <Drawing markup={markup} className={`tr-scene ${className ?? ''}`} data-testid={testId} />;
 }
 
 export function formatValue(v: number | null | undefined, digits = 4): string {

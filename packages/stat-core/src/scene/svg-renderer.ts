@@ -38,7 +38,7 @@ export interface SvgRenderOptions {
    * Interactive previews only: substitute the `href` of an image node (e.g. a cached
    * `blob:` URL for a large picture). Return undefined to keep the embedded data URI.
    */
-  resolveImageHref?: (node: SceneImageNode) => string | undefined;
+  resolveImageHref?: (picture: Pick<SceneImageNode, 'href'>) => string | undefined;
 }
 
 type ResolvedSvgOptions = Required<Omit<SvgRenderOptions, 'resolveImageHref'>> &
@@ -316,7 +316,7 @@ function renderNode(
     case 'vector': {
       ctx.imageSeq += 1;
       const prefix = `${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'vec'}-v${ctx.imageSeq}`;
-      return vectorNodeToSvg(node, { idPrefix: prefix, indent });
+      return vectorNodeToSvg(node, { idPrefix: prefix, indent, resolveImageHref: opts.resolveImageHref });
     }
     case 'group': {
       const attrs: string[] = [];

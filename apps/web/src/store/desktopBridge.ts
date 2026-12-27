@@ -218,6 +218,8 @@ export function watchDesktopOpenedFiles(
 }
 
 function uint8ToBase64(bytes: Uint8Array): string {
+  const own = bytes as Uint8Array & { toBase64?: () => string };
+  if (typeof own.toBase64 === 'function') return own.toBase64();
   let binary = '';
   const chunk = 0x8000;
   for (let i = 0; i < bytes.length; i += chunk) {

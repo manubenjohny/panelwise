@@ -759,7 +759,7 @@ describe('exports that embed computed results while the store marks them pending
 
   it('project file saved by the app never embeds computed results, pending or not', async () => {
     const { m } = await pendingState();
-    const saved = projectSavePayload({ ...m.s.workspace, computedSnapshot: m.s.snapshot }, 'synthetic.panelwise.json');
+    const saved = await projectSavePayload({ ...m.s.workspace, computedSnapshot: m.s.snapshot }, 'synthetic.panelwise.json');
     expect(saved.asPackage).toBe(false);
     const text = strFromU8(saved.bytes);
     expect(text).not.toContain('computedSnapshot');

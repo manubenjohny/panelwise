@@ -29,6 +29,7 @@ import {
   type ProjectTree,
   type SheetKind,
 } from './projectTree';
+import { pictureSize, unusedPictures } from './fluorescence';
 import { useStudio } from './workspaceStore';
 import { requestFigurePicture, type FigurePictureKind } from './figurePicture';
 
@@ -157,18 +158,39 @@ export function ProjectUiProvider({
   );
   const closeWelcome = useCallback(() => setWelcome(null), []);
 
-  const saveProject = useCallback(async (saveAs = false) => {
+  const saving = useRef<Promise<void> | null>(null);
+  const toldUnused = useRef(new Set<string>());
+  const saveOnce = useCallback(async (saveAs: boolean) => {
     const cur = sRef.current;
     const ws = cur.workspace;
     try {
       const out = await saveProjectToDisk(ws, { saveAs, currentFileName: cur.projectFileName });
       if (!out.fileName) return;
       sRef.current.markProjectSaved(out.fileName, ws);
-      sRef.current.notify(out.downloaded ? `Downloaded "${out.fileName}"` : `Saved "${out.fileName}"`);
+      // Said once per project: pictures left over from deleted panels, when they weigh something.
+      const unused = unusedPictures(ws);
+      const tell = unused.bytes > 2e6 && !toldUnused.current.has(ws.id);
+      if (tell) toldUnused.current.add(ws.id);
+      const extra = tell ? `. ${unused.ids.size} unused picture${unused.ids.size === 1 ? '' : 's'} (${pictureSize(unused.bytes)}) can be removed in Project info` : '';
+      sRef.current.notify(`${out.downloaded ? 'Downloaded' : 'Saved'} "${out.fileName}"${extra}`);
     } catch (err) {
       sRef.current.notify(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
     }
   }, []);
+  /** One save at a time: a second one waits for the first, then saves the project as it is then. */
+  const saveProject = useCallback(
+    async (saveAs = false) => {
+      while (saving.current) {
+        await saving.current;
+        await new Promise((done) => setTimeout(done));
+      }
+      const run = saveOnce(saveAs);
+      saving.current = run;
+      await run;
+      saving.current = null;
+    },
+    [saveOnce],
+  );
 
   const guardUnsaved = useCallback(
     (action: () => void) => {

@@ -34,6 +34,8 @@ import {
   type PanelImageCrop,
   type PictureCropHandle,
 } from '@sigcurve/stat-core';
+import { Drawing } from '../Drawing';
+import { screenPicture } from '../../store/screenPictures';
 import { useStudio } from '../../store/workspaceStore';
 import { closePictureEditor, updatePictureEditor, usePictureEditor, type PictureTool } from '../../store/pictureEditor';
 import { withPictureContent } from '../../store/figurePicture';
@@ -349,6 +351,7 @@ export function PictureEditor({ layout, panel }: { layout: LayoutSpec; panel: La
         xmlDeclaration: false,
         pretty: false,
         svgClassName: 'sc-scene-svg',
+        resolveImageHref: screenPicture,
       }),
     [s.workspace, panel.id, liveContent, W, H, typo],
   );
@@ -958,7 +961,7 @@ export function PictureEditor({ layout, panel }: { layout: LayoutSpec; panel: La
           }}
         >
         <div className="sc-paper-sheet" data-testid="picture-board" style={{ position: 'relative', width: boardW, height: boardH, margin: 36 }}>
-          <div style={{ width: '100%', height: '100%' }} dangerouslySetInnerHTML={{ __html: svg }} />
+          <Drawing markup={svg} style={{ width: '100%', height: '100%' }} />
           {!missing && liveGeo && (
             <svg
               ref={overlayRef}

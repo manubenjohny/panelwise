@@ -1,5 +1,6 @@
 /**
- * Pure base64 / data-URI helpers (no atob / btoa / Buffer dependency), fast enough for 50 MB payloads.
+ * Base64 / data-URI helpers (no atob / btoa / Buffer dependency), fast enough for 50 MB payloads.
+ * Newer browsers have their own, far faster way, which is used where it exists.
  */
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
@@ -27,6 +28,14 @@ const ENCODE_PAIRS = (() => {
  * Throws on characters outside the base64 alphabet or data after padding.
  */
 export function base64ToBytes(b64: string): Uint8Array {
+  const own = Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array };
+  if (typeof own.fromBase64 === 'function') {
+    try {
+      return own.fromBase64(b64);
+    } catch {
+      // URL-safe letters or a real mistake: decided below.
+    }
+  }
   const len = b64.length;
   const out = new Uint8Array(Math.floor((len * 3) / 4) + 3);
   let op = 0;
@@ -66,6 +75,8 @@ export function base64ToBytes(b64: string): Uint8Array {
 
 /** Encode bytes as standard padded base64 (chunked; suitable for very large inputs). */
 export function bytesToBase64(bytes: Uint8Array): string {
+  const own = bytes as Uint8Array & { toBase64?: () => string };
+  if (typeof own.toBase64 === 'function') return own.toBase64();
   const n = bytes.length;
   const parts: string[] = [];
   const CHUNK = 3 * 8190; // bytes per chunk → 32760 chars (safe for String.fromCharCode.apply)

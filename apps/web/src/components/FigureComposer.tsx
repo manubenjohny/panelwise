@@ -1,3 +1,5 @@
+import { Drawing } from './Drawing';
+import { screenPicture } from '../store/screenPictures';
 import { exportReady } from '../store/exportReady';
 import {
   useCallback,
@@ -486,6 +488,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         xmlDeclaration: false,
         pretty: false,
         svgClassName: 'sc-scene-svg',
+        resolveImageHref: screenPicture,
       }),
     [layoutScene],
   );
@@ -512,6 +515,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
             xmlDeclaration: false,
             pretty: false,
             svgClassName: 'sc-scene-svg',
+            resolveImageHref: screenPicture,
           }),
         );
       } catch {
@@ -1996,10 +2000,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               void addFigureFiles(files, cell ? { cellIndex: cell.index } : { atMm: { x: xMm, y: yMm } });
             }}
           >
-            <div
-              style={{ width: '100%', height: '100%' }}
-              dangerouslySetInnerHTML={{ __html: svgMarkup }}
-            />
+            <Drawing markup={svgMarkup} style={{ width: '100%', height: '100%' }} />
 
             <svg
               className="sc-overlay-svg"

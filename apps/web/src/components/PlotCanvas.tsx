@@ -1,3 +1,5 @@
+import { Drawing } from './Drawing';
+import { screenPicture } from '../store/screenPictures';
 import { exportReady } from '../store/exportReady';
 import {
   useCallback,
@@ -872,6 +874,7 @@ export function PlotCanvas({
       xmlDeclaration: false,
       pretty: false,
       svgClassName: 'sc-scene-svg',
+      resolveImageHref: screenPicture,
     });
   }, [scene]);
 
@@ -2042,12 +2045,12 @@ export function PlotCanvas({
             onDoubleClick={handleSceneDoubleClick}
           >
             {/* Pure Publication SceneGraph SVG (clean, zero studio chrome) */}
-            <div
+            <Drawing
+              markup={svgMarkup}
               className={groupDrag.canDrag ? `sc-groups-move${groupDrag.drag ? ' moving' : ''}` : undefined}
               data-testid="plot-drawing"
               style={{ width: '100%', height: '100%' }}
               {...groupDrag.handlers}
-              dangerouslySetInnerHTML={{ __html: svgMarkup }}
             />
 
             {/* Live Floating Coordinate Badge during Drag */}

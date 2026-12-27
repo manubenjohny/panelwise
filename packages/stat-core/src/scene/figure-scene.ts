@@ -57,6 +57,8 @@ import {
   type SceneDocument,
   type SceneNode,
 } from './types.js';
+import { assetDataUri } from './picture-uri.js';
+import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
 import { resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
@@ -92,27 +94,14 @@ export function findAsset(ws: Pick<SigCurveWorkspace, 'assets'>, id: string | un
 const drawingCache = new Map<string, { data: string; drawing: VectorDrawing | null }>();
 
 function base64ToUtf8(b64: string): string {
-  // Pure decoder (no atob / Buffer) so this works in every runtime.
-  const table = new Int16Array(128).fill(-1);
-  const chars = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/';
-  for (let i = 0; i < chars.length; i++) table[chars.charCodeAt(i)] = i;
-  table['-'.charCodeAt(0)] = 62;
-  table['_'.charCodeAt(0)] = 63;
-  const bytes: number[] = [];
-  let buf = 0;
-  let bits = 0;
-  for (let i = 0; i < b64.length; i++) {
-    const c = b64.charCodeAt(i);
-    const v = c < 128 ? table[c] : -1;
-    if (v < 0) continue;
-    buf = (buf << 6) | v;
-    bits += 6;
-    if (bits >= 8) {
-      bits -= 8;
-      bytes.push((buf >> bits) & 0xff);
-    }
+  let bytes: Uint8Array;
+  try {
+    bytes = base64ToBytes(b64);
+  } catch {
+    // Stray characters are skipped rather than losing the diagram.
+    bytes = base64ToBytes(b64.replace(/[^A-Za-z0-9+/_-]/g, ''));
   }
-  return new TextDecoder('utf-8').decode(new Uint8Array(bytes));
+  return new TextDecoder('utf-8').decode(bytes);
 }
 
 /** The vector drawing of a diagram panel (converted drawing asset, or an SVG original parsed on the fly). */
@@ -250,7 +239,7 @@ export function buildImagePanelScene(
       y: fitted.dest.y + (y0 - view.y) * ky,
       width: (x1 - x0) * kx,
       height: (y1 - y0) * ky,
-      href: `data:${mime};base64,${asset.data}`,
+      href: assetDataUri(asset),
       mimeType: mime,
       pixelWidth: asset.widthPx!,
       pixelHeight: asset.heightPx!,
@@ -394,7 +383,7 @@ function buildSplitChannelScene(
       y: layout.dest.y,
       width: layout.dest.w,
       height: layout.dest.h,
-      href: `data:${asset.mimeType};base64,${asset.data}`,
+      href: assetDataUri(asset),
       mimeType: asset.mimeType as 'image/png' | 'image/jpeg',
       pixelWidth: asset.widthPx,
       pixelHeight: asset.heightPx,
@@ -433,7 +422,7 @@ function buildSplitChannelScene(
       });
     }
     if (content.zooms?.length && (view.marksOn !== 'merge' || tile.kind === 'merge')) {
-      const part = { href: `data:${asset.mimeType};base64,${asset.data}`, mimeType: asset.mimeType as 'image/png' | 'image/jpeg', pixelWidth: asset.widthPx, pixelHeight: asset.heightPx, assetId: asset.id, ox: 0, sx: 0, sy: 0, sw: imageW, sh: imageH, scaleX: sx, scaleY: sy };
+      const part = { href: assetDataUri(asset), mimeType: asset.mimeType as 'image/png' | 'image/jpeg', pixelWidth: asset.widthPx, pixelHeight: asset.heightPx, assetId: asset.id, ox: 0, sx: 0, sy: 0, sw: imageW, sh: imageH, scaleX: sx, scaleY: sy };
       const zoom = drawZoomInsets(`${panelId}-${tile.key}`, content.zooms, layout, [part], typo);
       pushAll(layer.nodes, zoom.images);
       pushAll(ann.nodes, zoom.marks);

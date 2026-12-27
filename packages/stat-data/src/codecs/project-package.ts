@@ -15,6 +15,7 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { base64ToBytes, bytesToBase64 } from '../image/base64.js';
 import { serializeWorkspace } from './workspace.js';
 import { safeParseWorkspaceWithRepair, type WorkspaceRepair } from './workspace-repair.js';
+import { readZipNative, writeZipNative, type ZipEntry } from './native-zip.js';
 import { cytometryPackagePath, workspaceWithoutCytometryData } from './cytometry-data.js';
 
 export const PROJECT_PACKAGE_EXTENSION = '.panelwise';
@@ -60,23 +61,19 @@ export interface PackWorkspaceOptions {
   stripComputedSnapshot?: boolean;
 }
 
-/** Build a `.sigcurve` package. */
-export function packWorkspace(ws: SigCurveWorkspace, options: PackWorkspaceOptions = {}): Uint8Array {
-  const files: Zippable = {
-    mimetype: [strToU8(PROJECT_PACKAGE_MIME), { level: 0 }],
-  };
+/** What a package holds, in order. */
+function packageEntries(ws: SigCurveWorkspace, options: PackWorkspaceOptions): ZipEntry[] {
+  const files: ZipEntry[] = [{ path: 'mimetype', bytes: strToU8(PROJECT_PACKAGE_MIME), store: true }];
   const json = serializeWorkspace(workspaceWithoutAssetData(ws), { stripComputedSnapshot: options.stripComputedSnapshot });
-  files['workspace.json'] = [strToU8(json), { level: 6 }];
+  files.push({ path: 'workspace.json', bytes: strToU8(json) });
   const used = new Set<string>();
   for (const asset of ws.assets ?? []) {
     if (!asset.data) continue;
-    let path = projectAssetPath(asset);
+    const path = projectAssetPath(asset);
     if (used.has(path)) throw new Error(`Two assets share the file name ${path}`);
     used.add(path);
-    const bytes = base64ToBytes(asset.data);
     // Images are already compressed; store them as they are.
-    const compressed = /^image\/(png|jpeg)$/i.test(asset.mimeType);
-    files[path] = [bytes, { level: compressed ? 0 : 6 }];
+    files.push({ path, bytes: base64ToBytes(asset.data), store: /^image\/(png|jpeg)$/i.test(asset.mimeType) });
   }
   // Flow cytometry events: raw Float32 files next to workspace.json.
   for (const set of ws.cytometrySets ?? []) {
@@ -84,9 +81,26 @@ export function packWorkspace(ws: SigCurveWorkspace, options: PackWorkspaceOptio
     const path = cytometryPackagePath(set);
     if (used.has(path)) throw new Error(`Two flow cytometry files share the file name ${path}`);
     used.add(path);
-    files[path] = [base64ToBytes(set.data), { level: 6 }];
+    files.push({ path, bytes: base64ToBytes(set.data) });
   }
+  return files;
+}
+
+function zipEntries(entries: readonly ZipEntry[]): Uint8Array {
+  const files: Zippable = {};
+  for (const e of entries) files[e.path] = [e.bytes, { level: e.store ? 0 : 6 }];
   return zipSync(files, { mtime: new Date('2000-01-01T00:00:00Z') });
+}
+
+/** Build a `.sigcurve` package. */
+export function packWorkspace(ws: SigCurveWorkspace, options: PackWorkspaceOptions = {}): Uint8Array {
+  return zipEntries(packageEntries(ws, options));
+}
+
+/** The same package, compressed beside the window: a project full of pictures saves without a pause. */
+export async function packWorkspaceAsync(ws: SigCurveWorkspace, options: PackWorkspaceOptions = {}): Promise<Uint8Array> {
+  const entries = packageEntries(ws, options);
+  return (await writeZipNative(entries)) ?? zipEntries(entries);
 }
 
 export interface ReadProjectResult {
@@ -101,10 +115,10 @@ function decodeText(bytes: Uint8Array): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
-function unpackRaw(bytes: Uint8Array): { raw: unknown; files: Record<string, Uint8Array> } {
+function unpackRaw(bytes: Uint8Array, unzipped?: Record<string, Uint8Array>): { raw: unknown; files: Record<string, Uint8Array> } {
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipSync(bytes);
+    files = unzipped ?? unzipSync(bytes);
   } catch (err) {
     throw new Error(`Not a readable Panelwise package: ${err instanceof Error ? err.message : String(err)}`);
   }
@@ -180,18 +194,27 @@ export function readProjectBytes(bytes: Uint8Array): ReadProjectResult {
   return { workspace: parseWorkspace(raw), format: 'json', missingAssets: [] };
 }
 
+export type SafeReadProjectResult =
+  | { success: true; data: SigCurveWorkspace; format: 'package' | 'json'; missingAssets: string[]; repairs: WorkspaceRepair[] }
+  | { success: false; error: Error };
+
 /**
  * Non-throwing `readProjectBytes`, shaped like `safeDeserializeWorkspace`. A setting the check
  * rejects is taken out (listed in `repairs`) instead of refusing the whole project.
  */
-export function safeReadProjectBytes(
-  bytes: Uint8Array,
-):
-  | { success: true; data: SigCurveWorkspace; format: 'package' | 'json'; missingAssets: string[]; repairs: WorkspaceRepair[] }
-  | { success: false; error: Error } {
+export function safeReadProjectBytes(bytes: Uint8Array): SafeReadProjectResult {
+  return readSafely(bytes);
+}
+
+/** The same, with the package opened beside the window: a project full of pictures opens without a long pause. */
+export async function safeReadProjectBytesAsync(bytes: Uint8Array): Promise<SafeReadProjectResult> {
+  return readSafely(bytes, isZipBytes(bytes) ? ((await readZipNative(bytes)) ?? undefined) : undefined);
+}
+
+function readSafely(bytes: Uint8Array, unzipped?: Record<string, Uint8Array>): SafeReadProjectResult {
   try {
     if (isZipBytes(bytes)) {
-      const { raw, files } = unpackRaw(bytes);
+      const { raw, files } = unpackRaw(bytes, unzipped);
       const parsed = safeParseWorkspaceWithRepair(raw);
       if (!parsed.success) return { success: false, error: parsed.error };
       const { ws, missing } = attachAssets(parsed.data, files);

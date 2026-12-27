@@ -11,7 +11,7 @@ import type { SigCurveWorkspace } from '@sigcurve/stat-core';
 import {
   PROJECT_PACKAGE_EXTENSION,
   PROJECT_PACKAGE_MIME,
-  packWorkspace,
+  packWorkspaceAsync,
   serializeWorkspace,
   workspaceNeedsPackage,
 } from '@sigcurve/stat-data';
@@ -114,13 +114,13 @@ export function suggestedProjectFileName(ws: SigCurveWorkspace, currentFileName:
  * project has assets or already lives in a package, else plain `.panelwise.json`. Files saved
  * by SigCurve (`.sigcurve`, `.sigcurve.json`) open the same way.
  */
-export function projectSavePayload(
+export async function projectSavePayload(
   ws: SigCurveWorkspace,
   currentFileName?: string | null,
-): { bytes: Uint8Array; mimeType: string; asPackage: boolean } {
+): Promise<{ bytes: Uint8Array; mimeType: string; asPackage: boolean }> {
   const asPackage = workspaceNeedsPackage(ws) || isPackageFileName(currentFileName);
   if (asPackage) {
-    return { bytes: packWorkspace(ws, { stripComputedSnapshot: true }), mimeType: PROJECT_PACKAGE_MIME, asPackage };
+    return { bytes: await packWorkspaceAsync(ws, { stripComputedSnapshot: true }), mimeType: PROJECT_PACKAGE_MIME, asPackage };
   }
   const json = serializeWorkspace(ws, { stripComputedSnapshot: true });
   return { bytes: new TextEncoder().encode(json), mimeType: 'application/json', asPackage };
@@ -149,7 +149,7 @@ export async function saveProject(
 ): Promise<SaveOutcome> {
   // An empty remembered name means "never saved", the same as none.
   options = { ...options, currentFileName: options.currentFileName?.trim() || null };
-  const payload = projectSavePayload(ws, options.currentFileName);
+  const payload = await projectSavePayload(ws, options.currentFileName);
   const blob = new Blob([new Uint8Array(payload.bytes)], { type: payload.mimeType });
   // A project that gained images/diagrams moves from .panelwise.json to a .panelwise package:
   // never write zip bytes under a .json name, so such a save becomes a Save As.

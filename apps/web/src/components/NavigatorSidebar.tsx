@@ -10,6 +10,7 @@ import { panelContentName, TABLE_KIND_LABEL, type PanelNode } from '../store/pro
 import { useStudio, type StudioSection } from '../store/workspaceStore';
 import { Icon, type IconName } from './UI';
 import { TraceNavigatorFolder } from './traces/TraceNavigatorFolder';
+import { pictureSize, unusedPictures } from '../store/fluorescence';
 import { closePictureEditor, openPictureEditor, useOpenPicture } from '../store/pictureEditor';
 
 function formatTableBadge(table: DataTable): string {
@@ -430,6 +431,20 @@ export function NavigatorSidebar() {
       undefined,
       { coalesceKey: 'workspace:experiment-info' },
     );
+  };
+
+  const { layouts, assets } = s.workspace;
+  const unused = useMemo(() => (infoOpen ? unusedPictures({ layouts, assets }) : null), [infoOpen, layouts, assets]);
+  const removeUnused = () => {
+    const count = unused?.ids.size ?? 0;
+    s.commitWorkspace(
+      (prev) => {
+        const { ids } = unusedPictures(prev);
+        return { ...prev, assets: (prev.assets ?? []).filter((a) => !ids.has(a.id)) };
+      },
+      { action: 'remove-unused-pictures', summary: `Removed ${count} unused picture${count === 1 ? '' : 's'}` },
+    );
+    s.notify(`Removed ${count} unused picture${count === 1 ? '' : 's'} — ⌘Z to undo`);
   };
 
   const totalExclusions = s.workspace.tables.reduce((acc, t) => acc + countActiveExclusions(t), 0);
@@ -937,6 +952,16 @@ export function NavigatorSidebar() {
                 value={infoNotes}
                 onChange={(e) => updateExperimentInfo({ body: e.target.value })}
               />
+              {unused && unused.ids.size > 0 && (
+                <div className="pn-info-unused" data-testid="nav-unused-pictures">
+                  <span>
+                    {unused.ids.size === 1 ? '1 picture is' : `${unused.ids.size} pictures are`} not used in any figure ({pictureSize(unused.bytes)})
+                  </span>
+                  <button type="button" className="sc-btn sc-btn-sm" data-testid="nav-unused-remove" onClick={removeUnused} title="Take them out of the project; the file gets smaller at the next save. Undo brings them back.">
+                    Remove
+                  </button>
+                </div>
+              )}
             </div>
           )}
         </div>

@@ -17,6 +17,7 @@ import { drawImageAnnotations, imageAnnotationMargins, type ImagePanelLayout } f
 import { estimateTextWidthMm, type TypographySpec } from './layout.js';
 import { splitViewAnnotations } from './picture-channels.js';
 import type { PictureRect } from './picture-fit.js';
+import { assetDataUri } from './picture-uri.js';
 import { PT_TO_MM, getOrCreateLayer, type SceneDocument } from './types.js';
 import { pushAll } from '../math/spread-safe.js';
 
@@ -336,7 +337,7 @@ export function drawFrameStrip(
         y: layout.dest.y,
         width: layout.dest.w,
         height: layout.dest.h,
-        href: `data:${asset.mimeType};base64,${asset.data}`,
+        href: assetDataUri(asset),
         mimeType: asset.mimeType as 'image/png' | 'image/jpeg',
         pixelWidth: asset.widthPx,
         pixelHeight: asset.heightPx,

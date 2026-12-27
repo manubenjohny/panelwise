@@ -8,6 +8,8 @@ import {
   pictureToChannels,
   readChannelFile,
   renderChannelPicture,
+  pictureSize,
+  unusedPictures,
 } from '../src/store/fluorescence';
 
 const W = 40;
@@ -29,6 +31,29 @@ function picture() {
     'cells',
   );
 }
+
+describe('pictures no figure uses', () => {
+  it('lists only the ones no panel needs, whatever role a panel gives them', () => {
+    const asset = (id: string, n = 400): WorkspaceAsset => ({ id, name: id, mimeType: 'image/png', data: 'A'.repeat(n) });
+    const panel = (id: string, content: unknown) => ({ id, plotId: '', xMm: 0, yMm: 0, widthMm: 10, heightMm: 10, content });
+    const ws = {
+      assets: ['merge', 'raw', 'render', 'piece', 'frame', 'art', 'drawing'].map((id) => asset(id)).concat(asset('left', 4_000_000), asset('over')),
+      layouts: [
+        {
+          panels: [
+            panel('p1', { kind: 'image', assetId: 'merge', pieces: [{ assetId: 'piece' }], channels: [{ assetId: 'raw', renderAssetId: 'render' }], frameStrip: { frames: [{ assetId: 'frame' }] } }),
+            panel('p2', { kind: 'diagram', assetId: 'art', drawingAssetId: 'drawing' }),
+          ],
+        },
+      ],
+    } as unknown as Parameters<typeof unusedPictures>[0];
+    const unused = unusedPictures(ws);
+    expect([...unused.ids]).toEqual(['left', 'over']);
+    expect(pictureSize(unused.bytes)).toBe('3.0 MB');
+    expect(pictureSize(300)).toBe('1 KB');
+    expect(unusedPictures({ layouts: ws.layouts, assets: undefined }).ids.size).toBe(0);
+  });
+});
 
 describe('fluorescence pictures in the project', () => {
   it('names channels from file names', () => {

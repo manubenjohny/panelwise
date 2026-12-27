@@ -1025,7 +1025,8 @@ pub mod commands {
     }
 
     /// File ▸ Save for a project already opened or saved this session: overwrite it in place.
-    #[tauri::command]
+    /// Off the main thread, so the window keeps answering while a large project is written.
+    #[tauri::command(async)]
     pub fn save_project_to_path(
         window: tauri::WebviewWindow,
         state: tauri::State<'_, DesktopState>,
@@ -1249,14 +1250,16 @@ pub mod commands {
         state.take_files_to_open()
     }
 
-    #[tauri::command]
+    /// The file's own bytes, not a list of numbers written out as text (four times the size),
+    /// and off the main thread: a project full of pictures opens without a pause.
+    #[tauri::command(async)]
     pub fn read_opened_file(
         window: tauri::WebviewWindow,
         state: tauri::State<'_, DesktopState>,
         path: String,
-    ) -> Result<Vec<u8>, String> {
+    ) -> Result<tauri::ipc::Response, String> {
         require_main_window(&window)?;
-        state.read_opened_file(&path)
+        state.read_opened_file(&path).map(tauri::ipc::Response::new)
     }
 }
 

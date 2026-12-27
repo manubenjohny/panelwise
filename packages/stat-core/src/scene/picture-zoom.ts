@@ -14,6 +14,7 @@ import type { ImageZoomInset, PictureLevels, WorkspaceAsset } from '../schema/ty
 import type { ImagePanelLayout } from './image-annotations.js';
 import type { TypographySpec } from './layout.js';
 import type { PictureRect } from './picture-fit.js';
+import { assetDataUri } from './picture-uri.js';
 import { pictureLevelsLinear, type PictureComposite } from './picture-pieces.js';
 import { PT_TO_MM, type SceneNode } from './types.js';
 
@@ -284,7 +285,7 @@ export function zoomPartsFromComposite(
     if (!a?.data || !(a.mimeType === 'image/png' || a.mimeType === 'image/jpeg') || !(a.widthPx && a.heightPx)) continue;
     const levels = withLevels && pictureLevelsLinear(part.piece.levels) ? part.piece.levels : undefined;
     out.push({
-      href: `data:${a.mimeType};base64,${a.data}`,
+      href: assetDataUri(a),
       mimeType: a.mimeType,
       pixelWidth: a.widthPx,
       pixelHeight: a.heightPx,

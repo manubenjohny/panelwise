@@ -47,18 +47,18 @@ describe('figure studio: navigator letters', () => {
 });
 
 describe('figure studio: one project file', () => {
-  it('saves a project with pictures as a .sigcurve package and one without as JSON', () => {
-    const pkg = projectSavePayload(project(true), null);
+  it('saves a project with pictures as a .sigcurve package and one without as JSON', async () => {
+    const pkg = await projectSavePayload(project(true), null);
     expect(pkg.asPackage).toBe(true);
     expect([pkg.bytes[0], pkg.bytes[1]]).toEqual([0x50, 0x4b]);
     const back = readProjectBytes(pkg.bytes);
     expect(back.workspace.assets?.[0].data).toBe(PNG_B64);
 
-    const json = projectSavePayload(project(false), 'old.sigcurve.json');
+    const json = await projectSavePayload(project(false), 'old.sigcurve.json');
     expect(json.asPackage).toBe(false);
     expect(new TextDecoder().decode(json.bytes).trimStart().startsWith('{')).toBe(true);
     // A project already in a package stays a package.
-    expect(projectSavePayload(project(false), 'paper.sigcurve').asPackage).toBe(true);
+    expect((await projectSavePayload(project(false), 'paper.sigcurve')).asPackage).toBe(true);
   });
 
   it('fills asset bytes back in after a reload without touching other fields', () => {

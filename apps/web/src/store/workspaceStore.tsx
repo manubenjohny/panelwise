@@ -61,7 +61,7 @@ import {
   readXlsxWorkbook,
   safeDeserializeWorkspaceWithRepair,
   describeWorkspaceRepairs,
-  safeReadProjectBytes,
+  safeReadProjectBytesAsync,
   workspaceWithoutAssetData,
   safeParseAiPatchResponse,
   serializeWorkspace,
@@ -3877,7 +3877,7 @@ export function StudioProvider({
         }
         // A dropped .panelwise package (zip with images/diagrams) opens as the project.
         if (/\.(panelwise|sigcurve|zip)$/i.test(first.name)) {
-          const parsed = safeReadProjectBytes(bytes);
+          const parsed = await safeReadProjectBytesAsync(bytes);
           if (parsed.success) {
             replaceWorkspace(parsed.data, `Opened "${first.name}"`);
             setProjectFileName(first.name);
@@ -3921,7 +3921,7 @@ export function StudioProvider({
           // A .panelwise package (zip with images/diagrams) or .panelwise.json text.
           const bytes = new Uint8Array(await file.arrayBuffer());
           if (!tryParseSuiteHandoffJson(bytes)) {
-            const parsed = safeReadProjectBytes(bytes);
+            const parsed = await safeReadProjectBytesAsync(bytes);
             if (parsed.success) {
               replaceWorkspace(parsed.data, `Opened "${file.name}"`);
               setProjectFileName(file.name);

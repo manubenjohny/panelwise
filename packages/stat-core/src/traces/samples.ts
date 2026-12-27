@@ -21,6 +21,9 @@ const LITTLE_ENDIAN_HOST = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
 /** Encode raw bytes as standard base64 (with padding). */
 export function bytesToBase64(bytes: Uint8Array): string {
+  // The browser's own way, where it has one: far faster for pictures.
+  const own = bytes as Uint8Array & { toBase64?: () => string };
+  if (typeof own.toBase64 === 'function') return own.toBase64();
   const parts: string[] = [];
   const CHUNK = 3 * 8192;
   for (let start = 0; start < bytes.length; start += CHUNK) {
@@ -46,6 +49,14 @@ export function bytesToBase64(bytes: Uint8Array): string {
 
 /** Decode standard or URL-safe base64 (padding optional, whitespace ignored). */
 export function base64ToBytes(text: string): Uint8Array {
+  const own = Uint8Array as unknown as { fromBase64?: (text: string) => Uint8Array };
+  if (typeof own.fromBase64 === 'function') {
+    try {
+      return own.fromBase64(text);
+    } catch {
+      // URL-safe letters or a real mistake: decided below.
+    }
+  }
   let len = text.length;
   while (len > 0 && (text[len - 1] === '=' || text.charCodeAt(len - 1) <= 32)) len--;
   const out = new Uint8Array(Math.floor((len * 3) / 4));

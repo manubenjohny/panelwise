@@ -87,6 +87,8 @@ export interface DryRunImportPreview {
  * or any JSON carrying `protocol === 'sigcurve-handoff-v1'`).
  */
 export function tryParseSuiteHandoffJson(payload: Uint8Array | string): SuiteHandoffPayload | null {
+  // A zip (every project with pictures) is no JSON text: do not read megabytes to find out.
+  if (typeof payload !== 'string' && payload[0] === 0x50 && payload[1] === 0x4b) return null;
   const text =
     typeof payload === 'string'
       ? payload

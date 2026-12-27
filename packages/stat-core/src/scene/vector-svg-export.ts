@@ -22,6 +22,8 @@ export interface VectorSvgExportOptions {
   idPrefix: string;
   /** Indentation of the outer `<g>` (each nesting level adds two spaces). */
   indent?: string;
+  /** On screen only: a short address in place of a picture's own `data:` text. */
+  resolveImageHref?: (picture: { href: string }) => string | undefined;
 }
 
 function fmt(n: number): string {
@@ -126,6 +128,7 @@ class Writer {
   constructor(
     private readonly prefix: string,
     private readonly defsIndent: string,
+    private readonly resolveImageHref?: VectorSvgExportOptions['resolveImageHref'],
   ) {}
 
   nextId(kind: string): string {
@@ -211,7 +214,7 @@ class Writer {
         if (!it.href || !/^data:image\/(png|jpeg);base64,/i.test(it.href.slice(0, 32))) return;
         if (!(it.width > 0) || !(it.height > 0)) return;
         out.push(
-          `${indent}<image x="${fmt(it.x)}" y="${fmt(it.y)}" width="${fmt(it.width)}" height="${fmt(it.height)}" preserveAspectRatio="none" xlink:href="${escAttr(it.href)}"${common}/>`,
+          `${indent}<image x="${fmt(it.x)}" y="${fmt(it.y)}" width="${fmt(it.width)}" height="${fmt(it.height)}" preserveAspectRatio="none" xlink:href="${escAttr(this.resolveImageHref?.(it) ?? it.href)}"${common}/>`,
         );
         return;
       }
@@ -259,7 +262,7 @@ export function vectorNodeToSvg(node: SceneVectorNode, options: VectorSvgExportO
   const sx = node.width / src.width;
   const sy = node.height / src.height;
   const map: Matrix2D = [sx, 0, 0, sy, node.x - src.x * sx, node.y - src.y * sy];
-  const w = new Writer(prefix, i2);
+  const w = new Writer(prefix, i2, options.resolveImageHref);
   const body: string[] = [];
   w.items(node.drawing.items, i3, body, 0);
   const clipId = `${prefix}-clip`;
