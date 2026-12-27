@@ -68,6 +68,7 @@ import { CorrelationResults } from './results/CorrelationResults';
 import { PcaResults } from './results/PcaResults';
 import { ResultLead } from './results/ResultLead';
 import { copyToClipboard, fmtNum, fmtP, Icon } from './UI';
+import { plainTextDeep } from '@sigcurve/stat-core';
 
 type AnalysisSubTab = 'results' | 'diagnostics' | 'settings';
 
@@ -1460,8 +1461,11 @@ function AnalysisProvenancePanel({
 
 export function AnalysisView({ analysis }: { analysis: AnalysisNode }) {
   const s = useStudio();
-  const result: AnalysisResult | undefined = s.snapshot.results[analysis.id];
-  const sourceTable = s.resolvedTables[analysis.sourceId] ?? s.workspace.tables.find((t) => t.id === analysis.sourceId);
+  // Names are shown in plain characters here (`K_{d}` as Kd).
+  const storedResult = s.snapshot.results[analysis.id];
+  const result = useMemo<AnalysisResult | undefined>(() => plainTextDeep(storedResult), [storedResult]);
+  const storedTable = s.resolvedTables[analysis.sourceId] ?? s.workspace.tables.find((t) => t.id === analysis.sourceId);
+  const sourceTable = useMemo(() => plainTextDeep(storedTable), [storedTable]);
   const rawTable = s.workspace.tables.find((t) => t.id === analysis.sourceId);
   const equations = useMemo(() => listEquations(), []);
 

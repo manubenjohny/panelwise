@@ -221,6 +221,9 @@ class FakeSink implements PdfResourceSink {
     this.fonts.push([weight, style, family]);
     return weight === 'bold' ? 'F2' : 'F1';
   }
+  symbolFont(): string {
+    return 'FSym';
+  }
   encodeText(text: string): string {
     return text.replace(/[\\()]/g, (c) => `\\${c}`).replace(/µ/g, '\\265');
   }
@@ -424,8 +427,8 @@ describe('vector diagram → PostScript', () => {
   it('writes upright Latin-1 text with exact anchoring', () => {
     expect(ps).toContain('/Helvetica-Bold findfont dup length dict begin');
     expect(ps).toContain('/SigCurveL1-Helvetica-Bold exch definefont pop');
-    expect(ps).toMatch(/\/SigCurveL1-Helvetica-Bold findfont 6 scalefont setfont 50 45 translate 1 -1 scale 0 0 moveto \(Ca \\265M \\\(x\\\)\) dup stringwidth pop -0\.5 mul 0 rmoveto show/);
-    expect(encodePsLatin1('10⁻⁶ m² α–β')).toBe('10^-6 m\\262 alpha-beta');
+    expect(ps).toMatch(/50 45 translate 1 -1 scale \/SigCurveL1-Helvetica-Bold findfont 6 scalefont setfont 0 0 moveto \(Ca \\265M \\\(x\\\)\) dup stringwidth pop -0\.5 mul 0 rmoveto show/);
+    expect(encodePsLatin1('µ–é (č) 漢')).toBe('\\265-\\351 \\(c\\) ?');
   });
 
   it('paints pictures through the caller-supplied unit-square procedure', () => {

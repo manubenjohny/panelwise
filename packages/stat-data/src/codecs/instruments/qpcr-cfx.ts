@@ -829,7 +829,7 @@ export function parseBioRadCfx(
         widthMm: 120,
         heightMm: 75,
         xTitle: 'Target Gene',
-        yTitle: 'Relative Expression (2⁻ΔΔCt)',
+        yTitle: 'Relative Expression (2^{-ΔΔCt})',
         analysisIds,
       });
       plot.yAxis.min = 0;
@@ -947,7 +947,7 @@ export function parseBioRadCfx(
         widthMm: 89,
         heightMm: 65,
         xTitle: singleTargetTable.columns.length >= 4 ? '' : 'Condition',
-        yTitle: 'Relative Expression (2⁻ΔΔCt)',
+        yTitle: 'Relative Expression (2^{-ΔΔCt})',
         analysisIds,
       });
       plot.yAxis.min = 0;

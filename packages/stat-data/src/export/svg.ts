@@ -70,6 +70,20 @@ function parseFontSizeMm(fontSizeAttr: string | undefined): number {
   return Number.isFinite(mm) ? mm : 7 * PT_TO_MM;
 }
 
+/** Text of a `<text>` element without its `<tspan>` tags. */
+const withoutTags = (raw: string): string => decodeBasicXmlEntities(raw.replace(/<[^>]*>/g, ''));
+
+/** Width of a `<text>` element's content: small characters sit in `<tspan>`s with their own font size. */
+function contentWidthMm(raw: string, fontSizeMm: number, bold: boolean): number {
+  let w = 0;
+  for (const m of raw.trim().matchAll(/<tspan\b([^>]*)>([^<]*)<\/tspan>|([^<]+)/g)) {
+    const own = m[1] === undefined ? undefined : getAttr(m[1], 'font-size');
+    const size = own ? parseFontSizeMm(own) : fontSizeMm;
+    w += estimateTextWidthMm(decodeBasicXmlEntities(m[2] ?? m[3] ?? ''), size / PT_TO_MM, bold);
+  }
+  return w;
+}
+
 function computeTextBoundsMm(
   attrs: string,
   rawText: string,
@@ -79,14 +93,12 @@ function computeTextBoundsMm(
   const x = Number.parseFloat(getAttr(attrs, 'x') ?? '');
   const y = Number.parseFloat(getAttr(attrs, 'y') ?? '');
   if (!Number.isFinite(x) || !Number.isFinite(y)) return null;
-  const text = decodeBasicXmlEntities(rawText).trim();
-  if (!text) return null;
+  if (!withoutTags(rawText).trim()) return null;
 
   const fontSizeMm = parseFontSizeMm(getAttr(attrs, 'font-size'));
-  const fontSizePt = fontSizeMm / PT_TO_MM;
   const weight = getAttr(attrs, 'font-weight');
   const bold = weight === 'bold' || Number(weight) >= 600;
-  const w = estimateTextWidthMm(text, fontSizePt, bold);
+  const w = contentWidthMm(rawText, fontSizeMm, bold);
   const h = fontSizeMm;
 
   const anchor = (getAttr(attrs, 'text-anchor') ?? 'start').toLowerCase();
@@ -267,7 +279,7 @@ export function auditPublicationSvg(svg: string): SvgAuditResult {
             b.maxY > vbH + boundsTolMm)
         ) {
           recordOverflow(
-            `<text "${decodeBasicXmlEntities(textContent).trim().slice(0, 28)}"> [${b.minX.toFixed(1)}, ${b.minY.toFixed(1)} .. ${b.maxX.toFixed(1)}, ${b.maxY.toFixed(1)}] outside [0..${vbW}, 0..${vbH}]`,
+            `<text "${withoutTags(textContent).trim().slice(0, 28)}"> [${b.minX.toFixed(1)}, ${b.minY.toFixed(1)} .. ${b.maxX.toFixed(1)}, ${b.maxY.toFixed(1)}] outside [0..${vbW}, 0..${vbH}]`,
           );
         }
       }

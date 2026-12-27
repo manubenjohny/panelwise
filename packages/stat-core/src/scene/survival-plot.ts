@@ -39,6 +39,7 @@ import {
   type SceneStyle,
 } from './types.js';
 import { maxOfAll, pushAll } from '../math/spread-safe.js';
+import { sliceText, visibleTextLength } from './rich-text.js';
 
 export interface SurvivalCurveStep {
   time: number;
@@ -109,22 +110,22 @@ const RISK_TABLE_LEFT_PAD_MM = 2.0;
 
 function formatRiskArmLabel(label: string, maxChars = MAX_RISK_ARM_LABEL_CHARS): string {
   const trimmed = label.trim();
-  if (trimmed.length <= maxChars) return trimmed;
-  return `${trimmed.slice(0, Math.max(1, maxChars - 1)).trimEnd()}…`;
+  if (visibleTextLength(trimmed) <= maxChars) return trimmed;
+  return `${sliceText(trimmed, Math.max(1, maxChars - 1)).trimEnd()}…`;
 }
 
 function fitRiskLabelToWidthMm(label: string, fontSizePt: number, maxWidthMm: number): string {
   if (estimateTextWidthMm(label, fontSizePt, true) <= maxWidthMm) return label;
   const base = label.endsWith('…') ? label.slice(0, -1) : label;
-  let len = base.length;
+  let len = visibleTextLength(base);
   while (len > 1) {
-    const candidate = `${base.slice(0, len).trimEnd()}…`;
+    const candidate = `${sliceText(base, len).trimEnd()}…`;
     if (estimateTextWidthMm(candidate, fontSizePt, true) <= maxWidthMm) {
       return candidate;
     }
     len -= 1;
   }
-  return `${base.slice(0, 1)}…`;
+  return `${sliceText(base, 1)}…`;
 }
 
 function evaluateSurvivalAtTime(steps: readonly SurvivalCurveStep[], t: number, scale: number): number {

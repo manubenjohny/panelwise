@@ -804,15 +804,18 @@ describe('4. Code Injection, R/Python Eject, .prism/.pzfx & Vector/Raster Harden
     };
 
     const pdfText = new TextDecoder('latin1').decode(exportSceneToPdf(doc));
-    expect(pdfText).toContain('IC50 = 12.4');
-    expect(pdfText).toContain('10^-6 M');
-    expect(pdfText).toContain('DeltaCt');
-    expect(pdfText).toContain('eta\\262');
+    // Small characters are smaller and off the baseline; Greek letters come from the Symbol font.
+    expect(pdfText).toMatch(/\(IC\) Tj \/F1 5\.6 Tf -1\.28 Ts \(50\) Tj \/F1 8 Tf 0 Ts \( = 12\.4 \\265M \\\(10\) Tj/);
+    expect(pdfText).toMatch(/\/(F\d+) 5\.6 Tf 2\.64 Ts \(\\055\) Tj \/F1 5\.6 Tf \(6\) Tj/);
+    expect(pdfText).toMatch(/\( M\\\) \\227 \) Tj \/F\d+ 8 Tf \(D\) Tj \/F1 8 Tf \(Ct \\261 SD, \) Tj/);
+    expect(pdfText).toContain('/BaseFont /Symbol');
     // Translated clip at x=50mm -> 141.732 pt (NOT 0 pt)
     expect(pdfText).toContain('141.732 ');
 
     const epsText = exportSceneToEps(doc);
-    expect(epsText).toContain('IC50 = 12.4 uM \\(10^-6 M\\) - DeltaCt +/- SD, eta^2 = 0.84');
+    expect(epsText).toMatch(/\/SigCurveL1-Helvetica findfont 5\.6 scalefont setfont 0 -1\.28 rmoveto \(50\) show 0 1\.28 rmoveto/);
+    expect(epsText).toMatch(/0 2\.64 rmoveto \(-6\) show/);
+    expect(epsText).toMatch(/\/Symbol findfont 8 scalefont setfont \(D\) show .*\(Ct \\261 SD, \) show/);
     expect(epsText).toContain('141.732 ');
     expect(epsText).not.toMatch(/^INJECTED$/m);
 

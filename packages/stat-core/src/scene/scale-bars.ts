@@ -11,6 +11,7 @@
 
 import type { AxisScaleBarSpec } from '../schema/types.js';
 import type { PlotBoxMm, TypographySpec } from './layout.js';
+import { visibleTextLength } from './rich-text.js';
 import { PT_TO_MM, getOrCreateLayer, type SceneDocument } from './types.js';
 
 /** 1, 2 or 5 × 10ⁿ: the largest such value not above `span × fraction`. */
@@ -109,7 +110,7 @@ function resolveBar(axis: ScaleBarAxisInput, fraction: number): { length: number
 /** Space (mm) a scale-bar label needs beside the plot area, for margin planning. */
 export function estimateScaleBarLabelWidthMm(label: string, typo: TypographySpec): number {
   // Average sans-serif advance ≈ 0.52 em; matches `estimateTextWidthMm` closely enough here.
-  return label.length * typo.tickLabelSizePt * PT_TO_MM * 0.52 + 1.2;
+  return visibleTextLength(label) * typo.tickLabelSizePt * PT_TO_MM * 0.52 + 1.2;
 }
 
 /**

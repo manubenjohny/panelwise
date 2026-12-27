@@ -251,6 +251,7 @@ export function StructureDialog({ typography, initial, seed, places, place, onPl
             <input
               id="structure-caption"
               className="pw-input"
+              data-formatted-text
               data-testid="structure-caption"
               style={{ minWidth: 0, flex: 1 }}
               value={caption}

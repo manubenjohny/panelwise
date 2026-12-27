@@ -1,0 +1,285 @@
+/**
+ * Subscript, superscript and Greek letters for every text box whose text is drawn on a graph or figure.
+ *
+ * A box joins by carrying `data-formatted-text` ("plain" for text that can only hold plain characters,
+ * such as a figure legend). While one has the focus, a small bar shows above it: x₂ and x² make the
+ * selected letters small (or the next ones typed, when nothing is selected), Ω opens the letters.
+ */
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
+import {
+  deleteTextCharacter,
+  hasTextScripts,
+  insertTextScript,
+  plainText,
+  textRuns,
+  toggleTextScript,
+  type TextEditResult,
+  type TextScript,
+} from '@sigcurve/stat-core';
+
+type TextBox = HTMLInputElement | HTMLTextAreaElement;
+
+/** A label with its small characters drawn small. */
+export function RichLabel({ text }: { text: string }): ReactNode {
+  if (!hasTextScripts(text)) return text;
+  return (
+    <span className="sc-rich-label">
+      {textRuns(text).map((r, i) => (r.script === 'sub' ? <sub key={i}>{r.text}</sub> : r.script === 'sup' ? <sup key={i}>{r.text}</sup> : r.text))}
+    </span>
+  );
+}
+
+const LETTERS: ReadonlyArray<{ title: string; items: ReadonlyArray<readonly [string, string]> }> = [
+  {
+    title: 'Greek',
+    items: [
+      ['α', 'alpha'], ['β', 'beta'], ['γ', 'gamma'], ['δ', 'delta'], ['ε', 'epsilon'], ['ζ', 'zeta'], ['η', 'eta'], ['θ', 'theta'],
+      ['ι', 'iota'], ['κ', 'kappa'], ['λ', 'lambda'], ['μ', 'mu, micro'], ['ν', 'nu'], ['ξ', 'xi'], ['π', 'pi'], ['ρ', 'rho'],
+      ['σ', 'sigma'], ['τ', 'tau'], ['υ', 'upsilon'], ['φ', 'phi'], ['χ', 'chi'], ['ψ', 'psi'], ['ω', 'omega'], ['Γ', 'capital gamma'],
+      ['Δ', 'capital delta'], ['Θ', 'capital theta'], ['Λ', 'capital lambda'], ['Π', 'capital pi'], ['Σ', 'capital sigma'], ['Φ', 'capital phi'], ['Ψ', 'capital psi'], ['Ω', 'capital omega, ohm'],
+    ],
+  },
+  {
+    title: 'Symbols',
+    items: [
+      ['±', 'plus or minus'], ['×', 'times'], ['·', 'middle dot'], ['−', 'minus'], ['°', 'degree'], ['≤', 'less than or equal'], ['≥', 'greater than or equal'], ['≈', 'about equal'],
+      ['≠', 'not equal'], ['∞', 'infinity'], ['√', 'square root'], ['→', 'arrow'], ['Å', 'angstrom'], ['′', 'prime'], ['″', 'double prime'], ['∝', 'proportional to'],
+    ],
+  },
+];
+
+const boxOf = (target: EventTarget | null): TextBox | null => {
+  if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return null;
+  return target.hasAttribute('data-formatted-text') && !target.readOnly && !target.disabled ? target : null;
+};
+
+/** True while the bar itself is typing, so its own changes are not handled again. */
+let writing = false;
+
+/** Put `next` in the box as if it were typed: undo keeps working, and React sees the change. */
+function writeBox(box: TextBox, next: TextEditResult): void {
+  const old = box.value;
+  if (next.text !== old) {
+    let from = 0;
+    while (from < old.length && from < next.text.length && old[from] === next.text[from]) from++;
+    let tail = 0;
+    while (tail < old.length - from && tail < next.text.length - from && old[old.length - 1 - tail] === next.text[next.text.length - 1 - tail]) tail++;
+    const middle = next.text.slice(from, next.text.length - tail);
+    box.setSelectionRange(from, old.length - tail);
+    writing = true;
+    try {
+      document.execCommand(middle ? 'insertText' : 'delete', false, middle);
+    } catch {
+      /* written below */
+    } finally {
+      writing = false;
+    }
+    if (box.value !== next.text) {
+      const proto = box instanceof HTMLTextAreaElement ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+      Object.getOwnPropertyDescriptor(proto, 'value')?.set?.call(box, next.text);
+      box.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+  const select = () => {
+    if (document.activeElement === box && box.value === next.text) box.setSelectionRange(next.selectionStart, next.selectionEnd);
+  };
+  select();
+  requestAnimationFrame(select);
+}
+
+/** Plain-only boxes keep the small characters that exist, and write the others on the line. */
+const forBox = (box: TextBox, r: TextEditResult): TextEditResult => {
+  if (box.getAttribute('data-formatted-text') !== 'plain') return r;
+  return { text: plainText(r.text), selectionStart: plainText(r.text.slice(0, r.selectionStart)).length, selectionEnd: plainText(r.text.slice(0, r.selectionEnd)).length };
+};
+
+export function TextScriptBar() {
+  const [box, setBox] = useState<TextBox | null>(null);
+  const [mode, setMode] = useState<TextScript | null>(null);
+  const [letters, setLetters] = useState(false);
+  const [value, setValue] = useState('');
+  const [note, setNote] = useState('');
+  const [place, setPlace] = useState<{ left: number; top: number } | null>(null);
+  const bar = useRef<HTMLDivElement>(null);
+  const boxRef = useRef<TextBox | null>(null);
+  const modeRef = useRef<TextScript | null>(null);
+  boxRef.current = box;
+  modeRef.current = mode;
+
+  const small = useCallback((script: TextScript) => {
+    const el = boxRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setNote('');
+    if (start === end) {
+      setMode((m) => (m === script ? null : script));
+      return;
+    }
+    const next = forBox(el, toggleTextScript(el.value, start, end, script));
+    if (next.text === el.value) setNote(el.getAttribute('data-formatted-text') === 'plain' ? 'No small form of this letter exists for plain text' : '');
+    writeBox(el, next);
+  }, []);
+
+  const letter = useCallback((ch: string) => {
+    const el = boxRef.current;
+    if (!el) return;
+    const start = el.selectionStart ?? el.value.length;
+    writeBox(el, forBox(el, insertTextScript(el.value, start, el.selectionEnd ?? start, ch, modeRef.current ?? undefined)));
+  }, []);
+
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => {
+      const next = boxOf(e.target);
+      if (next === boxRef.current) return;
+      setBox(next);
+      setValue(next?.value ?? '');
+      setMode(null);
+      setLetters(false);
+      setNote('');
+    };
+    const onFocusOut = (e: FocusEvent) => {
+      if (e.target !== boxRef.current || boxOf(e.relatedTarget)) return;
+      setBox(null);
+      setMode(null);
+      setLetters(false);
+    };
+    const onInput = (e: Event) => {
+      if (e.target === boxRef.current) setValue(boxRef.current!.value);
+    };
+    const onBeforeInput = (e: InputEvent) => {
+      const el = boxRef.current;
+      if (writing || !el || e.target !== el || e.isComposing) return;
+      const start = el.selectionStart ?? 0;
+      const end = el.selectionEnd ?? start;
+      if (e.inputType === 'insertText' && e.data && modeRef.current) {
+        e.preventDefault();
+        writeBox(el, forBox(el, insertTextScript(el.value, start, end, e.data, modeRef.current)));
+        return;
+      }
+      // Inside `_{…}` a character is deleted together with braces left empty by it.
+      if (!/[_^]\{/.test(el.value)) return;
+      const back = e.inputType === 'deleteContentBackward';
+      if (!back && e.inputType !== 'deleteContentForward') return;
+      const next = start === end ? deleteTextCharacter(el.value, start, back ? -1 : 1) : insertTextScript(el.value, start, end, '');
+      e.preventDefault();
+      if (next) writeBox(el, next);
+    };
+    // Capture: some editors keep their keys to themselves.
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (!boxRef.current || e.target !== boxRef.current || !(e.ctrlKey || e.metaKey) || e.altKey) return;
+      if (e.code !== 'Equal') return;
+      e.preventDefault();
+      e.stopPropagation();
+      small(e.shiftKey ? 'sup' : 'sub');
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    document.addEventListener('input', onInput, true);
+    document.addEventListener('beforeinput', onBeforeInput, true);
+    document.addEventListener('keydown', onKeyDown, true);
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      document.removeEventListener('input', onInput, true);
+      document.removeEventListener('beforeinput', onBeforeInput, true);
+      document.removeEventListener('keydown', onKeyDown, true);
+    };
+  }, [small]);
+
+  // Sit above the box, at its right end, and follow it when the page scrolls or changes.
+  useLayoutEffect(() => {
+    if (!box) {
+      setPlace(null);
+      return;
+    }
+    const follow = () => {
+      // An editor that closes without a blur event takes its box with it.
+      if (!box.isConnected) {
+        setBox(null);
+        return;
+      }
+      const own = bar.current;
+      if (!own) return;
+      const r = box.getBoundingClientRect();
+      const w = own.offsetWidth;
+      const h = own.offsetHeight;
+      const left = Math.round(Math.max(4, Math.min(window.innerWidth - w - 4, r.right - w)));
+      const top = Math.round(r.top - h - 4 >= 4 ? r.top - h - 4 : Math.min(window.innerHeight - h - 4, r.bottom + 4));
+      setPlace((p) => (p && p.left === left && p.top === top ? p : { left, top }));
+    };
+    follow();
+    const timer = window.setInterval(follow, 200);
+    window.addEventListener('scroll', follow, true);
+    window.addEventListener('resize', follow);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('scroll', follow, true);
+      window.removeEventListener('resize', follow);
+    };
+  }, [box, letters, value, note, mode]);
+
+  // The box keeps the focus, and an open menu or dialog does not take the press as a click outside it.
+  useEffect(() => {
+    const own = bar.current;
+    if (!own) return;
+    const keep = (e: Event) => {
+      e.preventDefault();
+      e.stopPropagation();
+    };
+    own.addEventListener('mousedown', keep);
+    own.addEventListener('pointerdown', keep);
+    return () => {
+      own.removeEventListener('mousedown', keep);
+      own.removeEventListener('pointerdown', keep);
+    };
+  }, [box]);
+
+  if (!box) return null;
+  const hint = note || (mode ? `Typing ${mode === 'sub' ? 'subscript' : 'superscript'}; click again to stop` : '');
+  return (
+    <div
+      ref={bar}
+      className="sc-script-bar"
+      role="toolbar"
+      aria-label="Subscript, superscript and Greek letters"
+      data-testid="text-script-bar"
+      style={{ left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? 'visible' : 'hidden' }}
+    >
+      {(/[_^]\{/.test(value) || hint) && (
+        <div className="sc-script-note">
+          {/[_^]\{/.test(value) && (
+            <span className="sc-script-preview" data-testid="text-script-preview" title="How it is drawn">
+              <RichLabel text={value} />
+            </span>
+          )}
+          {hint && <span>{hint}</span>}
+        </div>
+      )}
+      {letters && (
+        <div className="sc-script-letters" data-testid="text-script-letters">
+          {LETTERS.map((g) => (
+            <div key={g.title} role="group" aria-label={g.title}>
+              {g.items.map(([ch, name]) => (
+                <button key={ch} type="button" tabIndex={-1} title={name} aria-label={name} onClick={() => letter(ch)}>
+                  {ch}
+                </button>
+              ))}
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="sc-script-buttons">
+        <button type="button" tabIndex={-1} aria-pressed={mode === 'sub'} aria-label="Subscript" title="Subscript (Ctrl+=): the selected letters, or the next ones typed" data-testid="text-script-sub" onClick={() => small('sub')}>
+          x<sub>2</sub>
+        </button>
+        <button type="button" tabIndex={-1} aria-pressed={mode === 'sup'} aria-label="Superscript" title="Superscript (Ctrl+Shift+=): the selected letters, or the next ones typed" data-testid="text-script-sup" onClick={() => small('sup')}>
+          x<sup>2</sup>
+        </button>
+        <button type="button" tabIndex={-1} aria-pressed={letters} aria-label="Greek letters and symbols" title="Greek letters and symbols" data-testid="text-script-greek" onClick={() => setLetters((v) => !v)}>
+          Ω
+        </button>
+      </div>
+    </div>
+  );
+}

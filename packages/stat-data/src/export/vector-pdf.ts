@@ -51,7 +51,10 @@ import {
   type VectorStroke,
   type VectorTextItem,
   pushAll,
+  SCRIPT_SCALE,
+  textRuns,
 } from '@sigcurve/stat-core';
+import { fontRuns, fontRunsWidth, pdfTextObject } from './text-runs.js';
 
 // ---------------------------------------------------------------------------
 // Public sink interface
@@ -93,6 +96,8 @@ export interface PdfResourceSink {
   softMaskForShading?(def: PdfShading, alphaStops: Array<{ offset: number; alpha: number }>): string | null;
   /** Font resource name for a standard 14 font: weight/style/family mapped to Helvetica, Times or Courier families. */
   font(weight: 'normal' | 'bold', style: 'normal' | 'italic', family?: string): string;
+  /** Font resource name for the standard Symbol font (Greek letters, mathematical signs). */
+  symbolFont(): string;
   /** Encode text to a PDF string literal body (WinAnsi), without parentheses. */
   encodeText(text: string): string;
 }
@@ -412,7 +417,11 @@ export function standardFontName(
 /** Approximate advance width of `text` (same units as `fontSize`) in a standard-14 family. */
 export function approxStandardTextWidth(text: string, fontSize: number, bold: boolean, family?: string): number {
   const fam = standardFontFamily(family);
-  if (fam === 'Courier') return text.length * 0.6 * fontSize;
+  if (fam === 'Courier') return textRuns(text).reduce((w, r) => w + r.text.length * (r.script ? SCRIPT_SCALE : 1), 0) * 0.6 * fontSize;
+  const runs = fontRuns(text);
+  if (runs.length !== 1 || runs[0].font !== 'text' || runs[0].scale !== 1) {
+    return fontRunsWidth(runs, fontSize, (t, size) => approxStandardTextWidth(t, size, bold, family));
+  }
   let w = 0;
   for (const ch of text) {
     if ('ilIjtfr1|.,:;!\' '.includes(ch)) w += 0.33;
@@ -658,7 +667,15 @@ function emitPdfText(ctx: PdfEmitContext, item: VectorTextItem, opacity: number)
   out.push(rgbOp(color.rgb, 'rg'));
   // Text matrix [1 0 0 -1 x y] undoes the page flip so glyphs stay upright in y-down space.
   out.push(
-    `BT /${font} ${fmtVecNum(size)} Tf 1 0 0 -1 ${fmtVecNum(item.x + dx)} ${fmtVecNum(item.y)} Tm (${sink.encodeText(text)}) Tj ET`,
+    pdfTextObject(fontRuns(text), {
+      size,
+      matrix: `1 0 0 -1 ${fmtVecNum(item.x + dx)} ${fmtVecNum(item.y)}`,
+      font,
+      symbolFont: () => sink.symbolFont(),
+      encode: (t) => sink.encodeText(t),
+      fmt: fmtVecNum,
+      boldRgb: weight === 'bold' ? rgbOp(color.rgb, 'RG').slice(0, -3) : undefined,
+    }),
   );
   out.push('Q');
 }

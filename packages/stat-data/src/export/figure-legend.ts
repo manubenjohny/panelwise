@@ -28,6 +28,7 @@ import {
   plotAnalysisIds,
   primaryTraceChannel,
   seriesOnGraph,
+  plainTextDeep,
   tableOnGraph,
   TRACE_TIME_UNIT_LABEL,
   type SceneDocument,
@@ -117,7 +118,7 @@ export function draftFigureLegend(
     if (!p.text) continue;
     parts.push(p.letter ? `(${p.letter}) ${p.text}` : p.text);
   }
-  return { text: parts.join(' '), heading, title, panels };
+  return plainTextDeep({ text: parts.join(' '), heading, title, panels });
 }
 
 /** The figure's saved legend, or a fresh draft when none has been written. */

@@ -21,6 +21,8 @@ import {
   getOrCreateLayer,
   type AnalysisResult,
   type SceneDocument,
+  plainText,
+  plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
 import {
@@ -482,7 +484,7 @@ function resolveFigureAssets(
     pngBytes,
     widthMm: resolved.widthMm,
     heightMm: resolved.heightMm,
-    caption: resolved.caption,
+    caption: plainText(resolved.caption),
   };
 }
 
@@ -665,13 +667,15 @@ export function exportObsidianBundle(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): ObsidianBundleResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const drawn = extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
   });
+  // The figure keeps its small characters; the text around it is plain.
+  const summary = plainTextDeep(drawn);
   const includePng = options.includePng !== false;
-  const assets = resolveFigureAssets(summary, options, includePng);
+  const assets = resolveFigureAssets(drawn, options, includePng);
   const ws = summary.evaluatedWorkspace;
 
   const noteSlug = slugifyFile(summary.title);
@@ -818,7 +822,7 @@ export function exportObsidianBundle(
 
   const attachments: Record<string, string | Uint8Array> = {
     [svgAssetName]: assets.svg,
-    [wsAssetName]: serializeWorkspace(ws, { pretty: true }),
+    [wsAssetName]: serializeWorkspace(drawn.evaluatedWorkspace, { pretty: true }),
   };
   if (includePng && assets.pngBytes) {
     attachments[pngAssetName] = assets.pngBytes;
@@ -845,12 +849,14 @@ export function exportBenchlingEntry(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): BenchlingEntryResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const drawn = extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
   });
-  const assets = resolveFigureAssets(summary, options, false);
+  // The figure keeps its small characters; the text around it is plain.
+  const summary = plainTextDeep(drawn);
+  const assets = resolveFigureAssets(drawn, options, false);
   const html = buildCleanElnHtmlBody(
     summary,
     assets.inlineSvg,
@@ -922,12 +928,14 @@ export function exportElabFtwExperiment(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): ElabFtwExperimentResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const drawn = extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
   });
-  const assets = resolveFigureAssets(summary, options, false);
+  // The figure keeps its small characters; the text around it is plain.
+  const summary = plainTextDeep(drawn);
+  const assets = resolveFigureAssets(drawn, options, false);
   const bodyHtml = buildCleanElnHtmlBody(
     summary,
     assets.inlineSvg,
@@ -1009,13 +1017,15 @@ export function exportRoCrateElnArchive(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): RoCrateElnArchiveResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const drawn = extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
   });
+  // The figure keeps its small characters; the text around it is plain.
+  const summary = plainTextDeep(drawn);
   const ws = summary.evaluatedWorkspace;
-  const assets = resolveFigureAssets(summary, options, true);
+  const assets = resolveFigureAssets(drawn, options, true);
   const { rScript, pyScript } = safeEjectScripts(ws, options);
 
   const indexHtml = buildCleanElnHtmlBody(
@@ -1025,7 +1035,7 @@ export function exportRoCrateElnArchive(
     options.notes,
     true,
   );
-  const workspaceJson = serializeWorkspace(ws, { pretty: true });
+  const workspaceJson = serializeWorkspace(drawn.evaluatedWorkspace, { pretty: true });
   const methodsTxt = [
     `${summary.title}`,
     `Date: ${summary.dateIso} | Software: ${summary.software}`,
@@ -1185,11 +1195,11 @@ export function exportQuartoDocument(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): QuartoDocumentResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const summary = plainTextDeep(extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
-  });
+  }));
   const ws = summary.evaluatedWorkspace;
   const engine = options.quartoEngine ?? 'python';
   const author = options.author?.trim() || 'Panelwise Researcher';
@@ -1350,11 +1360,11 @@ export function exportJupyterNotebook(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): JupyterNotebookResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const summary = plainTextDeep(extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
-  });
+  }));
   const ws = summary.evaluatedWorkspace;
   const { pyScript } = safeEjectScripts(ws, options);
   const { dataStatsCode, figureCode } = splitPythonScriptForNotebook(pyScript, ws.tables[0]);
@@ -1552,11 +1562,11 @@ export function exportOverleafLatex(
   workspace: SigCurveWorkspace,
   options: ElnExportOptions = {},
 ): OverleafLatexResult {
-  const summary = extractWorkspaceExperimentSummary(workspace, {
+  const summary = plainTextDeep(extractWorkspaceExperimentSummary(workspace, {
     title: options.title,
     methodsParagraph: options.methodsParagraph,
     createdAt: options.createdAt,
-  });
+  }));
   const ws = summary.evaluatedWorkspace;
   const slug = slugifyFile(summary.title);
   const plot =

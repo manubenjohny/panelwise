@@ -8,7 +8,8 @@
  * - PDF `ExtGState` alpha/opacity dictionary (`/ca` fill alpha, `/CA` stroke alpha) so
  *   confidence bands and SuperPlot technical dots stay cleanly translucent in Illustrator/Preview
  * - Standard Type1 Helvetica (`/F1`), Helvetica-Bold (`/F2`), Helvetica-Oblique (`/F3`) live text
- *   with WinAnsiEncoding (`±`, `°`, `µ`, `×`, superscripts) and arbitrary text rotation (Y-axis title)
+ *   with WinAnsiEncoding, Greek letters and mathematical signs from the standard Symbol font, real
+ *   subscripts and superscripts (`text-runs.ts`), and arbitrary text rotation (Y-axis title)
  * - Raster pictures (`image` nodes) as image XObjects at full resolution: JPEG bytes are passed
  *   through unchanged (`/DCTDecode`, grey / RGB / CMYK from the SOF header), PNG (and anything else
  *   the built-in decoders read) becomes `/FlateDecode` RGB or grey with an `/SMask` when any pixel
@@ -33,6 +34,7 @@ import {
 import { hexToRgb } from '../catalogs/palettes.js';
 import { decodeImage, parseDataUri } from '../image/index.js';
 import { bakeSceneImageLevels } from './raster.js';
+import { fontRuns, fontRunsWidth, pdfTextObject, withoutAccent } from './text-runs.js';
 import {
   pdfAlphaShadingDictionary,
   pdfShadingDictionary,
@@ -54,45 +56,7 @@ function colorToPdfRgb(color: string | undefined): string {
   return `${(r / 255).toFixed(3)} ${(g / 255).toFixed(3)} ${(b / 255).toFixed(3)}`;
 }
 
-const SUBSCRIPT_MAP: Record<string, string> = {
-  '₀': '0',
-  '₁': '1',
-  '₂': '2',
-  '₃': '3',
-  '₄': '4',
-  '₅': '5',
-  '₆': '6',
-  '₇': '7',
-  '₈': '8',
-  '₉': '9',
-  '₊': '+',
-  '₋': '-',
-  '₍': '(',
-  '₎': ')',
-  'ₐ': 'a',
-  'ₑ': 'e',
-  'ᵢ': 'i',
-  'ₙ': 'n',
-  'ₓ': 'x',
-};
-
-const SUPERSCRIPT_MAP: Record<string, string> = {
-  '⁰': '0',
-  '¹': '1',
-  '²': '2',
-  '³': '3',
-  '⁴': '4',
-  '⁵': '5',
-  '⁶': '6',
-  '⁷': '7',
-  '⁸': '8',
-  '⁹': '9',
-  '⁺': '+',
-  '⁻': '-',
-  'ⁿ': 'n',
-};
-
-/** Typographic characters WinAnsiEncoding has in 0x80–0x9F (used with `latin1` text). */
+/** Typographic characters WinAnsiEncoding has in 0x80–0x9F. */
 const WINANSI_EXTRA: Record<number, number> = {
   0x20ac: 0x80, // €
   0x2026: 0x85, // …
@@ -101,87 +65,24 @@ const WINANSI_EXTRA: Record<number, number> = {
   0x201c: 0x93, // “
   0x201d: 0x94, // ”
   0x2022: 0x95, // •
+  0x2013: 0x96, // –
+  0x2014: 0x97, // —
   0x2122: 0x99, // ™
 };
 
 /**
- * Convert Unicode scientific strings to PDF WinAnsiEncoding literal string bytes.
- * WinAnsi natively supports `±` (0xB1), `µ` (0xB5), `×` (0xD7), `°` (0xB0), `²` (0xB2), `³` (0xB3), `·` (0xB7), `–` (0x96).
- * Preserves subscripts (`IC₅₀` -> `IC50`, `log₁₀` -> `log10`), collapses contiguous superscript
- * runs (`10⁻⁶` -> `10^-6`, `10⁻¹⁰` -> `10^-10`), and transliterates Greek (`Δ` -> `Delta`, `η` -> `eta`).
- * With `latin1`, every other Latin-1 character (U+00A0–U+00FF, identical in WinAnsi) and the
- * WinAnsi typographic quotes / bullet / ellipsis / € / ™ are kept too (used for imported diagram
- * text; chart text keeps the historical behaviour).
+ * Text as the body of a PDF string in WinAnsiEncoding (Latin-1 plus typographic marks). Greek
+ * letters, mathematical signs and small characters never get here: see `fontRuns`.
  */
-function encodePdfWinAnsi(text: string, latin1 = false): string {
-  // Collapse contiguous superscript runs of >= 1 non-WinAnsi superscript chars (or multi-char runs like ⁻⁶, ⁻¹⁰) into a single `^...`
-  let mapped = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ]+/g, (run) => {
-    // Keep standalone WinAnsi-native `²` or `³` intact
-    if (run === '²' || run === '³') return run;
-    let body = '';
-    for (const ch of run) {
-      body += SUPERSCRIPT_MAP[ch] ?? ch;
-    }
-    return `^${body}`;
-  });
-  // Transliterate Unicode subscripts cleanly (so `IC₅₀` -> `IC50`, `log₁₀` -> `log10`)
-  mapped = mapped.replace(/[₀₁₂₃₄₅₆₇₈₉₊₋₍₎ₐₑᵢₙₓ]/g, (ch) => SUBSCRIPT_MAP[ch] ?? ch);
-
-  mapped = mapped
-    .replaceAll('−', '-')
-    .replaceAll('—', '-')
-    .replaceAll('–', '-')
-    .replaceAll('≤', '<=')
-    .replaceAll('≥', '>=')
-    .replaceAll('≠', '!=')
-    .replaceAll('≈', '~=')
-    .replaceAll('∞', 'Inf')
-    .replaceAll('α', 'alpha')
-    .replaceAll('β', 'beta')
-    .replaceAll('γ', 'gamma')
-    .replaceAll('δ', 'delta')
-    .replaceAll('Δ', 'Delta')
-    .replaceAll('ε', 'eps')
-    .replaceAll('η', 'eta')
-    .replaceAll('κ', 'kappa')
-    .replaceAll('λ', 'lambda')
-    .replaceAll('μ', 'µ')
-    .replaceAll('π', 'pi')
-    .replaceAll('ρ', 'rho')
-    .replaceAll('σ', 'sigma')
-    .replaceAll('τ', 'tau')
-    .replaceAll('χ', 'chi')
-    .replaceAll('ω', 'omega')
-    .replaceAll('Ω', 'Ohm');
-
+function encodePdfWinAnsi(text: string): string {
   let out = '';
-  for (let i = 0; i < mapped.length; i++) {
-    const code = mapped.charCodeAt(i);
-    if (code === 0x5c) {
-      out += '\\\\';
-    } else if (code === 0x28) {
-      out += '\\(';
-    } else if (code === 0x29) {
-      out += '\\)';
-    } else if (code >= 0x20 && code <= 0x7e) {
-      out += mapped[i];
-    } else if (
-      code === 0xb0 || // °
-      code === 0xb1 || // ±
-      code === 0xb2 || // ²
-      code === 0xb3 || // ³
-      code === 0xb5 || // µ
-      code === 0xb7 || // ·
-      code === 0xd7 // ×
-    ) {
-      out += '\\' + code.toString(8).padStart(3, '0');
-    } else if (latin1 && code >= 0xa0 && code <= 0xff) {
-      out += '\\' + code.toString(8).padStart(3, '0');
-    } else if (latin1 && WINANSI_EXTRA[code] !== undefined) {
-      out += '\\' + WINANSI_EXTRA[code].toString(8).padStart(3, '0');
-    } else {
-      out += ' ';
-    }
+  for (const ch of text) {
+    const code = ch.codePointAt(0)!;
+    if (ch === '\\' || ch === '(' || ch === ')') out += `\\${ch}`;
+    else if (code >= 0x20 && code <= 0x7e) out += ch;
+    else if (code >= 0xa0 && code <= 0xff) out += `\\${code.toString(8)}`;
+    else if (WINANSI_EXTRA[code] !== undefined) out += `\\${WINANSI_EXTRA[code].toString(8)}`;
+    else out += withoutAccent(ch).replace(/[\\()]/g, '\\$&') || ' ';
   }
   return out;
 }
@@ -545,7 +446,15 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
       }
       return entry.name;
     },
-    encodeText: (text) => encodePdfWinAnsi(text, true),
+    symbolFont: () => {
+      let entry = extraFonts.get('Symbol');
+      if (!entry) {
+        entry = { name: `F${4 + extraFonts.size}`, index: addExtra({ dict: () => '<< /Type /Font /Subtype /Type1 /BaseFont /Symbol >>' }) };
+        extraFonts.set('Symbol', entry);
+      }
+      return entry.name;
+    },
+    encodeText: encodePdfWinAnsi,
   };
 
   const cmds: string[] = [];
@@ -788,9 +697,10 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
         const isItalic = node.fontStyle === 'italic';
-        const fontRef = isBold ? '/F2' : isItalic ? '/F3' : '/F1';
+        const fontRef = isBold ? 'F2' : isItalic ? 'F3' : 'F1';
+        const runs = fontRuns(node.text);
         const sizePt = Math.max(2, node.fontSizePt);
-        const approxW = approxHelveticaWidthPt(node.text, sizePt, isBold);
+        const approxW = fontRunsWidth(runs, sizePt, (t, pt) => approxHelveticaWidthPt(t, pt, isBold));
 
         let localDx = 0;
         if (node.textAnchor === 'middle') localDx = -approxW / 2;
@@ -817,9 +727,18 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
 
         cmds.push('q');
         if (gsName) cmds.push(`/${gsName} gs`);
-        cmds.push(`${colorToPdfRgb(node.fill ?? '#111114')} rg`);
+        const rgb = colorToPdfRgb(node.fill ?? '#111114');
+        cmds.push(`${rgb} rg`);
         cmds.push(
-          `BT ${fontRef} ${fmtPdf(sizePt)} Tf ${fmtPdf(cos)} ${fmtPdf(sin)} ${fmtPdf(-sin)} ${fmtPdf(cos)} ${fmtPdf(tx)} ${fmtPdf(ty)} Tm (${encodePdfWinAnsi(node.text)}) Tj ET`,
+          pdfTextObject(runs, {
+            size: sizePt,
+            matrix: `${fmtPdf(cos)} ${fmtPdf(sin)} ${fmtPdf(-sin)} ${fmtPdf(cos)} ${fmtPdf(tx)} ${fmtPdf(ty)}`,
+            font: fontRef,
+            symbolFont: () => sink.symbolFont(),
+            encode: encodePdfWinAnsi,
+            fmt: fmtPdf,
+            boldRgb: isBold ? rgb : undefined,
+          }),
         );
         cmds.push('Q');
         break;

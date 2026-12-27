@@ -613,7 +613,7 @@ function parseQuantStudioAdapter(
         widthMm: 89,
         heightMm: 66,
         xTitle: targetTable.columns.length >= 4 ? '' : 'Condition',
-        yTitle: 'Relative Expression (2⁻ΔΔCt)',
+        yTitle: 'Relative Expression (2^{-ΔΔCt})',
       });
       plot.referenceLines = [
         {
@@ -654,7 +654,7 @@ function parseQuantStudioAdapter(
         widthMm: 115,
         heightMm: 70,
         xTitle: 'Target Gene',
-        yTitle: 'Relative Expression (2⁻ΔΔCt)',
+        yTitle: 'Relative Expression (2^{-ΔΔCt})',
       });
       plot.referenceLines = [
         {

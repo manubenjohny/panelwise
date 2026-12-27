@@ -26,6 +26,7 @@ function TitleField({ label, testId, value, onCommit }: { label: string; testId:
           style={{ width: 110 }}
           aria-label={label}
           data-testid={testId}
+          data-formatted-text
           placeholder={value === '' ? 'none' : 'from the table'}
           defaultValue={value ?? ''}
           key={value ?? 'auto'}

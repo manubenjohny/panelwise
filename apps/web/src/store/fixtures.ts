@@ -103,7 +103,7 @@ function createQuantStudioQpcrWorkspace(): SigCurveWorkspace {
       errorBar: 'sd',
       analysisIds: ['an-qpcr-anova'],
       xTitle: 'Condition',
-      yTitle: 'Relative Expression (2^-ΔΔCt)',
+      yTitle: 'Relative Expression (2^{-ΔΔCt})',
       journalPreset: 'nature-1col',
       widthMm: 89,
       heightMm: 65,

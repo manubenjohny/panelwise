@@ -16,6 +16,7 @@ import {
 } from './layout.js';
 import { PT_TO_MM, createEmptySceneDocument, getOrCreateLayer, type SceneDocument } from './types.js';
 import { maxOfAll } from '../math/spread-safe.js';
+import { sliceText, visibleTextLength } from './rich-text.js';
 
 /** The graph's text sizes and font: one size for ticks, titles and labels; the title 1 pt larger. */
 export function figureTypography(spec?: Partial<PlotSpec>, override?: Partial<TypographySpec>): TypographySpec {
@@ -152,11 +153,11 @@ export function renderFigureAnnotations(
 /** The text, shortened with "…" to fit `maxW` mm. */
 export function fitTextMm(text: string, pt: number, maxW: number, bold = false): string {
   if (estimateTextWidthMm(text, pt, bold) <= maxW) return text;
-  for (let len = text.length - 1; len > 1; len--) {
-    const t = `${text.slice(0, len).trimEnd()}…`;
+  for (let len = visibleTextLength(text) - 1; len > 1; len--) {
+    const t = `${sliceText(text, len).trimEnd()}…`;
     if (estimateTextWidthMm(t, pt, bold) <= maxW) return t;
   }
-  return `${text.slice(0, 1)}…`;
+  return `${sliceText(text, 1)}…`;
 }
 
 /** Numbers as printed in figures: a true minus sign. */

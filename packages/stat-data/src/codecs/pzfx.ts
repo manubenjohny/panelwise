@@ -40,7 +40,7 @@ import {
   parseXml,
   type XmlElement,
 } from './xml.js';
-import { maxOfAll, pushAll, PANELWISE_VERSION } from '@sigcurve/stat-core';
+import { maxOfAll, plainTextDeep, pushAll, PANELWISE_VERSION } from '@sigcurve/stat-core';
 
 export interface PzfxReadResult {
   workspace: SigCurveWorkspace;
@@ -825,7 +825,8 @@ export function writePzfx(
   input: SigCurveWorkspace | readonly DataTable[],
   options: { programName?: string; programVersion?: string } = {},
 ): string {
-  const tables = Array.isArray(input) ? input : (input as SigCurveWorkspace).tables;
+  // Names are written without the `_{…}` notation of small characters.
+  const tables: readonly DataTable[] = plainTextDeep(Array.isArray(input) ? input : (input as SigCurveWorkspace).tables);
   const notes = Array.isArray(input) ? [] : ((input as SigCurveWorkspace).notes ?? []);
   const program = options.programName ?? 'Panelwise';
   const version = options.programVersion ?? PANELWISE_VERSION;

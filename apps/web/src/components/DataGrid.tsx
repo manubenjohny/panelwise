@@ -23,6 +23,7 @@ import { downloadWorkspaceExport } from '../store/importers';
 import { useStudio } from '../store/workspaceStore';
 import { summaryTableFromReplicates, tableHasValues } from '../store/formatChange';
 import { FormatChangeDialog } from './modals/FormatChangeDialog';
+import { RichLabel } from './TextScriptBar';
 import { copyToClipboard, Icon } from './UI';
 
 const ROW_HEIGHT = 26;
@@ -2315,6 +2316,7 @@ export function DataGrid({
             ref={formulaInputRef}
             type="text"
             className="sc-formula-input"
+            data-formatted-text={activeColDesc?.isText ? '' : undefined}
             aria-label="Formula or cell value"
             readOnly={readOnly}
             value={
@@ -2502,6 +2504,7 @@ export function DataGrid({
                             autoFocus
                             className="sc-grid-cell-editor text-cell"
                             data-testid="grid-header-editor"
+                            data-formatted-text
                             aria-label={`Rename ${g.title}`}
                             value={editingHeader.draft}
                             style={{ width: '100%', height: 20, fontSize: 11.5, fontWeight: 600, textAlign: 'center' }}
@@ -2529,7 +2532,7 @@ export function DataGrid({
                             }}
                           />
                         ) : g.title.trim() && g.title.trim().toLowerCase() !== (g.banner ?? '').toLowerCase() ? (
-                          g.title
+                          <RichLabel text={g.title} />
                         ) : (
                           // Unnamed (or still the default 'Group A' / 'X'): greyed, like Prism's 'Title'.
                           <span className="sc-grid-th-placeholder">{g.title.trim() || 'Title'}</span>
@@ -2540,7 +2543,7 @@ export function DataGrid({
                 : columns.slice(approxColStart, approxColEnd).map((c) => (
                     <th key={`vg-${c.key}`} className={setHeaderClass('sc-grid-th-group', c.setIndex, c.setStart, c.spare)}>
                       {c.groupTitle && c.groupTitle !== c.banner ? (
-                        c.groupTitle
+                        <RichLabel text={c.groupTitle} />
                       ) : (
                         <span className="sc-grid-th-placeholder">{c.groupTitle || 'Title'}</span>
                       )}
@@ -2600,6 +2603,7 @@ export function DataGrid({
                         autoFocus
                         className="sc-grid-cell-editor text-cell"
                         data-testid="grid-sub-header-editor"
+                        data-formatted-text
                         aria-label={`Rename subcolumn ${col.subTitle}`}
                         value={editingHeader.draft}
                         style={{ width: '100%', height: 18, fontSize: 11, textAlign: 'center' }}
@@ -2629,7 +2633,7 @@ export function DataGrid({
                     ) : (
                       <>
                         {col.subPrefix && <span className="sc-grid-sub-prefix">{col.subPrefix}</span>}
-                        {col.subTitle}
+                        <RichLabel text={col.subTitle} />
                       </>
                     )}
                   </th>
@@ -2759,6 +2763,7 @@ export function DataGrid({
                           <input
                             autoFocus
                             className={`sc-grid-cell-editor ${col.isText ? 'text-cell' : ''}`}
+                            data-formatted-text={col.isText ? '' : undefined}
                             value={editing.draft}
                             onChange={(ev) => setEditing({ row: r, col: c, draft: ev.target.value })}
                             onBlur={() => {
@@ -2797,7 +2802,7 @@ export function DataGrid({
                             }}
                           />
                         ) : (
-                          displayText
+                          col.isText ? <RichLabel text={displayText} /> : displayText
                         )}
                       </td>
                     );

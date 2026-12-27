@@ -19,7 +19,8 @@
  * Text: standard-14 Helvetica / Times / Courier families (re-encoded to ISOLatin1Encoding,
  * defined once at the start of the returned code), drawn with an upright text matrix
  * (`translate 1 -1 scale`); middle / end anchoring uses the exact `stringwidth`. Strings are
- * Latin-1 with octal escapes; characters outside Latin-1 are transliterated or become `?`.
+ * Latin-1 with octal escapes; Greek letters and mathematical signs come from the Symbol font, and
+ * small characters are drawn smaller and off the baseline (`text-runs.ts`).
  *
  * Pure TypeScript, no DOM, no Node builtins.
  */
@@ -55,6 +56,7 @@ import {
   type PdfImageRequest,
   type PdfShading,
 } from './vector-pdf.js';
+import { defineLatin1Font, fontRuns, latin1FontName, psTextShow, withoutAccent } from './text-runs.js';
 
 export interface VectorPostScriptOptions {
   pageHeightPt: number;
@@ -90,87 +92,20 @@ const PS_TRANSLIT: Record<string, string> = {
   '\u201e': '"',
   '\u2026': '...',
   '\u2022': '\u00b7',
-  '\u2264': '<=',
-  '\u2265': '>=',
-  '\u2260': '!=',
-  '\u2248': '~',
-  '\u221e': 'inf',
-  '\u2032': "'",
-  '\u2033': '"',
   '\u03bc': '\u00b5',
-  '\u03b1': 'alpha',
-  '\u03b2': 'beta',
-  '\u03b3': 'gamma',
-  '\u03b4': 'delta',
-  '\u0394': 'Delta',
-  '\u03b5': 'epsilon',
-  '\u03b7': 'eta',
-  '\u03b8': 'theta',
-  '\u03ba': 'kappa',
-  '\u03bb': 'lambda',
-  '\u03c0': 'pi',
-  '\u03c1': 'rho',
-  '\u03c3': 'sigma',
-  '\u03a3': 'Sigma',
-  '\u03c4': 'tau',
-  '\u03c6': 'phi',
-  '\u03c7': 'chi',
-  '\u03c8': 'psi',
-  '\u03c9': 'omega',
-  '\u03a9': 'Ohm',
-  '\u2126': 'Ohm',
   '\u20ac': 'EUR',
   '\u2122': 'TM',
 };
 
-const SUPERSCRIPTS: Record<string, string> = {
-  '\u2070': '0',
-  '\u00b9': '1',
-  '\u00b2': '2',
-  '\u00b3': '3',
-  '\u2074': '4',
-  '\u2075': '5',
-  '\u2076': '6',
-  '\u2077': '7',
-  '\u2078': '8',
-  '\u2079': '9',
-  '\u207a': '+',
-  '\u207b': '-',
-  '\u207f': 'n',
-};
-
-const SUBSCRIPTS: Record<string, string> = {
-  '\u2080': '0',
-  '\u2081': '1',
-  '\u2082': '2',
-  '\u2083': '3',
-  '\u2084': '4',
-  '\u2085': '5',
-  '\u2086': '6',
-  '\u2087': '7',
-  '\u2088': '8',
-  '\u2089': '9',
-  '\u208a': '+',
-  '\u208b': '-',
-  '\u208d': '(',
-  '\u208e': ')',
-};
-
 /**
- * Escape text as the body of a PostScript string literal for an ISOLatin1Encoding font:
- * printable ASCII as is (`\`, `(`, `)` escaped), Latin-1 as octal escapes, superscript runs
- * that are not all Latin-1 (`¹²³`) as `^…`, subscripts as plain digits, common symbols
- * transliterated, anything else `?`.
+ * Text as the body of a PostScript string literal for an ISOLatin1Encoding font: printable ASCII as is
+ * (`\`, `(`, `)` escaped), Latin-1 as octal escapes, typographic marks transliterated, anything else
+ * `?`. Greek letters, mathematical signs and small characters never get here: see `fontRuns`.
  */
 export function encodePsLatin1(text: string): string {
-  const sup = /[\u2070\u00b9\u00b2\u00b3\u2074-\u2079\u207a\u207b\u207f]+/g;
-  let mapped = text.replace(sup, (run) =>
-    /^[\u00b9\u00b2\u00b3]+$/.test(run) ? run : `^${[...run].map((c) => SUPERSCRIPTS[c] ?? c).join('')}`,
-  );
-  mapped = mapped.replace(/[\u2080-\u208e]/g, (c) => SUBSCRIPTS[c] ?? c);
   let out = '';
-  for (const ch of mapped) {
-    const s = PS_TRANSLIT[ch] ?? ch;
+  for (const ch of text) {
+    const s = PS_TRANSLIT[ch] ?? (ch.codePointAt(0)! > 0xff ? withoutAccent(ch) || '?' : ch);
     for (const c of s) {
       const code = c.codePointAt(0) ?? 63;
       if (code === 0x5c || code === 0x28 || code === 0x29) out += `\\${c}`;
@@ -194,8 +129,8 @@ function psShadingDict(def: PdfShading, alphas: number[], fillAlpha: number): st
 
 interface PsCtx {
   out: string[];
-  /** Standard font name → re-encoded font name. */
-  fonts: Map<string, string>;
+  /** Standard fonts used; each is re-encoded once at the start. */
+  fonts: Set<string>;
   usedLevel3: boolean;
   imageToPostScript: VectorPostScriptOptions['imageToPostScript'];
 }
@@ -258,17 +193,19 @@ function emitPsText(ctx: PsCtx, item: VectorTextItem, opacity: number): void {
     item.fontStyle === 'italic' ? 'italic' : 'normal',
     item.fontFamily,
   );
-  let fontName = ctx.fonts.get(base);
-  if (!fontName) {
-    fontName = `SigCurveL1-${base}`;
-    ctx.fonts.set(base, fontName);
-  }
+  ctx.fonts.add(base);
   const align = item.anchor === 'middle' ? 0.5 : item.anchor === 'end' ? 1 : 0;
-  const str = `(${encodePsLatin1(text)})`;
-  const show = align === 0 ? `${str} show` : `${str} dup stringwidth pop ${fmtVecNum(-align)} mul 0 rmoveto show`;
+  const show = psTextShow(fontRuns(text, '−'), {
+    size,
+    y: 0,
+    align,
+    font: latin1FontName(base),
+    encode: encodePsLatin1,
+    fmt: fmtVecNum,
+    bold: item.fontWeight === 'bold',
+  });
   ctx.out.push(
-    `gsave ${psColor(color.rgb, alpha)} /${fontName} findfont ${fmtVecNum(size)} scalefont setfont ` +
-      `${fmtVecNum(item.x)} ${fmtVecNum(item.y)} translate 1 -1 scale 0 0 moveto ${show} grestore`,
+    `gsave ${psColor(color.rgb, alpha)} ${fmtVecNum(item.x)} ${fmtVecNum(item.y)} translate 1 -1 scale ${show} grestore`,
   );
 }
 
@@ -345,7 +282,7 @@ export function vectorNodeToPostScript(
   if (opacity <= 0) return { ps: '', languageLevel: 2 };
   const k = MM_TO_PT;
   const ctm = multiplyMatrix2D([k, 0, 0, -k, 0, opts.pageHeightPt], placement);
-  const ctx: PsCtx = { out: [], fonts: new Map(), usedLevel3: false, imageToPostScript: opts.imageToPostScript };
+  const ctx: PsCtx = { out: [], fonts: new Set(), usedLevel3: false, imageToPostScript: opts.imageToPostScript };
   const xPt = (node.x + opts.offsetXMm) * k;
   const yPt = opts.pageHeightPt - (node.y + opts.offsetYMm + node.height) * k;
   const wPt = node.width * k;
@@ -358,12 +295,6 @@ export function vectorNodeToPostScript(
   for (const item of node.drawing.items ?? []) emitPsItem(ctx, item, opacity);
   ctx.out.push('grestore');
 
-  const prelude: string[] = [];
-  for (const [base, name] of ctx.fonts) {
-    prelude.push(
-      `/${base} findfont dup length dict begin {1 index /FID ne {def} {pop pop} ifelse} forall ` +
-        `/Encoding ISOLatin1Encoding def currentdict end /${name} exch definefont pop`,
-    );
-  }
+  const prelude = [...ctx.fonts].map(defineLatin1Font);
   return { ps: [...prelude, ...ctx.out].join('\n'), languageLevel: ctx.usedLevel3 ? 3 : 2 };
 }

@@ -24,7 +24,11 @@
 
 import { zlibSync } from 'fflate';
 import {
+  BASELINE_EM,
   PT_TO_MM,
+  SCRIPT_RISE_EM,
+  SCRIPT_SCALE,
+  textRuns,
   pictureLevelsKey,
   pictureLevelsLut,
   type PathCommand,
@@ -36,6 +40,7 @@ import {
 import { hexToRgb } from '../catalogs/palettes.js';
 import { bytesToBase64, decodeImage, parseDataUri, type DecodedImage } from '../image/index.js';
 import { sceneImagePlacement } from './pdf.js';
+import { withoutAccent } from './text-runs.js';
 import { flattenVectorNode } from './vector-raster.js';
 
 export interface RasterizeOptions {
@@ -536,7 +541,38 @@ const GLYPHS: Record<string, VectorGlyph> = {
   },
   '!': { advance: 0.34, strokes: [[[0.18, 0.06], [0.18, 0.72]], [[0.18, 0.88], [0.18, 0.96]]] },
   '?': { advance: 0.64, strokes: [[[0.14, 0.24], [0.28, 0.06], [0.48, 0.06], [0.58, 0.2], [0.58, 0.36], [0.34, 0.54], [0.34, 0.72]], [[0.34, 0.88], [0.34, 0.96]]] },
-  // Greek scientific symbols
+  // Greek letters and mathematical signs
+  'ζ': { advance: 0.6, strokes: [[[0.14, 0.06], [0.52, 0.06], [0.26, 0.32], [0.14, 0.62], [0.2, 0.88], [0.44, 0.96], [0.5, 1.08], [0.4, 1.2]]] },
+  'θ': { advance: 0.68, strokes: [[[0.34, 0.06], [0.18, 0.2], [0.12, 0.5], [0.18, 0.82], [0.34, 0.96], [0.5, 0.82], [0.56, 0.5], [0.5, 0.2], [0.34, 0.06]], [[0.14, 0.5], [0.54, 0.5]]] },
+  'ι': { advance: 0.36, strokes: [[[0.14, 0.32], [0.14, 0.84], [0.22, 0.96], [0.3, 0.94]]] },
+  'κ': { advance: 0.62, strokes: [[[0.14, 0.32], [0.14, 0.96]], [[0.52, 0.32], [0.14, 0.66]], [[0.28, 0.56], [0.54, 0.96]]] },
+  'λ': { advance: 0.66, strokes: [[[0.1, 0.06], [0.22, 0.08], [0.32, 0.3], [0.56, 0.96]], [[0.34, 0.38], [0.1, 0.96]]] },
+  'ν': { advance: 0.62, strokes: [[[0.1, 0.32], [0.3, 0.96], [0.52, 0.32]]] },
+  'ξ': { advance: 0.6, strokes: [[[0.48, 0.06], [0.24, 0.1], [0.18, 0.26], [0.28, 0.42], [0.46, 0.44]], [[0.28, 0.42], [0.14, 0.58], [0.14, 0.8], [0.26, 0.94], [0.46, 0.98], [0.5, 1.1], [0.38, 1.2]]] },
+  'π': { advance: 0.76, strokes: [[[0.08, 0.34], [0.68, 0.34]], [[0.24, 0.34], [0.2, 0.96]], [[0.52, 0.34], [0.52, 0.84], [0.6, 0.96], [0.68, 0.92]]] },
+  'τ': { advance: 0.58, strokes: [[[0.06, 0.34], [0.52, 0.34]], [[0.28, 0.34], [0.28, 0.84], [0.36, 0.96], [0.46, 0.92]]] },
+  'φ': { advance: 0.8, strokes: [[[0.26, 0.32], [0.12, 0.48], [0.12, 0.76], [0.26, 0.94], [0.54, 0.94], [0.68, 0.76], [0.68, 0.48], [0.54, 0.32], [0.4, 0.46], [0.4, 1.2]]] },
+  'ϕ': { advance: 0.8, strokes: [[[0.4, 0.1], [0.4, 1.2]], [[0.28, 0.34], [0.12, 0.48], [0.12, 0.78], [0.28, 0.94], [0.52, 0.94], [0.68, 0.78], [0.68, 0.48], [0.52, 0.34], [0.28, 0.34]]] },
+  'ψ': { advance: 0.8, strokes: [[[0.12, 0.32], [0.14, 0.72], [0.28, 0.92], [0.52, 0.92], [0.66, 0.72], [0.68, 0.32]], [[0.4, 0.18], [0.4, 1.2]]] },
+  'Γ': { advance: 0.62, strokes: [[[0.14, 0.96], [0.14, 0.06], [0.56, 0.06]]] },
+  'Θ': { advance: 0.82, strokes: [[[0.41, 0.06], [0.18, 0.18], [0.1, 0.5], [0.18, 0.84], [0.41, 0.96], [0.64, 0.84], [0.72, 0.5], [0.64, 0.18], [0.41, 0.06]], [[0.26, 0.5], [0.56, 0.5]]] },
+  'Λ': { advance: 0.76, strokes: [[[0.08, 0.96], [0.38, 0.06], [0.68, 0.96]]] },
+  'Ξ': { advance: 0.72, strokes: [[[0.12, 0.08], [0.6, 0.08]], [[0.18, 0.5], [0.54, 0.5]], [[0.1, 0.94], [0.62, 0.94]]] },
+  'Π': { advance: 0.78, strokes: [[[0.14, 0.96], [0.14, 0.06], [0.64, 0.06], [0.64, 0.96]]] },
+  'Σ': { advance: 0.7, strokes: [[[0.6, 0.06], [0.12, 0.06], [0.42, 0.5], [0.1, 0.96], [0.62, 0.96]]] },
+  'Φ': { advance: 0.84, strokes: [[[0.42, 0.04], [0.42, 0.98]], [[0.28, 0.22], [0.12, 0.38], [0.12, 0.64], [0.28, 0.8], [0.56, 0.8], [0.72, 0.64], [0.72, 0.38], [0.56, 0.22], [0.28, 0.22]]] },
+  'Ψ': { advance: 0.84, strokes: [[[0.1, 0.06], [0.14, 0.46], [0.28, 0.64], [0.56, 0.64], [0.7, 0.46], [0.74, 0.06]], [[0.42, 0.06], [0.42, 0.96]]] },
+  '≠': { advance: 0.66, strokes: [[[0.1, 0.44], [0.56, 0.44]], [[0.1, 0.68], [0.56, 0.68]], [[0.46, 0.24], [0.2, 0.88]]] },
+  '≈': { advance: 0.68, strokes: [[[0.08, 0.5], [0.22, 0.38], [0.46, 0.54], [0.6, 0.42]], [[0.08, 0.74], [0.22, 0.62], [0.46, 0.78], [0.6, 0.66]]] },
+  '∞': { advance: 0.92, strokes: [[[0.46, 0.56], [0.3, 0.38], [0.14, 0.42], [0.1, 0.56], [0.14, 0.7], [0.3, 0.74], [0.62, 0.38], [0.78, 0.42], [0.82, 0.56], [0.78, 0.7], [0.62, 0.74], [0.46, 0.56]]] },
+  '√': { advance: 0.76, strokes: [[[0.06, 0.58], [0.18, 0.52], [0.34, 0.96], [0.6, 0.02], [0.72, 0.02]]] },
+  '∂': { advance: 0.64, strokes: [[[0.18, 0.14], [0.34, 0.06], [0.48, 0.18], [0.54, 0.5], [0.46, 0.84], [0.28, 0.96], [0.12, 0.8], [0.16, 0.56], [0.32, 0.46], [0.52, 0.56]]] },
+  '→': { advance: 0.92, strokes: [[[0.08, 0.56], [0.82, 0.56]], [[0.62, 0.4], [0.82, 0.56], [0.62, 0.72]]] },
+  '←': { advance: 0.92, strokes: [[[0.84, 0.56], [0.1, 0.56]], [[0.3, 0.4], [0.1, 0.56], [0.3, 0.72]]] },
+  '↑': { advance: 0.6, strokes: [[[0.3, 0.96], [0.3, 0.1]], [[0.14, 0.3], [0.3, 0.1], [0.46, 0.3]]] },
+  '↓': { advance: 0.6, strokes: [[[0.3, 0.06], [0.3, 0.94]], [[0.14, 0.74], [0.3, 0.94], [0.46, 0.74]]] },
+  '′': { advance: 0.3, strokes: [[[0.2, 0.04], [0.12, 0.28]]] },
+  '″': { advance: 0.46, strokes: [[[0.2, 0.04], [0.12, 0.28]], [[0.36, 0.04], [0.28, 0.28]]] },
   'α': {
     advance: 0.72,
     strokes: [
@@ -683,59 +719,65 @@ const GLYPHS: Record<string, VectorGlyph> = {
   },
 };
 
-const SUPER_DIGITS: Record<string, string> = {
-  '⁰': '0',
-  '¹': '1',
-  '²': '2',
-  '³': '3',
-  '⁴': '4',
-  '⁵': '5',
-  '⁶': '6',
-  '⁷': '7',
-  '⁸': '8',
-  '⁹': '9',
-  '⁺': '+',
-  '⁻': '-',
-  'ⁿ': 'n',
-};
+/** The built-in lettering's shape for a character: accents are dropped, unknown characters leave a gap. */
+function glyphFor(ch: string): VectorGlyph {
+  const twin = GREEK_LIKE_LATIN.indexOf(ch);
+  return GLYPHS[ch] ?? GLYPHS[twin >= 0 ? LATIN_LIKE_GREEK[twin] : withoutAccent(ch)] ?? GLYPHS[' '];
+}
 
-const SUB_DIGITS: Record<string, string> = {
-  '₀': '0',
-  '₁': '1',
-  '₂': '2',
-  '₃': '3',
-  '₄': '4',
-  '₅': '5',
-  '₆': '6',
-  '₇': '7',
-  '₈': '8',
-  '₉': '9',
-  '₊': '+',
-  '₋': '-',
-  '₍': '(',
-  '₎': ')',
-  'ₐ': 'a',
-  'ₑ': 'e',
-  'ᵢ': 'i',
-  'ₙ': 'n',
-  'ₓ': 'x',
-};
+/** Greek letters shaped like Latin ones. */
+const GREEK_LIKE_LATIN = 'ΑΒΕΖΗΙΚΜΝΟΡΤΥΧουϵ';
+const LATIN_LIKE_GREEK = 'ABEZHIKMNOPTYXouε';
 
 function measureVectorTextPx(text: string, heightPx: number): number {
   let w = 0;
-  for (const ch of text) {
-    if (ch in SUPER_DIGITS) {
-      const base = GLYPHS[SUPER_DIGITS[ch]] ?? GLYPHS[' '];
-      w += base.advance * heightPx * 0.62;
-    } else if (ch in SUB_DIGITS) {
-      const base = GLYPHS[SUB_DIGITS[ch]] ?? GLYPHS[' '];
-      w += base.advance * heightPx * 0.62;
-    } else {
-      const g = GLYPHS[ch] ?? GLYPHS[' '];
-      w += g.advance * heightPx;
-    }
+  for (const run of textRuns(text)) {
+    for (const ch of run.text) w += glyphFor(ch).advance * heightPx * (run.script ? SCRIPT_SCALE : 1);
   }
   return w;
+}
+
+/** Cap height of the built-in lettering, in em. */
+const STROKE_FONT_EM = 0.78;
+
+// ---------------------------------------------------------------------------
+// Real fonts for text, where the program has them
+// ---------------------------------------------------------------------------
+
+/** One label to draw: pieces of text placed after each other along a line. */
+export interface RasterTextRequest {
+  runs: ReadonlyArray<{ text: string; sizePx: number; risePx: number }>;
+  /** Anchor point and direction (radians, clockwise) in pixels of the picture. */
+  xPx: number;
+  yPx: number;
+  angle: number;
+  anchor: 'start' | 'middle' | 'end';
+  /** Distance from the anchor point down to the baseline. */
+  baselinePx: number;
+  fontFamily: string;
+  fontWeight: number;
+  italic: boolean;
+}
+
+/** How much of each pixel the text covers (0–255), in a box of the picture. */
+export interface RasterTextMask {
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  coverage: Uint8Array;
+}
+
+export type RasterTextPainter = (request: RasterTextRequest) => RasterTextMask | null;
+
+let textPainter: RasterTextPainter | null = null;
+
+/**
+ * Draw the text of PNG and TIFF files with real fonts (the app passes the browser's own). Without a
+ * painter, or when it returns null, the built-in plain lettering is used (command line, MCP server).
+ */
+export function setRasterTextPainter(painter: RasterTextPainter | null): void {
+  textPainter = painter;
 }
 
 // ---------------------------------------------------------------------------
@@ -1139,39 +1181,38 @@ class SoftwareCanvas {
     };
 
     let cursor = dx;
-    for (const ch of text) {
-      const isSup = ch in SUPER_DIGITS;
-      const isSub = !isSup && ch in SUB_DIGITS;
-      const glyph = isSup
-        ? (GLYPHS[SUPER_DIGITS[ch]] ?? GLYPHS[' '])
-        : isSub
-          ? (GLYPHS[SUB_DIGITS[ch]] ?? GLYPHS[' '])
-          : (GLYPHS[ch] ?? GLYPHS[' ']);
-      const scale = isSup || isSub ? 0.6 : 1.0;
-      const yShift = isSup ? -heightPx * 0.18 : isSub ? heightPx * 0.44 : 0;
-
-      for (const stroke of glyph.strokes) {
-        if (stroke.length === 1) {
-          const [px, py] = xform(
-            cursor + stroke[0][0] * heightPx * scale,
-            dy + yShift + stroke[0][1] * heightPx * scale,
-          );
-          this.drawCircle(px, py, strokeW * 0.65, rgb, alpha, null, 0, 0);
-          continue;
+    for (const run of textRuns(text)) {
+      const scale = run.script ? SCRIPT_SCALE : 1;
+      // The baseline lies at y = 1 of a letter's box.
+      const top = dy + heightPx * (1 - scale) - (run.script ? (SCRIPT_RISE_EM[run.script] * heightPx) / STROKE_FONT_EM : 0);
+      const at = ([gx, gy]: readonly [number, number]): [number, number] =>
+        xform(cursor + gx * heightPx * scale, top + gy * heightPx * scale);
+      for (const ch of run.text) {
+        const glyph = glyphFor(ch);
+        for (const stroke of glyph.strokes) {
+          if (stroke.length === 1) {
+            const [px, py] = at(stroke[0]);
+            this.drawCircle(px, py, strokeW * 0.65, rgb, alpha, null, 0, 0);
+            continue;
+          }
+          for (let i = 0; i < stroke.length - 1; i++) {
+            const [ax, ay] = at(stroke[i]);
+            const [bx, by] = at(stroke[i + 1]);
+            this.drawSegment(ax, ay, bx, by, strokeW * (run.script ? 0.85 : 1), rgb, alpha, 'round');
+          }
         }
-        for (let i = 0; i < stroke.length - 1; i++) {
-          const [ax, ay] = xform(
-            cursor + stroke[i][0] * heightPx * scale,
-            dy + yShift + stroke[i][1] * heightPx * scale,
-          );
-          const [bx, by] = xform(
-            cursor + stroke[i + 1][0] * heightPx * scale,
-            dy + yShift + stroke[i + 1][1] * heightPx * scale,
-          );
-          this.drawSegment(ax, ay, bx, by, strokeW * (isSup || isSub ? 0.85 : 1), rgb, alpha, 'round');
-        }
+        cursor += glyph.advance * heightPx * scale;
       }
-      cursor += glyph.advance * heightPx * scale;
+    }
+  }
+
+  /** Paint text drawn elsewhere, in one colour. */
+  drawMask(mask: RasterTextMask, rgb: [number, number, number], alpha: number): void {
+    for (let y = 0; y < mask.height; y++) {
+      for (let x = 0; x < mask.width; x++) {
+        const c = mask.coverage[y * mask.width + x];
+        if (c) this.blendPixel(mask.x + x, mask.y + y, rgb[0], rgb[1], rgb[2], (c / 255) * alpha);
+      }
     }
   }
 }
@@ -1443,10 +1484,30 @@ export function rasterizeScene(
       case 'text': {
         const rgb = hexToRgb(node.fill ?? '#111114');
         const alpha = (node.opacity ?? 1) * parentOp;
-        const heightPx = node.fontSizePt * PT_TO_MM * pxPerMm * 0.78;
+        const emPx = node.fontSizePt * PT_TO_MM * pxPerMm;
+        const heightPx = emPx * STROKE_FONT_EM;
         const isBold =
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
+        const mask = textPainter?.({
+          runs: textRuns(node.text).map((r) => ({
+            text: r.text,
+            sizePx: emPx * (r.script ? SCRIPT_SCALE : 1),
+            risePx: r.script ? SCRIPT_RISE_EM[r.script] * emPx : 0,
+          })),
+          xPx: (node.x + ox) * pxPerMm,
+          yPx: (node.y + oy) * pxPerMm,
+          angle: ((node.rotateDeg ?? 0) * Math.PI) / 180,
+          anchor: node.textAnchor ?? 'start',
+          baselinePx: (BASELINE_EM[node.dominantBaseline ?? 'auto'] ?? 0) * emPx,
+          fontFamily: node.fontFamily ?? 'Arial, Helvetica, sans-serif',
+          fontWeight: node.fontWeight === 'bold' ? 700 : typeof node.fontWeight === 'number' ? node.fontWeight : 400,
+          italic: node.fontStyle === 'italic',
+        });
+        if (mask) {
+          canvas.drawMask(mask, rgb, alpha);
+          break;
+        }
         canvas.drawText(
           node.text,
           (node.x + ox) * pxPerMm,

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import type { AnalysisSpec } from '@sigcurve/stat-core';
+import { plainTextDeep, type AnalysisSpec } from '@sigcurve/stat-core';
 import { useStudio } from '../../../store/workspaceStore';
 import { Modal } from '../../UI';
 import { findEntry } from './catalog';
@@ -28,7 +28,7 @@ export function AnalysisParamsDialog({ close }: { close: () => void }) {
 
   const ctx: ParamsContext | null = useMemo(() => {
     if (!table) return null;
-    const dataSets = dataSetsOf(table);
+    const dataSets = plainTextDeep(dataSetsOf(table));
     const ids = existing ? chosenIdsOf(existing.spec, dataSets) : (target.chosenIds ?? dataSets.map((d) => d.id));
     const keep = new Set(ids);
     const sourceIsDataTable = s.workspace.tables.some((t) => t.id === sourceId);

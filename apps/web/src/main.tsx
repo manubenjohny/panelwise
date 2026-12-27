@@ -28,7 +28,10 @@ import './styles/results-sheet.css';
 import './styles/plain.css';
 import './styles/welcome.css';
 import { App } from './App';
+import { drawPictureTextWithScreenFonts } from './store/canvasText';
 import { getInitialFontPreset, getInitialTheme } from './store/workspaceStore';
+
+drawPictureTextWithScreenFonts();
 
 // Restore persisted appearance preferences synchronously before first React paint
 // (kept in module script rather than inline HTML script to honor strict Tauri CSP `script-src 'self'`)

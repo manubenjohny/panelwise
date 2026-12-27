@@ -264,7 +264,7 @@ function FrameStripDialog({ layoutId }: { layoutId: string | null }) {
                 </label>
               </div>
             ) : (
-              <TextInput value={listText} placeholder="e.g. 1, 10, 20 or 1-100/10" ariaLabel="Frames to show" testId="frame-strip-list" onCommit={setListText} />
+              <TextInput value={listText} placeholder="e.g. 1, 10, 20 or 1-100/10" ariaLabel="Frames to show" testId="frame-strip-list" drawn={false} onCommit={setListText} />
             )}
             <div className="sc-section-muted" style={{ fontSize: 11 }} data-testid="frame-strip-chosen">
               {chosen.frames.length ? `Frames ${describeFrameList(chosen.frames)}` : 'No frames chosen'}

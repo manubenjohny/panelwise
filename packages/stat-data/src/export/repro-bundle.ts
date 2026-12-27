@@ -25,6 +25,7 @@ import {
   type AnalysisResult,
   type SceneDocument,
   PANELWISE_VERSION,
+  plainTextDeep,
 } from '@sigcurve/stat-core';
 import {
   countActiveExclusions,
@@ -263,11 +264,11 @@ export function exportReproducibleCodeBundle(
   const figurePlotId = !options.plotId && !options.tableId
     ? layout?.panels.map((p) => p.plotId).find((id) => id && evaluatedWs.plots.some((pl) => pl.id === id))
     : undefined;
-  const { plot, table, sourceId } = resolveExportTarget(
+  const { plot, table, sourceId } = plainTextDeep(resolveExportTarget(
     evaluatedWs,
     { plotId: options.plotId ?? figurePlotId, tableId: options.tableId, analysisId: options.analysisId },
     evalRes.resolvedTables,
-  );
+  ));
 
   if (!table) {
     throw new Error('Cannot export reproducible code bundle: workspace contains no data tables');

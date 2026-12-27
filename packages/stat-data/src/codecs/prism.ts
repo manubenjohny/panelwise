@@ -32,7 +32,7 @@ import {
   type XYTable,
 } from '@sigcurve/stat-core/schema';
 import { parseCsvGrid, parseLocaleNumber, serializeCsvGrid } from './csv.js';
-import { maxOfAll } from '@sigcurve/stat-core';
+import { maxOfAll, plainTextDeep } from '@sigcurve/stat-core';
 
 const MAX_ZIP_UNCOMPRESSED_BYTES = 100 * 1024 * 1024; // 100 MB safety ceiling
 const MAX_ZIP_ENTRIES = 10_000;
@@ -1274,7 +1274,8 @@ function serializeTableToPrismParts(table: DataTable): {
  * Write a `SigCurveWorkspace` (or `DataTable[]`) to a Prism 10–compatible `.prism` ZIP `Uint8Array`.
  */
 export function writePrismArchive(input: SigCurveWorkspace | readonly DataTable[]): Uint8Array {
-  const tables = Array.isArray(input) ? input : (input as SigCurveWorkspace).tables;
+  // Names are written without the `_{…}` notation of small characters.
+  const tables: readonly DataTable[] = plainTextDeep(Array.isArray(input) ? input : (input as SigCurveWorkspace).tables);
   const title = Array.isArray(input) ? 'Panelwise Export' : (input as SigCurveWorkspace).name;
 
   const files: Zippable = {};

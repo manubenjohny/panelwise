@@ -24,6 +24,8 @@ import {
   evaluateWorkspace,
   generateWorkspaceMethodsSection,
   maxOfAll,
+  plainText,
+  plainTextDeep,
   pushAll,
   PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
@@ -1114,8 +1116,8 @@ function escapeMarkdownLinkTarget(url: string): string {
  * Export a Notion-pasteable Markdown + LaTeX Electronic Lab Notebook report.
  */
 export function exportNotionMarkdown(input: NotionReportInput): string {
-  const ws = withCurrentResults(input.workspace);
-  const title = input.title ?? ws.name;
+  const ws = plainTextDeep(withCurrentResults(input.workspace));
+  const title = plainText(input.title ?? ws.name);
   const dateIso = (input.createdAt ?? ws.updatedAt ?? new Date().toISOString()).slice(0, 10);
   const totalExclusions = ws.tables.reduce((acc, t) => acc + countActiveExclusions(t), 0);
   const diagnostics: readonly GuardrailDiagnostic[] = ws.computedSnapshot?.diagnostics ?? [];
@@ -1371,7 +1373,7 @@ export function buildNotionBlocks(
   input: NotionReportInput,
   uploadedImages: ReadonlyArray<{ fileUploadId?: string; externalUrl?: string; caption?: string }> = [],
 ): NotionBlock[] {
-  const ws = input.workspace;
+  const ws = plainTextDeep(input.workspace);
   const totalExclusions = ws.tables.reduce((acc, t) => acc + countActiveExclusions(t), 0);
   const blocks: NotionBlock[] = [
     makeCallout(
@@ -1453,7 +1455,7 @@ export function buildNotionPagePayload(
   remainingChunks: NotionBlock[][];
   totalBlocks: number;
 } {
-  const title = input.title ?? input.workspace.name;
+  const title = plainText(input.title ?? input.workspace.name);
   const allBlocks = buildNotionBlocks(input, options.uploadedImages);
   const { firstChunk, remainingChunks } = paginateNotionBlocks(allBlocks);
 

@@ -1009,6 +1009,7 @@ export function PictureEditor({ layout, panel }: { layout: LayoutSpec; panel: La
               ref={textInputRef}
               autoFocus
               data-testid="picture-text-input"
+              data-formatted-text
               aria-label="Text on the picture"
               placeholder="Type, then Enter"
               value={textDraft.value}

@@ -132,6 +132,7 @@ export function FigureLegendCard({
 
           <textarea
             className="sc-textarea"
+            data-formatted-text="plain"
             data-testid="figure-legend-text"
             aria-label="Figure legend text"
             rows={11}

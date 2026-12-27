@@ -27,6 +27,7 @@ import {
   type RobustLossMode,
   type SigCurveWorkspace,
   type WeightingMode,
+  plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
 import { countActiveExclusions } from '@sigcurve/stat-core/schema';
@@ -460,7 +461,7 @@ export function buildAiSubscriptionContextPack(
   workspace: SigCurveWorkspace,
   options: AiContextPackOptions = {},
 ): AiSubscriptionContextPack {
-  const expSummary = extractWorkspaceExperimentSummary(workspace);
+  const expSummary = plainTextDeep(extractWorkspaceExperimentSummary(workspace));
   const ws = expSummary.evaluatedWorkspace;
   const audit = auditStudyIntegrity(ws);
 

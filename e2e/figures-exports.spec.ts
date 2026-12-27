@@ -439,7 +439,7 @@ test.describe('Graph and figure exports', () => {
     expect(svgText).toContain(`width="${W}mm"`);
     expect(svgText).toContain(`height="${H}mm"`);
     expect(svgText).toContain('id="layer-fit-curves"');
-    expect(svgText).toContain('Log₁₀ [Inhibitor] (M)');
+    expect(svgText).toMatch(/>Log<tspan font-size="[\d.]+" dy="[\d.]+">10<\/tspan><tspan dy="-[\d.]+"> \[Inhibitor\] \(M\)<\/tspan><\/text>/);
 
     // Vector PDF from File ▸ Export Graph
     const pdfFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'PDF (vector)'), 'Exported graph "IC50 Dose-Response Curve" as PDF');
@@ -765,7 +765,7 @@ test.describe('AI copy-context and paste-back patches', () => {
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write'], { origin: baseURL });
     await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
     const graph = sceneSvg(page);
-    await expect(graph).toContainText('Log₁₀ [Inhibitor] (M)');
+    await expect(graph).toContainText('Log10 [Inhibitor] (M)');
 
     // --- Window ▸ Agent Hub ▸ Your AI Chat (Zero Setup) ---
     await clickMenu(page, 'Window', 'Agent Hub (MCP)…');
@@ -791,7 +791,7 @@ test.describe('AI copy-context and paste-back patches', () => {
     await patchInput.fill('{"schemaVersion":"sigcurve-patch-v1","actions":[{"op":"delete_everything"}]}');
     await hub.getByTestId('agent-apply-patch-btn').click();
     await expect(hub.getByTestId('agent-patch-status')).toHaveClass(/sc-badge-warn/);
-    await expect(graph).toContainText('Log₁₀ [Inhibitor] (M)');
+    await expect(graph).toContainText('Log10 [Inhibitor] (M)');
 
     // A valid reply is applied to the graph, and Undo takes it back.
     await patchInput.fill(xTitlePatch('Inhibitor (log M), from AI'));
@@ -803,7 +803,7 @@ test.describe('AI copy-context and paste-back patches', () => {
     await expect(hub).toBeHidden();
     await expect(graph).toContainText('Inhibitor (log M), from AI');
     await page.keyboard.press('ControlOrMeta+z');
-    await expect(graph).toContainText('Log₁₀ [Inhibitor] (M)');
+    await expect(graph).toContainText('Log10 [Inhibitor] (M)');
     await expect(graph).not.toContainText('from AI');
 
     // --- Window ▸ AI Assistant ▸ Use My AI ---

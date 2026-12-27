@@ -48,6 +48,7 @@ function TextField({ value, onCommit, ariaLabel, placeholder }: { value: string;
   return (
     <input
       className="sc-input tr-text"
+      data-formatted-text
       aria-label={ariaLabel}
       placeholder={placeholder}
       defaultValue={value}

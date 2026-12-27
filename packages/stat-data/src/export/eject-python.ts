@@ -14,6 +14,7 @@
 import {
   getMethodSignatureForAnalysis,
   type MethodSignature,
+  plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
 import {
@@ -2290,8 +2291,8 @@ export function ejectToPythonScript(
   workspace: SigCurveWorkspace,
   options: EjectPythonOptions = {},
 ): string {
-  // The graph's own data (or its transform's result), never another table's.
-  const { plot, table, analysis } = resolveExportTarget(workspace, options);
+  // The graph's own data (or its transform's result), never another table's; names in plain characters.
+  const { plot, table, analysis } = plainTextDeep(resolveExportTarget(workspace, options));
 
   if (!table) {
     throw new Error('Cannot eject Python script: workspace contains no data tables');

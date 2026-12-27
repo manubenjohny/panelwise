@@ -13,6 +13,7 @@
 import {
   getMethodSignatureForAnalysis,
   type MethodSignature,
+  plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
 import {
@@ -2360,8 +2361,8 @@ export function ejectToRScript(
   workspace: SigCurveWorkspace,
   options: EjectROptions = {},
 ): string {
-  // The graph's own data (or its transform's result), never another table's.
-  const { plot, table, analysis } = resolveExportTarget(workspace, options);
+  // The graph's own data (or its transform's result), never another table's; names in plain characters.
+  const { plot, table, analysis } = plainTextDeep(resolveExportTarget(workspace, options));
 
   if (!table) {
     throw new Error('Cannot eject R script: workspace contains no data tables');
@@ -2412,9 +2413,10 @@ export function ejectToRScript(
  * or `pd.DataFrame(...)` in Python) for pasting straight into RStudio, Quarto, or Jupyter.
  */
 export function exportTidyDataFrameSnippet(
-  table: DataTable,
+  source: DataTable,
   language: 'r' | 'python' = 'r',
 ): string {
+  const table = plainTextDeep(source);
   const activeExclusions = table.exclusions.filter((e) => e.active).length;
 
   if (language === 'python') {

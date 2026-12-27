@@ -29,7 +29,7 @@ import {
   parseXmlAttrs,
   type XmlElement,
 } from './xml.js';
-import { maxOfAll } from '@sigcurve/stat-core';
+import { maxOfAll, plainTextDeep } from '@sigcurve/stat-core';
 
 export type XlsxCellValue = string | number | boolean | null;
 
@@ -775,7 +775,9 @@ export function writeXlsxWorkbook(workbook: XlsxWorkbook): Uint8Array {
 }
 
 /** Convert a `DataTable` into a clean `XlsxSheet` preserving all string identifiers verbatim. */
-export function dataTableToXlsxSheet(table: DataTable): XlsxSheet {
+export function dataTableToXlsxSheet(source: DataTable): XlsxSheet {
+  // Names are written without the `_{…}` notation of small characters.
+  const table = plainTextDeep(source);
   const rows: XlsxCellValue[][] = [];
   switch (table.kind) {
     case 'xy': {

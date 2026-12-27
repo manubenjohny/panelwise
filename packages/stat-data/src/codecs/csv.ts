@@ -13,6 +13,7 @@
  * - `serializeTableToTidyCsv(table)`: exports any Panelwise DataTable to tidy long-format CSV
  */
 
+import { plainTextDeep } from '@sigcurve/stat-core';
 import {
   getActiveExclusion,
   isCellExcluded,
@@ -1227,9 +1228,11 @@ function xyRowTitles(table: XYTable): Array<string | null> | null {
  * (ready for R `readr::read_csv()` or Python `pd.read_csv()`).
  */
 export function serializeTableToTidyCsv(
-  table: DataTable,
+  source: DataTable,
   options: CsvSerializeOptions = {},
 ): string {
+  // Names are written without the `_{…}` notation of small characters.
+  const table = plainTextDeep(source);
   switch (table.kind) {
     case 'xy': {
       if (table.subcolumnFormat && table.subcolumnFormat !== 'replicates') {

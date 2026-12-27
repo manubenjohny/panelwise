@@ -37,6 +37,7 @@ import {
   tableOnGraph,
   type WorkspaceEvaluationResult,
   maxOfAll,
+  plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
 import {
@@ -154,9 +155,9 @@ export function buildFigureSourceData(
     overview.push(['No lettered panels in this figure.']);
   }
 
-  const workbook: XlsxWorkbook = {
+  const workbook: XlsxWorkbook = plainTextDeep({
     sheets: [{ name: overviewName, rows: overview }, ...panelSheets],
-  };
+  });
   return {
     filename: `${slugify(layout.name) || 'figure'}-source-data.xlsx`,
     bytes: writeXlsxWorkbook(workbook),

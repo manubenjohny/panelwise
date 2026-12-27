@@ -22,6 +22,7 @@ export * from './graph-settings.js';
 export * from './series-looks.js';
 export * from './plot-results.js';
 export * from './svg-renderer.js';
+export * from './rich-text.js';
 export * from './svg-import.js';
 export * from './scale-bars.js';
 export * from './plot-insets.js';

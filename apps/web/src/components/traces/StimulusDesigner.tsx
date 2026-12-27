@@ -108,6 +108,7 @@ export function StimulusDesigner({ set, onDesigned }: { set: TraceSet; onDesigne
       <Field label="Name, unit">
         <input
           className="sc-input tr-text"
+          data-formatted-text
           aria-label="Stimulus name"
           data-testid="stimulus-name"
           defaultValue={protocol!.name}
@@ -117,6 +118,7 @@ export function StimulusDesigner({ set, onDesigned }: { set: TraceSet; onDesigne
         <input
           className="sc-input"
           style={{ width: 48 }}
+          data-formatted-text
           aria-label="Stimulus unit"
           data-testid="stimulus-unit"
           placeholder="unit"

@@ -19,6 +19,7 @@
 
 import {
   MM_TO_PT,
+  hasTextScripts,
   type SceneDocument,
   type SceneNode,
   type SceneStyle,
@@ -27,7 +28,8 @@ import { hexToRgb } from '../catalogs/palettes.js';
 import { decodeImage, parseDataUri } from '../image/index.js';
 import { readJpegPassThroughInfo, sceneImagePlacement } from './pdf.js';
 import { bakeSceneImageLevels } from './raster.js';
-import { vectorNodeToPostScript } from './vector-ps.js';
+import { defineLatin1Font, fontRuns, latin1FontName, psTextShow } from './text-runs.js';
+import { encodePsLatin1, vectorNodeToPostScript } from './vector-ps.js';
 
 function fmtPs(n: number): string {
   if (!Number.isFinite(n)) return '0';
@@ -44,89 +46,6 @@ function colorToPsRgb(color: string | undefined, opacity = 1): string {
   const bg = (g * a + 255 * (1 - a)) / 255;
   const bb = (b * a + 255 * (1 - a)) / 255;
   return `${br.toFixed(3)} ${bg.toFixed(3)} ${bb.toFixed(3)}`;
-}
-
-const EPS_SUBSCRIPT_MAP: Record<string, string> = {
-  '₀': '0',
-  '₁': '1',
-  '₂': '2',
-  '₃': '3',
-  '₄': '4',
-  '₅': '5',
-  '₆': '6',
-  '₇': '7',
-  '₈': '8',
-  '₉': '9',
-  '₊': '+',
-  '₋': '-',
-  '₍': '(',
-  '₎': ')',
-  'ₐ': 'a',
-  'ₑ': 'e',
-  'ᵢ': 'i',
-  'ₙ': 'n',
-  'ₓ': 'x',
-};
-
-const EPS_SUPERSCRIPT_MAP: Record<string, string> = {
-  '⁰': '0',
-  '¹': '1',
-  '²': '2',
-  '³': '3',
-  '⁴': '4',
-  '⁵': '5',
-  '⁶': '6',
-  '⁷': '7',
-  '⁸': '8',
-  '⁹': '9',
-  '⁺': '+',
-  '⁻': '-',
-  'ⁿ': 'n',
-};
-
-function escapePsString(text: string): string {
-  let mapped = text.replace(/[⁰¹²³⁴⁵⁶⁷⁸⁹⁺⁻ⁿ]+/g, (run) => {
-    let body = '';
-    for (const ch of run) {
-      body += EPS_SUPERSCRIPT_MAP[ch] ?? ch;
-    }
-    return `^${body}`;
-  });
-  mapped = mapped.replace(/[₀₁₂₃₄₅₆₇₈₉₊₋₍₎ₐₑᵢₙₓ]/g, (ch) => EPS_SUBSCRIPT_MAP[ch] ?? ch);
-
-  const ascii = mapped
-    .replaceAll('−', '-')
-    .replaceAll('—', '-')
-    .replaceAll('–', '-')
-    .replaceAll('±', '+/-')
-    .replaceAll('≤', '<=')
-    .replaceAll('≥', '>=')
-    .replaceAll('≠', '!=')
-    .replaceAll('≈', '~=')
-    .replaceAll('∞', 'Inf')
-    .replaceAll('×', 'x')
-    .replaceAll('·', '.')
-    .replaceAll('°', ' deg')
-    .replaceAll('µ', 'u')
-    .replaceAll('μ', 'u')
-    .replaceAll('α', 'alpha')
-    .replaceAll('β', 'beta')
-    .replaceAll('γ', 'gamma')
-    .replaceAll('δ', 'delta')
-    .replaceAll('Δ', 'Delta')
-    .replaceAll('ε', 'eps')
-    .replaceAll('η', 'eta')
-    .replaceAll('κ', 'kappa')
-    .replaceAll('λ', 'lambda')
-    .replaceAll('π', 'pi')
-    .replaceAll('ρ', 'rho')
-    .replaceAll('σ', 'sigma')
-    .replaceAll('τ', 'tau')
-    .replaceAll('χ', 'chi')
-    .replaceAll('ω', 'omega')
-    .replaceAll('Ω', 'Ohm')
-    .replace(/[^\x20-\x7E]/g, ' ');
-  return ascii.replaceAll('\\', '\\\\').replaceAll('(', '\\(').replaceAll(')', '\\)');
 }
 
 /** ASCII85 (`~>`-terminated, 75-column lines, no line starting with `%`) for PostScript in-line data. */
@@ -298,6 +217,7 @@ export function exportSceneToEps(docIn: SceneDocument): string {
   }
 
   let languageLevel: 2 | 3 = 2;
+  const latin1Fonts = new Set<string>();
   const imageCodeCache = new Map<string, string | null>();
   const imageCode = (href: string, opacity: number): string | null => {
     const a = Math.max(0, Math.min(1, opacity));
@@ -516,10 +436,10 @@ export function exportSceneToEps(docIn: SceneDocument): string {
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
         const fontName = isBold
-          ? '/Helvetica-Bold'
+          ? 'Helvetica-Bold'
           : node.fontStyle === 'italic'
-            ? '/Helvetica-Oblique'
-            : '/Helvetica';
+            ? 'Helvetica-Oblique'
+            : 'Helvetica';
         const align = node.textAnchor === 'middle' ? 0.5 : node.textAnchor === 'end' ? 1.0 : 0.0;
         let dy = 0;
         if (node.dominantBaseline === 'central' || node.dominantBaseline === 'middle') {
@@ -529,12 +449,27 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         }
         lines.push('gsave');
         lines.push(`${colorToPsRgb(node.fill ?? '#111114', (node.opacity ?? 1) * parentOp)} setrgbcolor`);
-        lines.push(`${fontName} findfont ${fmtPs(node.fontSizePt)} scalefont setfont`);
+        // Plain text keeps the font as it is; anything else needs its Latin-1 (and Symbol) characters.
+        const ascii = /^[\x20-\x7e]*$/.test(node.text) && !hasTextScripts(node.text);
+        if (ascii) lines.push(`/${fontName} findfont ${fmtPs(node.fontSizePt)} scalefont setfont`);
+        else latin1Fonts.add(fontName);
         lines.push(`${fmtPs(toX(node.x + ox))} ${fmtPs(toY(node.y + oy))} translate`);
         if (node.rotateDeg && Math.abs(node.rotateDeg) > 1e-6) {
           lines.push(`${fmtPs(-node.rotateDeg)} rotate`);
         }
-        lines.push(`0 ${fmtPs(dy)} moveto (${escapePsString(node.text)}) ${align} scShowAlign`);
+        lines.push(
+          ascii
+            ? `0 ${fmtPs(dy)} moveto (${encodePsLatin1(node.text)}) ${align} scShowAlign`
+            : psTextShow(fontRuns(node.text, '−'), {
+                size: node.fontSizePt,
+                y: dy,
+                align,
+                font: latin1FontName(fontName),
+                encode: encodePsLatin1,
+                fmt: fmtPs,
+                bold: isBold,
+              }),
+        );
         lines.push('grestore');
         break;
       }
@@ -604,6 +539,7 @@ export function exportSceneToEps(docIn: SceneDocument): string {
   }
 
   lines.push('grestore', 'showpage', '%%Trailer', '%%EOF', '');
+  if (latin1Fonts.size > 0) lines.splice(lines.indexOf('%%EndProlog'), 0, ...[...latin1Fonts].map(defineLatin1Font));
   if (languageLevel !== 2) {
     const at = lines.indexOf('%%LanguageLevel: 2');
     if (at >= 0) lines[at] = `%%LanguageLevel: ${languageLevel}`;

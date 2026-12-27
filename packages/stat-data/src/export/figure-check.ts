@@ -26,6 +26,7 @@ import {
   maxWidthMmAt,
   pictureResolutionsByPanel,
   PRINT_MIN_PPI,
+  plainTextDeep,
   PT_TO_MM,
   sceneNodeBounds,
   type SceneDocument,
@@ -115,7 +116,7 @@ export function checkFigure(workspace: SigCurveWorkspace, layoutId: string, opti
   ];
 
   const order = new Map(layout.panels.map((p, i) => [p.id, i]));
-  return issues.sort(
+  return plainTextDeep(issues).sort(
     (a, b) =>
       SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
       (a.panelId ? (order.get(a.panelId) ?? 0) + 1 : 0) - (b.panelId ? (order.get(b.panelId) ?? 0) + 1 : 0) ||

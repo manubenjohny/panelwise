@@ -25,6 +25,7 @@ import {
   type PlotSpec,
   type SeriesStyleOverride,
 } from '@sigcurve/stat-core';
+import { RichLabel } from '../TextScriptBar';
 import { Icon } from '../UI';
 import { NumField } from '../traces/traceControls';
 import { NESTED_DEFAULTS } from './GraphLookControls';
@@ -287,7 +288,9 @@ export function DataSetsControls({ plot, table, results, palette, selectedId, on
                     if (!moved.current) setOpenId(open ? null : ser.id);
                   }}
                 >
-                  <span>{shownName}</span>
+                  <span>
+                    <RichLabel text={shownName} />
+                  </span>
                   {hasOwnLook(own) && <span className="sc-dataset-dot" title="Has settings of its own" />}
                   <Icon name={open ? 'chevron-down' : 'chevron-right'} size={12} />
                 </button>
@@ -360,6 +363,7 @@ function DataSetSettings({
         <span className="sc-field-label">Name</span>
         <input
           className="sc-input"
+          data-formatted-text
           aria-label={`Name of ${name} on this graph`}
           data-testid={`series-label-${index}`}
           title="Name on this graph. The data table keeps its own."

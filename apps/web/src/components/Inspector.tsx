@@ -537,6 +537,7 @@ function AxisEditor({
         <span className="sc-field-label">Title</span>
         <input
           className="sc-input"
+          data-formatted-text
           aria-label={`${axisKey.toUpperCase()} axis title`}
           value={axis.title}
           onChange={(e) => onChange({ ...axis, title: e.target.value })}
@@ -1136,6 +1137,7 @@ function PlotInspector({
               </span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Figure title"
                 data-testid="inspector-quick-title"
                 title={plot.title}
@@ -1859,6 +1861,7 @@ function PlotInspector({
                             <input
                               type="text"
                               className="sc-input"
+                              data-formatted-text
                               aria-label={`Bracket ${idx + 1} custom label`}
                               data-testid={`bracket-custom-label-${idx}`}
                               placeholder="ns, *, p=…"
@@ -2062,6 +2065,7 @@ function PlotInspector({
                 <input
                   className="sc-input"
                   value={plot.title ?? ''}
+                  data-formatted-text
                   placeholder="Optional title"
                   onChange={(e) => s.updatePlot(plot.id, (p) => ({ ...p, title: e.target.value }))}
                 />
@@ -2080,6 +2084,7 @@ function PlotInspector({
                   <input
                     className="sc-input"
                     style={{ flex: 1, minWidth: 0 }}
+                    data-formatted-text
                     aria-label="Annotation text"
                     value={ann.text}
                     onChange={(e) =>
@@ -2155,6 +2160,7 @@ function PlotInspector({
                     <input
                       className="sc-input"
                       style={{ flex: '1 1 100%', minWidth: 0 }}
+                      data-formatted-text
                       aria-label="Line label"
                       placeholder="label (optional)"
                       value={rl.label ?? ''}
@@ -3048,6 +3054,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">X Title</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="X column title"
                 data-testid="table-meta-x-title"
                 placeholder="e.g. Concentration, Time"
@@ -3059,6 +3066,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">X Units</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="X column units"
                 data-testid="table-meta-x-units"
                 placeholder="e.g. M, nM, pg/mL, min"
@@ -3078,6 +3086,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Y Title</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Y response title"
                 data-testid="table-meta-y-title"
                 placeholder="e.g. Response, OD450"
@@ -3089,6 +3098,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Y Units</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Y response units"
                 data-testid="table-meta-y-units"
                 placeholder="e.g. %, RFU, pg/mL"
@@ -3105,6 +3115,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Time Title</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Survival time title"
                 data-testid="table-meta-time-title"
                 placeholder="e.g. Survival Time"
@@ -3116,6 +3127,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Time Units</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Survival time units"
                 data-testid="table-meta-time-units"
                 placeholder="e.g. days, months"
@@ -3132,6 +3144,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Value Title</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Parts value title"
                 data-testid="table-meta-value-title"
                 placeholder="e.g. Cell Fraction"
@@ -3143,6 +3156,7 @@ function TableInspector({ table }: { table: DataTable }) {
               <span className="sc-field-label">Value Units</span>
               <input
                 className="sc-input"
+                data-formatted-text
                 aria-label="Parts value units"
                 data-testid="table-meta-value-units"
                 placeholder="e.g. %, count"

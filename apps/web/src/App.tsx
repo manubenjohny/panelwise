@@ -26,6 +26,7 @@ import { StatusBar } from './components/StatusBar';
 import { ToastProvider, ToastViewport, inferToastTone, useToast } from './components/ToastStack';
 import { TopToolbar } from './components/TopToolbar';
 import { TransformView } from './components/TransformView';
+import { TextScriptBar } from './components/TextScriptBar';
 import { EmptyState, Icon, Modal, SegmentedControl, type IconName } from './components/UI';
 import { AgentHubModal } from './components/modals/AgentHubModal';
 import {
@@ -229,6 +230,14 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     demoLabel: 'Try Survival',
   },
   // 3. Plot & Style Copy
+  {
+    id: 'help-small-characters',
+    tab: 'plot',
+    icon: 'wand',
+    title: 'Subscripts, Superscripts and Greek Letters',
+    description: 'Click any text drawn on a graph or figure (titles, group names, labels, notes) and a small bar opens above it. Select letters and press x₂ or x², or press it first and type; Ω opens Greek letters and symbols. Every export keeps them.',
+    shortcut: '⌘=',
+  },
   {
     id: 'help-style-copy',
     tab: 'plot',
@@ -977,6 +986,7 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
 
       {/* Animated Bottom-Right Toast Stack */}
       <ToastViewport />
+      <TextScriptBar />
     </div>
   );
 }

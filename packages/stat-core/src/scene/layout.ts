@@ -7,6 +7,7 @@
 
 import type { AxisDisplayStyle, AxisScaleBarSpec } from '../schema/types.js';
 import { renderScaleBars } from './scale-bars.js';
+import { SCRIPT_SCALE, hasTextScripts, sliceText, textRuns, visibleTextLength } from './rich-text.js';
 import {
   PT_TO_MM,
   createMarkerNode,
@@ -155,8 +156,11 @@ export const DEFAULT_TYPOGRAPHY: TypographySpec = {
   backgroundColor: '#FFFFFF',
 };
 
-/** Estimate physical text width in mm for Arial/Helvetica at fontSizePt. */
+/** Estimate physical text width in mm for Arial/Helvetica at fontSizePt (small characters included). */
 export function estimateTextWidthMm(text: string, fontSizePt: number, bold = false): number {
+  if (hasTextScripts(text)) {
+    return textRuns(text).reduce((w, r) => w + estimateTextWidthMm(r.text, fontSizePt * (r.script ? SCRIPT_SCALE : 1), bold), 0);
+  }
   let units = 0;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
@@ -192,17 +196,18 @@ export function wrapTextToWidthMm(
 
   const fitSingleLine = (line: string): string => {
     if (!ellipsis || estimateTextWidthMm(line, fontSizePt, bold) <= safeMaxW) return line;
-    let len = line.length;
+    let len = visibleTextLength(line);
     while (len > 1) {
-      const cand = `${line.slice(0, len).trimEnd()}…`;
+      const cand = `${sliceText(line, len).trimEnd()}…`;
       if (estimateTextWidthMm(cand, fontSizePt, bold) <= safeMaxW) return cand;
       len--;
     }
-    return `${line.slice(0, 1)}…`;
+    return `${sliceText(line, 1)}…`;
   };
 
   const out: string[] = [];
-  const paragraphs = text.split('\n');
+  // A small phrase with spaces in it (`_{half max}`) is never split over two lines.
+  const paragraphs = text.replace(/[_^]\{[^{}\n]*\}/g, (m) => m.replaceAll(' ', '\uE000')).split('\n');
   for (const para of paragraphs) {
     const trimmed = para.trim();
     if (!trimmed) continue;
@@ -225,11 +230,12 @@ export function wrapTextToWidthMm(
   }
 
   if (out.length === 0) return [''];
-  if (out.length <= maxLines) {
-    return out.map((l) => fitSingleLine(l));
+  const lines = out.map((l) => l.replaceAll('\uE000', ' '));
+  if (lines.length <= maxLines) {
+    return lines.map((l) => fitSingleLine(l));
   }
-  const head = out.slice(0, maxLines - 1).map((l) => fitSingleLine(l));
-  const rest = out.slice(maxLines - 1).join(' ');
+  const head = lines.slice(0, maxLines - 1).map((l) => fitSingleLine(l));
+  const rest = lines.slice(maxLines - 1).join(' ');
   head.push(fitSingleLine(rest));
   return head;
 }

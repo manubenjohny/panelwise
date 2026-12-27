@@ -23,6 +23,7 @@ import { getMethodSignatureForAnalysis } from './provenance.js';
 import { describeWorkspaceTraces } from '../traces/methods.js';
 import { columnErrorMode, xyXErrorBarKind } from '../scene/plots.js';
 import { plotAnalysisIds } from '../scene/plot-results.js';
+import { plainText } from '../scene/rich-text.js';
 import { maxOfAll, minOfAll } from '../math/spread-safe.js';
 import { PANELWISE_VERSION } from '../version.js';
 
@@ -614,7 +615,7 @@ export function generateMethodsParagraph(
     if (pres) sentences.push(pres);
   }
 
-  return sentences.join(' ');
+  return plainText(sentences.join(' '));
 }
 
 /**
@@ -670,7 +671,7 @@ export function generateWorkspaceMethodsSection(
   if (traceSentences.length > 0) paragraphs.push(traceSentences.join(' '));
 
   return {
-    fullText: paragraphs.join('\n\n'),
+    fullText: plainText(paragraphs.join('\n\n')),
     perAnalysis,
   };
 }

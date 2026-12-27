@@ -25,6 +25,8 @@ import {
   layoutPanelLetters,
   TRACE_TIME_UNIT_LABEL,
   maxOfAll,
+  plainText,
+  plainTextDeep,
   pushAll,
   PANELWISE_VERSION,
 } from '@sigcurve/stat-core';
@@ -392,18 +394,20 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     evaluation = null;
   }
   const ws: SigCurveWorkspace = workspace.computedSnapshot || !evaluation ? workspace : { ...workspace, computedSnapshot: evaluation.snapshot };
+  // For tables and text files, which can only hold plain characters (`K_{d}` → `Kd`).
+  const plain = plainTextDeep(ws);
 
   // --- Data files -----------------------------------------------------------
   progress('Data tables');
   const tableFiles = new Map<string, string>();
-  for (const t of ws.tables) {
+  for (const t of plain.tables) {
     const path = paths.take('data/tables', slug(t.name, t.id), 'csv');
     put(path, serializeTableToTidyCsv(t));
     tableFiles.set(t.id, path);
   }
   progress('Recordings');
   const recordingFiles = new Map<string, string[]>();
-  for (const set of ws.traceSets ?? []) {
+  for (const set of plain.traceSets ?? []) {
     const list: string[] = [];
     for (const f of traceSetToCsvFiles(set)) {
       const path = paths.take('data/recordings', `${slug(set.name, set.id)}-${slug(f.channelName, 'signal')}`, 'csv');
@@ -433,7 +437,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
       if (panel.content?.kind === 'molecule') molecules.push({ key: panel.id, content: panel.content });
       for (const inset of panel.insets ?? []) molecules.push({ key: `${panel.id}/${inset.id}`, content: inset.content });
       for (const m of molecules) {
-        const name = m.content.caption?.trim() || m.content.identifiers?.formula || m.content.fileName?.replace(/\.[^.]+$/, '') || 'structure';
+        const name = plainText(m.content.caption?.trim() ?? '') || m.content.identifiers?.formula || m.content.fileName?.replace(/\.[^.]+$/, '') || 'structure';
         const path = paths.take('data/structures', slug(name, 'structure'), 'mol');
         put(path, moleculeToMolfile(m.content, name));
         structureFiles.set(m.key, path);
@@ -453,7 +457,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     } catch (err) {
       warnings.push(`Figure ${number} could not be drawn: ${err instanceof Error ? err.message : String(err)}`);
     }
-    let legend = layout.legend?.text?.trim() ?? '';
+    let legend = plainText(layout.legend?.text?.trim() ?? '');
     if (!legend) {
       try {
         legend = draftFigureLegend(ws, layout.id, scene ? { scene } : {}).text;
@@ -496,7 +500,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
       title,
       legend,
       files: figFiles,
-      panels: panelRows(ws, layout, { tableFiles, recordingFiles, assetFiles, structureFiles }),
+      panels: panelRows(plain, plain.layouts[index], { tableFiles, recordingFiles, assetFiles, structureFiles }),
     });
   });
 
@@ -510,7 +514,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
   try {
     const results = ws.computedSnapshot?.results ?? {};
     const resolved = evaluation?.resolvedTables ?? Object.fromEntries(ws.tables.map((t) => [t.id, t]));
-    methods = generateWorkspaceMethodsSection(ws, results, resolved, {
+    methods = generateWorkspaceMethodsSection(plain, results, resolved, {
       softwareVersion: software.version,
       includeExclusions: true,
       includeDataPresentation: true,
@@ -519,16 +523,16 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     methods = '';
   }
 
-  const dataFiles = describeDataFiles(ws, { tableFiles, recordingFiles, assetFiles, structureFiles });
+  const dataFiles = describeDataFiles(plain, { tableFiles, recordingFiles, assetFiles, structureFiles });
   const formats = [...new Set(order.map(formatOf).filter((f): f is string => Boolean(f)))];
-  const readme = buildReadme(ws, meta, { software, date, figures, methods, dataFiles, projectPath, warnings });
+  const readme = buildReadme(plain, meta, { software, date, figures, methods, dataFiles, projectPath, warnings });
   const head: Zippable = {};
   head['README.md'] = [strToU8(readme), { level: 6 }];
   head['metadata.json'] = [
-    strToU8(`${JSON.stringify(buildDataCiteMetadata(ws, meta, { software, date, methods, formats }), null, 2)}\n`),
+    strToU8(`${JSON.stringify(buildDataCiteMetadata(plain, meta, { software, date, methods, formats }), null, 2)}\n`),
     { level: 6 },
   ];
-  head['.zenodo.json'] = [strToU8(`${JSON.stringify(buildZenodoMetadata(ws, meta, { software, date }), null, 2)}\n`), { level: 6 }];
+  head['.zenodo.json'] = [strToU8(`${JSON.stringify(buildZenodoMetadata(plain, meta, { software, date }), null, 2)}\n`), { level: 6 }];
   const all: Zippable = { ...head, ...files };
   const bytes = zipSync(all, { mtime: new Date('2000-01-01T00:00:00Z') });
   return {

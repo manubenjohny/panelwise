@@ -102,12 +102,15 @@ export function TextInput({
   ariaLabel,
   placeholder,
   testId,
+  drawn = true,
 }: {
   value: string;
   onCommit: (v: string) => void;
   ariaLabel: string;
   placeholder?: string;
   testId?: string;
+  /** The text is drawn on the figure, so it can hold subscripts, superscripts and Greek letters. */
+  drawn?: boolean;
 }) {
   const [draft, setDraft] = useState<string | null>(null);
   const commit = () => {
@@ -119,6 +122,7 @@ export function TextInput({
   return (
     <input
       className="sc-input"
+      data-formatted-text={drawn ? '' : undefined}
       aria-label={ariaLabel}
       data-testid={testId}
       placeholder={placeholder}

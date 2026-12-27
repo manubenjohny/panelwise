@@ -490,6 +490,7 @@ export function PanelPropertiesCard({
     <>
       <textarea
         className="sc-input"
+        data-formatted-text
         aria-label="Panel text"
         data-testid="text-panel-input"
         rows={4}
