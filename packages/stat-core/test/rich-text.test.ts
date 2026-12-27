@@ -4,18 +4,63 @@ import {
   createEmptySceneDocument,
   estimateTextWidthMm,
   getOrCreateLayer,
-  hasTextScripts,
+  isFormattedText,
   insertTextScript,
   plainText,
   plainTextDeep,
   renderSceneToSvg,
   sliceText,
   textRuns,
+  toggleTextItalic,
   toggleTextScript,
   wrapTextToWidthMm,
 } from '../src/index.js';
 
 const shown = (t: string) => textRuns(t).map((r) => (r.script ? `${r.script}:${r.text}` : r.text));
+
+describe('italic letters in labels', () => {
+  const runs = (t: string) => textRuns(t).map((r) => [r.script, r.italic && 'italic', r.text].filter(Boolean).join(' '));
+
+  it('sets the selected letters, and only letters, in italics and back', () => {
+    const on = toggleTextItalic('K_{a,EFF} (M)', 0, 1);
+    expect(on).toEqual({ text: '𝘒_{a,EFF} (M)', selectionStart: 0, selectionEnd: 2 });
+    expect(runs(on.text)).toEqual(['italic K', 'sub a,EFF', ' (M)']);
+    expect(toggleTextItalic(on.text, 0, 2).text).toBe('K_{a,EFF} (M)');
+    const mixed = toggleTextItalic('αh 5', 0, 4);
+    expect(mixed.text).toBe('𝛼𝘩 5');
+    expect([mixed.selectionStart, mixed.selectionEnd]).toEqual([0, 6]);
+    expect(toggleTextItalic('50 %', 0, 4).text).toBe('50 %');
+  });
+
+  it('goes together with small letters', () => {
+    const i = toggleTextItalic('x₁ᵢ', 1, 3);
+    expect(i.text).toBe('x_{1𝘪}');
+    expect(runs(i.text)).toEqual(['x', 'sub 1', 'sub italic i']);
+    expect(toggleTextItalic(i.text, i.selectionStart, i.selectionEnd).text).toBe('x₁ᵢ');
+    expect(toggleTextScript('𝘒𝘥', 2, 4, 'sub').text).toBe('𝘒_{𝘥}');
+    expect(runs('2^{𝘯-1}')).toEqual(['2', 'sup italic n', 'sup −1']);
+  });
+
+  it('types and deletes them one letter at a time', () => {
+    const typed = insertTextScript('E', 1, 1, 'k5', undefined, true);
+    expect(typed).toEqual({ text: 'E𝘬5', selectionStart: 4, selectionEnd: 4 });
+    expect(deleteTextCharacter('E𝘬_{𝘥}', 7, -1)!.text).toBe('E𝘬');
+    expect(sliceText('𝘒𝘥 of', 1)).toBe('𝘒');
+  });
+
+  it('reads the italics of Word and LaTeX, and writes plain letters where only those fit', () => {
+    expect(runs('𝐾ℎ𝜇')).toEqual(['italic Khμ']);
+    expect(plainText('𝘒_{a,EFF} 𝘌_{𝘪}')).toBe('Ka,EFF Eᵢ');
+    expect(isFormattedText('𝘒')).toBe(true);
+    expect(estimateTextWidthMm('𝘒𝘥', 8)).toBeCloseTo(estimateTextWidthMm('Kd', 8));
+  });
+
+  it('are drawn as italics of the label’s own font', () => {
+    const doc = createEmptySceneDocument(40, 10);
+    getOrCreateLayer(doc, 'axes').nodes.push({ kind: 'text', x: 1, y: 5, text: '𝘒_{a}', fontSizePt: 8 });
+    expect(renderSceneToSvg(doc)).toMatch(/><tspan font-style="italic">K<\/tspan><tspan font-size="[\d.]+" dy="[\d.]+">a<\/tspan></);
+  });
+});
 
 describe('subscripts and superscripts in labels', () => {
   it('reads Unicode small characters and the _{…} notation', () => {
@@ -33,7 +78,7 @@ describe('subscripts and superscripts in labels', () => {
       expect(plainText(t)).toBe(t);
     }
     expect(textRuns('')).toEqual([]);
-    expect(hasTextScripts('k_on ^ {x}')).toBe(false);
+    expect(isFormattedText('k_on ^ {x}')).toBe(false);
   });
 
   it('makes a selection small and puts it back', () => {

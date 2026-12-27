@@ -7,7 +7,7 @@
 
 import type { AxisDisplayStyle, AxisScaleBarSpec } from '../schema/types.js';
 import { renderScaleBars } from './scale-bars.js';
-import { SCRIPT_RISE_EM, SCRIPT_SCALE, hasTextScripts, sliceText, textRuns, visibleTextLength } from './rich-text.js';
+import { SCRIPT_RISE_EM, SCRIPT_SCALE, isFormattedText, sliceText, textRuns, visibleTextLength } from './rich-text.js';
 import {
   PT_TO_MM,
   createMarkerNode,
@@ -158,7 +158,7 @@ export const DEFAULT_TYPOGRAPHY: TypographySpec = {
 
 /** Estimate physical text width in mm for Arial/Helvetica at fontSizePt (small characters included). */
 export function estimateTextWidthMm(text: string, fontSizePt: number, bold = false): number {
-  if (hasTextScripts(text)) {
+  if (isFormattedText(text)) {
     return textRuns(text).reduce((w, r) => w + estimateTextWidthMm(r.text, fontSizePt * (r.script ? SCRIPT_SCALE : 1), bold), 0);
   }
   let units = 0;

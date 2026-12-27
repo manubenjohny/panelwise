@@ -746,7 +746,7 @@ const STROKE_FONT_EM = 0.78;
 
 /** One label to draw: pieces of text placed after each other along a line. */
 export interface RasterTextRequest {
-  runs: ReadonlyArray<{ text: string; sizePx: number; risePx: number }>;
+  runs: ReadonlyArray<{ text: string; sizePx: number; risePx: number; italic: boolean }>;
   /** Anchor point and direction (radians, clockwise) in pixels of the picture. */
   xPx: number;
   yPx: number;
@@ -756,7 +756,6 @@ export interface RasterTextRequest {
   baselinePx: number;
   fontFamily: string;
   fontWeight: number;
-  italic: boolean;
 }
 
 /** How much of each pixel the text covers (0–255), in a box of the picture. */
@@ -1151,6 +1150,7 @@ class SoftwareCanvas {
     alpha: number,
     options: {
       bold?: boolean;
+      italic?: boolean;
       textAnchor?: 'start' | 'middle' | 'end';
       dominantBaseline?: 'auto' | 'middle' | 'hanging' | 'central';
       rotateDeg?: number;
@@ -1183,10 +1183,11 @@ class SoftwareCanvas {
     let cursor = dx;
     for (const run of textRuns(text)) {
       const scale = run.script ? SCRIPT_SCALE : 1;
+      const slant = run.italic || options.italic;
       // The baseline lies at y = 1 of a letter's box.
       const top = dy + heightPx * (1 - scale) - (run.script ? (SCRIPT_RISE_EM[run.script] * heightPx) / STROKE_FONT_EM : 0);
       const at = ([gx, gy]: readonly [number, number]): [number, number] =>
-        xform(cursor + gx * heightPx * scale, top + gy * heightPx * scale);
+        xform(cursor + (gx + (slant ? (1 - gy) * 0.21 : 0)) * heightPx * scale, top + gy * heightPx * scale);
       for (const ch of run.text) {
         const glyph = glyphFor(ch);
         for (const stroke of glyph.strokes) {
@@ -1494,6 +1495,7 @@ export function rasterizeScene(
             text: r.text,
             sizePx: emPx * (r.script ? SCRIPT_SCALE : 1),
             risePx: r.script ? SCRIPT_RISE_EM[r.script] * emPx : 0,
+            italic: r.italic === true || node.fontStyle === 'italic',
           })),
           xPx: (node.x + ox) * pxPerMm,
           yPx: (node.y + oy) * pxPerMm,
@@ -1502,7 +1504,6 @@ export function rasterizeScene(
           baselinePx: (BASELINE_EM[node.dominantBaseline ?? 'auto'] ?? 0) * emPx,
           fontFamily: node.fontFamily ?? 'Arial, Helvetica, sans-serif',
           fontWeight: node.fontWeight === 'bold' ? 700 : typeof node.fontWeight === 'number' ? node.fontWeight : 400,
-          italic: node.fontStyle === 'italic',
         });
         if (mask) {
           canvas.drawMask(mask, rgb, alpha);
@@ -1517,6 +1518,7 @@ export function rasterizeScene(
           alpha,
           {
             bold: isBold,
+            italic: node.fontStyle === 'italic',
             textAnchor: node.textAnchor,
             dominantBaseline: node.dominantBaseline,
             rotateDeg: node.rotateDeg,

@@ -1,5 +1,5 @@
 /**
- * Subscripts and superscripts in ordinary text strings.
+ * Subscripts, superscripts and italic letters in ordinary text strings.
  *
  * A label stays one plain string everywhere (tables, projects, analyses). Two ways of writing small
  * characters are understood, and drawn the same way on screen and in every export:
@@ -8,6 +8,9 @@
  *  - `_{…}` and `^{…}` for characters Unicode has no small form of: `Ca_{V}1.2`, `K_{d}`.
  *
  * Without braces, `_` and `^` are ordinary characters, so names such as `k_on` never change.
+ *
+ * Italic letters (variables: *K*, *E*, *α*) are the Unicode italics, which text boxes show directly:
+ * `𝘒_{a,EFF}`. They are drawn as italics of the label's own font.
  */
 
 export type TextScript = 'sub' | 'sup';
@@ -16,6 +19,7 @@ export interface TextRun {
   text: string;
   /** Absent for text on the line. */
   script?: TextScript;
+  italic?: true;
 }
 
 /** Size of small characters, as a fraction of the text around them. */
@@ -45,32 +49,53 @@ const SMALL_CHARS = [...BASE_OF.keys()].join('');
 const HAS_SCRIPT = new RegExp(`[${SMALL_CHARS}]|[_^]\\{`);
 const HAS_MARKUP = /[_^]\{/;
 
+// Latin 𝘈–𝘻 and Greek 𝛢–𝜛 are written; the other Latin italics 𝐴–𝑧 (Word, LaTeX) are understood too.
+const ITALIC_LETTERS = /[\u{1d608}-\u{1d63b}\u{1d6e2}-\u{1d71b}\u{1d434}-\u{1d467}\u210e]/u;
+const EVERY_ITALIC = new RegExp(ITALIC_LETTERS, 'gu');
+const ITALIC_OF = new Map<string, string>();
+const UPRIGHT_OF = new Map<string, string>();
+for (const [from, to] of [[0x1d608, 0x1d63b], [0x1d6e2, 0x1d71b], [0x1d434, 0x1d467], [0x210e, 0x210e]]) {
+  for (let code = from; code <= to; code++) {
+    const italic = String.fromCodePoint(code);
+    const upright = italic.normalize('NFKD');
+    if (upright === italic) continue;
+    UPRIGHT_OF.set(italic, upright);
+    if (!ITALIC_OF.has(upright)) ITALIC_OF.set(upright, italic);
+  }
+}
+ITALIC_OF.set('µ', ITALIC_OF.get('μ')!);
+
 /** The Unicode small form of a character, when there is one. */
 export function smallCharacter(ch: string, script: TextScript): string | undefined {
   return SMALL_OF[script].get(ch);
 }
 
-/** True when `text` holds a subscript or superscript of either kind. */
-export function hasTextScripts(text: string): boolean {
-  return HAS_SCRIPT.test(text);
+/** True when `text` holds a subscript, a superscript or an italic letter. */
+export function isFormattedText(text: string): boolean {
+  return HAS_SCRIPT.test(text) || ITALIC_LETTERS.test(text);
 }
 
-interface StyledChar {
+interface CharStyle {
   ch: string;
   script?: TextScript;
+  italic?: boolean;
+}
+
+interface StyledChar extends CharStyle {
   /** Where the character is written in the string (inside the braces for `_{…}`). */
   start: number;
   end: number;
 }
 
-/** Every visible character with its script; braces and markers themselves are left out. */
+/** Every visible character with its style; braces and markers themselves are left out. */
 function styledChars(text: string): StyledChar[] {
   const out: StyledChar[] = [];
   const push = (from: number, to: number, script?: TextScript): void => {
     for (let i = from; i < to; ) {
       const ch = String.fromCodePoint(text.codePointAt(i)!);
       const small = BASE_OF.get(ch);
-      out.push({ ch: small?.ch ?? ch, script: script ?? small?.script, start: i, end: i + ch.length });
+      const upright = UPRIGHT_OF.get(ch);
+      out.push({ ch: small?.ch ?? upright ?? ch, script: script ?? small?.script, italic: upright !== undefined, start: i, end: i + ch.length });
       i += ch.length;
     }
   };
@@ -85,22 +110,27 @@ function styledChars(text: string): StyledChar[] {
   return out;
 }
 
-/** Split a label into runs on the line, below it and above it. */
+/** Split a label into runs of one style: on the line, below it or above it, upright or italic. */
 export function textRuns(text: string): TextRun[] {
-  if (!HAS_SCRIPT.test(text)) return text ? [{ text }] : [];
-  const runs: TextRun[] = [];
-  for (const c of styledChars(text)) {
-    const last = runs[runs.length - 1];
-    if (last && last.script === c.script) last.text += c.ch;
-    else runs.push(c.script ? { text: c.ch, script: c.script } : { text: c.ch });
-  }
+  if (!isFormattedText(text)) return text ? [{ text }] : [];
+  const chars = styledChars(text);
   // A small hyphen that opens or closes, or stands before a number, is a minus sign (10⁻⁶, SO₄²⁻, 2^{-ΔCt}).
-  for (const r of runs) if (r.script) r.text = r.text.replace(/^-|-(?=\d|$)/g, '−');
+  chars.forEach((c, i) => {
+    if (c.ch !== '-' || !c.script) return;
+    const next = chars[i + 1]?.script === c.script ? chars[i + 1].ch : undefined;
+    if (chars[i - 1]?.script !== c.script || next === undefined || /\d/.test(next)) c.ch = '−';
+  });
+  const runs: TextRun[] = [];
+  for (const c of chars) {
+    const last = runs[runs.length - 1];
+    if (last && last.script === c.script && Boolean(last.italic) === c.italic) last.text += c.ch;
+    else runs.push({ text: c.ch, ...(c.script && { script: c.script }), ...(c.italic && { italic: true as const }) });
+  }
   return runs;
 }
 
 /** `{ text, starts, ends }`: the string for styled characters, and where each one ended up. */
-function writeStyled(chars: ReadonlyArray<{ ch: string; script?: TextScript }>): { text: string; starts: number[]; ends: number[] } {
+function writeStyled(chars: readonly CharStyle[]): { text: string; starts: number[]; ends: number[] } {
   let text = '';
   const starts: number[] = [];
   const ends: number[] = [];
@@ -109,12 +139,13 @@ function writeStyled(chars: ReadonlyArray<{ ch: string; script?: TextScript }>):
     let j = i;
     while (j < chars.length && chars[j].script === script) j++;
     const run = chars.slice(i, j);
-    const small = script ? run.map((c) => SMALL_OF[script].get(c.ch)) : [];
+    // (Unicode has no small italics.)
+    const small = script ? run.map((c) => (c.italic ? undefined : SMALL_OF[script].get(c.ch))) : [];
     const braces = Boolean(script) && small.some((c) => c === undefined);
     if (braces) text += script === 'sub' ? '_{' : '^{';
     run.forEach((c, k) => {
       starts.push(text.length);
-      text += script && !braces ? small[k]! : c.ch;
+      text += script && !braces ? small[k]! : c.italic ? (ITALIC_OF.get(c.ch) ?? c.ch) : c.ch;
       ends.push(text.length);
     });
     if (braces) {
@@ -144,7 +175,7 @@ export function toggleTextScript(text: string, start: number, end: number, scrip
   const inside = chars.map((c) => c.start < end && c.end > start && canBeSmall(c.ch));
   if (!inside.includes(true)) return { text, selectionStart: start, selectionEnd: end };
   const off = chars.every((c, i) => !inside[i] || c.script === script);
-  const next = writeStyled(chars.map((c, i) => (inside[i] ? { ch: c.ch, script: off ? undefined : script } : c)));
+  const next = writeStyled(chars.map((c, i) => (inside[i] ? { ...c, script: off ? undefined : script } : c)));
   return {
     text: next.text,
     selectionStart: next.starts[inside.indexOf(true)],
@@ -152,14 +183,40 @@ export function toggleTextScript(text: string, start: number, end: number, scrip
   };
 }
 
-/** Replace the selection with `insert` written small (or on the line without `script`). */
-export function insertTextScript(text: string, start: number, end: number, insert: string, script?: TextScript): TextEditResult {
+/** Make the selected letters italic, or upright when all of them already are. Other characters stay as they are. */
+export function toggleTextItalic(text: string, start: number, end: number): TextEditResult {
+  const chars = styledChars(text);
+  const inside = chars.map((c) => c.start < end && c.end > start);
+  const letters = chars.filter((c, i) => inside[i] && ITALIC_OF.has(c.ch));
+  if (letters.length === 0) return { text, selectionStart: start, selectionEnd: end };
+  const italic = !letters.every((c) => c.italic);
+  const next = writeStyled(chars.map((c, i) => (inside[i] && ITALIC_OF.has(c.ch) ? { ...c, italic } : c)));
+  return {
+    text: next.text,
+    selectionStart: next.starts[inside.indexOf(true)],
+    selectionEnd: next.ends[inside.lastIndexOf(true)],
+  };
+}
+
+/** Replace the selection with `insert` written small (or on the line without `script`), with italic letters if asked. */
+export function insertTextScript(
+  text: string,
+  start: number,
+  end: number,
+  insert: string,
+  script?: TextScript,
+  italic = false,
+): TextEditResult {
   const chars = styledChars(text);
   const before = chars.filter((c) => c.end <= start);
   const after = chars.filter((c) => c.start >= end);
   const added = [...insert].map((ch) => {
-    const base = BASE_OF.get(ch)?.ch ?? ch;
-    return { ch: base, script: canBeSmall(base) ? (script ?? BASE_OF.get(ch)?.script) : undefined };
+    const base = BASE_OF.get(ch)?.ch ?? UPRIGHT_OF.get(ch) ?? ch;
+    return {
+      ch: base,
+      script: canBeSmall(base) ? (script ?? BASE_OF.get(ch)?.script) : undefined,
+      italic: UPRIGHT_OF.has(ch) || (italic && ITALIC_OF.has(base)),
+    };
   });
   const next = writeStyled([...before, ...added, ...after]);
   const last = before.length + added.length - 1;
@@ -182,25 +239,26 @@ export function deleteTextCharacter(text: string, caret: number, direction: -1 |
   return { text: next.text, selectionStart: at, selectionEnd: at };
 }
 
-/** The first `count` visible characters of a label, with their small characters kept small. */
+/** The first `count` visible characters of a label, with their style. */
 export function sliceText(text: string, count: number): string {
-  if (!HAS_SCRIPT.test(text)) return text.slice(0, count);
+  if (!isFormattedText(text)) return text.slice(0, count);
   return writeStyled(styledChars(text).slice(0, count)).text;
 }
 
 /** Number of visible characters. */
 export function visibleTextLength(text: string): number {
-  return HAS_MARKUP.test(text) ? styledChars(text).length : text.length;
+  return HAS_MARKUP.test(text) || ITALIC_LETTERS.test(text) ? styledChars(text).length : text.length;
 }
 
 /**
- * The label without `_{…}` notation, for places that can only hold plain characters (lists, results,
+ * The label without `_{…}` notation and italics, for places that can only hold plain characters (lists, results,
  * spreadsheets, scripts): `K_{d}` → `Kd`, `2^{ΔCt}` → `2^ΔCt`. Unicode small characters (`IC₅₀`)
  * stay as they are.
  */
 export function plainText(text: string): string {
-  if (!HAS_MARKUP.test(text)) return text;
-  return text.replace(/([_^])\{([^{}\n]*)\}/g, (_, mark: string, body: string) => {
+  const upright = ITALIC_LETTERS.test(text) ? text.replace(EVERY_ITALIC, (ch) => UPRIGHT_OF.get(ch) ?? ch) : text;
+  if (!HAS_MARKUP.test(upright)) return upright;
+  return upright.replace(/([_^])\{([^{}\n]*)\}/g, (_, mark: string, body: string) => {
     const small = [...body].map((c) => SMALL_OF[mark === '_' ? 'sub' : 'sup'].get(c) ?? (BASE_OF.has(c) ? c : undefined));
     if (!small.includes(undefined)) return small.join('');
     return (mark === '^' ? '^' : '') + [...body].map((c) => BASE_OF.get(c)?.ch ?? c).join('');

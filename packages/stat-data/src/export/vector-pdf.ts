@@ -53,7 +53,7 @@ import {
   pushAll,
 } from '@sigcurve/stat-core';
 import { standardTextWidth } from './standard-font-widths.js';
-import { fontRuns, fontRunsWidth, pdfTextObject } from './text-runs.js';
+import { fontRuns, fontRunsWidth, pdfTextObject, type TextWidth } from './text-runs.js';
 
 // ---------------------------------------------------------------------------
 // Public sink interface
@@ -413,6 +413,9 @@ export function standardFontName(
   return fam;
 }
 
+const textWidthIn = (weight?: 'normal' | 'bold', style?: 'normal' | 'italic', family?: string): TextWidth =>
+  (text, size, italic) => standardTextWidth(text, size, standardFontName(weight, italic ? 'italic' : style, family));
+
 /** Width of a label (same units as `fontSize`) in a standard-14 font, with its small and Greek letters. */
 export function labelWidth(
   text: string,
@@ -421,8 +424,7 @@ export function labelWidth(
   style: 'normal' | 'italic' | undefined,
   family?: string,
 ): number {
-  const font = standardFontName(weight, style, family);
-  return fontRunsWidth(fontRuns(text, '−'), fontSize, (t, size) => standardTextWidth(t, size, font));
+  return fontRunsWidth(fontRuns(text, '−'), fontSize, textWidthIn(weight, style, family));
 }
 
 /** Normalised SVG dash array (null when solid): odd lists doubled, invalid / all-zero → solid. */
@@ -662,8 +664,10 @@ function emitPdfText(ctx: PdfEmitContext, item: VectorTextItem, opacity: number)
   out.push(
     pdfTextObject(fontRuns(text, '−'), {
       size,
-      matrix: `1 0 0 -1 ${fmtVecNum(item.x + dx)} ${fmtVecNum(item.y)}`,
+      matrix: [1, 0, 0, -1, item.x + dx, item.y],
       font,
+      italicFont: () => sink.font(weight, 'italic', item.fontFamily),
+      textWidth: textWidthIn(weight, style, item.fontFamily),
       symbolFont: () => sink.symbolFont(),
       encode: (t) => sink.encodeText(t),
       fmt: fmtVecNum,

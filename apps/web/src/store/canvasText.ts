@@ -23,11 +23,11 @@ function getContext(): CanvasRenderingContext2D | null {
 export function paintTextWithCanvas(q: RasterTextRequest): RasterTextMask | null {
   const ctx = getContext();
   if (!ctx || typeof ctx.measureText !== 'function') return null;
-  const setFont = (sizePx: number): void => {
-    ctx.font = `${q.italic ? 'italic ' : ''}${q.fontWeight} ${sizePx}px ${q.fontFamily}`;
+  const setFont = (r: RasterTextRequest['runs'][number]): void => {
+    ctx.font = `${r.italic ? 'italic ' : ''}${q.fontWeight} ${r.sizePx}px ${q.fontFamily}`;
   };
   const widths = q.runs.map((r) => {
-    setFont(r.sizePx);
+    setFont(r);
     return ctx.measureText(r.text).width;
   });
   const total = widths.reduce((a, b) => a + b, 0);
@@ -58,7 +58,7 @@ export function paintTextWithCanvas(q: RasterTextRequest): RasterTextMask | null
   ctx.textAlign = 'left';
   let x = left;
   q.runs.forEach((r, i) => {
-    setFont(r.sizePx);
+    setFont(r);
     ctx.fillText(r.text, x, q.baselinePx - r.risePx);
     x += widths[i];
   });

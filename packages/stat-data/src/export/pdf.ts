@@ -35,7 +35,7 @@ import { hexToRgb } from '../catalogs/palettes.js';
 import { decodeImage, parseDataUri } from '../image/index.js';
 import { bakeSceneImageLevels } from './raster.js';
 import { standardTextWidth } from './standard-font-widths.js';
-import { fontRuns, fontRunsWidth, pdfTextObject, withoutAccent } from './text-runs.js';
+import { fontRuns, fontRunsWidth, pdfTextObject, withoutAccent, type TextWidth } from './text-runs.js';
 import {
   pdfAlphaShadingDictionary,
   pdfShadingDictionary,
@@ -689,10 +689,11 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
         const isItalic = node.fontStyle === 'italic';
-        const fontRef = isBold ? 'F2' : isItalic ? 'F3' : 'F1';
+        const weight = isBold ? 'bold' : 'normal';
         const runs = fontRuns(node.text, '−');
+        const textWidth: TextWidth = (t, pt) => standardTextWidth(t, pt, isBold ? 'Helvetica-Bold' : 'Helvetica');
         const sizePt = Math.max(2, node.fontSizePt);
-        const textW = fontRunsWidth(runs, sizePt, (t, pt) => standardTextWidth(t, pt, isBold ? 'Helvetica-Bold' : 'Helvetica'));
+        const textW = fontRunsWidth(runs, sizePt, textWidth);
 
         let localDx = 0;
         if (node.textAnchor === 'middle') localDx = -textW / 2;
@@ -724,8 +725,10 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
         cmds.push(
           pdfTextObject(runs, {
             size: sizePt,
-            matrix: `${fmtPdf(cos)} ${fmtPdf(sin)} ${fmtPdf(-sin)} ${fmtPdf(cos)} ${fmtPdf(tx)} ${fmtPdf(ty)}`,
-            font: fontRef,
+            matrix: [cos, sin, -sin, cos, tx, ty],
+            font: sink.font(weight, isItalic ? 'italic' : 'normal'),
+            italicFont: () => sink.font(weight, 'italic'),
+            textWidth,
             symbolFont: () => sink.symbolFont(),
             encode: encodePdfWinAnsi,
             fmt: fmtPdf,

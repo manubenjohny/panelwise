@@ -20,7 +20,7 @@ import {
   type SceneStyle,
 } from './types.js';
 import { vectorNodeToSvg } from './vector-svg-export.js';
-import { SCRIPT_RISE_EM, SCRIPT_SCALE, hasTextScripts, textRuns } from './rich-text.js';
+import { SCRIPT_RISE_EM, SCRIPT_SCALE, isFormattedText, textRuns } from './rich-text.js';
 import { pictureLevelsLinear } from './picture-pieces.js';
 
 export interface SvgRenderOptions {
@@ -80,7 +80,7 @@ export function escapeXmlText(value: string): string {
 /** How far below the text's `y` its baseline lies, in em, as browsers place Arial. */
 export const BASELINE_EM: Record<string, number> = { central: 0.3465, middle: 0.26, hanging: 0.724 };
 
-/** Text with small characters as `<tspan>`s: still one line of live, editable text. */
+/** Text with small and italic characters as `<tspan>`s: still one line of live, editable text. */
 function scriptSpans(text: string, fontSizePt: number, sizeAttr: (pt: number) => string): string {
   let out = '';
   let shift = 0;
@@ -89,7 +89,8 @@ function scriptSpans(text: string, fontSizePt: number, sizeAttr: (pt: number) =>
     const dy = Math.abs(want - shift) > 1e-6 ? ` dy="${fmt(want - shift)}"` : '';
     shift = want;
     const size = run.script ? ` font-size="${sizeAttr(fontSizePt * SCRIPT_SCALE)}"` : '';
-    out += size || dy ? `<tspan${size}${dy}>${escapeXmlText(run.text)}</tspan>` : escapeXmlText(run.text);
+    const italic = run.italic ? ' font-style="italic"' : '';
+    out += size || dy || italic ? `<tspan${size}${italic}${dy}>${escapeXmlText(run.text)}</tspan>` : escapeXmlText(run.text);
   }
   return out;
 }
@@ -238,7 +239,7 @@ function renderNode(
       // Text is NEVER wrapped in superfluous clipPath so Illustrator/Figma keep it cleanly editable.
       const sizeAttr = (pt: number): string => (opts.fontSizeMode === 'pt' ? `${fmt(pt)}pt` : fmt(pt * PT_TO_MM));
       const fontSizeAttr = sizeAttr(node.fontSizePt);
-      const scripts = hasTextScripts(node.text);
+      const scripts = isFormattedText(node.text);
       // `dominant-baseline` would centre each small run on its own, so such labels get a plain baseline.
       const baselineEm = scripts ? BASELINE_EM[node.dominantBaseline ?? 'auto'] ?? 0 : 0;
       const attrs: string[] = [

@@ -1,5 +1,5 @@
 /**
- * Live text for the PDF and EPS writers: subscripts, superscripts and Greek letters.
+ * Live text for the PDF and EPS writers: subscripts, superscripts, italic and Greek letters.
  *
  * Both formats use the standard fonts every viewer has. Helvetica (Times, Courier) covers Latin-1;
  * Greek letters and the common mathematical signs come from the standard Symbol font. Small
@@ -39,7 +39,13 @@ export interface FontRun {
   scale: number;
   /** Baseline shift in em of the label's size (positive = up). */
   riseEm: number;
+  italic: boolean;
 }
+
+/** Symbol has no italic: its letters are slanted by the 12° of Helvetica-Oblique. */
+const SLANT = Math.tan((12 * Math.PI) / 180);
+
+export type TextWidth = (text: string, size: number, italic: boolean) => number;
 
 /** Split a label by font, size and height above the line. `inText` lists characters to keep in the text font. */
 export function fontRuns(text: string, inText = ''): FontRun[] {
@@ -47,12 +53,13 @@ export function fontRuns(text: string, inText = ''): FontRun[] {
   for (const run of textRuns(text)) {
     const scale = run.script ? SCRIPT_SCALE : 1;
     const riseEm = run.script ? SCRIPT_RISE_EM[run.script] : 0;
+    const italic = run.italic === true;
     for (const raw of run.text) {
       const ch = raw === 'μ' ? 'µ' : raw;
       const font = SYMBOL.has(ch) && !inText.includes(ch) ? 'symbol' : 'text';
       const last = out[out.length - 1];
-      if (last && last.font === font && last.scale === scale && last.riseEm === riseEm) last.text += ch;
-      else out.push({ font, text: ch, scale, riseEm });
+      if (last && last.font === font && last.scale === scale && last.riseEm === riseEm && last.italic === italic) last.text += ch;
+      else out.push({ font, text: ch, scale, riseEm, italic });
     }
   }
   return out;
@@ -69,10 +76,10 @@ export function encodeSymbol(text: string): string {
 }
 
 /** Width of a whole label, given the width of text in its own font. */
-export function fontRunsWidth(runs: readonly FontRun[], size: number, textWidth: (text: string, size: number) => number): number {
+export function fontRunsWidth(runs: readonly FontRun[], size: number, textWidth: TextWidth): number {
   let w = 0;
   for (const r of runs) {
-    if (r.font === 'text') w += textWidth(r.text, size * r.scale);
+    if (r.font === 'text') w += textWidth(r.text, size * r.scale, r.italic);
     else for (const ch of r.text) w += ((SYMBOL.get(ch)?.width ?? 0) / 1000) * size * r.scale;
   }
   return w;
@@ -92,10 +99,12 @@ export function pdfTextObject(
   runs: readonly FontRun[],
   o: {
     size: number;
-    /** `a b c d e f` of the text matrix. */
-    matrix: string;
+    /** The text matrix. */
+    matrix: readonly [a: number, b: number, c: number, d: number, e: number, f: number];
     font: string;
+    italicFont: () => string;
     symbolFont: () => string;
+    textWidth: TextWidth;
     encode: (text: string) => string;
     fmt: (n: number) => string;
     /** Set for bold text (`r g b`): Symbol has no bold, so its letters get a thin outline in this colour. */
@@ -103,12 +112,20 @@ export function pdfTextObject(
   },
 ): string {
   const parts: string[] = [];
+  const [a, b, c, d, e, f] = o.matrix;
   let rise = 0;
   let outlined = false;
+  let slanted = false;
   runs.forEach((r, i) => {
     const symbol = r.font === 'symbol';
-    parts.push(`/${symbol ? o.symbolFont() : o.font} ${o.fmt(o.size * r.scale)} Tf`);
-    if (i === 0) parts.push(`${o.matrix} Tm`);
+    parts.push(`/${symbol ? o.symbolFont() : r.italic ? o.italicFont() : o.font} ${o.fmt(o.size * r.scale)} Tf`);
+    const slant = symbol && r.italic;
+    if (i === 0 || slant || slanted) {
+      const x = i === 0 ? 0 : fontRunsWidth(runs.slice(0, i), o.size, o.textWidth);
+      const k = slant ? SLANT : 0;
+      parts.push(`${[a, b, c + k * a, d + k * b, e + x * a, f + x * b].map(o.fmt).join(' ')} Tm`);
+    }
+    slanted = slant;
     if (r.riseEm !== rise) parts.push(`${o.fmt(r.riseEm * o.size)} Ts`);
     rise = r.riseEm;
     const outline = symbol && Boolean(o.boldRgb);
@@ -125,9 +142,14 @@ export function pdfTextObject(
  */
 export function psTextShow(
   runs: readonly FontRun[],
-  o: { size: number; y: number; align: number; font: string; encode: (text: string) => string; fmt: (n: number) => string; bold?: boolean },
+  o: { size: number; y: number; align: number; font: string; italicFont: string; encode: (text: string) => string; fmt: (n: number) => string; bold?: boolean },
 ): string {
-  const set = (r: FontRun): string => `/${r.font === 'symbol' ? 'Symbol' : o.font} findfont ${o.fmt(o.size * r.scale)} scalefont setfont`;
+  const set = (r: FontRun): string => {
+    const pt = o.fmt(o.size * r.scale);
+    if (r.font === 'text') return `/${r.italic ? o.italicFont : o.font} findfont ${pt} scalefont setfont`;
+    if (!r.italic) return `/Symbol findfont ${pt} scalefont setfont`;
+    return `/Symbol findfont [${pt} 0 ${o.fmt(o.size * r.scale * SLANT)} ${pt} 0 0] makefont setfont`;
+  };
   const str = (r: FontRun): string => `(${r.font === 'symbol' ? encodeSymbol(r.text) : o.encode(r.text)})`;
   const outline = (r: FontRun): boolean => Boolean(o.bold) && r.font === 'symbol';
   if (runs.length === 1 && !runs[0].riseEm && !outline(runs[0])) {

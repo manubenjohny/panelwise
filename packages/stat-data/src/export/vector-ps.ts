@@ -188,18 +188,19 @@ function emitPsText(ctx: PsCtx, item: VectorTextItem, opacity: number): void {
   if (!color) return;
   const alpha = opacity * clamp01(item.fillOpacity ?? 1) * color.alpha;
   if (alpha <= 0) return;
-  const base = standardFontName(
-    item.fontWeight === 'bold' ? 'bold' : 'normal',
-    item.fontStyle === 'italic' ? 'italic' : 'normal',
-    item.fontFamily,
-  );
+  const weight = item.fontWeight === 'bold' ? 'bold' : 'normal';
+  const base = standardFontName(weight, item.fontStyle === 'italic' ? 'italic' : 'normal', item.fontFamily);
+  const italic = standardFontName(weight, 'italic', item.fontFamily);
+  const runs = fontRuns(text, '−');
   ctx.fonts.add(base);
+  if (runs.some((r) => r.italic)) ctx.fonts.add(italic);
   const align = item.anchor === 'middle' ? 0.5 : item.anchor === 'end' ? 1 : 0;
-  const show = psTextShow(fontRuns(text, '−'), {
+  const show = psTextShow(runs, {
     size,
     y: 0,
     align,
     font: latin1FontName(base),
+    italicFont: latin1FontName(italic),
     encode: encodePsLatin1,
     fmt: fmtVecNum,
     bold: item.fontWeight === 'bold',

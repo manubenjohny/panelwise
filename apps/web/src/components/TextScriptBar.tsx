@@ -1,17 +1,19 @@
 /**
- * Subscript, superscript and Greek letters for every text box whose text is drawn on a graph or figure.
+ * Subscript, superscript, italic and Greek letters for every text box whose text is drawn on a graph or figure.
  *
  * A box joins by carrying `data-formatted-text` ("plain" for text that can only hold plain characters,
  * such as a figure legend). While one has the focus, a small bar shows above it: x₂ and x² make the
- * selected letters small (or the next ones typed, when nothing is selected), Ω opens the letters.
+ * selected letters small and I makes them italic (or the next ones typed, when nothing is selected),
+ * Ω opens the letters.
  */
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import {
   deleteTextCharacter,
-  hasTextScripts,
+  isFormattedText,
   insertTextScript,
   plainText,
   textRuns,
+  toggleTextItalic,
   toggleTextScript,
   type TextEditResult,
   type TextScript,
@@ -19,12 +21,15 @@ import {
 
 type TextBox = HTMLInputElement | HTMLTextAreaElement;
 
-/** A label with its small characters drawn small. */
+/** A label with its small and italic characters drawn as such. */
 export function RichLabel({ text }: { text: string }): ReactNode {
-  if (!hasTextScripts(text)) return text;
+  if (!isFormattedText(text)) return text;
   return (
     <span className="sc-rich-label">
-      {textRuns(text).map((r, i) => (r.script === 'sub' ? <sub key={i}>{r.text}</sub> : r.script === 'sup' ? <sup key={i}>{r.text}</sup> : r.text))}
+      {textRuns(text).map((r, i) => {
+        const body = r.italic ? <i key={i}>{r.text}</i> : r.text;
+        return r.script === 'sub' ? <sub key={i}>{body}</sub> : r.script === 'sup' ? <sup key={i}>{body}</sup> : body;
+      })}
     </span>
   );
 }
@@ -56,14 +61,20 @@ const boxOf = (target: EventTarget | null): TextBox | null => {
 /** True while the bar itself is typing, so its own changes are not handled again. */
 let writing = false;
 
+/** True in the middle of a character written as two units (all italic letters are). */
+const splitsCharacter = (text: string, at: number): boolean =>
+  at > 0 && at < text.length && /[\udc00-\udfff]/.test(text[at]) && /[\ud800-\udbff]/.test(text[at - 1]);
+
 /** Put `next` in the box as if it were typed: undo keeps working, and React sees the change. */
 function writeBox(box: TextBox, next: TextEditResult): void {
   const old = box.value;
   if (next.text !== old) {
     let from = 0;
     while (from < old.length && from < next.text.length && old[from] === next.text[from]) from++;
+    if (splitsCharacter(old, from) || splitsCharacter(next.text, from)) from--;
     let tail = 0;
     while (tail < old.length - from && tail < next.text.length - from && old[old.length - 1 - tail] === next.text[next.text.length - 1 - tail]) tail++;
+    if (splitsCharacter(old, old.length - tail) || splitsCharacter(next.text, next.text.length - tail)) tail--;
     const middle = next.text.slice(from, next.text.length - tail);
     box.setSelectionRange(from, old.length - tail);
     writing = true;
@@ -96,6 +107,7 @@ const forBox = (box: TextBox, r: TextEditResult): TextEditResult => {
 export function TextScriptBar() {
   const [box, setBox] = useState<TextBox | null>(null);
   const [mode, setMode] = useState<TextScript | null>(null);
+  const [italic, setItalic] = useState(false);
   const [letters, setLetters] = useState(false);
   const [value, setValue] = useState('');
   const [note, setNote] = useState('');
@@ -103,8 +115,10 @@ export function TextScriptBar() {
   const bar = useRef<HTMLDivElement>(null);
   const boxRef = useRef<TextBox | null>(null);
   const modeRef = useRef<TextScript | null>(null);
+  const italicRef = useRef(false);
   boxRef.current = box;
   modeRef.current = mode;
+  italicRef.current = italic;
 
   const small = useCallback((script: TextScript) => {
     const el = boxRef.current;
@@ -121,11 +135,25 @@ export function TextScriptBar() {
     writeBox(el, next);
   }, []);
 
+  const slant = useCallback(() => {
+    const el = boxRef.current;
+    if (!el) return;
+    if (el.getAttribute('data-formatted-text') === 'plain') {
+      setNote('This text can only hold upright letters');
+      return;
+    }
+    const start = el.selectionStart ?? el.value.length;
+    const end = el.selectionEnd ?? start;
+    setNote('');
+    if (start === end) setItalic((on) => !on);
+    else writeBox(el, toggleTextItalic(el.value, start, end));
+  }, []);
+
   const letter = useCallback((ch: string) => {
     const el = boxRef.current;
     if (!el) return;
     const start = el.selectionStart ?? el.value.length;
-    writeBox(el, forBox(el, insertTextScript(el.value, start, el.selectionEnd ?? start, ch, modeRef.current ?? undefined)));
+    writeBox(el, forBox(el, insertTextScript(el.value, start, el.selectionEnd ?? start, ch, modeRef.current ?? undefined, italicRef.current)));
   }, []);
 
   useEffect(() => {
@@ -135,6 +163,7 @@ export function TextScriptBar() {
       setBox(next);
       setValue(next?.value ?? '');
       setMode(null);
+      setItalic(false);
       setLetters(false);
       setNote('');
     };
@@ -142,6 +171,7 @@ export function TextScriptBar() {
       if (e.target !== boxRef.current || boxOf(e.relatedTarget)) return;
       setBox(null);
       setMode(null);
+      setItalic(false);
       setLetters(false);
     };
     const onInput = (e: Event) => {
@@ -152,9 +182,9 @@ export function TextScriptBar() {
       if (writing || !el || e.target !== el || e.isComposing) return;
       const start = el.selectionStart ?? 0;
       const end = el.selectionEnd ?? start;
-      if (e.inputType === 'insertText' && e.data && modeRef.current) {
+      if (e.inputType === 'insertText' && e.data && (modeRef.current || italicRef.current)) {
         e.preventDefault();
-        writeBox(el, forBox(el, insertTextScript(el.value, start, end, e.data, modeRef.current)));
+        writeBox(el, forBox(el, insertTextScript(el.value, start, end, e.data, modeRef.current ?? undefined, italicRef.current)));
         return;
       }
       // Inside `_{…}` a character is deleted together with braces left empty by it.
@@ -168,10 +198,12 @@ export function TextScriptBar() {
     // Capture: some editors keep their keys to themselves.
     const onKeyDown = (e: KeyboardEvent) => {
       if (!boxRef.current || e.target !== boxRef.current || !(e.ctrlKey || e.metaKey) || e.altKey) return;
-      if (e.code !== 'Equal') return;
+      const italicKey = e.code === 'KeyI' && !e.shiftKey;
+      if (e.code !== 'Equal' && !italicKey) return;
       e.preventDefault();
       e.stopPropagation();
-      small(e.shiftKey ? 'sup' : 'sub');
+      if (italicKey) slant();
+      else small(e.shiftKey ? 'sup' : 'sub');
     };
     document.addEventListener('focusin', onFocusIn);
     document.addEventListener('focusout', onFocusOut);
@@ -185,7 +217,7 @@ export function TextScriptBar() {
       document.removeEventListener('beforeinput', onBeforeInput, true);
       document.removeEventListener('keydown', onKeyDown, true);
     };
-  }, [small]);
+  }, [small, slant]);
 
   // Sit above the box, at its right end, and follow it when the page scrolls or changes.
   useLayoutEffect(() => {
@@ -217,7 +249,7 @@ export function TextScriptBar() {
       window.removeEventListener('scroll', follow, true);
       window.removeEventListener('resize', follow);
     };
-  }, [box, letters, value, note, mode]);
+  }, [box, letters, value, note, mode, italic]);
 
   // The box keeps the focus, and an open menu or dialog does not take the press as a click outside it.
   useEffect(() => {
@@ -236,13 +268,14 @@ export function TextScriptBar() {
   }, [box]);
 
   if (!box) return null;
-  const hint = note || (mode ? `Typing ${mode === 'sub' ? 'subscript' : 'superscript'}; click again to stop` : '');
+  const typing = [italic && 'italic', mode === 'sub' ? 'subscript' : mode && 'superscript'].filter(Boolean).join(' ');
+  const hint = note || (typing && `Typing ${typing}; click again to stop`);
   return (
     <div
       ref={bar}
       className="sc-script-bar"
       role="toolbar"
-      aria-label="Subscript, superscript and Greek letters"
+      aria-label="Subscript, superscript, italic and Greek letters"
       data-testid="text-script-bar"
       style={{ left: place?.left ?? 0, top: place?.top ?? 0, visibility: place ? 'visible' : 'hidden' }}
     >
@@ -275,6 +308,9 @@ export function TextScriptBar() {
         </button>
         <button type="button" tabIndex={-1} aria-pressed={mode === 'sup'} aria-label="Superscript" title="Superscript (Ctrl+Shift+=): the selected letters, or the next ones typed" data-testid="text-script-sup" onClick={() => small('sup')}>
           x<sup>2</sup>
+        </button>
+        <button type="button" tabIndex={-1} aria-pressed={italic} aria-label="Italic" title="Italic, for variables (Ctrl+I): the selected letters, or the next ones typed" data-testid="text-script-italic" onClick={slant}>
+          <i>I</i>
         </button>
         <button type="button" tabIndex={-1} aria-pressed={letters} aria-label="Greek letters and symbols" title="Greek letters and symbols" data-testid="text-script-greek" onClick={() => setLetters((v) => !v)}>
           Ω

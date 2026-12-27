@@ -1,5 +1,5 @@
 /**
- * Subscripts, superscripts and Greek letters: the bar above a text box, what it writes, and how the
+ * Subscripts, superscripts, italics and Greek letters: the bar above a text box, what it writes, and how the
  * graph and its exported files draw it.
  */
 import fs from 'node:fs';
@@ -88,6 +88,58 @@ test.describe('subscripts, superscripts and Greek letters', () => {
     // Leaving the box takes the bar away.
     await page.getByTestId('status-bar').click();
     await expect(bar(page)).toHaveCount(0);
+  });
+
+  test('variables become italic with the button or Ctrl+I, on the graph and in the files', async ({ page }) => {
+    await openGraph(page);
+    await page.getByTestId('drag-axis-y-title').dblclick();
+    const title = page.locator('input[aria-label="Y axis title"]');
+    const italic = page.getByTestId('text-script-italic');
+    await title.scrollIntoViewIfNeeded();
+    await title.fill('Ka,EFF');
+    await select(title, 1, 6);
+    await sub(page).click();
+    await select(title, 0, 1);
+    await italic.click();
+    await expect(title).toHaveValue('𝘒_{a,EFF}');
+    await waitForDagSettled(page);
+    const drawn = sceneSvg(page).locator('#axis-y-title tspan');
+    await expect(drawn).toHaveText(['K', 'a,EFF']);
+    await expect(drawn.nth(0)).toHaveCSS('font-style', 'italic');
+    await expect(drawn.nth(1)).toHaveCSS('font-style', 'normal');
+    if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/italic.png` });
+    // Back and forth with the shortcut and undo: letters are never cut in half.
+    await page.keyboard.press('Control+i');
+    await expect(title).toHaveValue('K_{a,EFF}');
+    await page.keyboard.press('Control+z');
+    await expect(title).toHaveValue('𝘒_{a,EFF}');
+    // Nothing selected: the next letters typed are italic, until it is pressed again.
+    await title.fill('');
+    await page.keyboard.press('Control+i');
+    await expect(italic).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.type('Ek');
+    await page.keyboard.press('Control+i');
+    await page.keyboard.type(' (s)');
+    await expect(title).toHaveValue('𝘌𝘬 (s)');
+    await select(title, 0, 4);
+    await page.keyboard.press('Backspace');
+    await expect(title).toHaveValue(' (s)');
+    // One italic letter for another with the same first half.
+    await title.fill('KE');
+    await select(title, 0, 2);
+    await italic.click();
+    await select(title, 0, 2);
+    await page.keyboard.press('Control+i');
+    await expect(title).toHaveValue('K𝘌');
+
+    await title.fill('Kd');
+    await select(title, 0, 1);
+    await italic.click();
+    await waitForDagSettled(page);
+    const [dl] = await Promise.all([page.waitForEvent('download'), clickMenu(page, 'File', 'Export Graph', 'PNG (300 dpi)')]);
+    const png = fs.readFileSync((await dl.path())!);
+    if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/italic-export.png`, png);
+    expect(png.subarray(1, 4).toString('latin1')).toBe('PNG');
   });
 
   test('group names keep small letters on the graph, in the lists and in the PDF, PNG and EPS files', async ({ page }) => {

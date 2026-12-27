@@ -19,7 +19,7 @@
 
 import {
   MM_TO_PT,
-  hasTextScripts,
+  isFormattedText,
   type SceneDocument,
   type SceneNode,
   type SceneStyle,
@@ -29,6 +29,7 @@ import { decodeImage, parseDataUri } from '../image/index.js';
 import { readJpegPassThroughInfo, sceneImagePlacement } from './pdf.js';
 import { bakeSceneImageLevels } from './raster.js';
 import { defineLatin1Font, fontRuns, latin1FontName, psTextShow } from './text-runs.js';
+import { standardFontName } from './vector-pdf.js';
 import { encodePsLatin1, vectorNodeToPostScript } from './vector-ps.js';
 
 function fmtPs(n: number): string {
@@ -435,11 +436,10 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         const isBold =
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
-        const fontName = isBold
-          ? 'Helvetica-Bold'
-          : node.fontStyle === 'italic'
-            ? 'Helvetica-Oblique'
-            : 'Helvetica';
+        const weight = isBold ? 'bold' : 'normal';
+        const fontName = standardFontName(weight, node.fontStyle);
+        const italicName = standardFontName(weight, 'italic');
+        const runs = fontRuns(node.text, '−');
         const align = node.textAnchor === 'middle' ? 0.5 : node.textAnchor === 'end' ? 1.0 : 0.0;
         let dy = 0;
         if (node.dominantBaseline === 'central' || node.dominantBaseline === 'middle') {
@@ -450,9 +450,12 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         lines.push('gsave');
         lines.push(`${colorToPsRgb(node.fill ?? '#111114', (node.opacity ?? 1) * parentOp)} setrgbcolor`);
         // Plain text keeps the font as it is; anything else needs its Latin-1 (and Symbol) characters.
-        const ascii = /^[\x20-\x7e]*$/.test(node.text) && !hasTextScripts(node.text);
+        const ascii = /^[\x20-\x7e]*$/.test(node.text) && !isFormattedText(node.text);
         if (ascii) lines.push(`/${fontName} findfont ${fmtPs(node.fontSizePt)} scalefont setfont`);
-        else latin1Fonts.add(fontName);
+        else {
+          latin1Fonts.add(fontName);
+          if (runs.some((r) => r.italic)) latin1Fonts.add(italicName);
+        }
         lines.push(`${fmtPs(toX(node.x + ox))} ${fmtPs(toY(node.y + oy))} translate`);
         if (node.rotateDeg && Math.abs(node.rotateDeg) > 1e-6) {
           lines.push(`${fmtPs(-node.rotateDeg)} rotate`);
@@ -460,11 +463,12 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         lines.push(
           ascii
             ? `0 ${fmtPs(dy)} moveto (${encodePsLatin1(node.text)}) ${align} scShowAlign`
-            : psTextShow(fontRuns(node.text, '−'), {
+            : psTextShow(runs, {
                 size: node.fontSizePt,
                 y: dy,
                 align,
                 font: latin1FontName(fontName),
+                italicFont: latin1FontName(italicName),
                 encode: encodePsLatin1,
                 fmt: fmtPs,
                 bold: isBold,

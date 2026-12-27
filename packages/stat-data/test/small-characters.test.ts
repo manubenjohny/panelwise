@@ -132,6 +132,22 @@ describe('small characters and Greek letters', () => {
     expect(numbersStart - titleEnd).toBeGreaterThan(0.4);
   });
 
+  it('set variables in italics in SVG, PDF, EPS and PNG, Greek ones too', () => {
+    const g = samples['XY']!;
+    const doc = buildPlotScene({ ...g.plot, xAxis: { ...g.plot.xAxis, title: 'Dose' }, yAxis: { ...g.plot.yAxis, title: '𝘒_{a,EFF} 𝛼 (M)' } }, g.table, g.results);
+    expect(exportSceneToSvg(doc)).toContain('<tspan font-style="italic">K</tspan>');
+    const pdf = latin1(exportSceneToPdf(doc));
+    // Helvetica-Oblique; slanted Symbol letters; then upright again.
+    expect(pdf).toMatch(/\/F3 8 Tf [-\d. ]+ Tm \(K\) Tj \/F1 5\.6 Tf -1\.28 Ts \(a,EFF\) Tj/);
+    expect(pdf).toMatch(/\/F\d+ 8 Tf 0 1 -1 0\.213 [\d. ]+ Tm \(a\) Tj \/F1 8 Tf 0 1 -1 0 [\d. ]+ Tm \( \\\(M\\\)\) Tj/);
+    const eps = exportSceneToEps(doc);
+    expect(eps).toContain('/SigCurveL1-Helvetica-Oblique exch definefont');
+    expect(eps).toMatch(/\/SigCurveL1-Helvetica-Oblique findfont 8 scalefont setfont \(K\) show/);
+    expect(eps).toMatch(/\/Symbol findfont \[8 0 1\.7\d* 8 0 0\] makefont setfont \(a\) show/);
+    for (const file of [pdf, eps]) expect(file).not.toMatch(/[\ud800-\udfff]|\?\?/);
+    expect(serializeTableToTidyCsv({ ...g.table, yTitle: '𝘒_{d}', series: (g.table as unknown as { series: Array<{ name: string }> }).series.map((s) => ({ ...s, name: `𝘝${s.name}` })) } as unknown as DataTable)).not.toMatch(/[\ud800-\udfff]/);
+  });
+
   it('come back from our own PDF as the same letters', () => {
     const g = samples['XY']!;
     const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, title: 'ΔF/F₀ (10⁻⁶ M)' } }, g.table, g.results);
