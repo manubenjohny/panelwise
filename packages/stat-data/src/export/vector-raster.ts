@@ -49,7 +49,7 @@ import {
 } from '@sigcurve/stat-core';
 import {
   activeStroke,
-  approxStandardTextWidth,
+  labelWidth,
   clamp01,
   effectiveFill,
   flatPaintColor,
@@ -420,8 +420,7 @@ function flattenText(ctx: FlatCtx, item: VectorTextItem, m: Matrix2D, clip: Box,
   if (!color) return;
   const alpha = opacity * clamp01(item.fillOpacity ?? 1) * color.alpha;
   if (alpha <= 0) return;
-  const bold = item.fontWeight === 'bold';
-  const w = approxStandardTextWidth(text, item.fontSize, bold, item.fontFamily);
+  const w = labelWidth(text, item.fontSize, item.fontWeight, item.fontStyle, item.fontFamily);
   const dx = item.anchor === 'middle' ? -w / 2 : item.anchor === 'end' ? -w : 0;
   const corners = [
     [item.x + dx, item.y - item.fontSize * 0.8],

@@ -51,9 +51,8 @@ import {
   type VectorStroke,
   type VectorTextItem,
   pushAll,
-  SCRIPT_SCALE,
-  textRuns,
 } from '@sigcurve/stat-core';
+import { standardTextWidth } from './standard-font-widths.js';
 import { fontRuns, fontRunsWidth, pdfTextObject } from './text-runs.js';
 
 // ---------------------------------------------------------------------------
@@ -414,22 +413,16 @@ export function standardFontName(
   return fam;
 }
 
-/** Approximate advance width of `text` (same units as `fontSize`) in a standard-14 family. */
-export function approxStandardTextWidth(text: string, fontSize: number, bold: boolean, family?: string): number {
-  const fam = standardFontFamily(family);
-  if (fam === 'Courier') return textRuns(text).reduce((w, r) => w + r.text.length * (r.script ? SCRIPT_SCALE : 1), 0) * 0.6 * fontSize;
-  const runs = fontRuns(text);
-  if (runs.length !== 1 || runs[0].font !== 'text' || runs[0].scale !== 1) {
-    return fontRunsWidth(runs, fontSize, (t, size) => approxStandardTextWidth(t, size, bold, family));
-  }
-  let w = 0;
-  for (const ch of text) {
-    if ('ilIjtfr1|.,:;!\' '.includes(ch)) w += 0.33;
-    else if ('mwMW@%'.includes(ch)) w += 0.83;
-    else if (ch >= 'A' && ch <= 'Z') w += 0.67;
-    else w += 0.55;
-  }
-  return w * fontSize * (bold ? 1.05 : 1.0) * (fam === 'Times' ? 0.92 : 1.0);
+/** Width of a label (same units as `fontSize`) in a standard-14 font, with its small and Greek letters. */
+export function labelWidth(
+  text: string,
+  fontSize: number,
+  weight: 'normal' | 'bold' | undefined,
+  style: 'normal' | 'italic' | undefined,
+  family?: string,
+): number {
+  const font = standardFontName(weight, style, family);
+  return fontRunsWidth(fontRuns(text, '−'), fontSize, (t, size) => standardTextWidth(t, size, font));
 }
 
 /** Normalised SVG dash array (null when solid): odd lists doubled, invalid / all-zero → solid. */
@@ -659,7 +652,7 @@ function emitPdfText(ctx: PdfEmitContext, item: VectorTextItem, opacity: number)
   const style = item.fontStyle === 'italic' ? 'italic' : 'normal';
   const { out, sink } = ctx;
   const font = sink.font(weight, style, item.fontFamily);
-  const width = approxStandardTextWidth(text, size, weight === 'bold', item.fontFamily);
+  const width = labelWidth(text, size, weight, style, item.fontFamily);
   const dx = item.anchor === 'middle' ? -width / 2 : item.anchor === 'end' ? -width : 0;
   out.push('q');
   const gs = sink.alpha(alpha, alpha);
@@ -667,7 +660,7 @@ function emitPdfText(ctx: PdfEmitContext, item: VectorTextItem, opacity: number)
   out.push(rgbOp(color.rgb, 'rg'));
   // Text matrix [1 0 0 -1 x y] undoes the page flip so glyphs stay upright in y-down space.
   out.push(
-    pdfTextObject(fontRuns(text), {
+    pdfTextObject(fontRuns(text, '−'), {
       size,
       matrix: `1 0 0 -1 ${fmtVecNum(item.x + dx)} ${fmtVecNum(item.y)}`,
       font,

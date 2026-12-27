@@ -34,6 +34,7 @@ import {
 import { hexToRgb } from '../catalogs/palettes.js';
 import { decodeImage, parseDataUri } from '../image/index.js';
 import { bakeSceneImageLevels } from './raster.js';
+import { standardTextWidth } from './standard-font-widths.js';
 import { fontRuns, fontRunsWidth, pdfTextObject, withoutAccent } from './text-runs.js';
 import {
   pdfAlphaShadingDictionary,
@@ -68,7 +69,11 @@ const WINANSI_EXTRA: Record<number, number> = {
   0x2013: 0x96, // –
   0x2014: 0x97, // —
   0x2122: 0x99, // ™
+  0x2212: 0x90, // − (added by TEXT_ENCODING)
 };
+
+/** WinAnsiEncoding plus the font's own minus sign, so `−5` and `10⁻⁶` match their digits. */
+const TEXT_ENCODING = '/Encoding << /Type /Encoding /BaseEncoding /WinAnsiEncoding /Differences [144 /minus] >>';
 
 /**
  * Text as the body of a PDF string in WinAnsiEncoding (Latin-1 plus typographic marks). Greek
@@ -85,19 +90,6 @@ function encodePdfWinAnsi(text: string): string {
     else out += withoutAccent(ch).replace(/[\\()]/g, '\\$&') || ' ';
   }
   return out;
-}
-
-/** Approximate text width in PDF points for Type1 Helvetica (used for middle/end alignment). */
-function approxHelveticaWidthPt(text: string, fontSizePt: number, bold: boolean): number {
-  let w = 0;
-  for (let i = 0; i < text.length; i++) {
-    const ch = text[i];
-    if ('ilIjtfr1|.,:;!\' '.includes(ch)) w += 0.33;
-    else if ('mwMW@%'.includes(ch)) w += 0.83;
-    else if (ch >= 'A' && ch <= 'Z') w += 0.67;
-    else w += 0.55;
-  }
-  return w * fontSizePt * (bold ? 1.05 : 1.0);
 }
 
 /** Emit a 4-segment cubic Bezier circle path in PDF space (exact kappa = 0.55228475). */
@@ -440,7 +432,7 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
       if (!entry) {
         entry = {
           name: `F${4 + extraFonts.size}`,
-          index: addExtra({ dict: () => `<< /Type /Font /Subtype /Type1 /BaseFont /${base} /Encoding /WinAnsiEncoding >>` }),
+          index: addExtra({ dict: () => `<< /Type /Font /Subtype /Type1 /BaseFont /${base} ${TEXT_ENCODING} >>` }),
         };
         extraFonts.set(base, entry);
       }
@@ -698,13 +690,13 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
         const isItalic = node.fontStyle === 'italic';
         const fontRef = isBold ? 'F2' : isItalic ? 'F3' : 'F1';
-        const runs = fontRuns(node.text);
+        const runs = fontRuns(node.text, '−');
         const sizePt = Math.max(2, node.fontSizePt);
-        const approxW = fontRunsWidth(runs, sizePt, (t, pt) => approxHelveticaWidthPt(t, pt, isBold));
+        const textW = fontRunsWidth(runs, sizePt, (t, pt) => standardTextWidth(t, pt, isBold ? 'Helvetica-Bold' : 'Helvetica'));
 
         let localDx = 0;
-        if (node.textAnchor === 'middle') localDx = -approxW / 2;
-        else if (node.textAnchor === 'end') localDx = -approxW;
+        if (node.textAnchor === 'middle') localDx = -textW / 2;
+        else if (node.textAnchor === 'end') localDx = -textW;
 
         let localDy = 0;
         if (node.dominantBaseline === 'central' || node.dominantBaseline === 'middle') {
@@ -815,9 +807,9 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
     {
       dict: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtPdf(widthPt)} ${fmtPdf(heightPt)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R${fontExtra} >>${extGsResource}${otherResources} >> /Contents 7 0 R >>`,
     },
-    { dict: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>' },
-    { dict: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>' },
-    { dict: '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique /Encoding /WinAnsiEncoding >>' },
+    { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ${TEXT_ENCODING} >>` },
+    { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold ${TEXT_ENCODING} >>` },
+    { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique ${TEXT_ENCODING} >>` },
     // The content text already ends with a newline, which is part of the stream.
     { dict: `<< /Length ${streamBytes.length} >>`, stream: streamBytes, streamEol: false },
     ...gsObjects,

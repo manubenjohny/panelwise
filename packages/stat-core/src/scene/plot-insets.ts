@@ -11,7 +11,7 @@
  */
 
 import type { AxisSpec, PlotSpec } from '../schema/types.js';
-import { estimateTextWidthMm, type PlotBoxMm } from './layout.js';
+import { estimateTextWidthMm, subscriptDropMm, type PlotBoxMm } from './layout.js';
 import {
   PT_TO_MM,
   createEmptySceneDocument,
@@ -189,7 +189,7 @@ export function neededPlotInsets(doc: SceneDocument, padMm = 0.4): PlotInsetsMm 
       // (Only for titles on the usual left / bottom sides.)
       if (yTitle && yTitle.x < box.x) {
         const h = yTitle.fontSizePt * PT_TO_MM;
-        need.left = Math.max(need.left, box.x - (inner.minX - 1.9 - 0.55 * h) + padMm);
+        need.left = Math.max(need.left, box.x - (inner.minX - 1.9 - 0.55 * h) + padMm + subscriptDropMm(yTitle.text, yTitle.fontSizePt));
       }
       if (xTitle && xTitle.y > box.y + box.height) {
         const h = xTitle.fontSizePt * PT_TO_MM;

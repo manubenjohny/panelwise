@@ -7,7 +7,7 @@
 
 import type { AxisDisplayStyle, AxisScaleBarSpec } from '../schema/types.js';
 import { renderScaleBars } from './scale-bars.js';
-import { SCRIPT_SCALE, hasTextScripts, sliceText, textRuns, visibleTextLength } from './rich-text.js';
+import { SCRIPT_RISE_EM, SCRIPT_SCALE, hasTextScripts, sliceText, textRuns, visibleTextLength } from './rich-text.js';
 import {
   PT_TO_MM,
   createMarkerNode,
@@ -178,6 +178,17 @@ export function estimateTextWidthMm(text: string, fontSizePt: number, bold = fal
   }
   const boldFactor = bold ? 1.06 : 1.0;
   return units * fontSizePt * PT_TO_MM * boldFactor;
+}
+
+/** Width of an axis number. `estimateTextWidthMm` takes a 1 for a narrow letter; in numbers it is as wide as the other digits. */
+function axisNumberWidthMm(label: string, fontSizePt: number): number {
+  const ones = textRuns(label).reduce((n, r) => n + (r.text.split('1').length - 1) * (r.script ? SCRIPT_SCALE : 1), 0);
+  return estimateTextWidthMm(label, fontSizePt) + ones * 0.22 * fontSizePt * PT_TO_MM;
+}
+
+/** How much further a label with subscripts reaches below its line than the same label without. */
+export function subscriptDropMm(label: string, fontSizePt: number): number {
+  return textRuns(label).some((r) => r.script === 'sub') ? -SCRIPT_RISE_EM.sub * fontSizePt * PT_TO_MM : 0;
 }
 
 /**
@@ -1174,7 +1185,7 @@ export function renderAxesToScene(
     if (t.major && t.label && !(crossInside && Math.abs(t.positionMm - xLineY) < 0.3)) {
       maxYTickWidthMm = Math.max(
         maxYTickWidthMm,
-        estimateTextWidthMm(t.label, typo.tickLabelSizePt),
+        axisNumberWidthMm(t.label, typo.tickLabelSizePt),
       );
       axesLayer.nodes.push({
         kind: 'text',
@@ -1225,7 +1236,7 @@ export function renderAxesToScene(
       const ref = followLine || yLineCrossX === null ? yLineX : tSide < 0 ? box.x : rightX;
       // (On the right it may run past the edge: the graph is then laid out again with room for it.)
       baseTitleX = tSide < 0
-        ? Math.max(edgePad, ref - tickLen - maxYTickWidthMm - 3.0)
+        ? Math.max(edgePad, ref - tickLen - maxYTickWidthMm - 3.0 - subscriptDropMm(yLines[yLines.length - 1], yTitlePt))
         : ref + tickLen + maxYTickWidthMm + 3.0;
     } else {
       // On the other side of the line from the numbers, next to the line.

@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { createDefaultLayoutSpec, createEmptyWorkspace, type DataTable, type PlotSpec, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 import { buildPlotScene, evaluateWorkspace, parseSvgDiagram, plainTextDeep, textRuns, type SceneDocument, type SceneNode } from '@sigcurve/stat-core';
 import {
+  importPdfAsVectorDrawing,
   auditPublicationSvg,
   buildFigureSourceData,
   draftFigureLegend,
@@ -44,16 +45,18 @@ function workspaceOf(plot: PlotSpec, table: DataTable): SigCurveWorkspace {
   return { ...ws, tables: [table], plots: [plot], layouts: [layout] };
 }
 
-function textsOf(doc: SceneDocument): string[] {
-  const out: string[] = [];
+function nodesOf(doc: SceneDocument): SceneNode[] {
+  const out: SceneNode[] = [];
   const walk = (nodes: readonly SceneNode[]): void =>
     nodes.forEach((n) => {
-      if (n.kind === 'text') out.push(n.text);
+      out.push(n);
       if ('children' in n && Array.isArray(n.children)) walk(n.children);
     });
   walk(doc.layers.flatMap((l) => l.nodes));
   return out;
 }
+
+const textsOf = (doc: SceneDocument): string[] => nodesOf(doc).flatMap((n) => (n.kind === 'text' ? [n.text] : []));
 
 describe('small characters and Greek letters', () => {
   it.each(Object.keys(samples))('%s: drawn small in SVG, PDF, EPS and PNG', (key) => {
@@ -99,6 +102,41 @@ describe('small characters and Greek letters', () => {
     expect(pdf).toMatch(/\(D\) Tj .*\(F\/F\) Tj .*Ts \(0\) Tj .*\(b\) Tj .*\(\\243\) Tj .*\( 5 M\\374ller\) Tj/);
     const eps = exportSceneToEps(doc);
     expect(eps).toMatch(/\/Symbol findfont [\d.]+ scalefont setfont \(D\)/);
+  });
+
+  it('write minus signs in the PDF with the font of the digits, and end labels exactly at the axis', () => {
+    const g = samples['column, bar_points_sd']!;
+    const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, scale: 'log10', min: 1e-7, max: 1e-4 } }, g.table, g.results);
+    const [tick] = nodesOf(doc).flatMap((n) => (n.kind === 'text' && n.text === '10⁻⁷' ? [n] : []));
+    expect(tick.textAnchor).toBe('end');
+    const pdf = latin1(exportSceneToPdf(doc));
+    const size = tick.fontSizePt;
+    const at = /BT \/F1 [\d.]+ Tf 1 0 0 1 ([\d.]+) [\d.]+ Tm \(10\) Tj \/F1 [\d.]+ Tf [\d.]+ Ts \(\\2207\) Tj ET/.exec(pdf);
+    expect(at).not.toBeNull();
+    expect(pdf).toContain('/Differences [144 /minus]');
+    // Helvetica: digits are 0.556 em wide, the minus sign 0.584 em; small characters are 0.7 of that.
+    const width = (2 * 0.556 + 0.7 * (0.584 + 0.556)) * size;
+    expect(Number(at![1]) + width).toBeCloseTo((tick.x * 72) / 25.4, 1);
+  });
+
+  it('keep a subscript in the Y title clear of the axis numbers', () => {
+    const g = samples['column, bar_points_sd']!;
+    const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, title: 'K_{a,EFF}', scale: 'log10', min: 1e-7, max: 1e-4 } }, g.table, g.results);
+    const texts = nodesOf(doc).flatMap((n) => (n.kind === 'text' ? [n] : []));
+    const title = texts.find((n) => n.id === 'axis-y-title')!;
+    const tick = texts.find((n) => n.text === '10⁻⁷')!;
+    const em = (tick.fontSizePt * 25.4) / 72;
+    const numbersStart = tick.x - (2 * 0.556 + 0.7 * (0.584 + 0.556)) * em;
+    // From the middle of the capitals: half a capital to the line, then the subscript and its comma below it.
+    const titleEnd = title.x + (0.36 + 0.16 + 0.7 * 0.15) * em;
+    expect(numbersStart - titleEnd).toBeGreaterThan(0.4);
+  });
+
+  it('come back from our own PDF as the same letters', () => {
+    const g = samples['XY']!;
+    const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, title: 'ΔF/F₀ (10⁻⁶ M)' } }, g.table, g.results);
+    const back = JSON.stringify(importPdfAsVectorDrawing(exportSceneToPdf(doc)));
+    for (const piece of ['Δ', 'F/F', '−6', ' M)']) expect(back).toContain(piece);
   });
 
   it('come back from our own SVG as the same letters', () => {

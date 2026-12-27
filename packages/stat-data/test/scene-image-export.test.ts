@@ -652,7 +652,7 @@ describe('per-program diagram round trip: SVG → vector node → SVG / PDF / EP
     const page = [...objs.values()].find((o) => /\/Type \/Page\b/.test(o.dict))!;
     const f4 = /\/F4 (\d+) 0 R/.exec(page.dict);
     expect(f4).not.toBeNull();
-    expect(objs.get(Number(f4![1]))!.dict).toContain('/BaseFont /Times-Roman /Encoding /WinAnsiEncoding');
+    expect(objs.get(Number(f4![1]))!.dict).toMatch(/\/BaseFont \/Times-Roman \/Encoding <<.*\/BaseEncoding \/WinAnsiEncoding/);
     expect(pageContent(objs)).toMatch(/BT \/F4 [\d.]+ Tf .*\(Dose \\\(\\265M\\\)\) Tj ET/);
     // WinAnsi typographic characters survive in diagram text
     const quoted = parseSvgDiagram('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 20"><text x="1" y="15" font-size="10">“Café” • 5 €</text></svg>');
