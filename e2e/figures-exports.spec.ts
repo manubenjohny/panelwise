@@ -463,6 +463,7 @@ test.describe('Graph and figure exports', () => {
 
     // TIFF 600 dpi from File ▸ Export Graph
     const tiffFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Graph', 'TIFF (600 dpi)'));
+    await expect(page.getByTestId('studio-toast')).toContainText('as TIFF (600 dpi)');
     expect(tiffFile.name).toMatch(/\.tif$/);
     const tiff = readTiff(tiffFile.bytes);
     expect(tiff.width).toBe(pxAt(W, 600));
@@ -472,7 +473,6 @@ test.describe('Graph and figure exports', () => {
     expect(tiff.resolutionUnit, 'ResolutionUnit = inch').toBe(2);
     expect(tiff.compression, 'LZW compression').toBe(5);
     expect(tiff.samplesPerPixel).toBe(3);
-    await expect(page.getByTestId('studio-toast')).toContainText('as TIFF (600 dpi)');
   });
 
   test('exports the two-panel figure as valid SVG, vector PDF, PNG 300 dpi and TIFF 300 dpi files with its panel letters', async ({
@@ -507,24 +507,25 @@ test.describe('Graph and figure exports', () => {
 
     // PNG 300 dpi from File ▸ Export Figure
     const pngFile = await downloadFrom(page, () => clickMenu(page, 'File', 'Export Figure', 'PNG (300 dpi)'));
+    // The message goes after 3 s: look for it before reading the picture, which can take longer.
+    await expect(page.getByTestId('studio-toast')).toContainText(/Exported figure ".*" as PNG \(300 dpi\)/);
     expect(pngFile.name).toMatch(/\.png$/);
     const png = readPng(pngFile.bytes);
     expect(png.dpi).toBeCloseTo(300, 0);
     expect(png.width).toBe(pxAt(W, 300));
     expect(png.height).toBe(pxAt(H, 300));
     expect(png.inkedFraction, 'the PNG has the figure drawn on it').toBeGreaterThan(0.01);
-    await expect(page.getByTestId('studio-toast')).toContainText(/Exported figure ".*" as PNG \(300 dpi\)/);
 
     // TIFF 300 dpi from the composer
     await page.getByTestId('composer-export-trigger').click();
     const tiffFile = await downloadFrom(page, () => page.getByTestId('composer-export-tiff300').click());
+    await expect(page.getByTestId('studio-toast')).toContainText('Exported figure as TIFF (300 dpi)');
     expect(tiffFile.name).toMatch(/\.tif$/);
     const tiff = readTiff(tiffFile.bytes);
     expect(tiff.width).toBe(pxAt(W, 300));
     expect(tiff.height).toBe(pxAt(H, 300));
     expect(tiff.xDpi).toBe(300);
     expect(tiff.compression, 'LZW compression').toBe(5);
-    await expect(page.getByTestId('studio-toast')).toContainText('Exported figure as TIFF (300 dpi)');
 
     // The colour-blind preview never leaks into an export.
     await page.getByTestId('composer-cvd-deuteranopia').click();
