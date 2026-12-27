@@ -996,7 +996,12 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       setExportMenuOpen(false);
       return;
     }
-    const templateStyle = extractPlotStyle(sourcePlot);
+    const dataOf = (pl: PlotSpec) =>
+      [
+        s.resolvedTables[pl.sourceId] ?? s.workspace.tables.find((t) => t.id === pl.sourceId),
+        plotResults(pl, s.workspace.analyses, s.snapshot.results),
+      ] as const;
+    const templateStyle = extractPlotStyle(sourcePlot, ...dataOf(sourcePlot));
     const panelPlotIds = new Set(layout.panels.map((p) => p.plotId));
     const targetIds = panelPlotIds.size > 0 ? panelPlotIds : new Set(s.workspace.plots.map((p) => p.id));
     s.copyPlotStyle(sourcePlot.id);
@@ -1005,7 +1010,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         ...prev,
         plots: prev.plots.map((pl) =>
           targetIds.has(pl.id) && pl.id !== sourcePlot.id
-            ? applyPlotStylePatch(pl, templateStyle)
+            ? applyPlotStylePatch(pl, templateStyle, ...dataOf(pl))
             : pl,
         ),
       }),

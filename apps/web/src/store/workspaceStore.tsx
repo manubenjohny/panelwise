@@ -47,7 +47,7 @@ import {
   maxOfAll,
   minOfAll,
 } from '@sigcurve/stat-core';
-import { withGraphType, type TableGraphType } from '@sigcurve/stat-core';
+import { GRAPH_LOOK_FIELDS, seriesStylesByPlace, withGraphType, withSeriesStylesByPlace, type TableGraphType } from '@sigcurve/stat-core';
 import {
   applyAiPatchToWorkspace,
   BIOSUITE_BROADCAST_CHANNEL,
@@ -111,6 +111,7 @@ export type FontPreset = 'native' | 'plex' | 'source' | 'publication';
 
 export type InspectorSectionId =
   | 'representation'
+  | 'data_sets'
   | 'error_bars'
   | 'palette'
   | 'x_axis'
@@ -296,7 +297,8 @@ function findLinkedPlotForTable(ws: SigCurveWorkspace, tableId: string): PlotSpe
 // Style Copy (Format Copy / Apply Style), Clone Family & Linked Family Helpers
 // ============================================================================
 
-export function extractPlotStyle(plot: PlotSpec): Partial<PlotSpec> {
+/** The style of a graph as Style Copy gives it to others. With its table, its data sets' looks go by their place in it. */
+export function extractPlotStyle(plot: PlotSpec, table?: DataTable, results?: readonly AnalysisResult[]): Partial<PlotSpec> {
   const style: Partial<PlotSpec> = {
     representation: plot.representation,
     errorBar: plot.errorBar,
@@ -313,6 +315,8 @@ export function extractPlotStyle(plot: PlotSpec): Partial<PlotSpec> {
       visible: plot.legend.visible,
       position: plot.legend.position,
       frame: plot.legend.frame,
+      frameOff: plot.legend.frameOff,
+      cornerChosen: plot.legend.cornerChosen,
       fontSizePt: plot.legend.fontSizePt,
       ...(plot.legend.position === 'custom' && plot.legend.offsetMm
         ? { offsetMm: { ...plot.legend.offsetMm } }
@@ -336,7 +340,11 @@ export function extractPlotStyle(plot: PlotSpec): Partial<PlotSpec> {
   if (plot.customColors && plot.customColors.length > 0) {
     style.customColors = [...plot.customColors];
   }
-  if (plot.seriesStyles.length > 0) {
+  for (const f of GRAPH_LOOK_FIELDS) if (plot[f] !== undefined) Object.assign(style, { [f]: plot[f] });
+  const byPlace = seriesStylesByPlace(plot, table, results);
+  if (byPlace.length > 0) {
+    style.seriesStyles = byPlace;
+  } else if (plot.seriesStyles.length > 0) {
     style.seriesStyles = plot.seriesStyles.map((ss) => ({ ...ss }));
   }
   if (plot.brackets.length > 0) {
@@ -351,7 +359,12 @@ export function extractPlotStyle(plot: PlotSpec): Partial<PlotSpec> {
   return style;
 }
 
-export function applyPlotStylePatch(plot: PlotSpec, style: Partial<PlotSpec>): PlotSpec {
+export function applyPlotStylePatch(
+  plot: PlotSpec,
+  style: Partial<PlotSpec>,
+  table?: DataTable,
+  results?: readonly AnalysisResult[],
+): PlotSpec {
   const nextRep =
     style.representation !== undefined
       ? plot.kind === 'superplot' && style.representation !== 'superplot'
@@ -370,29 +383,9 @@ export function applyPlotStylePatch(plot: PlotSpec, style: Partial<PlotSpec>): P
       }))
     : plot.brackets;
 
-  const templateSeries = style.seriesStyles;
-  const nextSeriesStyles =
-    templateSeries && templateSeries.length > 0 && plot.seriesStyles.length > 0
-      ? plot.seriesStyles.map((ss, idx) => {
-          const src = templateSeries[idx] ?? templateSeries[0];
-          return {
-            ...ss,
-            color: src.color ?? ss.color,
-            symbol: src.symbol ?? ss.symbol,
-            lineStyle: src.lineStyle ?? ss.lineStyle,
-            lineWidthPt: src.lineWidthPt ?? ss.lineWidthPt,
-            symbolSizePt: src.symbolSizePt ?? ss.symbolSizePt,
-            symbolFill: src.symbolFill ?? ss.symbolFill,
-            symbolFillColor: src.symbolFillColor ?? ss.symbolFillColor,
-            symbolEdgeColor: src.symbolEdgeColor ?? ss.symbolEdgeColor,
-            symbolEdgeWidthPt: src.symbolEdgeWidthPt ?? ss.symbolEdgeWidthPt,
-            fillOpacity: src.fillOpacity ?? ss.fillOpacity,
-          };
-        })
-      : plot.seriesStyles;
-
   return {
-    ...plot,
+    ...withSeriesStylesByPlace(plot, table, style.seriesStyles ?? [], { color: true, results }),
+    ...Object.fromEntries(GRAPH_LOOK_FIELDS.filter((f) => style[f] !== undefined).map((f) => [f, style[f]])),
     representation: nextRep,
     errorBar: style.errorBar ?? plot.errorBar,
     palette: style.palette ?? plot.palette,
@@ -411,6 +404,8 @@ export function applyPlotStylePatch(plot: PlotSpec, style: Partial<PlotSpec>): P
           visible: style.legend.visible,
           position: style.legend.position,
           frame: style.legend.frame,
+          frameOff: style.legend.frameOff,
+          cornerChosen: style.legend.cornerChosen,
           fontSizePt: style.legend.fontSizePt ?? plot.legend.fontSizePt,
           ...(style.legend.position === 'custom' && style.legend.offsetMm
             ? { offsetMm: { ...style.legend.offsetMm } }
@@ -436,7 +431,6 @@ export function applyPlotStylePatch(plot: PlotSpec, style: Partial<PlotSpec>): P
         }
       : plot.yAxis,
     brackets: nextBrackets,
-    seriesStyles: nextSeriesStyles,
     superplot:
       plot.kind === 'superplot' && style.superplot ? { ...style.superplot } : plot.superplot,
     survival:
@@ -1826,15 +1820,17 @@ export function StudioProvider({
   const [cvdPreview, setCvdPreview] = useState<CvdSimulationMode>('none');
   const [dismissedGuardrails, setDismissedGuardrails] = useState<Set<string>>(() => new Set());
 
-  const [inspectorOpenMap, setInspectorOpenMap] = useState<Record<string, boolean>>(() => {
+  const [inspectorOpenMap, setInspectorOpenMap] = useState<Record<string, boolean>>((): Record<string, boolean> => {
     try {
       const raw = readStorage(STORAGE_INSPECTOR_KEY);
-      if (raw) return JSON.parse(raw) as Record<string, boolean>;
+      // Sections added since the last visit start open.
+      if (raw) return { 'plot:data_sets': true, ...(JSON.parse(raw) as Record<string, boolean>) };
     } catch {
       // ignore
     }
     return {
       'plot:representation': true,
+      'plot:data_sets': true,
       'plot:error_bars': true,
       'plot:palette': true,
       'plot:x_axis': false,
@@ -4117,6 +4113,13 @@ export function StudioProvider({
     [workspace, hoveredEntityId],
   );
 
+  // The table and results a graph draws, for the looks of its data sets.
+  const plotDataRef = useRef<(p: PlotSpec) => [DataTable | undefined, AnalysisResult[]]>(() => [undefined, []]);
+  plotDataRef.current = (p) => [
+    resolvedTables[p.sourceId] ?? workspace.tables.find((t) => t.id === p.sourceId),
+    plotResults(p, workspace.analyses, snapshot.results),
+  ];
+
   const copyPlotStyle = useCallback(
     (plotId?: string) => {
       const ws = workspaceRef.current;
@@ -4129,7 +4132,7 @@ export function StudioProvider({
         notify('Create or select a graph to copy its style');
         return;
       }
-      setCopiedPlotStyle(extractPlotStyle(sourcePlot));
+      setCopiedPlotStyle(extractPlotStyle(sourcePlot, ...plotDataRef.current(sourcePlot)));
       notify(`Style Copy: copied style from "${sourcePlot.name}"`);
     },
     [section, activeId, splitPlot, notify],
@@ -4151,7 +4154,7 @@ export function StudioProvider({
         commitWorkspace(
           (prev) => ({
             ...prev,
-            plots: prev.plots.map((p) => applyPlotStylePatch(p, copiedPlotStyle)),
+            plots: prev.plots.map((p) => applyPlotStylePatch(p, copiedPlotStyle, ...plotDataRef.current(p))),
           }),
           {
             action: 'style_copy',
@@ -4169,7 +4172,7 @@ export function StudioProvider({
       commitWorkspace(
         (prev) => ({
           ...prev,
-          plots: prev.plots.map((p) => (p.id === target ? applyPlotStylePatch(p, copiedPlotStyle) : p)),
+          plots: prev.plots.map((p) => (p.id === target ? applyPlotStylePatch(p, copiedPlotStyle, ...plotDataRef.current(p)) : p)),
         }),
         {
           action: 'style_copy',

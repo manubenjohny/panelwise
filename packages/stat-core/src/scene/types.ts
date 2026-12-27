@@ -265,6 +265,11 @@ export interface SceneMetadata {
   /** Rendered axis domains for interactive UI hit-testing (e.g. ref-line drag) */
   xDomain?: SceneAxisDomainMeta;
   yDomain?: SceneAxisDomainMeta;
+  /**
+   * Where each data set stands on a graph with groups side by side, left to right (dragging a group
+   * to a new place). `cluster` counts the groups of bars along the axis of a grouped graph.
+   */
+  seriesSlots?: Array<{ seriesId: string; cluster: number; xMm: number; widthMm: number }>;
   /** Rendered panel boxes for multi-panel layouts */
   panels?: Array<{
     panelId: string;

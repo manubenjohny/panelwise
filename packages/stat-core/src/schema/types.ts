@@ -2042,6 +2042,9 @@ export interface TableHeatmapOptions {
   transpose?: boolean;
   /** Colour-bar title. Default: the table's quantity, or "z-score". */
   label?: string;
+  /** What the rows / columns drawn are. Default: from the table; '' writes nothing. */
+  rowTitle?: string;
+  columnTitle?: string;
   /**
    * Reorder rows and / or columns by hierarchical clustering (average linkage, UPGMA) of the
    * values shown, with the dendrogram drawn left of the rows / above the columns. Default `none`.
@@ -2308,6 +2311,13 @@ export interface LegendSpec {
   offsetMm?: { x: number; y: number };
   fontSizePt?: number;
   frame?: boolean;
+  /**
+   * The corner was chosen. Without it, ROC, Q–Q and PCA graphs move a `top_right` legend to a corner
+   * their curves or points leave free.
+   */
+  cornerChosen?: boolean;
+  /** The frame was turned off on a graph that draws one by itself (survival and nested graphs). */
+  frameOff?: boolean;
 }
 
 export interface PlotAnnotation {
@@ -2378,8 +2388,23 @@ export interface SeriesStyleOverride {
    * symbols given an edge colour, otherwise the thin default edge.
    */
   symbolEdgeWidthPt?: number;
+  /** Filled (the default) or open bars, boxes and violins; an open one is only its outline. */
+  barFill?: 'filled' | 'open';
+  /** Fill colour of the bar, box or violin. Absent: the data set's colour. */
+  barFillColor?: string;
+  /** Strength of that fill, 0 (none) to 1 (solid). Absent: pale behind data points, strong without them. */
+  barFillOpacity?: number;
+  /** Outline colour. Absent: the data set's colour (bars, violins) or the ink colour (boxes). */
+  barEdgeColor?: string;
+  /** Outline width in pt; 0 draws none. Absent: 0.75 pt. */
+  barEdgeWidthPt?: number;
+  /** Colour of the error bar (and mean line, or whiskers). Absent: ink, or on XY graphs the data set's colour. */
+  errorBarColor?: string;
+  /** Colour of the line or fitted curve on XY graphs. Absent: the data set's colour. */
+  lineColor?: string;
   lineStyle?: 'solid' | 'dashed' | 'dotted' | 'none';
   lineWidthPt?: number;
+  /** False leaves the data set off this graph; its data and analyses stay as they are. */
   visible?: boolean;
 }
 
@@ -2394,12 +2419,24 @@ export interface XyPlotOptions {
 }
 
 export interface SuperPlotOptions {
+  /** Show the individual values behind the experiment means. */
   showTechDots: boolean;
   techDotOpacity: number;
   techDotSizePt: number;
   bioMeanSizePt: number;
+  /** Colour the symbols by experiment (the same one in every group) or by group. */
   colorBy: 'batch' | 'group';
   showConnectingLines?: boolean;
+}
+
+/** What a ROC graph shows beside its curves; everything is shown when absent. */
+export interface RocPlotOptions {
+  /** The best cutoff (highest Youden index) as a ring on each curve. */
+  showCutoff?: boolean;
+  /** Area under the curve and its interval in the legend. */
+  showAuc?: boolean;
+  /** The diagonal of a test no better than chance. */
+  showChanceLine?: boolean;
 }
 
 export interface SurvivalPlotOptions {
@@ -2436,6 +2473,16 @@ export interface PlotSpec {
   fontSizePt?: number;
   /** Symbol (marker) diameter in pt for every data set; a data set's own size overrides it. Default 4. */
   symbolSizePt?: number;
+  /** Width of bars, boxes and violins in % of the room each group has (100: they touch). Absent: automatic. */
+  barWidthPct?: number;
+  /** Line width of the error bars in pt. Absent: 0.75 pt. */
+  errorBarWidthPt?: number;
+  /** Full width of the error bars' caps in pt; 0 draws none. Absent: automatic. */
+  errorCapWidthPt?: number;
+  /** `up` draws only the half of each error bar above the mean. Absent: both halves (bars without points: up). */
+  errorBarDirection?: 'both' | 'up';
+  /** Hole of a parts-of-whole graph in % of its diameter; 0 is a full pie. Absent: 48. */
+  pieHolePct?: number;
   xAxis: AxisSpec;
   yAxis: AxisSpec;
   showExcludedPoints?: boolean;
@@ -2455,6 +2502,7 @@ export interface PlotSpec {
   insets: InsetZoomSpec[];
   superplot?: SuperPlotOptions;
   survival?: SurvivalPlotOptions;
+  roc?: RocPlotOptions;
   /** XY graphs only. Absent: means ± error bars (or every replicate when error bars are 'none'). */
   xy?: XyPlotOptions;
   /**

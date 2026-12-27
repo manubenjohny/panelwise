@@ -276,8 +276,8 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     id: 'help-group-order',
     tab: 'plot',
     icon: 'graph',
-    title: 'Reorder and Colour the Groups on a Graph',
-    description: 'Properties > Style > Color Palette > Per-Series Color, Symbol & Order: the arrows move a group left or right, and each group has its own colour, symbol, fill and edge. Apply to all gives every group the same symbol, with or without its colour. The data table and its analyses keep their order. To reorder the panels of a figure, right-click a panel in the project list and choose Move up or Move down.',
+    title: 'Move, Hide and Style the Groups on a Graph',
+    description: 'Drag a bar, box or group of points on the graph to its new place, or drag its row in Properties > Style > Data Sets. The eye hides a group, and its data stay in the table. Click a row, or double-click the group on the graph, for its name, color, symbol, bar, line and error bar; Apply to all gives its style to every group. The data table and its analyses keep their order. To reorder the panels of a figure, right-click a panel in the project list and choose Move up or Move down.',
   },
   {
     id: 'help-panel-size-title',

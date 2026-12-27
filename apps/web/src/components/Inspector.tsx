@@ -5,32 +5,29 @@ import {
   analysisBracketComparisons,
   buildLayoutScene,
   buildPlotScene,
-  canReorderSeries,
+  bracketGroups,
   columnErrorMode,
   columnRepresentationForError,
   compileCustomEquation,
   getEquation,
-  inSeriesOrder,
-  isTableFigureKind,
-  moveSeries,
+  graphSeries,
+  graphSettings,
+  hasOwnLook,
+  hiddenSeriesIds,
   plotResults,
-  reverseSeries,
   setPanelSize,
-  withSeriesLookForAll,
   type AnalysisNode,
+  type AxisSettings,
   type AxisSpec,
   type ColumnRepresentation,
   type CvdSimulationMode,
   type DataTable,
   type JournalPresetId,
   type LayoutSpec,
-  type LegendSpec,
   type PaletteId,
   type ParameterConstraintMode,
-  type PlotMarkerShape,
   type PlotSpec,
   type ReferenceLineSpec,
-  type SeriesStyleOverride,
 } from '@sigcurve/stat-core';
 import {
   auditPublicationSvg,
@@ -56,7 +53,17 @@ import { PictureInspector } from './figure/PictureInspector';
 import { useOpenPicture } from '../store/pictureEditor';
 import { AxisDisplayControls, BaselineControls, LegendPositionReset } from './inspector/AxisStyleControls';
 import { ReferenceLineStyleControls } from './inspector/ReferenceLineControls';
-import { CLEARED_SYMBOL_STYLE, SeriesSymbolStyleControls, hasCustomSeriesStyle } from './inspector/SeriesSymbolStyleControls';
+import { DataSetsControls } from './inspector/DataSetsControls';
+import {
+  BarWidthRow,
+  ErrorBarLookControls,
+  LegendPlaceControls,
+  legendPlaceLabel,
+  NestedOptions,
+  PieHoleRow,
+  RocOptions,
+  SurvivalOptions,
+} from './inspector/GraphLookControls';
 import { NumField } from './traces/traceControls';
 
 type PlotInspectorTab = 'style' | 'axes_fit' | 'export';
@@ -132,36 +139,6 @@ const SCALE_OPTIONS: Array<{ id: AxisSpec['scale']; label: string; title: string
   { id: 'ln', label: 'ln', title: 'Natural logarithmic scale' },
 ];
 
-const MARKER_SHAPE_OPTIONS: Array<{ id: PlotMarkerShape; label: string }> = [
-  { id: 'circle', label: 'Circle ●' },
-  { id: 'square', label: 'Square ■' },
-  { id: 'triangle', label: 'Triangle ▲' },
-  { id: 'triangle-down', label: 'Triangle ▼' },
-  { id: 'diamond', label: 'Diamond ◆' },
-  { id: 'cross', label: 'Cross ×' },
-  { id: 'plus', label: 'Plus +' },
-];
-
-function extractSeriesEntries(table: DataTable | undefined): Array<{ id: string; name: string }> {
-  if (!table) return [];
-  switch (table.kind) {
-    case 'xy':
-      return table.series.map((ser) => ({ id: ser.id, name: ser.name }));
-    case 'column':
-      return table.columns.map((col) => ({ id: col.id, name: col.name }));
-    case 'grouped':
-      return table.groups.map((grp) => ({ id: grp.id, name: grp.name }));
-    case 'nested':
-      return table.groups.map((grp) => ({ id: grp.id, name: grp.name }));
-    case 'survival':
-      return table.arms.map((arm) => ({ id: arm.id, name: arm.name }));
-    case 'parts_of_whole':
-      return table.slices.map((sl) => ({ id: sl.id, name: sl.label }));
-    default:
-      return [];
-  }
-}
-
 function sectionToPlotTab(sec: InspectorSectionId): PlotInspectorTab {
   if (sec === 'x_axis' || sec === 'y_axis' || sec === 'curve') return 'axes_fit';
   if (sec === 'export') return 'export';
@@ -189,7 +166,7 @@ function selectedKindToSection(kind: SelectedCanvasElement['kind']): InspectorSe
     case 'error_bar':
       return 'error_bars';
     case 'series':
-      return 'representation';
+      return 'data_sets';
     default:
       return null;
   }
@@ -537,12 +514,17 @@ function HelpTip({
 function AxisEditor({
   axis,
   axisKey,
+  settings,
   onChange,
 }: {
   axis: AxisSpec;
   axisKey: 'x' | 'y';
+  /** What this axis can change on this type of graph. */
+  settings: AxisSettings;
   onChange: (next: AxisSpec) => void;
 }) {
+  // Tick spacing and number format belong to linear axes; a log axis marks its decades.
+  const linear = !settings.scale || axis.scale === 'linear';
   const hasAdvanced =
     axis.tickStep != null ||
     (axis.tickFormat && axis.tickFormat !== 'auto') ||
@@ -562,6 +544,7 @@ function AxisEditor({
       </div>
 
       {/* Segmented Scale Switcher */}
+      {settings.scale && (
       <div className="sc-field-row-2">
         <span className="sc-field-label">Scale</span>
         <div
@@ -589,8 +572,10 @@ function AxisEditor({
           })}
         </div>
       </div>
+      )}
 
       {/* Compact 2-up Min / Max row */}
+      {settings.range && (
       <div
         style={{
           display: 'grid',
@@ -633,8 +618,11 @@ function AxisEditor({
           />
         </label>
       </div>
+      )}
 
+      {(settings.ticks || settings.range) && (
       <div className="sc-row" style={{ gap: 14 }}>
+        {settings.ticks && (
         <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
           <input
             type="checkbox"
@@ -643,6 +631,8 @@ function AxisEditor({
           />
           <span>Minor ticks</span>
         </label>
+        )}
+        {settings.range && (
         <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
           <input
             type="checkbox"
@@ -651,14 +641,18 @@ function AxisEditor({
           />
           <span>Gridlines</span>
         </label>
+        )}
       </div>
+      )}
 
       {/* Progressive Disclosure: Power-user axis knobs */}
+      {((settings.ticks && linear) || settings.direction) && (
       <SubAccordion
-        title="Ticks & Axis Break"
+        title={settings.direction ? 'Ticks & Axis Break' : 'Ticks'}
         badge={hasAdvanced ? 'Custom' : undefined}
         testId={`${axisKey}-axis-advanced`}
       >
+        {settings.ticks && linear && (<>
         <div className="sc-field-row">
           <span className="sc-field-label">Tick Step</span>
           <input
@@ -695,7 +689,9 @@ function AxisEditor({
             <option value="percent">Percent (0.25 → 25%)</option>
           </select>
         </div>
+        </>)}
 
+        {settings.direction && (<>
         <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
           <input
             type="checkbox"
@@ -780,7 +776,9 @@ function AxisEditor({
             </label>
           </div>
         )}
+        </>)}
       </SubAccordion>
+      )}
     </>
   );
 }
@@ -850,16 +848,17 @@ function PlotInspector({
 
   const sourceTable =
     s.resolvedTables[plot.sourceId] ?? s.workspace.tables.find((t) => t.id === plot.sourceId);
-  const seriesEntries = extractSeriesEntries(sourceTable);
-  // The rows follow the graph's own order; automatic colours go by the place in the table.
-  const canReorder = canReorderSeries(plot, sourceTable);
-  const seriesRows = (canReorder ? inSeriesOrder(seriesEntries, plot.seriesOrder) : seriesEntries).map((ser) => ({
-    ser,
-    tableIndex: seriesEntries.indexOf(ser),
-  }));
-  const setSeriesOrder = (next: (table: DataTable, order: string[] | undefined) => string[] | undefined, summary: string) => {
-    if (sourceTable) s.updatePlot(plot.id, (p) => ({ ...p, seriesOrder: next(sourceTable, p.seriesOrder) }), summary);
-  };
+  const results = plotResults(plot, s.workspace.analyses, s.snapshot.results);
+  // What this type of graph can change: controls without an effect on it are left out.
+  const settings = graphSettings(plot, sourceTable, results);
+  const dataSets = graphSeries(plot, sourceTable, results);
+  const hiddenCount = hiddenSeriesIds(plot, dataSets).size;
+  const customCount = plot.seriesStyles.filter((st) => hasOwnLook(st) && dataSets.some((d) => d.id === st.seriesId)).length;
+  // Grouped graphs name a bar by its row and group.
+  const selectedSeriesId =
+    s.selectedElement?.kind === 'series' ? dataSets.find((d) => d.id === s.selectedElement?.id || s.selectedElement?.id?.endsWith(`::${d.id}`))?.id : undefined;
+  const joinable = bracketGroups(plot, sourceTable);
+  const editPlot = (fn: (p: PlotSpec) => PlotSpec, summary?: string) => s.updatePlot(plot.id, fn, summary);
   // Only offer the plot styles and error bars this graph's data can actually draw.
   const optionProfile = plotOptionProfile(plot, sourceTable);
   const errorChoices = optionProfile.family === 'other' ? [] : optionProfile.errorChoices.filter((c) => c.enabled);
@@ -913,45 +912,19 @@ function PlotInspector({
       ? Object.values(linkedNlAnalysis.spec.constraints ?? {}).filter((c) => c && c.mode !== 'free').length
       : 0;
 
-  const updateSeriesStyleById = (
-    seriesId: string,
-    patch: Partial<Omit<SeriesStyleOverride, 'seriesId'>>,
-    summary?: string,
-  ) => {
-    s.updatePlot(
-      plot.id,
-      (p) => {
-        const idx = p.seriesStyles.findIndex((st) => st.seriesId === seriesId);
-        if (idx >= 0) {
-          return {
-            ...p,
-            seriesStyles: p.seriesStyles.map((st, i) => (i === idx ? { ...st, ...patch } : st)),
-          };
-        }
-        return {
-          ...p,
-          seriesStyles: [...p.seriesStyles, { seriesId, ...patch }],
-        };
-      },
-      summary,
-    );
-  };
-
-  // Graphs whose data sets draw symbols that can be open / filled with their own fill & edge colours.
-  const drawsSeriesSymbols =
-    plot.kind === 'xy' ||
-    plot.kind === 'superplot' ||
-    ((plot.kind === 'column' || plot.kind === 'grouped') && plot.representation !== 'bar_only');
-
-  const firstSeriesId = seriesEntries[0]?.id ?? plot.seriesStyles[0]?.seriesId ?? 'series-1';
-  const primarySeriesOverride =
-    plot.seriesStyles.find((st) => st.seriesId === firstSeriesId) ?? plot.seriesStyles[0];
-  const updatePrimarySeriesStyle = (patch: Partial<{ lineWidthPt: number; symbolSizePt: number }>) => {
-    updateSeriesStyleById(firstSeriesId, patch);
-  };
+  // One line width for every data set of the graph; each can have its own under Data Sets.
+  const lineWidths = new Set(dataSets.map((d) => plot.seriesStyles.find((st) => st.seriesId === d.id)?.lineWidthPt));
+  const setLineWidth = (lineWidthPt: number | undefined) =>
+    editPlot((p) => ({
+      ...p,
+      seriesStyles: [
+        ...p.seriesStyles.filter((st) => !dataSets.some((d) => d.id === st.seriesId)),
+        ...dataSets.map((d) => ({ ...p.seriesStyles.find((st) => st.seriesId === d.id), seriesId: d.id, lineWidthPt })),
+      ],
+    }));
 
   // One symbol size for the whole graph (diameter in pt). A data set's own size, set under
-  // Per-Series Color & Symbol, overrides it.
+  // Data Sets, overrides it.
   const symbolSizePt = plot.symbolSizePt ?? 4;
   const setSymbolSize = (value: number | undefined, summary?: string) =>
     s.updatePlot(plot.id, (p) => ({ ...p, symbolSizePt: value }), summary);
@@ -960,7 +933,7 @@ function PlotInspector({
       className="sc-field-row"
       data-testid="symbol-size-row"
       style={{ gridTemplateColumns: 'auto minmax(0, 1fr) 52px 16px', marginTop: 4 }}
-      title="Symbol size for every data set. A data set's own size, under Per-Series Color & Symbol, overrides it."
+      title="Symbol size for every data set. A data set's own size, under Data Sets, overrides it."
     >
       <span className="sc-field-label">Symbol size</span>
       <input
@@ -1313,7 +1286,11 @@ function PlotInspector({
                   );
                 })}
               </div>
-              {plot.representation !== 'bar_only' && symbolSizeRow}
+              {settings.symbolSize && symbolSizeRow}
+              {settings.barWidth && <BarWidthRow plot={plot} what={settings.series.fill === 'box' ? 'Box' : settings.series.fill === 'violin' ? 'Violin' : 'Bar'} onPlot={editPlot} />}
+              {sourceTable?.kind === 'nested' && (
+                <NestedOptions plot={plot} replicate={(sourceTable.bioReplicateLabel?.trim() || 'experiment').toLowerCase()} onPlot={editPlot} />
+              )}
               {optionProfile.note && (
                 <span className="sc-section-muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
                   {optionProfile.note}
@@ -1322,8 +1299,56 @@ function PlotInspector({
             </CollapsibleSection>
             )}
 
-            {plot.kind !== 'heatmap' && !isTableFigureKind(plot.kind) && (<>
+            {/* 1c. Survival, ROC, Q–Q, PCA, contingency and pie graphs: what they show */}
+            {optionProfile.family === 'other' && (settings.symbolSize || settings.barWidth || plot.kind === 'survival' || plot.kind === 'roc' || plot.kind === 'parts_of_whole') && (
+              <CollapsibleSection
+                id="representation"
+                title="Plot Style"
+                open={isOpen('representation')}
+                highlighted={s.focusedInspectorSection === 'representation'}
+                onToggle={() => toggle('representation')}
+              >
+                {settings.symbolSize && symbolSizeRow}
+                {settings.barWidth && <BarWidthRow plot={plot} what="Bar" onPlot={editPlot} />}
+                {plot.kind === 'survival' && (
+                  <SurvivalOptions
+                    plot={plot}
+                    compared={{
+                      logRank: results.some((r) => r.kind === 'survival' && Boolean(r.comparison)),
+                      hazardRatio: results.some((r) => r.kind === 'survival' && Boolean(r.hazardRatio)),
+                    }}
+                    onPlot={editPlot}
+                  />
+                )}
+                {plot.kind === 'roc' && <RocOptions plot={plot} onPlot={editPlot} />}
+                {plot.kind === 'parts_of_whole' && <PieHoleRow plot={plot} onPlot={editPlot} />}
+              </CollapsibleSection>
+            )}
+
+            {/* 1d. The data sets: order, visibility, names and looks */}
+            {dataSets.length > 0 && (
+              <CollapsibleSection
+                id="data_sets"
+                title="Data Sets"
+                badge={[hiddenCount > 0 ? `${hiddenCount} hidden` : '', customCount > 0 ? `${customCount} custom` : ''].filter(Boolean).join(', ') || String(dataSets.length)}
+                open={isOpen('data_sets')}
+                highlighted={s.focusedInspectorSection === 'data_sets'}
+                onToggle={() => toggle('data_sets')}
+              >
+                <DataSetsControls
+                  key={plot.id}
+                  plot={plot}
+                  table={sourceTable}
+                  results={results}
+                  palette={activePaletteColors}
+                  selectedId={selectedSeriesId}
+                  onPlot={editPlot}
+                />
+              </CollapsibleSection>
+            )}
+
             {/* 2. Error Bars Segmented Control + Compact ? Tooltip */}
+            {(settings.errorBars || settings.excludedPoints || settings.confidenceBand) && (
             <CollapsibleSection
               id="error_bars"
               title="Error Bars"
@@ -1408,90 +1433,57 @@ function PlotInspector({
                 </span>
               )}
 
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={plot.showExcludedPoints !== false}
-                    onChange={(e) =>
-                      s.updatePlot(plot.id, (p) => ({ ...p, showExcludedPoints: e.target.checked }))
-                    }
-                  />
-                  <span>Show excluded outliers (×)</span>
-                </label>
+              {settings.errorBars && errorChoices.length > 0 && drawnErrorBar !== 'none' && (
+                <ErrorBarLookControls plot={plot} caps={settings.errorBarCaps} upOnly={settings.errorBarUpOnly} onPlot={editPlot} />
+              )}
 
-                <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(plot.showConfidenceBands)}
-                    onChange={(e) =>
-                      s.updatePlot(plot.id, (p) => ({ ...p, showConfidenceBands: e.target.checked }))
-                    }
-                  />
-                  <span>95% confidence band</span>
-                </label>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {settings.excludedPoints && (
+                  <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={plot.showExcludedPoints !== false}
+                      onChange={(e) => editPlot((p) => ({ ...p, showExcludedPoints: e.target.checked }))}
+                    />
+                    <span>Show excluded outliers (×)</span>
+                  </label>
+                )}
+                {settings.confidenceBand && (
+                  <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(plot.showConfidenceBands)}
+                      onChange={(e) => editPlot((p) => ({ ...p, showConfidenceBands: e.target.checked }))}
+                    />
+                    <span>95% confidence band</span>
+                  </label>
+                )}
               </div>
 
-              <SubAccordion
-                title="Advanced Overlay"
-                badge={plot.errorBar === 'range' ? 'Range' : undefined}
-                testId="error-bars-advanced"
-              >
-                {optionProfile.family === 'column' && plot.kind !== 'superplot' && sourceTable?.kind !== 'nested' && (
-                <div className="sc-spread">
-                  <span className="sc-field-label">Min–Max whiskers</span>
-                  <button
-                    type="button"
-                    className={`sc-btn sc-btn-sm ${plot.errorBar === 'range' ? 'sc-btn-active' : ''}`}
-                    onClick={() =>
-                      s.updatePlot(
-                        plot.id,
-                        (p) => {
+              {optionProfile.family === 'column' && plot.kind !== 'superplot' && sourceTable?.kind !== 'nested' && (
+                <SubAccordion title="Advanced Overlay" badge={plot.errorBar === 'range' ? 'Range' : undefined} testId="error-bars-advanced">
+                  <div className="sc-spread">
+                    <span className="sc-field-label">Min–Max whiskers</span>
+                    <button
+                      type="button"
+                      className={`sc-btn sc-btn-sm ${plot.errorBar === 'range' ? 'sc-btn-active' : ''}`}
+                      onClick={() =>
+                        editPlot((p) => {
                           const errorBar = p.errorBar === 'range' ? 'sd' : 'range';
                           return { ...p, errorBar, representation: columnRepresentationForError(p.representation, errorBar) };
-                        },
-                        'Toggled Min–Max range whiskers',
-                      )
-                    }
-                  >
-                    {plot.errorBar === 'range' ? 'Active' : 'Use Range'}
-                  </button>
-                </div>
-                )}
-
-                {plot.representation === 'superplot' && (
-                  <div className="sc-field-row">
-                    <span className="sc-field-label">Dot Opacity</span>
-                    <input
-                      type="number"
-                      min="0.1"
-                      max="1"
-                      step="0.05"
-                      className="sc-input"
-                      aria-label="SuperPlot technical dot opacity"
-                      value={plot.superplot?.techDotOpacity ?? 0.3}
-                      onChange={(e) => {
-                        const val = Math.max(0.1, Math.min(1, Number(e.target.value) || 0.3));
-                        s.updatePlot(plot.id, (p) => ({
-                          ...p,
-                          superplot: {
-                            showTechDots: p.superplot?.showTechDots ?? true,
-                            techDotOpacity: val,
-                            techDotSizePt: p.superplot?.techDotSizePt ?? 2.4,
-                            bioMeanSizePt: p.superplot?.bioMeanSizePt ?? 5.5,
-                            colorBy: p.superplot?.colorBy ?? 'batch',
-                            showConnectingLines: p.superplot?.showConnectingLines,
-                          },
-                        }));
-                      }}
-                    />
-                    <span className="sc-field-unit">α</span>
+                        }, 'Toggled Min–Max range whiskers')
+                      }
+                    >
+                      {plot.errorBar === 'range' ? 'Active' : 'Use Range'}
+                    </button>
                   </div>
-                )}
-              </SubAccordion>
+                </SubAccordion>
+              )}
             </CollapsibleSection>
+            )}
 
             {/* 3. Visual Colorblind Palette Swatch Picker */}
+            {settings.palette && (
             <CollapsibleSection
               id="palette"
               title="Color Palette"
@@ -1629,285 +1621,15 @@ function PlotInspector({
                 </div>
               </SubAccordion>
 
-              {seriesEntries.length > 0 && (
-                <SubAccordion
-                  title={canReorder ? 'Per-Series Color, Symbol & Order' : 'Per-Series Color & Symbol'}
-                  badge={
-                    plot.seriesStyles.filter(hasCustomSeriesStyle).length > 0
-                      ? `${plot.seriesStyles.filter(hasCustomSeriesStyle).length} custom`
-                      : `${seriesEntries.length}`
-                  }
-                  testId="per-series-style-accordion"
-                >
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                    {canReorder && (
-                      <div className="sc-spread" style={{ gap: 6 }} data-testid="series-order-row">
-                        <span className="sc-field-label" title="Order on this graph and in its legend. The data table and its analyses stay as they are.">
-                          Order on graph
-                        </span>
-                        <div className="sc-row" style={{ gap: 4 }}>
-                          {plot.seriesOrder && (
-                            <button
-                              type="button"
-                              className="sc-btn sc-btn-ghost sc-btn-sm"
-                              data-testid="series-order-reset"
-                              title="Back to the order of the data table"
-                              onClick={() => setSeriesOrder(() => undefined, 'Reset the order on the graph')}
-                            >
-                              Table order
-                            </button>
-                          )}
-                          <button
-                            type="button"
-                            className="sc-btn sc-btn-ghost sc-btn-sm"
-                            data-testid="series-order-reverse"
-                            title="Reverse the order"
-                            onClick={() => setSeriesOrder(reverseSeries, 'Reversed the order on the graph')}
-                          >
-                            Reverse
-                          </button>
-                        </div>
-                      </div>
-                    )}
-                    {seriesRows.map(({ ser, tableIndex }, idx) => {
-                      const ov = plot.seriesStyles.find((st) => st.seriesId === ser.id);
-                      const fallbackColor = activePaletteColors[tableIndex % activePaletteColors.length] ?? '#0072B2';
-                      const curColor = ov?.color ?? fallbackColor;
-                      return (
-                        <div
-                          key={ser.id}
-                          data-testid={`series-style-row-${idx}`}
-                          style={{
-                            display: 'flex',
-                            flexDirection: 'column',
-                            gap: 4,
-                            padding: '5px 6px',
-                            borderRadius: 'var(--radius)',
-                            border: '1px solid var(--line)',
-                            background: 'var(--elev)',
-                          }}
-                        >
-                          <div className="sc-spread" style={{ gap: 6 }}>
-                            <span
-                              style={{
-                                fontSize: 11.5,
-                                fontWeight: 600,
-                                color: 'var(--ink)',
-                                overflow: 'hidden',
-                                textOverflow: 'ellipsis',
-                                whiteSpace: 'nowrap',
-                                minWidth: 0,
-                              }}
-                              title={ser.name}
-                            >
-                              {ser.name}
-                            </span>
-                            <div className="sc-row" style={{ gap: 4, flexShrink: 0 }}>
-                              {canReorder &&
-                                ([-1, 1] as const).map((delta) => (
-                                  <button
-                                    key={delta}
-                                    type="button"
-                                    className="sc-btn sc-btn-ghost sc-btn-sm"
-                                    aria-label={`Move ${ser.name} ${delta < 0 ? 'up' : 'down'}`}
-                                    title={plot.kind === 'xy' ? (delta < 0 ? 'Move up' : 'Move down') : delta < 0 ? 'Move left on the graph' : 'Move right on the graph'}
-                                    data-testid={`series-move-${delta < 0 ? 'up' : 'down'}-${idx}`}
-                                    disabled={delta < 0 ? idx === 0 : idx === seriesRows.length - 1}
-                                    style={{ height: 20, padding: '0 4px', minWidth: 0 }}
-                                    onClick={() =>
-                                      setSeriesOrder((t, order) => moveSeries(t, order, ser.id, delta), `Moved ${ser.name} on the graph`)
-                                    }
-                                  >
-                                    {delta < 0 ? '↑' : '↓'}
-                                  </button>
-                                ))}
-                              <input
-                                type="color"
-                                aria-label={`${ser.name} color`}
-                                data-testid={`series-color-${idx}`}
-                                value={/^#[0-9a-f]{6}$/i.test(curColor) ? curColor : '#0072B2'}
-                                onChange={(e) =>
-                                  updateSeriesStyleById(
-                                    ser.id,
-                                    { color: e.target.value },
-                                    `Set ${ser.name} color to ${e.target.value}`,
-                                  )
-                                }
-                                style={{
-                                  width: 22,
-                                  height: 20,
-                                  padding: 0,
-                                  border: '1px solid var(--edge)',
-                                  borderRadius: 4,
-                                  background: 'transparent',
-                                  cursor: 'pointer',
-                                }}
-                              />
-                              {hasCustomSeriesStyle(ov) && (
-                                <button
-                                  type="button"
-                                  className="sc-btn sc-btn-ghost sc-btn-sm"
-                                  title={`Reset ${ser.name} style to palette default`}
-                                  style={{ height: 20, padding: '0 5px', fontSize: 10 }}
-                                  onClick={() =>
-                                    updateSeriesStyleById(
-                                      ser.id,
-                                      {
-                                        color: undefined,
-                                        symbol: undefined,
-                                        lineStyle: undefined,
-                                        symbolSizePt: undefined,
-                                        ...CLEARED_SYMBOL_STYLE,
-                                      },
-                                      `Reset ${ser.name} style`,
-                                    )
-                                  }
-                                >
-                                  Reset
-                                </button>
-                              )}
-                            </div>
-                          </div>
-                          <div
-                            style={{
-                              display: 'grid',
-                              gridTemplateColumns:
-                                plot.kind === 'xy' || plot.kind === 'survival'
-                                  ? 'minmax(0, 1fr) minmax(0, 1fr) 58px'
-                                  : 'minmax(0, 1fr) 58px',
-                              gap: 5,
-                            }}
-                          >
-                            <select
-                              className="sc-select"
-                              aria-label={`${ser.name} symbol shape`}
-                              data-testid={`series-symbol-${idx}`}
-                              value={ov?.symbol ?? ''}
-                              onChange={(e) =>
-                                updateSeriesStyleById(
-                                  ser.id,
-                                  {
-                                    symbol:
-                                      e.target.value === ''
-                                        ? undefined
-                                        : (e.target.value as PlotMarkerShape),
-                                  },
-                                  `Set ${ser.name} symbol to ${e.target.value || 'auto'}`,
-                                )
-                              }
-                              style={{ height: 22, fontSize: 11 }}
-                            >
-                              <option value="">Symbol: Auto</option>
-                              {MARKER_SHAPE_OPTIONS.map((opt) => (
-                                <option key={opt.id} value={opt.id}>
-                                  {opt.label}
-                                </option>
-                              ))}
-                            </select>
-                            {(plot.kind === 'xy' || plot.kind === 'survival') && (
-                              <select
-                                className="sc-select"
-                                aria-label={`${ser.name} line style`}
-                                value={ov?.lineStyle ?? ''}
-                                onChange={(e) =>
-                                  updateSeriesStyleById(
-                                    ser.id,
-                                    {
-                                      lineStyle:
-                                        e.target.value === ''
-                                          ? undefined
-                                          : (e.target.value as SeriesStyleOverride['lineStyle']),
-                                    },
-                                    `Set ${ser.name} line style`,
-                                  )
-                                }
-                                style={{ height: 22, fontSize: 11 }}
-                              >
-                                <option value="">Line: Auto</option>
-                                <option value="solid">Solid</option>
-                                <option value="dashed">Dashed</option>
-                                <option value="dotted">Dotted</option>
-                                <option value="none">None</option>
-                              </select>
-                            )}
-                            <label
-                              className="sc-row"
-                              style={{ gap: 2, fontSize: 11 }}
-                              title={`Symbol size of ${ser.name} in pt. Empty: the graph's size (${symbolSizePt} pt).`}
-                            >
-                              <input
-                                type="number"
-                                min={0.5}
-                                max={20}
-                                step={0.5}
-                                className="sc-input"
-                                aria-label={`${ser.name} symbol size in points`}
-                                data-testid={`series-symbol-size-${idx}`}
-                                placeholder={String(symbolSizePt)}
-                                value={ov?.symbolSizePt ?? ''}
-                                onChange={(e) => {
-                                  const v = Number(e.target.value);
-                                  updateSeriesStyleById(ser.id, {
-                                    symbolSizePt:
-                                      e.target.value === '' || !Number.isFinite(v) || v <= 0 ? undefined : v,
-                                  });
-                                }}
-                                style={{ height: 22, fontSize: 11, width: '100%', padding: '0 3px' }}
-                              />
-                              <span className="sc-field-unit">pt</span>
-                            </label>
-                          </div>
-                          {drawsSeriesSymbols && (
-                            <SeriesSymbolStyleControls
-                              name={ser.name}
-                              index={idx}
-                              override={ov}
-                              seriesColor={curColor}
-                              onChange={(patch, summary) => updateSeriesStyleById(ser.id, patch, summary)}
-                            />
-                          )}
-                          {canReorder && sourceTable && (
-                            <div className="sc-row" style={{ gap: 4, fontSize: 11, color: 'var(--mute)' }}>
-                              <span>Apply to all:</span>
-                              {(
-                                [
-                                  { id: 'symbol', label: 'Symbol', color: false, title: `Give every group ${ser.name}'s symbol: shape, size, open or filled, fill and edge. Each keeps its own color.` },
-                                  { id: 'symbol-color', label: 'Symbol + color', color: true, title: `Give every group ${ser.name}'s symbol and its color` },
-                                ] as const
-                              ).map((opt) => (
-                                <button
-                                  key={opt.id}
-                                  type="button"
-                                  className="sc-btn sc-btn-ghost sc-btn-sm"
-                                  data-testid={`series-apply-${opt.id}-${idx}`}
-                                  title={opt.title}
-                                  style={{ height: 20, padding: '0 5px', fontSize: 11 }}
-                                  onClick={() =>
-                                    s.updatePlot(
-                                      plot.id,
-                                      (p) => withSeriesLookForAll(p, sourceTable, ser.id, { color: opt.color }),
-                                      `Applied ${ser.name}'s symbol${opt.color ? ' and color' : ''} to all groups`,
-                                    )
-                                  }
-                                >
-                                  {opt.label}
-                                </button>
-                              ))}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
-                  </div>
-                </SubAccordion>
-              )}
             </CollapsibleSection>
+            )}
 
             {/* 4. Significance Brackets */}
+            {settings.brackets && (
             <CollapsibleSection
               id="brackets"
               title="Significance"
-              badge={plot.autoBrackets !== false ? 'Auto' : 'Manual'}
+              badge={settings.brackets === 'auto' ? (plot.autoBrackets !== false ? 'Auto' : 'Manual') : String(plot.brackets.length)}
               open={isOpen('brackets')}
               highlighted={s.focusedInspectorSection === 'brackets'}
               onToggle={() => toggle('brackets')}
@@ -1963,16 +1685,22 @@ function PlotInspector({
                 </div>
               </div>
 
-              <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
-                <input
-                  type="checkbox"
-                  checked={plot.autoBrackets !== false}
-                  onChange={(e) =>
-                    s.updatePlot(plot.id, (p) => ({ ...p, autoBrackets: e.target.checked }))
-                  }
-                />
-                <span>Auto-bind from analysis</span>
-              </label>
+              {settings.brackets === 'auto' ? (
+                <label className="sc-row" style={{ gap: 6, fontSize: 12, cursor: 'pointer' }}>
+                  <input
+                    type="checkbox"
+                    checked={plot.autoBrackets !== false}
+                    onChange={(e) => editPlot((p) => ({ ...p, autoBrackets: e.target.checked }))}
+                  />
+                  <span>Auto-bind from analysis</span>
+                </label>
+              ) : (
+                plot.brackets.length === 0 && (
+                  <span className="sc-section-muted" style={{ fontSize: 11, lineHeight: 1.4 }}>
+                    Add a bracket with the button above the graph, then pick the two bars it joins here.
+                  </span>
+                )
+              )}
 
               {plot.brackets.length > 0 && (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 2 }}>
@@ -1984,9 +1712,9 @@ function PlotInspector({
                         ).get(br.comparisonId)
                       : undefined;
                     const nameA =
-                      seriesEntries.find((se) => se.id === br.groupAId)?.name ?? (br.groupAId || 'Group A');
+                      joinable.find((se) => se.id === br.groupAId)?.name ?? (br.groupAId || 'Group A');
                     const nameB =
-                      seriesEntries.find((se) => se.id === br.groupBId)?.name ?? (br.groupBId || 'Group B');
+                      joinable.find((se) => se.id === br.groupBId)?.name ?? (br.groupBId || 'Group B');
                     return (
                       <div
                         key={br.id}
@@ -2054,7 +1782,7 @@ function PlotInspector({
                           </button>
                         </div>
 
-                        {seriesEntries.length >= 2 && !br.comparisonId && (
+                        {joinable.length >= 2 && !br.comparisonId && (
                           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
                             <select
                               className="sc-select"
@@ -2070,7 +1798,7 @@ function PlotInspector({
                               }
                               style={{ height: 22, fontSize: 10.5 }}
                             >
-                              {seriesEntries.map((se) => (
+                              {joinable.map((se) => (
                                 <option key={se.id} value={se.id}>
                                   {se.name}
                                 </option>
@@ -2090,7 +1818,7 @@ function PlotInspector({
                               }
                               style={{ height: 22, fontSize: 10.5 }}
                             >
-                              {seriesEntries.map((se) => (
+                              {joinable.map((se) => (
                                 <option key={se.id} value={se.id}>
                                   {se.name}
                                 </option>
@@ -2213,72 +1941,19 @@ function PlotInspector({
                 </div>
               )}
             </CollapsibleSection>
+            )}
 
             {/* 5. Legend */}
+            {settings.legend && (
             <CollapsibleSection
               id="legend"
               title="Legend"
-              badge={plot.legend.visible ? plot.legend.position.replace('_', ' ') : 'Hidden'}
+              badge={settings.legend === 'corners' ? legendPlaceLabel(plot) : plot.legend.visible ? 'Shown' : 'Hidden'}
               open={isOpen('legend')}
               highlighted={s.focusedInspectorSection === 'legend'}
               onToggle={() => toggle('legend')}
             >
-              <div className="sc-row" style={{ gap: 14 }}>
-                <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={plot.legend.visible}
-                    onChange={(e) =>
-                      s.updatePlot(plot.id, (p) => ({
-                        ...p,
-                        legend: { ...p.legend, visible: e.target.checked },
-                      }))
-                    }
-                  />
-                  <span>Visible</span>
-                </label>
-
-                <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
-                  <input
-                    type="checkbox"
-                    checked={Boolean(plot.legend.frame)}
-                    onChange={(e) =>
-                      s.updatePlot(plot.id, (p) => ({
-                        ...p,
-                        legend: { ...p.legend, frame: e.target.checked },
-                      }))
-                    }
-                  />
-                  <span>Frame</span>
-                </label>
-              </div>
-
-              <div className="sc-field-row-2">
-                <span className="sc-field-label">Anchor</span>
-                <select
-                  className="sc-select"
-                  aria-label="Legend anchor"
-                  value={plot.legend.position}
-                  onChange={(e) =>
-                    s.updatePlot(plot.id, (p) => ({
-                      ...p,
-                      legend: {
-                        ...p.legend,
-                        position: e.target.value as LegendSpec['position'],
-                        offsetMm: e.target.value === 'custom' ? p.legend.offsetMm : undefined,
-                      },
-                    }))
-                  }
-                >
-                  <option value="top_right">Top Right</option>
-                  <option value="top_left">Top Left</option>
-                  <option value="bottom_right">Bottom Right</option>
-                  <option value="bottom_left">Bottom Left</option>
-                  <option value="outside_right">Outside Right</option>
-                  <option value="outside_top">Outside Top</option>
-                  <option value="custom">Custom (Dragged)</option>
-                </select>
-              </div>
+              <LegendPlaceControls plot={plot} corners={settings.legend === 'corners'} onPlot={editPlot} />
               <LegendPositionReset
                 plot={plot}
                 onUpdate={(fn, summary) => s.updatePlot(plot.id, fn, summary)}
@@ -2369,8 +2044,7 @@ function PlotInspector({
                 </div>
               </SubAccordion>
             </CollapsibleSection>
-
-            </>)}
+            )}
 
             {/* 6. Title & Annotations */}
             <CollapsibleSection
@@ -2397,7 +2071,7 @@ function PlotInspector({
                 plot.referenceLines.length === 0 &&
                 plot.insets.length === 0 && (
                   <div className="sc-section-muted" style={{ fontSize: 11, color: 'var(--mute)' }}>
-                    Use the canvas bar to add text callouts, reference lines, or zoom insets.
+                    Use the canvas bar to add text callouts{settings.referenceLines.length > 0 ? ' or reference lines' : ''}.
                   </div>
                 )}
 
@@ -2456,8 +2130,8 @@ function PlotInspector({
                       value={rl.axis}
                       onChange={(e) => patchRl({ axis: e.target.value as 'x' | 'y' }, 'Changed reference line direction')}
                     >
-                      <option value="y">Horizontal at</option>
-                      <option value="x">Vertical at</option>
+                      {(settings.referenceLines.includes('y') || rl.axis === 'y') && <option value="y">Horizontal at</option>}
+                      {(settings.referenceLines.includes('x') || rl.axis === 'x') && <option value="x">Vertical at</option>}
                     </select>
                     <NumField ariaLabel="Line position" width={56} value={rl.value} onCommit={(v) => patchRl({ value: v ?? 0 }, 'Moved reference line')} />
                     <button
@@ -2517,10 +2191,16 @@ function PlotInspector({
 
         {activeTab === 'axes_fit' && (
           <div key="tab-axes-fit" className="sc-view-enter">
+            {!settings.xAxis && !settings.yAxis && (
+              <div className="sc-section-muted" style={{ padding: '10px 12px', fontSize: 12 }} data-testid="no-axes">
+                This graph has no axes.
+              </div>
+            )}
+            {settings.xAxis && (
             <CollapsibleSection
               id="x_axis"
               title="X Axis"
-              badge={plot.xAxis.scale}
+              badge={settings.xAxis.scale ? plot.xAxis.scale : undefined}
               open={isOpen('x_axis')}
               highlighted={s.focusedInspectorSection === 'x_axis'}
               onToggle={() => toggle('x_axis')}
@@ -2528,6 +2208,7 @@ function PlotInspector({
               <AxisEditor
                 axis={plot.xAxis}
                 axisKey="x"
+                settings={settings.xAxis}
                 onChange={(xAxis) => s.updatePlot(plot.id, (p) => ({ ...p, xAxis }))}
               />
               <AxisDisplayControls
@@ -2537,13 +2218,14 @@ function PlotInspector({
                 onUpdate={(fn, summary) => s.updatePlot(plot.id, fn, summary)}
               />
             </CollapsibleSection>
+            )}
 
             {/* Forest plots and event rasters have rows, not a Y axis. */}
-            {plot.kind !== 'forest' && plot.kind !== 'raster' && (
+            {settings.yAxis && (
             <CollapsibleSection
               id="y_axis"
               title="Y Axis"
-              badge={plot.yAxis.scale}
+              badge={settings.yAxis.scale ? plot.yAxis.scale : undefined}
               open={isOpen('y_axis')}
               highlighted={s.focusedInspectorSection === 'y_axis'}
               onToggle={() => toggle('y_axis')}
@@ -2551,6 +2233,7 @@ function PlotInspector({
               <AxisEditor
                 axis={plot.yAxis}
                 axisKey="y"
+                settings={settings.yAxis}
                 onChange={(yAxis) => s.updatePlot(plot.id, (p) => ({ ...p, yAxis }))}
               />
               <AxisDisplayControls
@@ -2819,7 +2502,7 @@ function PlotInspector({
                   })}
                 </SubAccordion>
               </CollapsibleSection>
-            ) : (
+            ) : plot.kind === 'xy' && (
               <div
                 style={{
                   margin: '12px',
@@ -2992,6 +2675,7 @@ function PlotInspector({
                 <span className="sc-field-unit">pt</span>
               </div>
 
+              {settings.series.line && (
               <div className="sc-field-row">
                 <span className="sc-field-label">Stroke Width</span>
                 <input
@@ -3001,18 +2685,17 @@ function PlotInspector({
                   max="4"
                   className="sc-input"
                   aria-label="Series stroke width pt"
-                  placeholder="4"
-                  value={primarySeriesOverride?.lineWidthPt ?? ''}
+                  placeholder={lineWidths.size > 1 ? 'mixed' : 'auto'}
+                  value={lineWidths.size === 1 ? ([...lineWidths][0] ?? '') : ''}
                   onChange={(e) =>
-                    updatePrimarySeriesStyle({
-                      lineWidthPt: e.target.value === '' ? undefined : Number(e.target.value),
-                    })
+                    setLineWidth(e.target.value === '' ? undefined : Number(e.target.value))
                   }
                 />
                 <span className="sc-field-unit">pt</span>
               </div>
+              )}
 
-              {symbolSizeRow}
+              {settings.symbolSize && symbolSizeRow}
             </SubAccordion>
 
             {/* Primary Vector & Raster Downloads */}

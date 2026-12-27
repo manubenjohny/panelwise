@@ -234,6 +234,9 @@ export function translateSceneInto(
   if (box && doc.metadata) {
     doc.metadata.plotBoxMm = { x: box.x + dx, y: box.y + dy, width: box.width, height: box.height };
   }
+  if (doc.metadata?.seriesSlots) {
+    doc.metadata.seriesSlots = doc.metadata.seriesSlots.map((s) => ({ ...s, xMm: s.xMm + dx }));
+  }
   return doc;
 }
 

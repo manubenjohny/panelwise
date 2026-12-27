@@ -27,7 +27,8 @@ import {
   pictureLevelsLinear,
   plotAnalysisIds,
   primaryTraceChannel,
-  tableInSeriesOrder,
+  seriesOnGraph,
+  tableOnGraph,
   TRACE_TIME_UNIT_LABEL,
   type SceneDocument,
 } from '@sigcurve/stat-core';
@@ -306,15 +307,16 @@ function describeRoc(ctx: LegendContext, plot: PlotSpec): { text: string; nText?
   if (!linked || linked.result.kind !== 'roc' || linked.result.curves.length === 0) return null;
   const res = linked.result;
   const level = Math.round((1 - res.alpha) * 100);
-  const curves = res.curves.map(
-    (c) => `${c.name}, area under the curve ${c.auc.toFixed(2)} (${level}% CI ${c.ciLower.toFixed(2)}–${Math.min(1, c.ciUpper).toFixed(2)})`,
+  const drawn = seriesOnGraph(plot, res.curves);
+  const curves = drawn.map(
+    (c) => `${seriesName(plot, c.id, c.name)}, area under the curve ${c.auc.toFixed(2)} (${level}% CI ${c.ciLower.toFixed(2)}–${Math.min(1, c.ciUpper).toFixed(2)})`,
   );
-  const ns = res.curves.map((c) => `${c.nControl} controls and ${c.nCase} cases`);
+  const ns = drawn.map((c) => `${c.nControl} controls and ${c.nCase} cases`);
   const nText = new Set(ns).size === 1 ? `n = ${ns[0]}` : undefined;
   const parts = [`ROC curve${curves.length > 1 ? 's' : ''}: ${curves.join('; ')}`];
   if (nText) parts.push(nText);
   let text = sentence(parts.join('; '));
-  if (res.comparison) {
+  if (res.comparison && [res.comparison.curveAId, res.comparison.curveBId].every((id) => drawn.some((c) => c.id === id))) {
     text += ` Areas compared with the DeLong test; ${formatP(res.comparison.pValue)}.`;
   }
   return { text, ...(nText ? { nText } : {}) };
@@ -322,7 +324,7 @@ function describeRoc(ctx: LegendContext, plot: PlotSpec): { text: string; nText?
 
 /** "Peak current against step voltage", "Peak amplitude for Control and TTX". */
 function whatIsPlotted(plot: PlotSpec, source: DataTable | undefined): string {
-  const table = source && tableInSeriesOrder(source, plot.seriesOrder);
+  const table = source && tableOnGraph(plot, source);
   const y = stripUnits(plot.yAxis?.title) || stripUnits(tableYTitle(table));
   const x = stripUnits(plot.xAxis?.title) || stripUnits(table?.kind === 'xy' ? table.xTitle : undefined);
   const fallback = plot.title?.trim() || plot.name.trim() || (table ? graphTypeLabel(plot, table) : 'Graph');
@@ -341,9 +343,9 @@ function whatIsPlotted(plot: PlotSpec, source: DataTable | undefined): string {
       return `${y || fallback}${by ? ` by ${lowerFirst(by)}` : ''} for ${groups}`;
     }
     case 'nested':
-      return `${y || fallback} for ${joinList(table.groups.map((g) => g.name))}`;
+      return `${y || fallback} for ${joinList(table.groups.map((g) => seriesName(plot, g.id, g.name)))}`;
     case 'survival':
-      return `${plot.kind === 'survival' ? 'Kaplan–Meier survival curves' : fallback} for ${joinList(table.arms.map((a) => a.name))}`;
+      return `${plot.kind === 'survival' ? 'Kaplan–Meier survival curves' : fallback} for ${joinList(table.arms.map((a) => seriesName(plot, a.id, a.name)))}`;
     default:
       return y && x && plot.kind === 'xy' ? `${y} against ${lowerFirst(x)}` : fallback;
   }
@@ -430,13 +432,13 @@ function perGroupText(groups: ReadonlyArray<{ label: string; n: number }>): stri
 
 /** n as the legend writes it; undefined when it cannot be told from the table. */
 function describeN(source: DataTable, plot: PlotSpec): string | undefined {
-  const table = tableInSeriesOrder(source, plot.seriesOrder);
+  const table = tableOnGraph(plot, source);
   switch (table.kind) {
     case 'column':
       return perGroupText(table.columns.map((c) => ({ label: seriesName(plot, c.id, c.name), n: countValues(table, c.id, 0, c.values) })));
     case 'multiple_variables': {
       const cols = table.columns.filter((c) => c.kind === 'numeric');
-      return perGroupText(cols.map((c) => ({ label: c.name, n: countValues(table, c.id, 0, c.values) })));
+      return perGroupText(cols.map((c) => ({ label: seriesName(plot, c.id, c.name), n: countValues(table, c.id, 0, c.values) })));
     }
     case 'xy': {
       const visible = table.series.filter((s) => plot.seriesStyles?.find((st) => st.seriesId === s.id)?.visible !== false);
@@ -490,7 +492,7 @@ function describeN(source: DataTable, plot: PlotSpec): string | undefined {
           if (n > 0) bio += 1;
           tech += n;
         });
-        return { label: g.name, bio, tech };
+        return { label: seriesName(plot, g.id, g.name), bio, tech };
       });
       const used = groups.filter((g) => g.tech > 0);
       if (used.length === 0) return undefined;
@@ -511,7 +513,7 @@ function describeN(source: DataTable, plot: PlotSpec): string | undefined {
           n += 1;
           if (arm.status[r] === 1) events += 1;
         }
-        return { label: arm.name || `Group ${ai + 1}`, n, events };
+        return { label: seriesName(plot, arm.id, arm.name) || `Group ${ai + 1}`, n, events };
       });
       const used = arms.filter((a) => a.n > 0);
       if (used.length === 0) return undefined;

@@ -49,6 +49,8 @@ export interface SceneAxisSpec {
   categories?: string[];
   /** Custom explicit major tick values */
   explicitTicks?: number[];
+  /** Distance between major ticks on a linear axis (at its multiples). A step too small for the range is ignored. */
+  tickStep?: number;
   /** Optional unit suffix */
   unit?: string;
   /** Optional tick number format */
@@ -626,6 +628,38 @@ export function computeNiceLinearTicks(
   return { min: niceMin, max: niceMax, step, ticks };
 }
 
+/** Most ticks an axis is given: a step that needs more is too small for its range. */
+const MAX_STEPPED_TICKS = 101;
+
+/** The multiples of `step` from `lo` to `hi`, or null when there would be too many. */
+function multiplesBetween(step: number, lo: number, hi: number): number[] | null {
+  const first = Math.ceil(lo / step - 1e-9);
+  const last = Math.floor(hi / step + 1e-9);
+  if (!Number.isFinite(first) || !Number.isFinite(last) || last - first + 1 > MAX_STEPPED_TICKS) return null;
+  const out: number[] = [];
+  for (let i = first; i <= last; i++) out.push(i === 0 ? 0 : Number((i * step).toPrecision(12)));
+  return out;
+}
+
+/** A linear axis with major ticks every `spec.tickStep`; null without a usable step. */
+function steppedTicks(
+  dataMin: number,
+  dataMax: number,
+  spec: SceneAxisSpec,
+): { min: number; max: number; step: number; ticks: number[] } | null {
+  const step = spec.tickStep;
+  if (!step || !Number.isFinite(step) || step <= 0) return null;
+  let lo = spec.min ?? (spec.includeZero ? Math.min(0, dataMin) : dataMin);
+  let hi = spec.max ?? (spec.includeZero ? Math.max(0, dataMax) : dataMax);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) return null;
+  if (spec.min === undefined) lo = Math.floor(lo / step + 1e-9) * step;
+  if (spec.max === undefined) hi = Math.ceil(hi / step - 1e-9) * step;
+  if (hi <= lo) hi = lo + step;
+  const ticks = multiplesBetween(step, lo, hi);
+  if (!ticks || ticks.length === 0) return null;
+  return { min: spec.min ?? Number(lo.toPrecision(12)), max: spec.max ?? Number(hi.toPrecision(12)), step, ticks };
+}
+
 /**
  * Create a physical-mm AxisMapper supporting linear, log10, log2, and split axis breaks.
  * Note: For Y-axis in SVG coordinates (origin top-left), pass rangeStartMm = bottomY and rangeEndMm = topY.
@@ -762,14 +796,12 @@ export function createAxisMapper(
   }
 
   // Linear scale (with optional split axis break!)
-  let nice = computeNiceLinearTicks(
-    spec.min ?? dataMin,
-    spec.max ?? dataMax,
-    targetTicks,
-    spec.includeZero ?? false,
-  );
+  const stepped = steppedTicks(dataMin, dataMax, spec);
+  let nice =
+    stepped ??
+    computeNiceLinearTicks(spec.min ?? dataMin, spec.max ?? dataMax, targetTicks, spec.includeZero ?? false);
   // "Integer" numbers: ticks fall on whole numbers (a 0.5 step would need decimals to be named).
-  if (spec.tickFormat === 'integer' && !spec.explicitTicks && nice.step < 1) {
+  if (spec.tickFormat === 'integer' && (stepped || !spec.explicitTicks) && nice.step < 1) {
     const lo = Math.floor(nice.min + 1e-9);
     const hi = Math.max(lo + 1, Math.ceil(nice.max - 1e-9));
     const ticks: number[] = [];
@@ -802,15 +834,15 @@ export function createAxisMapper(
       return lowerEndMm + dir * (gapMm / 2);
     };
 
-    const lowTicks = computeNiceLinearTicks(domMin, brk.start, 3, false);
-    const highTicks = computeNiceLinearTicks(brk.end, domMax, 4, false);
+    const lowTicks = (stepped && multiplesBetween(stepped.step, domMin, brk.start)) ?? computeNiceLinearTicks(domMin, brk.start, 3, false).ticks;
+    const highTicks = (stepped && multiplesBetween(stepped.step, brk.end, domMax)) ?? computeNiceLinearTicks(brk.end, domMax, 4, false).ticks;
     const ticks: ComputedTick[] = [];
-    for (const v of lowTicks.ticks) {
+    for (const v of lowTicks) {
       if (v >= domMin - 1e-9 && v <= brk.start + 1e-9) {
         ticks.push({ value: v, positionMm: toMm(v), label: '', major: true });
       }
     }
-    for (const v of highTicks.ticks) {
+    for (const v of highTicks) {
       if (v >= brk.end - 1e-9 && v <= domMax + 1e-9) {
         ticks.push({ value: v, positionMm: toMm(v), label: '', major: true });
       }
@@ -845,7 +877,7 @@ export function createAxisMapper(
 
   const tol = useHalfScale ? 0 : Math.max(1e-9, Math.abs(domSpan) * 1e-9);
   const majorValues =
-    spec.explicitTicks ?? nice.ticks.filter((v) => v >= domMin - tol && v <= domMax + tol);
+    (stepped ? undefined : spec.explicitTicks) ?? nice.ticks.filter((v) => v >= domMin - tol && v <= domMax + tol);
   const ticks: ComputedTick[] = [];
   let lastMajorPosMm: number | null = null;
   for (const v of majorValues) {
@@ -1946,6 +1978,11 @@ export interface LegendItem {
    * `color` with a thin white edge.
    */
   markerStyle?: SceneStyle;
+  /** Colour and width of the swatch's line, when the data set's line has its own. */
+  lineColor?: string;
+  lineWidthMm?: number;
+  /** Fill and outline of a 'square' swatch, when the data set's bar has its own. */
+  swatchStyle?: SceneStyle;
 }
 
 export interface ComputedLegendMetrics {
@@ -2061,6 +2098,68 @@ export function estimateLegendMetricsMm(
   };
 }
 
+/**
+ * A legend above the plot: its entries side by side, on as many rows as the width needs, with where
+ * each one starts (mm from the legend's own corner).
+ */
+export function legendRowMetricsMm(
+  items: readonly LegendItem[],
+  fontSizePt: number,
+  maxWidthMm: number,
+  maxHeightMm = Infinity,
+): ComputedLegendMetrics & { at: Array<{ xMm: number; yMm: number }> } {
+  const m = estimateLegendMetricsMm(items, fontSizePt, { maxWidthMm });
+  const chromeW = m.swatchW + 1.8;
+  const gapMm = 3.0;
+  const rowGapMm = 0.5;
+  const entryW = (lines: readonly string[]) => chromeW + maxOfAll(0, lines.map((l) => estimateTextWidthMm(l, m.fontSizePt)));
+  const lay = (list: ReadonlyArray<{ lines: string[] }>) => {
+    const at: Array<{ xMm: number; yMm: number }> = [];
+    let x = m.padX;
+    let y = m.padY;
+    let rowH = 0;
+    let right = 0;
+    for (const { lines } of list) {
+      const w = entryW(lines);
+      if (x > m.padX && x + w + m.padX > maxWidthMm) {
+        x = m.padX;
+        y += rowH + rowGapMm;
+        rowH = 0;
+      }
+      at.push({ xMm: x, yMm: y });
+      right = Math.max(right, x + w);
+      rowH = Math.max(rowH, lines.length * m.lineHeightMm);
+      x += w + gapMm;
+    }
+    return { at, widthMm: right + m.padX, heightMm: y + rowH + m.padY };
+  };
+  let wrappedItems = m.wrappedItems;
+  let laid = lay(wrappedItems);
+  // More entries than there is room for: the last ones are counted instead.
+  for (let kept = items.length - 1; laid.heightMm > maxHeightMm && kept >= 1; kept--) {
+    const label = `+ ${items.length - kept} more`;
+    wrappedItems = [...m.wrappedItems.slice(0, kept), { item: { label, color: '#62626B', swatch: 'none' }, lines: [label] }];
+    laid = lay(wrappedItems);
+  }
+  return { ...m, wrappedItems, ...laid };
+}
+
+/** The most room a legend above the plot takes, so the graph below stays readable. */
+const legendRowsLimitMm = (heightMm: number) => Math.max(8, heightMm * 0.35);
+
+/** Top margin of a graph: its title's, and the legend's when it stands above the plot. */
+export function topMarginWithLegendMm(
+  titleLayout: { lines: readonly string[]; marginTopMm: number },
+  legendAbove: readonly LegendItem[] | null,
+  typo: Pick<TypographySpec, 'legendSizePt'>,
+  widthMm: number,
+  heightMm: number,
+): number {
+  if (!legendAbove || legendAbove.length === 0) return titleLayout.marginTopMm;
+  const legH = legendRowMetricsMm(legendAbove, typo.legendSizePt, widthMm - 2.0, legendRowsLimitMm(heightMm)).heightMm;
+  return titleLayout.lines.length > 0 ? titleLayout.marginTopMm + legH : Math.max(titleLayout.marginTopMm, legH + 2.4);
+}
+
 /** Render a clean legend box on the `legend` layer, supporting direct-manipulation overrides & viewBox clamping. */
 export function renderLegendToScene(
   doc: SceneDocument,
@@ -2090,13 +2189,13 @@ export function renderLegendToScene(
       ? Math.max(10, Math.min(doc.heightMm - 2.0, box.height - 2.0))
       : Math.max(10, doc.heightMm - 2.0));
 
-  const metrics = estimateLegendMetricsMm(items, typo.legendSizePt, {
-    maxWidthMm: defaultMaxW,
-    maxHeightMm: defaultMaxH,
-  });
+  const rows = pos === 'top' ? legendRowMetricsMm(items, typo.legendSizePt, doc.widthMm - 2.0, legendRowsLimitMm(doc.heightMm)) : null;
+  const metrics =
+    rows ?? estimateLegendMetricsMm(items, typo.legendSizePt, { maxWidthMm: defaultMaxW, maxHeightMm: defaultMaxH });
   const { widthMm: legW, heightMm: legH, fontSizePt: legFontPt, lineHeightMm, itemGapMm, padX, padY, swatchW, wrappedItems } =
     metrics;
 
+  const topBandMm = doc.metadata?.axisPlacement?.topBandMm ?? 0;
   let lx = box.x + box.width - legW - 1.5;
   let ly = box.y + 1.5;
   if (pos === 'top-left') {
@@ -2115,7 +2214,7 @@ export function renderLegendToScene(
   } else if (pos === 'top') {
     // Above an X axis drawn along the top.
     lx = box.x;
-    ly = Math.max(1.5, box.y - (doc.metadata?.axisPlacement?.topBandMm ?? 0) - legH - 1.2);
+    ly = box.y - topBandMm - legH - 1.2;
   }
 
   const hasOverrideX = options.overrideXMm !== undefined && Number.isFinite(options.overrideXMm);
@@ -2139,7 +2238,9 @@ export function renderLegendToScene(
   if (isInsideBox && !hasOverrideY) {
     const minBoxY = Math.min(box.y + 1.0, maxViewY);
     ly = Math.max(minBoxY, Math.min(maxViewY, ly));
-  } else {
+  } else if (pos !== 'top' || topBandMm === 0 || hasOverrideY) {
+    // (Above an X axis along the top it may reach past the edge: the graph is then laid out again
+    // with room for both, see axisStyleInsets.)
     ly = Math.max(1.0, Math.min(maxViewY, ly));
   }
 
@@ -2162,8 +2263,9 @@ export function renderLegendToScene(
   let cursorY = ly + padY;
   for (let i = 0; i < wrappedItems.length; i++) {
     const { item: it, lines } = wrappedItems[i];
+    if (rows) cursorY = ly + rows.at[i]!.yMm;
     const cy = cursorY + lineHeightMm * 0.5;
-    const sx = lx + padX;
+    const sx = lx + (rows ? rows.at[i]!.xMm : padX);
     if (it.swatch === 'line' || it.swatch === 'dashed' || it.swatch === 'line-circle') {
       children.push({
         kind: 'line',
@@ -2171,8 +2273,8 @@ export function renderLegendToScene(
         y1: cy,
         x2: sx + swatchW,
         y2: cy,
-        stroke: it.color,
-        strokeWidth: Math.max(0.45, typo.dataLineWidthMm),
+        stroke: it.lineColor ?? it.color,
+        strokeWidth: it.lineWidthMm ?? Math.max(0.45, typo.dataLineWidthMm),
         strokeDasharray: it.swatch === 'dashed' ? (it.dashArray ?? [1.2, 0.8]) : it.dashArray,
       });
     }
@@ -2198,9 +2300,7 @@ export function renderLegendToScene(
         y: cy - sz / 2,
         width: sz,
         height: sz,
-        fill: it.color,
-        stroke: typo.inkColor,
-        strokeWidth: 0.15,
+        ...(it.swatchStyle ?? { fill: it.color, stroke: typo.inkColor, strokeWidth: 0.15 }),
       });
     }
 

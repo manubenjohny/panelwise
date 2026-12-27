@@ -2097,6 +2097,8 @@ export const LegendSpecSchema = z.object({
   offsetMm: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
   fontSizePt: z.number().positive().optional(),
   frame: z.boolean().optional(),
+  frameOff: z.boolean().optional(),
+  cornerChosen: z.boolean().optional(),
 });
 
 export const PlotAnnotationSchema = z.object({
@@ -2153,6 +2155,13 @@ export const SeriesStyleOverrideSchema = z.object({
   symbolFillColor: z.string().max(64).optional(),
   symbolEdgeColor: z.string().max(64).optional(),
   symbolEdgeWidthPt: z.number().min(0).max(20).optional(),
+  barFill: z.enum(['filled', 'open']).optional(),
+  barFillColor: z.string().max(64).optional(),
+  barFillOpacity: z.number().min(0).max(1).optional(),
+  barEdgeColor: z.string().max(64).optional(),
+  barEdgeWidthPt: z.number().min(0).max(20).optional(),
+  errorBarColor: z.string().max(64).optional(),
+  lineColor: z.string().max(64).optional(),
   lineStyle: z.enum(['solid', 'dashed', 'dotted', 'none']).optional(),
   lineWidthPt: z.number().min(0).optional(),
   visible: z.boolean().optional(),
@@ -2232,6 +2241,11 @@ export const PlotSpecSchema = z.object({
   fontFamily: z.string().optional(),
   fontSizePt: z.number().positive().optional(),
   symbolSizePt: z.number().positive().finite().optional(),
+  barWidthPct: z.number().min(1).max(100).optional(),
+  errorBarWidthPt: z.number().positive().max(20).optional(),
+  errorCapWidthPt: z.number().min(0).max(200).optional(),
+  errorBarDirection: z.enum(['both', 'up']).optional(),
+  pieHolePct: z.number().min(0).max(95).optional(),
   xAxis: AxisSpecSchema,
   yAxis: AxisSpecSchema,
   showExcludedPoints: z.boolean().optional(),
@@ -2263,6 +2277,13 @@ export const PlotSpecSchema = z.object({
       showMedianLines: z.boolean(),
       showLogRankP: z.boolean(),
       showHazardRatio: z.boolean(),
+    })
+    .optional(),
+  roc: z
+    .object({
+      showCutoff: z.boolean().optional(),
+      showAuc: z.boolean().optional(),
+      showChanceLine: z.boolean().optional(),
     })
     .optional(),
   xy: z
@@ -2306,6 +2327,8 @@ export const PlotSpecSchema = z.object({
       decimals: z.number().int().min(0).max(6).optional(),
       transpose: z.boolean().optional(),
       label: z.string().optional(),
+      rowTitle: z.string().optional(),
+      columnTitle: z.string().optional(),
       cluster: z.enum(['none', 'rows', 'columns', 'both']).optional(),
       distance: z.enum(['euclidean', 'correlation']).optional(),
     })

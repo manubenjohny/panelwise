@@ -14,13 +14,16 @@ import {
   DEFAULT_TYPOGRAPHY,
   computeTitleLayout,
   createAxisMapper,
+  estimateLegendMetricsMm,
   estimateTextWidthMm,
   formatPValueLabel,
   registerPlotClip,
   renderAxesToScene,
   renderLegendToScene,
+  topMarginWithLegendMm,
   renderPlotTitleToScene,
   wrapTextToWidthMm,
+  type AxisMapper,
   type SceneAxisSpec,
   type LegendItem,
   type PlotBoxMm,
@@ -29,8 +32,11 @@ import {
 import {
   PT_TO_MM,
   createEmptySceneDocument,
+  createMarkerNode,
   getOrCreateLayer,
+  type MarkerShape,
   type SceneDocument,
+  type SceneStyle,
 } from './types.js';
 import { maxOfAll, pushAll } from '../math/spread-safe.js';
 
@@ -49,6 +55,10 @@ export interface SurvivalArmRenderData {
   label: string;
   color?: string;
   dashArray?: number[];
+  /** Line width of its curve in mm. Default: the graph's data line width. */
+  lineWidthMm?: number;
+  /** Symbol for its censored subjects. Default: a small tick. */
+  censorMarker?: { shape: MarkerShape; radiusMm: number; style: SceneStyle };
   steps: SurvivalCurveStep[];
   /** Explicit censoring time points (if not encoded via `censored > 0` on steps) */
   censoredTimes?: number[];
@@ -82,8 +92,13 @@ export interface SurvivalPlotRenderInput {
     customLines?: string[];
   };
   palette?: readonly string[];
-  legendPosition?: 'top-right' | 'bottom-left' | 'top-left' | 'bottom-right';
+  showLegend?: boolean;
+  legendPosition?: 'top-right' | 'bottom-left' | 'top-left' | 'bottom-right' | 'right' | 'top';
   legendOverrideMm?: { x: number; y: number };
+  /** Draw a box around the legend. Default: true. */
+  legendFrame?: boolean;
+  /** Draws the graph's reference lines and notes once its axes are known. */
+  decorate?: (doc: SceneDocument, box: PlotBoxMm, xAxis: AxisMapper, yAxis: AxisMapper) => void;
   typography?: Partial<TypographySpec>;
 }
 
@@ -149,7 +164,13 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
   const yMode = input.yMode ?? 'percent';
   const yScale = yMode === 'percent' ? 100 : 1;
 
-  const titleLayout = computeTitleLayout(input.title, widthMm, typo);
+  const legendAsDrawn = input.arms.map((arm): LegendItem => ({ label: arm.label, color: typo.inkColor, swatch: 'line' }));
+  const ownTitle = computeTitleLayout(input.title, widthMm, typo);
+  const legendAbove = input.showLegend !== false && input.legendPosition === 'top' ? legendAsDrawn : null;
+  const titleLayout = {
+    ...ownTitle,
+    marginTopMm: topMarginWithLegendMm(ownTitle, legendAbove, typo, widthMm, input.heightMm ?? 66),
+  };
   const stdRiskRowH = 3.4;
   const stdRiskHeaderGap = 11.2;
   const stdRiskHeaderStep = 3.4;
@@ -166,7 +187,7 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
   const riskHeaderGap = isCompactVertical ? 10.4 : stdRiskHeaderGap;
   const riskHeaderStep = isCompactVertical ? 2.6 : stdRiskHeaderStep;
   const riskBottomPad = isCompactVertical ? 1.4 : stdRiskBottomPad;
-  const marginTop = isCompactVertical
+  const marginTop = isCompactVertical && !legendAbove
     ? input.title
       ? Math.min(titleLayout.marginTopMm, titleLayout.lines.length > 1 ? 9.5 : 6.5)
       : 3.8
@@ -210,7 +231,19 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
     }
   }
 
-  const marginRight = 5.0;
+  const legendRight = input.showLegend !== false && input.legendPosition === 'right' && input.arms.length > 0;
+  const marginRight = legendRight
+    ? Math.min(
+        Math.max(14, widthMm - 15.0 - Math.min(24, widthMm * 0.42)),
+        Math.max(
+          18,
+          estimateLegendMetricsMm(
+            legendAsDrawn,
+            typo.legendSizePt,
+          ).widthMm + 4.0,
+        ),
+      )
+    : 5.0;
 
   // Dynamically compute risk-table arm-label column clearance and left margin
   // so arm labels never crowd the t=0 risk count (edge-to-edge padding >= 4.5 mm).
@@ -349,6 +382,7 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
       color,
       swatch: arm.dashArray ? 'dashed' : 'line',
       dashArray: arm.dashArray,
+      ...(arm.lineWidthMm ? { lineWidthMm: arm.lineWidthMm } : {}),
     });
 
     if (sorted.length === 0) continue;
@@ -413,10 +447,10 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
       points: stepPts,
       fill: 'none',
       stroke: color,
-      strokeWidth: Math.max(0.45, typo.dataLineWidthMm),
+      strokeWidth: arm.lineWidthMm ?? Math.max(0.45, typo.dataLineWidthMm),
       strokeDasharray: arm.dashArray,
       clipId,
-      dataAttr: { role: 'survival-curve', arm: arm.label },
+      dataAttr: { role: 'survival-curve', arm: arm.label, seriesId: arm.id },
     });
 
     // 3. Censoring ticks (`|`) along the step curve
@@ -429,6 +463,16 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
       for (const ct of censorTimes) {
         const cx = xAxis.toMm(ct);
         const sy = yAxis.toMm(evaluateSurvivalAtTime(seq, ct, yScale));
+        if (arm.censorMarker) {
+          pointsLayer.nodes.push(
+            createMarkerNode(arm.censorMarker.shape, cx, sy, arm.censorMarker.radiusMm, {
+              ...arm.censorMarker.style,
+              clipId,
+              dataAttr: { role: 'censor-tick', arm: arm.label, seriesId: arm.id },
+            }),
+          );
+          continue;
+        }
         pointsLayer.nodes.push({
           kind: 'line',
           x1: cx,
@@ -438,7 +482,7 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
           stroke: color,
           strokeWidth: 0.28,
           clipId,
-          dataAttr: { role: 'censor-tick', arm: arm.label },
+          dataAttr: { role: 'censor-tick', arm: arm.label, seriesId: arm.id },
         });
       }
     }
@@ -612,11 +656,16 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
     }
   }
 
-  renderLegendToScene(doc, legendItems, box, typo, {
-    position: input.legendPosition ?? 'top-right',
-    overrideXMm: input.legendOverrideMm?.x,
-    overrideYMm: input.legendOverrideMm?.y,
-  });
+  if (input.showLegend !== false) {
+    renderLegendToScene(doc, legendItems, box, typo, {
+      position: input.legendPosition ?? 'top-right',
+      overrideXMm: input.legendOverrideMm?.x,
+      overrideYMm: input.legendOverrideMm?.y,
+      ...(input.legendFrame === false ? { frame: false } : {}),
+      ...(legendRight ? { maxWidthMm: Math.max(12, marginRight - 3.0) } : {}),
+    });
+  }
+  input.decorate?.(doc, box, xAxis, yAxis);
 
   return doc;
 }

@@ -22,8 +22,10 @@ import {
   layoutSignificanceBrackets,
   renderAxesToScene,
   renderLegendToScene,
+  topMarginWithLegendMm,
   renderPlotTitleToScene,
   renderSignificanceBracketsToScene,
+  type AxisMapper,
   type SceneAxisSpec,
   type LegendItem,
   type PlotBoxMm,
@@ -39,6 +41,7 @@ import {
   type SceneDocument,
 } from './types.js';
 import { tQuantile } from '../math/distributions.js';
+import { errorBarWidthMm, errorCapHalfMm, type GraphBarMeasures } from './bar-style.js';
 import {
   resolveSeriesMarkerStyle,
   sameSeriesSymbolStyle,
@@ -64,6 +67,14 @@ export interface SuperPlotCondition {
    * symbols keep each experiment's colour unless a fill / edge colour is set.
    */
   symbolStyle?: SeriesSymbolStyle;
+  /** Its colour, used instead of the experiments' when the graph is coloured by condition. */
+  color?: string;
+  /** Symbol shape of its experiment means. Default: one shape per experiment. */
+  symbol?: MarkerShape;
+  /** Diameter of its experiment means in pt. Default: `bioMeanSizePt`. */
+  symbolSizePt?: number;
+  /** Colour of this condition's mean line and error bar. Default: the ink colour. */
+  errorBarColor?: string;
 }
 
 export interface SuperPlotRenderInput {
@@ -73,6 +84,11 @@ export interface SuperPlotRenderInput {
   heightMm?: number;
   yAxis?: SceneAxisSpec;
   xLabel?: string;
+  xAxis?: SceneAxisSpec;
+  /** Colour symbols by condition instead of by experiment. */
+  colorByCondition?: boolean;
+  /** Show the individual values. Default: true. */
+  showTechDots?: boolean;
   /** Color palette indexed by biological replicate index (consistent across conditions!) */
   replicateColors?: readonly string[];
   replicateShapes?: readonly MarkerShape[];
@@ -86,14 +102,20 @@ export interface SuperPlotRenderInput {
   bioSummary?: 'mean' | 'median';
   /** Nested error bar across biological means. Default: 'sd' (Mean ± SD). */
   errorBar?: 'sd' | 'sem' | 'ci95' | 'none';
+  /** Error bar line and cap widths (`PlotSpec.errorBarWidthPt`, `errorCapWidthPt`). */
+  measures?: GraphBarMeasures;
   /** Draw subtle paired lines connecting the same biological replicate across conditions. */
   connectPairedReplicates?: boolean;
   /** Show independent biological & technical observation counts below each condition. Default: true. */
   showCounts?: boolean;
   /** Show legend identifying biological replicates (e.g., Donor 1, Donor 2, Donor 3). */
   showLegend?: boolean;
-  legendPosition?: 'top-right' | 'top-left' | 'right' | 'top';
+  legendPosition?: 'top-right' | 'top-left' | 'bottom-right' | 'bottom-left' | 'right' | 'top';
   legendOverrideMm?: { x: number; y: number };
+  /** Draw a box around the legend. Default: true. */
+  legendFrame?: boolean;
+  /** Draws the graph's reference lines and notes once its axes are known. */
+  decorate?: (doc: SceneDocument, box: PlotBoxMm, yAxis: AxisMapper) => void;
   brackets?: Array<{
     id: string;
     groupAIndex: number;
@@ -223,14 +245,17 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
   const sharedSymbolStyle = input.conditions.every((c) => sameSeriesSymbolStyle(c.symbolStyle, firstSymbolStyle))
     ? firstSymbolStyle
     : undefined;
+  const firstSymbol = input.conditions[0]?.symbol;
+  const sharedSymbol = input.conditions.every((c) => c.symbol === firstSymbol) ? firstSymbol : undefined;
   const legendItems: LegendItem[] = [...bioRegistry.values()].map((reg): LegendItem => {
-    const color = bioColors[reg.idx % bioColors.length];
+    // Coloured by condition, the legend tells the experiments apart by symbol only.
+    const color = input.colorByCondition ? typo.mutedColor : bioColors[reg.idx % bioColors.length];
     const markerStyle = seriesLegendMarkerStyle(sharedSymbolStyle, color);
     return {
       label: reg.label,
       color,
       swatch: 'circle',
-      markerShape: bioShapes[reg.idx % bioShapes.length],
+      markerShape: sharedSymbol ?? bioShapes[reg.idx % bioShapes.length],
       ...(markerStyle ? { markerStyle } : {}),
     };
   });
@@ -258,7 +283,13 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
     heightMm,
   );
   const marginLeft = Math.min(widthMm * 0.36, baseMarginLeft + catLayout.extraLeftMm);
-  const marginTop = titleLayout.marginTopMm;
+  const marginTop = topMarginWithLegendMm(
+    titleLayout,
+    input.showLegend !== false && input.legendPosition === 'top' ? legendItems : null,
+    typo,
+    widthMm,
+    heightMm,
+  );
   const marginBottom = (input.xLabel ? 14.5 : 10.0) + catLayout.extraBottomMm;
 
   const box: PlotBoxMm = {
@@ -327,7 +358,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
     box,
     null,
     yAxis,
-    { label: input.xLabel },
+    { ...input.xAxis, label: input.xLabel },
     input.yAxis ?? {},
     typo,
     {
@@ -337,6 +368,13 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
     },
   );
   renderPlotTitleToScene(doc, input.title, typo);
+
+  doc.metadata.seriesSlots = input.conditions.map((c, i) => ({
+    seriesId: c.id,
+    cluster: 0,
+    xMm: condCenters[i]!.xMm - slotW / 2,
+    widthMm: slotW,
+  }));
 
   const pointsLayer = getOrCreateLayer(doc, 'data-points');
   const errorLayer = getOrCreateLayer(doc, 'error-bars');
@@ -355,6 +393,8 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
     const cond = input.conditions[ci];
     const centerX = condCenters[ci].xMm;
     let highestYMm = box.y + box.height;
+    const colorOf = (bioIdx: number): string =>
+      (input.colorByCondition ? cond.color : undefined) ?? bioColors[bioIdx % bioColors.length]!;
 
     // Flatten all technical points in this condition for unified non-overlapping beeswarm
     const flatTech: Array<{
@@ -402,7 +442,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
       const px = centerX + xOffsets[i];
       const py = pt.yMm;
       if (py < highestYMm) highestYMm = py;
-      const color = bioColors[pt.bioIdx % bioColors.length];
+      const color = colorOf(pt.bioIdx);
       if (pt.excluded) {
         pointsLayer.nodes.push(
           createMarkerNode('cross', px, py, techR * 0.95, {
@@ -412,7 +452,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
             dataAttr: { role: 'excluded-point', condition: cond.label },
           }),
         );
-      } else {
+      } else if (input.showTechDots !== false) {
         pointsLayer.nodes.push({
           kind: 'circle',
           cx: px,
@@ -421,7 +461,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
           fill: color,
           fillOpacity: techOpacity,
           stroke: 'none',
-          dataAttr: { role: 'technical-point', condition: cond.label, replicate: pt.bioLabel },
+          dataAttr: { role: 'technical-point', condition: cond.label, replicate: pt.bioLabel, seriesId: cond.id },
         });
       }
     }
@@ -445,51 +485,31 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
       const barHalfW = Math.min(slotW * 0.22, 4.6);
 
       // Horizontal grand mean bar (bold black)
+      const errorColor = cond.errorBarColor || typo.inkColor;
       errorLayer.nodes.push({
         kind: 'line',
         x1: centerX - barHalfW,
         y1: meanY,
         x2: centerX + barHalfW,
         y2: meanY,
-        stroke: typo.inkColor,
+        stroke: errorColor,
         strokeWidth: Math.max(0.5, typo.dataLineWidthMm * 1.25),
         strokeLinecap: 'butt',
       });
 
       if (halfErr > 0) {
         const topY = yAxis.toMm(grandMean + halfErr);
-        const botY = yAxis.toMm(grandMean - halfErr);
-        const capW = Math.min(barHalfW * 0.55, 2.2);
+        const up = input.measures?.errorBarDirection === 'up';
+        const botY = up ? meanY : yAxis.toMm(grandMean - halfErr);
+        const capW = errorCapHalfMm(input.measures, Math.min(barHalfW * 0.55, 2.2));
+        const errorW = errorBarWidthMm(input.measures, Math.max(0.32, typo.axisLineWidthMm * 1.3));
         if (topY < highestYMm) highestYMm = topY;
-        errorLayer.nodes.push(
-          {
-            kind: 'line',
-            x1: centerX,
-            y1: topY,
-            x2: centerX,
-            y2: botY,
-            stroke: typo.inkColor,
-            strokeWidth: Math.max(0.32, typo.axisLineWidthMm * 1.3),
-          },
-          {
-            kind: 'line',
-            x1: centerX - capW,
-            y1: topY,
-            x2: centerX + capW,
-            y2: topY,
-            stroke: typo.inkColor,
-            strokeWidth: Math.max(0.32, typo.axisLineWidthMm * 1.3),
-          },
-          {
-            kind: 'line',
-            x1: centerX - capW,
-            y1: botY,
-            x2: centerX + capW,
-            y2: botY,
-            stroke: typo.inkColor,
-            strokeWidth: Math.max(0.32, typo.axisLineWidthMm * 1.3),
-          },
-        );
+        errorLayer.nodes.push({ kind: 'line', x1: centerX, y1: topY, x2: centerX, y2: botY, stroke: errorColor, strokeWidth: errorW });
+        if (capW > 0) {
+          for (const y of up ? [topY] : [topY, botY]) {
+            errorLayer.nodes.push({ kind: 'line', x1: centerX - capW, y1: y, x2: centerX + capW, y2: y, stroke: errorColor, strokeWidth: errorW });
+          }
+        }
       }
 
       // 3. Render bold biological replicate summary markers on top with crisp 0.75 pt white stroke (VISUAL_DESIGN_SPEC §3)
@@ -503,13 +523,14 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
         const bx = centerX + frac * bioSpread;
         const by = yAxis.toMm(b.value);
         if (by < highestYMm) highestYMm = by;
-        const color = bioColors[b.bioIdx % bioColors.length];
-        const shape = bioShapes[b.bioIdx % bioShapes.length];
+        const color = colorOf(b.bioIdx);
+        const shape = cond.symbol ?? bioShapes[b.bioIdx % bioShapes.length];
+        const meanR = cond.symbolSizePt ? cond.symbolSizePt * 0.5 * PT_TO_MM : bioR;
 
         pointsLayer.nodes.push(
-          createMarkerNode(shape, bx, by, bioR, {
+          createMarkerNode(shape, bx, by, meanR, {
             ...resolveSeriesMarkerStyle(cond.symbolStyle, color, { stroke: '#FFFFFF', strokeWidth: 0.75 * PT_TO_MM }),
-            dataAttr: { role: 'bio-replicate-mean', condition: cond.label, replicate: b.label },
+            dataAttr: { role: 'bio-replicate-mean', condition: cond.label, replicate: b.label, seriesId: cond.id },
           }),
         );
 
@@ -544,7 +565,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
       if (coords.length < 2) continue;
       coords.sort((a, b) => a.condIdx - b.condIdx);
       const reg = bioRegistry.get(label)!;
-      const color = bioColors[reg.idx % bioColors.length];
+      const color = input.colorByCondition ? typo.mutedColor : bioColors[reg.idx % bioColors.length];
       fitLayer.nodes.push({
         kind: 'polyline',
         points: coords.map((c) => [c.xMm, c.yMm] as const),
@@ -597,9 +618,11 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
       position: input.legendPosition ?? 'top-right',
       overrideXMm: input.legendOverrideMm?.x,
       overrideYMm: input.legendOverrideMm?.y,
+      ...(input.legendFrame === false ? { frame: false } : {}),
       maxWidthMm: hasLegendRight ? Math.max(12, marginRight - 3.0) : undefined,
     });
   }
+  input.decorate?.(doc, box, yAxis);
 
   return doc;
 }

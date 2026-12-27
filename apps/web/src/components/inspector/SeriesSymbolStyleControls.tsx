@@ -1,33 +1,20 @@
 /**
  * Per-data-set symbol fill controls: filled or open, fill colour, edge colour and edge width.
- * Shown in each data set's row under Per-Series Color & Symbol.
+ * Shown in each data set's row under Data Sets.
  */
 import {
   FILLED_SYMBOL_EDGE_PT,
   OPEN_SYMBOL_EDGE_PT,
-  hasSeriesSymbolStyle,
   type SeriesStyleOverride,
 } from '@sigcurve/stat-core';
 import { NumField } from '../traces/traceControls';
 
 export type SeriesStylePatch = Partial<Omit<SeriesStyleOverride, 'seriesId'>>;
 
-/** The symbol fill / edge fields cleared by a data set's Reset. */
-export const CLEARED_SYMBOL_STYLE: SeriesStylePatch = {
-  symbolFill: undefined,
-  symbolFillColor: undefined,
-  symbolEdgeColor: undefined,
-  symbolEdgeWidthPt: undefined,
-};
-
-/** True when a data set's row has any custom style (colour, symbol, line, size, fill or edge). */
-export function hasCustomSeriesStyle(st: SeriesStyleOverride | undefined): boolean {
-  return Boolean(st && (st.color || st.symbol || st.lineStyle || st.symbolSizePt || hasSeriesSymbolStyle(st)));
-}
-
 const HEX = /^#[0-9a-f]{6}$/i;
 
-function ColourSwatch({
+/** A labelled colour box; dashed until the colour is set. */
+export function ColourSwatch({
   label,
   value,
   isSet,
@@ -46,7 +33,7 @@ function ColourSwatch({
 }) {
   return (
     <label className="sc-row" style={{ gap: 3, fontSize: 11, color: 'var(--mute)', opacity: disabled ? 0.45 : 1 }} title={title}>
-      <span>{label}</span>
+      {label && <span>{label}</span>}
       <input
         type="color"
         aria-label={title}

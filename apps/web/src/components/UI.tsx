@@ -37,6 +37,8 @@ export type IconName =
   | 'sidebar'
   | 'history'
   | 'eye'
+  | 'eye-off'
+  | 'grip'
   | 'copy'
   | 'zoom-in'
   | 'zoom-out'
@@ -438,6 +440,19 @@ export function Icon({ name, size = 16 }: { name: IconName; size?: number }) {
         <svg {...common}>
           <path d="M9.5 2.5h4v4M13.5 2.5L7.5 8.5" />
           <path d="M12.5 9.2v3.3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3.3" />
+        </svg>
+      );
+    case 'eye-off':
+      return (
+        <svg {...common}>
+          <path d="M2.8 5.6C2 6.6 1.5 8 1.5 8s2.3 4.2 6.5 4.2c1 0 1.9-.2 2.7-.6M6 4c.6-.2 1.3-.2 2-.2 4.2 0 6.5 4.2 6.5 4.2s-.6 1.2-1.8 2.3" />
+          <path d="M2.5 2.5l11 11" />
+        </svg>
+      );
+    case 'grip':
+      return (
+        <svg {...common} fill="currentColor" stroke="none">
+          {[4, 8, 12].flatMap((y) => [6, 10].map((x) => <circle key={`${x}-${y}`} cx={x} cy={y} r="1.1" />))}
         </svg>
       );
     case 'keyboard':

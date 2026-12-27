@@ -61,6 +61,16 @@ export const COLUMN_REP_LABELS: Record<string, string> = Object.fromEntries(
   COLUMN_REPS.map((r) => [r.id, r.label]),
 );
 
+/** Graphs without a choice of bars, boxes or points, by what they are. */
+export const ANALYSIS_GRAPH_NAMES: Partial<Record<PlotSpec['kind'], string>> = {
+  survival: 'Survival curve',
+  roc: 'ROC curve',
+  qq: 'Q–Q plot',
+  pca_biplot: 'PCA biplot',
+  contingency: 'Counts',
+  parts_of_whole: 'Pie',
+};
+
 const ERROR_NAMES: Record<ErrorBarStyle, string> = { sd: 'SD', sem: 'SEM', ci95: '95% CI', iqr: 'IQR', range: 'Range', none: 'None' };
 
 /**
@@ -124,8 +134,11 @@ export function effectiveXyOptions(plot: PlotSpec): XyPlotOptions {
   };
 }
 
+/** Graphs of an analysis made from a table of groups: the table's bar, box and point styles are not theirs. */
+const ANALYSIS_KINDS: ReadonlySet<PlotSpec['kind']> = new Set<PlotSpec['kind']>(['roc', 'qq', 'pca_biplot']);
+
 export function plotOptionProfile(plot: PlotSpec, table: DataTable | undefined): PlotOptionProfile {
-  if (!table || plot.kind === 'heatmap' || isTableFigureKind(plot.kind)) return { family: 'other' };
+  if (!table || plot.kind === 'heatmap' || isTableFigureKind(plot.kind) || ANALYSIS_KINDS.has(plot.kind)) return { family: 'other' };
 
   if (table.kind === 'xy') {
     const format = table.subcolumnFormat;

@@ -20,6 +20,7 @@ import {
   buildLayoutScene,
   describePictureResolution,
   evaluateWorkspace,
+  graphSeries,
   isLetteredPanel,
   layoutPanelLetters,
   maxWidthMmAt,
@@ -301,6 +302,7 @@ const DISTINCT_DE = 15;
 const SERIES_KEYS = ['seriesId', 'groupId', 'curveId', 'sliceId'] as const;
 
 function checkColours(ws: SigCurveWorkspace, layout: LayoutSpec, scene: SceneDocument, name: PanelNamer): FigureIssue[] {
+  const namesOf = new Map(layout.panels.map((p) => [p.id, seriesNames(ws, ws.plots.find((pl) => pl.id === p.plotId))]));
   // Most frequent colour of each data set, per panel.
   const tally = new Map<string, Map<string, Map<string, number>>>();
   walkFigureScene(scene, (w) => {
@@ -314,7 +316,10 @@ function checkColours(ws: SigCurveWorkspace, layout: LayoutSpec, scene: SceneDoc
     const raw = n.kind === 'text' ? n.fill : n.fill && n.fill !== 'none' ? n.fill : n.stroke;
     const colour = normaliseHex(raw);
     if (!colour) return;
-    const series = attrs[keyName]!;
+    // The bars of a grouped graph are marked "row::group": the group is the data set.
+    const mark = attrs[keyName]!;
+    const group = mark.slice(mark.lastIndexOf('::') + 2);
+    const series = mark.includes('::') && namesOf.get(w.panelId)?.has(group) ? group : mark;
     const panel = tally.get(w.panelId) ?? new Map<string, Map<string, number>>();
     const counts = panel.get(series) ?? new Map<string, number>();
     counts.set(colour, (counts.get(colour) ?? 0) + 1);
@@ -326,8 +331,7 @@ function checkColours(ws: SigCurveWorkspace, layout: LayoutSpec, scene: SceneDoc
   for (const panel of layout.panels) {
     const perSeries = tally.get(panel.id);
     if (!perSeries || perSeries.size < 2 || panel.content) continue;
-    const plot = ws.plots.find((p) => p.id === panel.plotId);
-    const names = seriesNames(ws, plot);
+    const names = namesOf.get(panel.id)!;
     const colours = [...perSeries].map(([id, counts]) => ({
       id,
       label: names.get(id) ?? id,
@@ -364,41 +368,15 @@ function checkColours(ws: SigCurveWorkspace, layout: LayoutSpec, scene: SceneDoc
   return out;
 }
 
-/** Names of the data sets of a graph's table, by id (columns, series, groups, arms, slices). */
+/** Names of the data sets of a graph as it shows them, by id. */
 function seriesNames(ws: SigCurveWorkspace, plot: PlotSpec | undefined): Map<string, string> {
-  const out = new Map<string, string>();
-  if (!plot) return out;
+  if (!plot) return new Map();
   const table: DataTable | undefined =
     ws.tables.find((t) => t.id === plot.sourceId) ?? ws.computedSnapshot?.derivedTables?.[plot.sourceId];
-  const add = (id: string, nm: string) => out.set(id, plot.seriesStyles?.find((s) => s.seriesId === id)?.label?.trim() || nm);
-  if (table) {
-    switch (table.kind) {
-      case 'column':
-        table.columns.forEach((c) => add(c.id, c.name));
-        break;
-      case 'xy':
-        table.series.forEach((s) => add(s.id, s.name));
-        break;
-      case 'grouped':
-        table.groups.forEach((g) => add(g.id, g.name));
-        break;
-      case 'nested':
-        table.groups.forEach((g) => add(g.id, g.name));
-        break;
-      case 'survival':
-        table.arms.forEach((a) => add(a.id, a.name));
-        break;
-      case 'parts_of_whole':
-        table.slices.forEach((s) => add(s.id, s.label));
-        break;
-      case 'multiple_variables':
-        table.columns.forEach((c) => add(c.id, c.name));
-        break;
-      default:
-        break;
-    }
-  }
-  return out;
+  const results = plot.analysisIds.flatMap((id) => ws.computedSnapshot?.results[id] ?? []);
+  return new Map(
+    graphSeries(plot, table, results).map((g) => [g.id, plot.seriesStyles?.find((s) => s.seriesId === g.id)?.label?.trim() || g.name]),
+  );
 }
 
 function normaliseHex(c: string | undefined): string | null {

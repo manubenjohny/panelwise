@@ -32,7 +32,9 @@ import {
   layoutPanelLetters,
   plotAnalysisIds,
   tQuantile,
-  tableInSeriesOrder,
+  graphSeries,
+  hiddenSeriesIds,
+  tableOnGraph,
   type WorkspaceEvaluationResult,
   maxOfAll,
   pushAll,
@@ -672,7 +674,7 @@ function xyData(table: XYTable, plot: PlotSpec, sink: CellSink): PanelData {
   const visible = table.series.filter((s) => plot.seriesStyles?.find((st) => st.seriesId === s.id)?.visible !== false);
   const hidden = table.series.filter((s) => !visible.includes(s));
   if (hidden.length > 0) {
-    notes.push(`Hidden data sets (not plotted, not listed): ${hidden.map((s) => s.name).join(', ')}`);
+    notes.push(hiddenNote(hidden));
   }
   const labels = visible.map((s) => seriesLabel(plot, s.id, s.name));
   const replicates = table.subcolumnFormat === 'replicates';
@@ -751,7 +753,8 @@ function xyData(table: XYTable, plot: PlotSpec, sink: CellSink): PanelData {
   };
 }
 
-function nestedData(table: NestedTable, plot: PlotSpec, sink: CellSink): PanelData {
+function nestedData(source: NestedTable, plot: PlotSpec, sink: CellSink): PanelData {
+  const table = { ...source, groups: source.groups.map((g) => ({ ...g, name: seriesLabel(plot, g.id, g.name) })) };
   const groupRow: Row = [table.groupFactorName?.trim() || 'Group'];
   const repRow: Row = [table.bioReplicateLabel?.trim() || 'Replicate'];
   const columns: string[] = [];
@@ -802,7 +805,8 @@ function nestedData(table: NestedTable, plot: PlotSpec, sink: CellSink): PanelDa
   return { data, summary, nPerGroup: nLine.join('; '), notes: [], drawsExcluded: true };
 }
 
-function survivalData(table: SurvivalTable, sink: CellSink): PanelData {
+function survivalData(source: SurvivalTable, plot: PlotSpec, sink: CellSink): PanelData {
+  const table = { ...source, arms: source.arms.map((a) => ({ ...a, name: seriesLabel(plot, a.id, a.name) })) };
   const timeTitle = axisTitle(table.timeTitle, table.timeUnits, 'Time');
   const header: Row = ['Row'];
   let nRows = 0;
@@ -839,7 +843,8 @@ function survivalData(table: SurvivalTable, sink: CellSink): PanelData {
   };
 }
 
-function contingencyData(table: ContingencyTable, sink: CellSink): PanelData {
+function contingencyData(source: ContingencyTable, plot: PlotSpec, sink: CellSink): PanelData {
+  const table = { ...source, columns: source.columns.map((c) => ({ ...c, name: seriesLabel(plot, c.id, c.name) })) };
   const data: Row[] = [[table.rowFactorName?.trim() || 'Row', ...table.columns.map((c) => c.name)]];
   const included: number[] = [];
   for (let r = 0; r < table.rowLabels.length; r++) {
@@ -905,23 +910,36 @@ function multiVarData(table: MultipleVariablesTable, plot: PlotSpec, sink: CellS
   };
 }
 
-function panelData(table: DataTable, plot: PlotSpec, sink: CellSink): PanelData {
-  const figure = figureGraphPanelData(table, plot, sink);
+function panelData(source: DataTable, plot: PlotSpec, sink: CellSink): PanelData {
+  const figure = figureGraphPanelData(source, plot, sink);
   if (figure) return figure;
-  const drawnFromValues = !drawnFromAnalysis(plot, table);
+  const drawnFromValues = !drawnFromAnalysis(plot, source);
+  const panel = shownPanelData(tableOnGraph(plot, source), plot, sink, drawnFromValues);
+  // An XY table keeps its hidden data sets, which its own panel data names.
+  if (source.kind === 'xy') return panel;
+  const all = graphSeries(plot, source);
+  const hidden = hiddenSeriesIds(plot, all);
+  return hidden.size === 0 ? panel : { ...panel, notes: [hiddenNote(all.filter((s) => hidden.has(s.id))), ...panel.notes] };
+}
+
+function hiddenNote(hidden: ReadonlyArray<{ name: string }>): string {
+  return `Hidden data sets (not plotted, not listed): ${hidden.map((s) => s.name).join(', ')}`;
+}
+
+function shownPanelData(table: DataTable, plot: PlotSpec, sink: CellSink, drawnFromValues: boolean): PanelData {
   switch (table.kind) {
     case 'column':
-      return columnData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink, drawnFromValues);
+      return columnData(table, plot, sink, drawnFromValues);
     case 'grouped':
-      return groupedData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
+      return groupedData(table, plot, sink);
     case 'xy':
-      return xyData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
+      return xyData(table, plot, sink);
     case 'nested':
-      return nestedData(tableInSeriesOrder(table, plot.seriesOrder), plot, sink);
+      return nestedData(table, plot, sink);
     case 'survival':
-      return survivalData(table, sink);
+      return survivalData(table, plot, sink);
     case 'contingency':
-      return contingencyData(table, sink);
+      return contingencyData(table, plot, sink);
     case 'parts_of_whole':
       return partsData(table, sink);
     case 'multiple_variables':

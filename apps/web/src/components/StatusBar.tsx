@@ -1,5 +1,5 @@
 import { countActiveExclusions, type DataTable } from '@sigcurve/stat-core';
-import { COLUMN_REP_LABELS, plotOptionProfile } from '../store/plotOptions';
+import { ANALYSIS_GRAPH_NAMES, COLUMN_REP_LABELS, plotOptionProfile } from '../store/plotOptions';
 import { useStudio } from '../store/workspaceStore';
 import { SaveReminder } from './SaveReminder';
 
@@ -74,6 +74,8 @@ export function StatusBar({ onOpenCommandPalette }: StatusBarProps = {}) {
         const show = { density: 'Density', dot: 'Dots', histogram: 'Histogram' }[plot.cytometry?.mode ?? 'density'];
         return `${plot.widthMm} × ${plot.heightMm} mm · Flow cytometry · ${show}${cyto ? ` · ${cyto.keptEvents.toLocaleString('en-US')} events` : ''}`;
       }
+      const analysis = ANALYSIS_GRAPH_NAMES[plot.kind];
+      if (analysis) return `${plot.widthMm} × ${plot.heightMm} mm · ${analysis}`;
       const profile = plotOptionProfile(plot, s.resolvedTables[plot.sourceId]);
       const style =
         profile.family === 'xy'

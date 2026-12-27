@@ -21,6 +21,7 @@ import {
   type TypographySpec,
 } from './layout.js';
 import { PT_TO_MM, createEmptySceneDocument, getOrCreateLayer, type SceneDocument } from './types.js';
+import { renderFigureAnnotations } from './figure-kit.js';
 import { MAX_CLUSTER_ITEMS, clusterVectors, renderDendrogram, type ClusterTree } from './cluster.js';
 import { maxOfAll } from '../math/spread-safe.js';
 
@@ -243,6 +244,7 @@ export function buildTableHeatmapScene(input: TableHeatmapRenderInput): SceneDoc
       valueTitle: base.valueTitle,
     };
   }
+  m = { ...m, rowTitle: opts.rowTitle ?? m.rowTitle, colTitle: opts.columnTitle ?? m.colTitle };
   const scale = opts.scale ?? 'none';
   const scaled = scale === 'none' ? m.values : zScoreMatrix(m.values, scale);
   // Clustering reorders rows / columns (of the values as shown).
@@ -408,5 +410,6 @@ export function buildTableHeatmapScene(input: TableHeatmapRenderInput): SceneDoc
   }
 
   renderColourBar(doc, { box, x: box.x + box.width + 2.2, map, min: lim.min, max: lim.max, label, typo, idPrefix: 'table-heatmap' });
+  renderFigureAnnotations(doc, spec?.annotations, typo);
   return doc;
 }

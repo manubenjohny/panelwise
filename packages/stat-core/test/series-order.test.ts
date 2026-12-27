@@ -4,11 +4,13 @@ import {
   canReorderSeries,
   createDefaultPlotSpec,
   inSeriesOrder,
-  moveSeries,
+  hiddenSeriesIds,
+  placeSeries,
+  placeSeriesOnGraph,
   parseWorkspace,
   createEmptyWorkspace,
   reverseSeries,
-  tableInSeriesOrder,
+  tableOnGraph,
   withSeriesLookForAll,
   type ColumnTable,
   type GroupedTable,
@@ -125,17 +127,48 @@ describe('order of the data sets on a graph', () => {
 
   it('puts columns added later at the end and forgets deleted ones', () => {
     expect(inSeriesOrder(column.columns, ['c', 'gone', 'a']).map((c) => c.id)).toEqual(['c', 'a', 'b']);
-    expect(tableInSeriesOrder(column, undefined)).toBe(column);
-    expect(tableInSeriesOrder(column, ['a', 'b', 'c'])).toBe(column);
+    expect(tableOnGraph(plotOf(column, {}), column)).toBe(column);
+    expect(tableOnGraph(plotOf(column, { seriesOrder: ['a', 'b', 'c'] }), column)).toBe(column);
   });
 
-  it('moves, reverses, and drops the order once it is the table order again', () => {
-    expect(moveSeries(column, undefined, 'c', -1)).toEqual(['a', 'c', 'b']);
-    expect(moveSeries(column, ['a', 'c', 'b'], 'c', 1)).toBeUndefined();
-    expect(moveSeries(column, undefined, 'a', -1)).toBeUndefined();
-    expect(moveSeries(column, undefined, 'a', 9)).toEqual(['b', 'c', 'a']);
-    expect(reverseSeries(column, undefined)).toEqual(['c', 'b', 'a']);
-    expect(reverseSeries(column, ['c', 'b', 'a'])).toBeUndefined();
+  it('puts a group at any place, reverses, and drops the order once it is the table order again', () => {
+    const sets = column.columns;
+    expect(placeSeries(sets, undefined, 'c', 0)).toEqual(['c', 'a', 'b']);
+    expect(placeSeries(sets, undefined, 'c', 1)).toEqual(['a', 'c', 'b']);
+    expect(placeSeries(sets, ['a', 'c', 'b'], 'c', 2)).toBeUndefined();
+    expect(placeSeries(sets, undefined, 'a', -1)).toBeUndefined();
+    expect(placeSeries(sets, undefined, 'a', 9)).toEqual(['b', 'c', 'a']);
+    expect(placeSeries(sets, ['c', 'a', 'b'], 'gone', 0)).toEqual(['c', 'a', 'b']);
+    expect(reverseSeries(sets, undefined)).toEqual(['c', 'b', 'a']);
+    expect(reverseSeries(sets, ['c', 'b', 'a'])).toBeUndefined();
+  });
+
+  it('leaves a hidden group off the graph, with the others looking and standing as before', () => {
+    const plot = plotOf(column, { kind: 'column' });
+    const without = { ...plot, seriesStyles: [{ seriesId: 'a', visible: false }] };
+    expect(namesAcross(buildPlotScene(without, column), names)).toEqual(['KO', 'Rescue']);
+    // Same colours and symbols as with the first group shown, not those of the first two places.
+    const fills = (doc: SceneDocument) => new Set(nodes(doc).filter(({ n }) => 'dataAttr' in n && n.dataAttr?.role === 'data-point').map(({ n }) => (n as { fill?: string }).fill));
+    const all = [...fills(buildPlotScene(plot, column))];
+    expect([...fills(buildPlotScene(without, column))]).toEqual(all.slice(1));
+    // The table is untouched, and a graph is never left empty.
+    expect(tableOnGraph(without, column).columns.map((c) => c.id)).toEqual(['b', 'c']);
+    expect(column.columns).toHaveLength(3);
+    expect(hiddenSeriesIds({ ...plot, seriesStyles: ['a', 'b', 'c'].map((seriesId) => ({ seriesId, visible: false })) }, column.columns).size).toBe(0);
+  });
+
+  it('drops a group among those shown, hidden ones staying beside their neighbours', () => {
+    const plot = plotOf(column, { kind: 'column', seriesStyles: [{ seriesId: 'b', visible: false }] });
+    expect(placeSeriesOnGraph(plot, column.columns, 'c', 0)).toEqual(['c', 'a', 'b']);
+    expect(placeSeriesOnGraph(plot, column.columns, 'a', 1)).toEqual(['b', 'c', 'a']);
+    expect(placeSeriesOnGraph(plot, column.columns, 'a', 0)).toBeUndefined();
+  });
+
+  it('says where each group stands, so one can be dragged on the graph', () => {
+    const doc = buildPlotScene(plotOf(column, { kind: 'column', seriesOrder: ['c', 'a', 'b'] }), column);
+    const slots = doc.metadata!.seriesSlots!;
+    expect(slots.map((sl) => sl.seriesId)).toEqual(['c', 'a', 'b']);
+    slots.slice(1).forEach((sl, i) => expect(sl.xMm).toBeCloseTo(slots[i]!.xMm + slots[i]!.widthMm, 5));
   });
 
   it('is offered only where the graph has an order of its own', () => {

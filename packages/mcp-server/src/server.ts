@@ -65,6 +65,10 @@ import {
   minOfAll,
   pushAll,
   PANELWISE_VERSION,
+  GRAPH_LOOK_FIELDS,
+  seriesStylesByPlace,
+  withSeriesStylesByPlace,
+  type SeriesStyleOverride,
 } from '@sigcurve/stat-core';
 import {
   applyAiPatchToWorkspace,
@@ -3420,6 +3424,13 @@ export class SigCurveMcpEngine {
           const patched = applyCopiedPlotStyle(plot, sourcePlot, {
             includeDimensions,
             includeAxisFormatting,
+            targetTable: this.workspace.tables.find((t) => t.id === plot.sourceId),
+            targetResults: collectLinkedResultsForPlot(this.workspace, plot),
+            sourceStyles: seriesStylesByPlace(
+              sourcePlot,
+              this.workspace.tables.find((t) => t.id === sourcePlot.sourceId),
+              collectLinkedResultsForPlot(this.workspace, sourcePlot),
+            ),
           });
           updatedPlotIds.push(patched.id);
           return patched;
@@ -3829,7 +3840,13 @@ function deepCloneJson<T>(value: T): T {
 function applyCopiedPlotStyle(
   target: PlotSpec,
   source: PlotSpec,
-  options: { includeDimensions: boolean; includeAxisFormatting: boolean },
+  options: {
+    includeDimensions: boolean;
+    includeAxisFormatting: boolean;
+    targetTable: DataTable | undefined;
+    targetResults: readonly AnalysisResult[];
+    sourceStyles: readonly SeriesStyleOverride[];
+  },
 ): PlotSpec {
   const nextRep =
     target.kind === 'superplot' && source.representation !== 'superplot'
@@ -3847,24 +3864,10 @@ function applyCopiedPlotStyle(
       }))
     : target.brackets;
 
-  const nextSeriesStyles =
-    source.seriesStyles.length > 0 && target.seriesStyles.length > 0
-      ? target.seriesStyles.map((ss, idx) => {
-          const src = source.seriesStyles[idx] ?? source.seriesStyles[0]!;
-          return {
-            ...ss,
-            lineStyle: src.lineStyle ?? ss.lineStyle,
-            lineWidthPt: src.lineWidthPt ?? ss.lineWidthPt,
-            symbolSizePt: src.symbolSizePt ?? ss.symbolSizePt,
-            symbolFill: src.symbolFill ?? ss.symbolFill,
-            symbolEdgeWidthPt: src.symbolEdgeWidthPt ?? ss.symbolEdgeWidthPt,
-            fillOpacity: src.fillOpacity ?? ss.fillOpacity,
-          };
-        })
-      : target.seriesStyles;
-
   return {
-    ...target,
+    // Colours of single data sets stay: they may stand for something on that graph.
+    ...withSeriesStylesByPlace(target, options.targetTable, options.sourceStyles, { color: false, results: options.targetResults }),
+    ...Object.fromEntries(GRAPH_LOOK_FIELDS.filter((f) => source[f] !== undefined).map((f) => [f, source[f]])),
     representation: nextRep,
     errorBar: source.errorBar,
     palette: source.palette,
@@ -3892,6 +3895,8 @@ function applyCopiedPlotStyle(
       visible: source.legend.visible,
       position: source.legend.position,
       frame: source.legend.frame,
+      frameOff: source.legend.frameOff,
+      cornerChosen: source.legend.cornerChosen,
       fontSizePt: source.legend.fontSizePt,
       ...(source.legend.position === 'custom' && source.legend.offsetMm
         ? { offsetMm: { ...source.legend.offsetMm } }
@@ -3913,7 +3918,6 @@ function applyCopiedPlotStyle(
           },
         }
       : {}),
-    seriesStyles: nextSeriesStyles,
     brackets: nextBrackets,
     ...(target.kind === 'superplot' && source.superplot
       ? { superplot: { ...source.superplot } }

@@ -10,12 +10,17 @@ import {
   type PointerEvent,
 } from 'react';
 import {
+  bracketGroups,
   buildPlotScene,
   columnRepresentationForError,
+  graphSeries,
+  graphSettings,
   isTableFigureKind,
+  placeSeriesOnGraph,
   plotResults,
   renderSceneToSvg,
   sceneNodeBounds,
+  seriesOnGraph,
   type AnalysisResult,
   type ColumnRepresentation,
   type CvdSimulationMode,
@@ -38,6 +43,7 @@ import { plotOptionProfile, withXyConnect, withXyShow } from '../store/plotOptio
 import { useStudio, type InspectorSectionId } from '../store/workspaceStore';
 import { tidyTitlePlacement, withAxis } from './inspector/AxisStyleControls';
 import { fmtNum, Icon } from './UI';
+import { markData, slotAt, useGroupDrag } from './useGroupDrag';
 
 const BASE_PX_PER_MM = 3.7795275591; // 96 CSS px / 25.4 mm
 
@@ -889,6 +895,17 @@ export function PlotCanvas({
   const sheetHeightPx = Math.round(plot.heightMm * pxPerMm);
   const anchorDotMm = Math.max(0.8, 5.5 / pxPerMm);
 
+  // The data sets this graph draws, and what can be done with them.
+  const settings = graphSettings(plot, sourceTable, linkedResults);
+  const dataSets = graphSeries(plot, sourceTable, linkedResults);
+  const moveGroup = (seriesId: string, to: number) =>
+    s.updatePlot(
+      plot.id,
+      (p) => ({ ...p, seriesOrder: placeSeriesOnGraph(p, dataSets, seriesId, to) }),
+      `Moved ${dataSets.find((d) => d.id === seriesId)?.name ?? 'a group'} on the graph`,
+    );
+  const groupDrag = useGroupDrag({ scene, sheet: sheetRef, pxPerMm, onDrop: moveGroup });
+
   const resetPan = useCallback(() => {
     panOffsetRef.current = { x: 0, y: 0 };
     setPan({ x: 0, y: 0 });
@@ -1031,12 +1048,12 @@ export function PlotCanvas({
       s.setSelectedElement({ kind: 'axis_y' });
       focus = 'y_axis';
     } else if (role === 'fit-curve' || role === 'ec50-node' || role === 'confidence-band') {
-      s.setSelectedElement({ kind: 'curve', id: el?.getAttribute('data-seriesId') ?? undefined });
+      s.setSelectedElement({ kind: 'curve', id: markData(el, 'seriesId') });
       focus = 'curve';
     } else if (role === 'significance-bracket') {
       s.setSelectedElement({
         kind: 'bracket',
-        id: el?.getAttribute('data-bracketId') ?? undefined,
+        id: markData(el, 'bracketId'),
       });
       focus = 'brackets';
     } else if (role === 'legend') {
@@ -1045,7 +1062,7 @@ export function PlotCanvas({
     } else if (role === 'annotation' || role === 'annotation-leader' || role === 'reference-line') {
       s.setSelectedElement({
         kind: role === 'reference-line' ? 'refline' : 'annotation',
-        id: el?.getAttribute('data-annotationId') ?? el?.getAttribute('id') ?? undefined,
+        id: markData(el, 'annotationId') ?? el?.getAttribute('id') ?? undefined,
       });
       focus = 'annotations';
     } else if (layerId === 'layer-error-bars' || role === 'summary-center') {
@@ -1076,13 +1093,24 @@ export function PlotCanvas({
       role === 'violin' ||
       role === 'raincloud-kde' ||
       role === 'bio-replicate-mean' ||
-      role === 'technical-point'
+      role === 'technical-point' ||
+      role === 'excluded-point' ||
+      role === 'survival-curve' ||
+      role === 'censor-tick' ||
+      role === 'roc-curve' ||
+      role === 'pca-score' ||
+      role === 'donut-slice'
     ) {
-      s.setSelectedElement({
-        kind: 'series',
-        id: el?.getAttribute('data-seriesId') ?? el?.getAttribute('data-groupId') ?? undefined,
-      });
-      focus = 'representation';
+      s.setSelectedElement({ kind: 'series', id: markData(el, 'seriesId') ?? markData(el, 'groupId') });
+      focus = 'data_sets';
+    } else if (layerId !== undefined && layerId !== 'layer-background' && layerId !== 'layer-grid') {
+      // A box or paired line: the group standing there.
+      const rect = sheetRef.current?.getBoundingClientRect();
+      const slot = rect ? slotAt(scene, (e.clientX - rect.left) / pxPerMm) : undefined;
+      if (slot) {
+        s.setSelectedElement({ kind: 'series', id: slot.seriesId });
+        focus = 'data_sets';
+      }
     }
 
     if (s.section !== 'graphs') {
@@ -1397,7 +1425,9 @@ export function PlotCanvas({
     }
 
     if (e.key === 'Escape') {
-      if (dragRef.current) {
+      if (groupDrag.cancel()) {
+        return;
+      } else if (dragRef.current) {
         cancelDrag();
       } else if (exportMenuOpen) {
         setExportMenuOpen(false);
@@ -1423,7 +1453,7 @@ export function PlotCanvas({
         axis_y: 'y_axis',
         title: 'title',
         error_bar: 'error_bars',
-        series: 'representation',
+        series: 'data_sets',
       };
       s.focusInspectorSection(map[sel.kind] ?? 'representation');
       return;
@@ -1434,7 +1464,13 @@ export function PlotCanvas({
     const dx = e.key === 'ArrowLeft' ? -step : e.key === 'ArrowRight' ? step : 0;
     const dy = e.key === 'ArrowUp' ? -step : e.key === 'ArrowDown' ? step : 0;
 
-    if (sel.kind === 'legend' && hitGeom.legend) {
+    if (sel.kind === 'series' && groupDrag.canDrag && dx !== 0) {
+      const shown = seriesOnGraph(plot, dataSets);
+      const at = shown.findIndex((d) => d.id === sel.id || sel.id?.endsWith(`::${d.id}`));
+      const to = at + Math.sign(dx);
+      e.preventDefault();
+      if (at >= 0 && to >= 0 && to < shown.length) moveGroup(shown[at]!.id, to);
+    } else if (sel.kind === 'legend' && hitGeom.legend) {
       e.preventDefault();
       const curX = plot.legend.offsetMm?.x ?? hitGeom.legend.xMm;
       const curY = plot.legend.offsetMm?.y ?? hitGeom.legend.yMm;
@@ -1564,14 +1600,7 @@ export function PlotCanvas({
   }, [drag, guides, hitGeom, plot, plotBox, pxPerMm, scene, sheetWidthPx, sheetHeightPx]);
 
   const addSignificanceBracket = () => {
-    const groupIds: string[] =
-      sourceTable?.kind === 'column'
-        ? sourceTable.columns.map((c) => c.id)
-        : sourceTable?.kind === 'nested'
-          ? sourceTable.groups.map((g) => g.id)
-          : sourceTable?.kind === 'grouped'
-            ? sourceTable.groups.map((g) => g.id)
-            : [];
+    const groupIds = bracketGroups(plot, sourceTable).map((g) => g.id);
 
     if (groupIds.length < 2) {
       s.focusInspectorSection('brackets');
@@ -1738,11 +1767,13 @@ export function PlotCanvas({
 
   const addReferenceLine = () => {
     const id = `ref-${Date.now().toString(36)}`;
-    const midY = resolveAxisValueFromMm(
+    // Forest and raster graphs have rows instead of a Y axis: their lines mark an X value.
+    const axis = settings.referenceLines.includes('y') ? 'y' : 'x';
+    const middle = resolveAxisValueFromMm(
       scene,
       plot,
-      'y',
-      plotBox.y + plotBox.height / 2,
+      axis,
+      axis === 'y' ? plotBox.y + plotBox.height / 2 : plotBox.x + plotBox.width / 2,
       plotBox,
     );
     s.updatePlot(
@@ -1753,15 +1784,15 @@ export function PlotCanvas({
           ...p.referenceLines,
           {
             id,
-            axis: 'y',
-            value: midY,
-            label: `Ref = ${fmtNum(midY, 4)}`,
+            axis,
+            value: middle,
+            label: `Ref = ${fmtNum(middle, 4)}`,
             lineStyle: 'dashed',
             strokeWidthPt: 0.6,
           },
         ],
       }),
-      'Added draggable Y reference line',
+      `Added draggable ${axis.toUpperCase()} reference line`,
     );
     s.setSelectedElement({ kind: 'refline', id });
     s.focusInspectorSection('annotations');
@@ -2012,7 +2043,10 @@ export function PlotCanvas({
           >
             {/* Pure Publication SceneGraph SVG (clean, zero studio chrome) */}
             <div
+              className={groupDrag.canDrag ? `sc-groups-move${groupDrag.drag ? ' moving' : ''}` : undefined}
+              data-testid="plot-drawing"
               style={{ width: '100%', height: '100%' }}
+              {...groupDrag.handlers}
               dangerouslySetInnerHTML={{ __html: svgMarkup }}
             />
 
@@ -2045,6 +2079,32 @@ export function PlotCanvas({
               onPointerUp={commitDrag}
               onPointerCancel={cancelDrag}
             >
+              {/* A group being moved, and where it would go */}
+              {groupDrag.drag && (
+                <g pointerEvents="none" data-testid="group-drag">
+                  <rect
+                    x={groupDrag.drag.boxXMm}
+                    y={plotBox.y}
+                    width={groupDrag.drag.boxWidthMm}
+                    height={plotBox.height}
+                    fill="var(--accent)"
+                    fillOpacity={0.1}
+                  />
+                  {groupDrag.drag.lineXMm !== null && (
+                    <line
+                      data-testid="group-drop-line"
+                      x1={groupDrag.drag.lineXMm}
+                      x2={groupDrag.drag.lineXMm}
+                      y1={plotBox.y}
+                      y2={plotBox.y + plotBox.height}
+                      stroke="var(--accent)"
+                      strokeWidth={2}
+                      vectorEffect="non-scaling-stroke"
+                    />
+                  )}
+                </g>
+              )}
+
               {/* 1 px Teal Magnetic Snap Guides */}
               {guides.xMm !== null && (
                 <line
@@ -2642,7 +2702,7 @@ export function PlotCanvas({
             paddingRight: 5,
           }}
         >
-          <span>Drag brackets or legends · Double-click any element to edit</span>
+          <span>{scene?.metadata?.seriesSlots ? 'Drag groups, brackets or the legend' : 'Drag brackets or legends'} · Double-click any element to edit</span>
           <button
             type="button"
             className="sc-float-btn"
@@ -2740,7 +2800,7 @@ export function PlotCanvas({
 
           {/* Quick Add Pills */}
           <div className="sc-float-bar-group" role="group" aria-label="Quick add elements">
-            {!drawsOwnMarks && (
+            {settings.brackets && (
             <button
               type="button"
               className="sc-float-btn"
@@ -2774,12 +2834,12 @@ export function PlotCanvas({
                 + Callout
               </button>
             )}
-            {!compactSplit && (
+            {!compactSplit && settings.referenceLines.length > 0 && (
               <button
                 type="button"
                 className="sc-float-btn"
                 data-testid="canvas-add-refline"
-                title="Add a draggable horizontal threshold or reference line"
+                title="Add a draggable threshold or reference line"
                 style={{ padding: '0 var(--plot-button-pad, 7px)' }}
                 onClick={addReferenceLine}
               >

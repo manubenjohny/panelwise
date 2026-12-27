@@ -62,7 +62,7 @@ export function DrawAsPicker({ plot, table, onPlot }: { plot: PlotSpec; table: D
   if (types.length < 2) return null;
   return (
     <div className="sc-spread" style={{ gap: 8, alignItems: 'flex-start' }}>
-      <span className="sc-field-label" style={{ paddingTop: 6 }}>
+      <span className="sc-field-label" style={{ paddingTop: 6, flex: 'none' }}>
         Draw as
       </span>
       <div className="sc-subtabs" role="group" aria-label="Draw as" style={{ padding: 2, flexWrap: 'wrap', justifyContent: 'flex-end' }}>

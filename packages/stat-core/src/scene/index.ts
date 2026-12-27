@@ -8,6 +8,7 @@
 
 export * from './types.js';
 export * from './marker-style.js';
+export * from './bar-style.js';
 export * from './vector.js';
 export * from './drawing-resize.js';
 export * from './drawing-artwork.js';
@@ -17,6 +18,8 @@ export * from './survival-plot.js';
 export * from './multi-panel.js';
 export * from './plots.js';
 export * from './series-order.js';
+export * from './graph-settings.js';
+export * from './series-looks.js';
 export * from './plot-results.js';
 export * from './svg-renderer.js';
 export * from './svg-import.js';

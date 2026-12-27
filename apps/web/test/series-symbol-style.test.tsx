@@ -1,11 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
-import type { SeriesStyleOverride } from '@sigcurve/stat-core';
-import {
-  CLEARED_SYMBOL_STYLE,
-  SeriesSymbolStyleControls,
-  hasCustomSeriesStyle,
-} from '../src/components/inspector/SeriesSymbolStyleControls';
+import { hasOwnLook, seriesLook, type SeriesStyleOverride } from '@sigcurve/stat-core';
+import { SeriesSymbolStyleControls } from '../src/components/inspector/SeriesSymbolStyleControls';
 
 const noop = () => {};
 const render = (override: SeriesStyleOverride | undefined) =>
@@ -38,14 +34,15 @@ describe('per-data-set symbol fill controls', () => {
     expect(html).toMatch(/data-testid="series-symbol-edge-width-0"[^>]*value="1.25"/);
   });
 
-  it('counts fill / edge settings as a custom style, and Reset clears them all', () => {
-    expect(hasCustomSeriesStyle(undefined)).toBe(false);
-    expect(hasCustomSeriesStyle({ seriesId: 's', label: 'x' })).toBe(false);
-    expect(hasCustomSeriesStyle({ seriesId: 's', symbolFill: 'filled' })).toBe(false);
-    expect(hasCustomSeriesStyle({ seriesId: 's', symbolFill: 'open' })).toBe(true);
-    expect(hasCustomSeriesStyle({ seriesId: 's', symbolEdgeWidthPt: 0 })).toBe(true);
-    expect(hasCustomSeriesStyle({ seriesId: 's', symbolSizePt: 5 })).toBe(true);
-    const reset = { seriesId: 's', symbolFill: 'open', symbolFillColor: '#111111', symbolEdgeColor: '#222222', symbolEdgeWidthPt: 2, ...CLEARED_SYMBOL_STYLE } as SeriesStyleOverride;
-    expect(hasCustomSeriesStyle(reset)).toBe(false);
+  it('counts fill, edge, bar and line settings as a look of its own, and Reset clears them all', () => {
+    expect(hasOwnLook(undefined)).toBe(false);
+    expect(hasOwnLook({ seriesId: 's', label: 'x' })).toBe(false);
+    expect(hasOwnLook({ seriesId: 's', symbolFill: 'open' })).toBe(true);
+    expect(hasOwnLook({ seriesId: 's', symbolEdgeWidthPt: 0 })).toBe(true);
+    expect(hasOwnLook({ seriesId: 's', symbolSizePt: 5 })).toBe(true);
+    expect(hasOwnLook({ seriesId: 's', barFill: 'open' })).toBe(true);
+    expect(hasOwnLook({ seriesId: 's', visible: false })).toBe(false);
+    const reset = { seriesId: 's', label: 'x', symbolFill: 'open', symbolFillColor: '#111111', barEdgeWidthPt: 2, errorBarColor: '#222222', lineStyle: 'dashed', ...seriesLook(undefined) } as SeriesStyleOverride;
+    expect(hasOwnLook(reset)).toBe(false);
   });
 });
