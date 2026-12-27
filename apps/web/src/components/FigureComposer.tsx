@@ -75,6 +75,7 @@ import {
 } from '@sigcurve/stat-data';
 import { cropAlike, importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
 import { figurePasteFiles, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
+import { applySentValues, findSamePicturePanels, findSentPanel, replaceSentPanels } from '../store/sentFigures';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
@@ -688,6 +689,107 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   };
 
   /**
+   * What an analysis program sent with a link, of the files just read: values fill the graph they
+   * filled before or become a bar graph, and a plot that is here already goes into its panel.
+   * Nothing is committed here: `first` and `then` make the changes, so that one drop is one undo
+   * step. `then` adds the new graphs, after the pictures of the same drop have their places.
+   */
+  const takeSent = <T extends { name: string; imported: ImportedFigureAsset }>(items: T[], target: { cellIndex?: number | null; atMm?: { x: number; y: number } }) => {
+    const steps: Array<{ late: boolean; run: (ws: SigCurveWorkspace) => SigCurveWorkspace }> = [];
+    const notes: string[] = [];
+    const summaries: string[] = [];
+    const dirty: string[] = [];
+    let select: string | undefined;
+    let draft = s.workspace;
+    let early = s.workspace;
+    const at = target.atMm;
+    // Counted now: the caller takes what is done out of the list afterwards.
+    const alone = items.length === 1;
+    const panelsOf = (n: number) => `${n} panel${n === 1 ? '' : 's'}`;
+
+    const plots: T[] = [];
+    for (const r of items) {
+      const link = r.imported.sent;
+      if (link?.kind !== 'values') {
+        plots.push(r);
+        continue;
+      }
+      const place = (l: LayoutSpec, panel: LayoutPanel): LayoutSpec => {
+        // Dropped alone at a point: the new graph goes where it was put. With other things, in the next free place.
+        if (at && alone) {
+          const x = Math.round(clampMm(at.x, 0, Math.max(0, l.widthMm - panel.widthMm)) * 10) / 10;
+          const y = Math.round(clampMm(at.y, 0, Math.max(0, l.heightMm - panel.heightMm)) * 10) / 10;
+          return { ...l, panels: [...l.panels, { ...panel, xMm: x, yMm: y }] };
+        }
+        if (l.template && target.cellIndex != null && alone) return movePanelToCell({ ...l, panels: [...l.panels, panel] }, panel.id, target.cellIndex);
+        return addPanelToLayout(l, panel).layout;
+      };
+      const options = { stamp: `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`, atMm: at, place };
+      const got = applySentValues(draft, layout.id, link, options);
+      if (!got) continue;
+      draft = got.workspace;
+      const run = (ws: SigCurveWorkspace) => applySentValues(ws, layout.id, link, options)?.workspace ?? ws;
+      // A new graph that comes with other things finds its place once those are on the page.
+      const late = got.panelId !== undefined && !alone;
+      if (!late) early = run(early);
+      steps.push({ late, run });
+      notes.push(got.message);
+      summaries.push(got.summary);
+      dirty.push(got.tableId);
+      if (got.panelId) select = got.panelId;
+    }
+
+    // Plots: known by their link, or by the very same picture of the data from before the program wrote links.
+    const again = new Map<string, T>();
+    const rest = plots.filter((r) => {
+      const link = r.imported.sent;
+      const panel = link && r.imported.content.kind === 'diagram' ? findSentPanel(layout, s.workspace.assets, link) : undefined;
+      if (!panel || again.has(panel.id)) return true;
+      again.set(panel.id, r);
+      return false;
+    });
+    const updated = again.size;
+    for (const [id, r] of findSamePicturePanels(layout, s.workspace.assets, rest)) {
+      again.set(id, r);
+      rest.splice(rest.indexOf(r), 1);
+    }
+    if (again.size > 0) {
+      const linked = again.size - updated;
+      const byPanel = new Map([...again].map(([id, r]) => [id, r.imported]));
+      const [firstId, first] = [...again][0];
+      const from = first.imported.sent?.app ?? 'the other program';
+      const panel = layout.panels.find((p) => p.id === firstId);
+      const tag = panel ? panelLetters.get(panel.id) || panelDisplayName(panel) : '';
+      const done =
+        linked === 0
+          ? again.size === 1
+            ? `Updated panel ${tag} from ${from} ("${first.name}")`
+            : `Updated ${panelsOf(updated)} from ${from}`
+          : updated === 0
+            ? `Linked ${again.size === 1 ? `panel ${tag}` : panelsOf(linked)} to ${from}: sent again, ${again.size === 1 ? 'the plot updates it' : 'the plots update them'}`
+            : `Updated ${panelsOf(updated)} from ${from} and linked ${linked} more`;
+      const run = (ws: SigCurveWorkspace) => replaceSentPanels(ws, layout.id, byPanel);
+      early = run(early);
+      steps.push({ late: false, run });
+      notes.push(done);
+      summaries.push(done);
+      select ??= [...again.keys()][again.size - 1];
+    }
+    return {
+      rest,
+      any: steps.length > 0,
+      first: (ws: SigCurveWorkspace) => steps.filter((step) => !step.late).reduce((w, step) => step.run(w), ws),
+      then: (ws: SigCurveWorkspace) => steps.filter((step) => step.late).reduce((w, step) => step.run(w), ws),
+      /** The figure as the pictures of this drop find it. */
+      layout: early.layouts.find((l) => l.id === layout.id) ?? layout,
+      notes: notes.length ? [`${notes.join('. ')} — ⌘Z to undo`] : [],
+      summary: summaries.length === 1 ? summaries[0] : `Took ${summaries.length} things from an analysis program`,
+      dirty,
+      select,
+    };
+  };
+
+  /**
    * Add picture and drawing files as panels, in one undo step. Several go side by side; a drawing
    * that states its real size is placed at that size when it fits the page.
    */
@@ -717,7 +819,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       }
       try {
         const imported = (ordered.length === 1 && target.imported) || (await importFigureFile(file));
-        read.push({ id: `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: file.name, imported });
+        read.push({ id: `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 7)}`, name: imported.assets[0]?.name ?? file.name, imported });
       } catch (err) {
         problems.push(`Could not add "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
       }
@@ -726,21 +828,37 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       s.notify(problems.join('. ') || 'Nothing to add');
       return;
     }
+    // From an analysis program, with a link: values fill a graph, and a plot sent before replaces its panel.
+    const sentIn = takeSent(read, target);
+    const said = sentIn.notes;
+    const sentIds = sentIn.dirty.length ? sentIn.dirty : undefined;
+    read.splice(0, read.length, ...sentIn.rest);
+    if (read.length === 0) {
+      if (sentIn.any) {
+        s.commitWorkspace((ws) => sentIn.then(sentIn.first(ws)), { action: 'edit_layout', targetId: layout.id, summary: sentIn.summary }, sentIds);
+        if (sentIn.select) s.setSelectedElement({ kind: 'panel', id: sentIn.select });
+      }
+      s.notify([...said, target.note, ...problems].filter(Boolean).join('. ') || 'Nothing to add');
+      return;
+    }
     if (read.length > 1) cropAlike(read.map((r) => r.imported)).forEach((imported, i) => (read[i].imported = imported));
     const pictures = read.map(({ id, imported }) => ({ id, content: imported.content, aspect: imported.aspect }));
     const newAssets = read.flatMap((r) => r.imported.assets);
     const options = { cellIndex: target.cellIndex, atMm: target.atMm };
     const only = read.length === 1 ? read[0] : null;
     s.commitWorkspace(
-      (prev) => {
+      (before) => {
+        // What came with a link first, in the same undo step.
+        const prev = sentIn.first(before);
         const assets = [...(prev.assets ?? []), ...newAssets];
-        return { ...prev, assets, layouts: prev.layouts.map((l) => (l.id === layout.id ? addFigurePictures(l, pictures, { assets }, options) : l)) };
+        return sentIn.then({ ...prev, assets, layouts: prev.layouts.map((l) => (l.id === layout.id ? addFigurePictures(l, pictures, { assets }, options) : l)) });
       },
       {
         action: 'edit_layout',
         targetId: layout.id,
         summary: only ? `Added ${only.imported.kind === 'image' ? 'picture' : 'diagram'} "${only.name}"` : `Added ${read.length} pictures`,
       },
+      sentIds,
     );
     s.setSelectedElement({ kind: 'panel', id: read[read.length - 1].id });
     setAddTargetCell(null);
@@ -752,7 +870,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     if (only) {
       const ws = { assets: newAssets };
       const size = drawingOriginalSizeMm(only.imported.content, ws);
-      const placed = size ? addFigurePictures(layout, pictures, { assets: [...(s.workspace.assets ?? []), ...newAssets] }, options) : null;
+      const placed = size ? addFigurePictures(sentIn.layout, pictures, { assets: [...(s.workspace.assets ?? []), ...newAssets] }, options) : null;
       const panel = placed?.panels.find((p) => p.id === only.id);
       const mm = size ? `${formatMm(size.widthMm)} × ${formatMm(size.heightMm)} mm` : '';
       done = `Added "${only.name}"`;
@@ -760,7 +878,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       if (only.imported.content.kind === 'diagram' && only.imported.content.crop) done += ', cropped to the artwork';
     }
     const notes = noteCount(read.reduce((n, r) => n + r.imported.warnings.length, 0));
-    s.notify([done + notes, target.note, ...problems].filter(Boolean).join('. '));
+    s.notify([...said, done + notes, target.note, ...problems].filter(Boolean).join('. '));
   };
 
   /** Fluorescence channels: one multi-channel file, or one file per channel, as one picture. */

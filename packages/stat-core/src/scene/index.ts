@@ -30,6 +30,7 @@ export * from './figure-scene.js';
 export * from './image-annotations.js';
 export * from './figure-squaring.js';
 export * from './figure-pictures.js';
+export * from './sent-figure.js';
 export * from './panel-resize.js';
 export * from './picture-pieces.js';
 export * from './figure-layouts.js';

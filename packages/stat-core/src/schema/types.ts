@@ -2593,6 +2593,11 @@ export interface WorkspaceAsset {
   byteLength?: number;
   /** Free-text provenance note (e.g. conversion details). */
   note?: string;
+  /**
+   * The link a figure arrived with from an analysis program: the same plot sent again
+   * replaces this one in its panel (see `scene/sent-figure.ts`).
+   */
+  source?: { app: string; key: string; alt?: string };
 }
 
 export type PanelImageFit = 'contain' | 'cover' | 'stretch';

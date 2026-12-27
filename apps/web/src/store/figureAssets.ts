@@ -12,11 +12,14 @@ import {
   drawingArtworkCrop,
   drawingArtworkCrops,
   parseSvgDiagram,
+  readSentFigureLink,
   resolveDiagramDrawing,
+  sentAssetSource,
   type LayoutPanelContent,
   type PanelImageCrop,
   type PendingRaster,
   type RasterFallbackResult,
+  type SentFigureLink,
   type VectorDrawing,
   type WorkspaceAsset,
 } from '@sigcurve/stat-core';
@@ -43,6 +46,8 @@ export interface ImportedFigureAsset {
   aspect: number;
   /** Things the user should know (parts drawn as pictures, simplified features…). */
   warnings: string[];
+  /** The link an analysis program sent the figure with: sent again, it updates what is here. */
+  sent?: SentFigureLink;
 }
 
 export function newAssetId(prefix: string): string {
@@ -190,15 +195,19 @@ export async function importFigureFile(file: File): Promise<ImportedFigureAsset>
   if (type === 'svg' || type === 'pdf' || type === 'emf' || type === 'eps') {
     const mimeType = { svg: 'image/svg+xml', pdf: 'application/pdf', emf: 'image/emf', eps: 'application/postscript' }[type];
     const drawing = await convertDiagram(bytes, mimeType);
+    const sent = type === 'svg' ? readSentFigureLink(new TextDecoder('utf-8').decode(bytes)) : null;
+    // A pasted plot has no file name of its own: the program's name for it says more.
+    const shown = sent?.name && /^Pasted drawing( \d+)?\.svg$/.test(name) ? `${sent.name}.svg` : name;
     const original: WorkspaceAsset = {
       id: newAssetId('dia'),
-      name,
+      name: shown,
       mimeType,
       data: bytesToBase64(bytes),
       byteLength: bytes.length,
-      note: drawing.sourceApp ? `Made with ${drawing.sourceApp}` : undefined,
+      note: sent ? `Sent from ${sent.app}` : drawing.sourceApp ? `Made with ${drawing.sourceApp}` : undefined,
+      ...(sent ? { source: sentAssetSource(sent) } : {}),
     };
-    const converted = drawingAsset(drawing, name);
+    const converted = drawingAsset(drawing, shown);
     // Only the artwork, not the page around it (Properties can show the whole page again).
     const crop = drawingArtworkCrop(drawing);
     return {
@@ -207,6 +216,7 @@ export async function importFigureFile(file: File): Promise<ImportedFigureAsset>
       content: { kind: 'diagram', assetId: original.id, drawingAssetId: converted.id, fit: 'contain', ...(crop ? { crop } : {}) },
       aspect: aspectOf(drawing, crop),
       warnings: diagramWarnings(drawing),
+      ...(sent ? { sent } : {}),
     };
   }
 

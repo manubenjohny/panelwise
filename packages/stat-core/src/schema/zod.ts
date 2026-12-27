@@ -2353,6 +2353,7 @@ export const WorkspaceAssetSchema = z.object({
   data: z.string(),
   byteLength: z.number().int().nonnegative().optional(),
   note: z.string().optional(),
+  source: z.object({ app: z.string().min(1).max(64), key: z.string().min(1).max(300), alt: z.string().max(400).optional() }).optional(),
 });
 
 const PanelFractionSchema = z.number().min(0).max(1);
