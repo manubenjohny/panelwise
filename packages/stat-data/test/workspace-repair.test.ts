@@ -37,6 +37,72 @@ describe('a picture scale bar that is not set up yet', () => {
   });
 });
 
+/** The dose-response project with a second table beside the first. */
+function twoTables(): SigCurveWorkspace {
+  const ws = createDoseResponseWorkspace();
+  return { ...ws, tables: [...ws.tables, { ...ws.tables[0]!, id: 'tbl-second', name: 'Second run' }] };
+}
+
+describe('opening a project whose parts do not hold together', () => {
+  it('opens a sound project as it is, with nothing to report', () => {
+    const ws = JSON.parse(JSON.stringify(twoTables()));
+    const out = safeParseWorkspaceWithRepair(ws);
+    expect(out.success && out.repairs).toEqual([]);
+    expect(out.success && out.data.plots[0]!.analysisIds).toEqual(ws.plots[0].analysisIds);
+  });
+
+  it('takes a fit that reads another table off the graph it is linked to, and says so', () => {
+    const ws = twoTables();
+    const fit = ws.analyses[0]!;
+    const plot = ws.plots[0]!;
+    expect(plot.analysisIds).toContain(fit.id);
+    const raw = JSON.parse(JSON.stringify({ ...ws, analyses: [{ ...fit, sourceId: 'tbl-second' }] }));
+
+    const out = safeParseWorkspaceWithRepair(raw);
+    expect(out.success).toBe(true);
+    if (!out.success) return;
+    expect(out.data.plots[0]!.analysisIds).toEqual([]);
+    expect(out.data.plots[0]!.ownAnalyses).toBe(true);
+    expect(out.data.analyses[0]!.sourceId).toBe('tbl-second');
+    expect(describeWorkspaceRepairs(out.repairs)).toBe(
+      `Graph "${plot.name}" no longer draws "${fit.name}", because that analysis reads other data than the graph shows.`,
+    );
+  });
+
+  it('gives a transform that shares a table\'s id one of its own, and keeps the calculations reading the transform', () => {
+    const ws = twoTables();
+    const shared = ws.tables[0]!.id;
+    const raw = JSON.parse(
+      JSON.stringify({ ...ws, transforms: [{ id: shared, name: 'Log of second run', sourceId: 'tbl-second', steps: [], enabled: true }] }),
+    );
+
+    const out = safeParseWorkspaceWithRepair(raw);
+    expect(out.success).toBe(true);
+    if (!out.success) return;
+    const own = `${shared}-transform`;
+    expect(out.data.tables.map((t) => t.id)).toEqual([shared, 'tbl-second']);
+    expect(out.data.transforms.map((t) => [t.id, t.sourceId])).toEqual([[own, 'tbl-second']]);
+    expect(out.data.analyses[0]!.sourceId).toBe(own);
+    expect(out.data.plots[0]!.sourceId).toBe(own);
+    // Graph and fit still read the same thing, so the link between them stays.
+    expect(out.data.plots[0]!.analysisIds).toEqual(ws.plots[0]!.analysisIds);
+    const said = describeWorkspaceRepairs(out.repairs);
+    expect(said).toContain(`Table "${ws.tables[0]!.name}" and transform "Log of second run" had the same internal id.`);
+    expect(said).toContain('Please check them.');
+    // Opening what was repaired changes nothing more.
+    const again = safeParseWorkspaceWithRepair(JSON.parse(JSON.stringify(out.data)));
+    expect(again.success && again.repairs).toEqual([]);
+  });
+
+  it('says both kinds of repair, the reset settings first', () => {
+    const said = describeWorkspaceRepairs([
+      { where: 'Figure 1 › panel 2 › scale bar', problem: 'x', path: ['layouts', 0] },
+      { where: 'graph "G"', problem: 'y', path: ['plots', 0, 'analysisIds'], note: 'Graph "G" no longer draws "Fit".' },
+    ]);
+    expect(said).toBe('One setting this version could not read was reset so the rest opens: Figure 1 › panel 2 › scale bar. Graph "G" no longer draws "Fit".');
+  });
+});
+
 describe('opening a project that fails a check', () => {
   it('resets only the setting that cannot be read, keeps the rest, and says where it was', () => {
     // A negative calibration still fails the check: the scale bar goes, the figure stays.

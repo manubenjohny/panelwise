@@ -39,6 +39,7 @@ import { NonlinearFitDialog } from './components/modals/NonlinearFitDialog';
 import { AnalysisParamsDialog } from './components/modals/analysis/AnalysisParamsDialog';
 import { ImportWizardModal } from './components/modals/ImportWizardModal';
 import { MethodsModal } from './components/modals/MethodsModal';
+import { LicensesDialog } from './components/modals/LicensesDialog';
 import { NotionEmbedView } from './components/modals/NotionEmbedView';
 import { NotionModal } from './components/modals/NotionModal';
 import { VerifyMathModal } from './components/modals/VerifyMathModal';
@@ -980,6 +981,7 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
       {s.activeModal === 'notion' && <NotionModal close={() => s.setActiveModal(null)} />}
       {s.activeModal === 'agent-hub' && <AgentHubModal close={() => s.setActiveModal(null)} />}
       {s.activeModal === 'help-guide' && <HelpGuideModal close={() => s.setActiveModal(null)} />}
+      {s.activeModal === 'licenses' && <LicensesDialog close={() => s.setActiveModal(null)} />}
       <TraceImportModalHost />
       <CytometryImportHost />
       <EarlierVersionsHost />

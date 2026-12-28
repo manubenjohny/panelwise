@@ -535,7 +535,9 @@ test.describe('Pharma dose-response / IC50 end-to-end workflow', () => {
 
     await expect(outlierCell).toHaveClass(/excluded/);
     await expect(outlierCell).toHaveText('195'); // raw value kept
-    await expect(sceneSvg(page).locator('[data-role="excluded-point"]')).toHaveCount(1);
+    // The axis covers the values in use again, so the excluded spike lies far above the frame:
+    // a point with no place inside the frame is not drawn.
+    await expect(sceneSvg(page).locator('[data-role="excluded-point"]')).toHaveCount(0);
     await expect.poll(() => fitCurves.first().getAttribute('points')).not.toBe(spikedCurvePts);
     await expect.poll(async () => (await liveStat.innerText()).trim()).not.toBe(spikedStat);
 

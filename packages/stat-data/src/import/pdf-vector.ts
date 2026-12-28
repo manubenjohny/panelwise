@@ -55,7 +55,8 @@ import {
   minOfAll,
   pushAll,
 } from '@sigcurve/stat-core';
-import { Inflate, inflateSync, unzlibSync } from 'fflate';
+import { Inflate } from 'fflate';
+import { inflateCapped, UnpacksTooLargeError } from '../codecs/capped-inflate.js';
 import { encodeRgbaToPng } from '../export/raster.js';
 
 // ---------------------------------------------------------------------------------------------
@@ -104,6 +105,8 @@ const MAX_NESTING = 200;
 /** Tiling patterns are drawn as real tiles up to this many tiles (else a flat colour). */
 const MAX_TILES = 2000;
 const MAX_TILE_BYTES = 4_000_000;
+/** The most one compressed stream of a PDF may unpack to (a 50-megapixel picture at 16 bits and four inks is 400 MB). */
+const MAX_STREAM_BYTES = 512 * 1024 * 1024;
 /** Width used for PDF "thinnest possible" (0-width) strokes, in viewBox units (pt). */
 const HAIRLINE = 0.25;
 
@@ -1335,15 +1338,22 @@ function decodeStreamData(doc: PdfDocument, stream: PdfStream): DecodedStream {
 
 function inflateData(data: Uint8Array, warn: Warn): Uint8Array {
   if (data.length === 0) return data;
+  const tooLarge = (err: unknown): boolean => {
+    if (!(err instanceof UnpacksTooLargeError)) return false;
+    warn('A compressed stream unpacks to more than 512 MB and was skipped.');
+    return true;
+  };
   try {
-    return unzlibSync(data);
-  } catch {
+    return inflateCapped(data, 'zlib', MAX_STREAM_BYTES);
+  } catch (err) {
+    if (tooLarge(err)) return new Uint8Array(0);
     // fall through
   }
   const raw = (data[0] & 0x0f) === 8 && ((data[0] << 8) | data[1]) % 31 === 0 ? data.subarray(2) : data;
   try {
-    return inflateSync(raw);
-  } catch {
+    return inflateCapped(raw, 'raw', MAX_STREAM_BYTES);
+  } catch (err) {
+    if (tooLarge(err)) return new Uint8Array(0);
     // fall through
   }
   // Truncated / damaged stream: keep whatever inflates.
@@ -1390,6 +1400,10 @@ function applyPredictor(doc: PdfDocument, data: Uint8Array, p: PdfDict | null): 
     return out;
   }
   // PNG predictors (10–15): each row starts with its filter type byte.
+  if (data.length === 0) return data;
+  // The row buffers below are sized from the file's own /Columns: a row longer than the whole
+  // stream is a wrong value (a damaged or hostile file), not something to allocate.
+  if (!(rowBytes <= data.length)) throw new Error('PDF stream predictor: a row is longer than the stream');
   const rows = Math.ceil(data.length / (rowBytes + 1));
   const out = new Uint8Array(rows * rowBytes);
   let prevRow = new Uint8Array(rowBytes);
@@ -1507,7 +1521,10 @@ function asciiHexDecode(data: Uint8Array): Uint8Array {
 }
 
 function ascii85Decode(data: Uint8Array): Uint8Array {
-  const out = new Uint8Array(Math.ceil((data.length * 4) / 5) + 8);
+  // Five characters give four bytes, but each `z` stands for four zero bytes by itself.
+  let zeros = 0;
+  for (let k = 0; k < data.length; k++) if (data[k] === 0x7a) zeros++;
+  const out = new Uint8Array(zeros * 4 + Math.ceil(((data.length - zeros) * 4) / 5) + 8);
   let n = 0;
   const group: number[] = [];
   let i = 0;

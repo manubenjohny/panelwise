@@ -38,6 +38,7 @@ import {
   importPlateOrQpcr,
   importSuiteHandoffToWorkspace,
   importXlsxToWorkspace,
+  xlsxImportWarnings,
   parseCsvGrid,
   parseLocaleNumber,
   parseQuantStudioQpcr,
@@ -353,7 +354,7 @@ export function previewImportFile(
       formatLabel: 'Excel Workbook (.xlsx, string-safe gene headers)',
       workspace: ws,
       tables: ws.tables,
-      warnings: [],
+      warnings: xlsxImportWarnings(ws),
       overflowWells: [],
     };
   }

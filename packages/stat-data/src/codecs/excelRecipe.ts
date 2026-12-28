@@ -21,7 +21,13 @@ import type {
   XYSeriesColumn,
   XYTable,
 } from '@sigcurve/stat-core/schema';
-import { colIndexToLetters, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from './xlsx.js';
+import {
+  colIndexToLetters,
+  formulasWithoutResultNote,
+  type XlsxCellValue,
+  type XlsxSheet,
+  type XlsxWorkbook,
+} from './xlsx.js';
 import { maxOfAll, pushAll } from '@sigcurve/stat-core';
 
 // ============================================================================
@@ -288,6 +294,11 @@ export interface SheetExtraction {
   skippedLines: number;
   fields: ExtractedField[];
   warnings: string[];
+  /**
+   * Set when formula cells the recipe reads hold no stored result, so they were read as blank.
+   * It names the sheet itself and is also the last of `warnings`.
+   */
+  formulaWarning?: string;
 }
 
 /** Grid view that hides the layout: "lines" are columns (columns layout) or rows (rows layout). */
@@ -533,6 +544,17 @@ export function extractSheetWithRecipe(sheet: XlsxSheet, recipe: ExcelImportReci
     if (firstNumeric) firstNumeric.role = 'x';
   }
 
+  // 5. Formula cells with no stored result read as blank: say so. With rules, only cells in the
+  // picked columns (rows) count, wherever they are, because a blank one can also end the data
+  // early. Without rules every column that holds data is taken, and a column of nothing but such
+  // formulas looks empty, so every cell of the sheet counts.
+  const picked = rules.length > 0 ? new Set(lineIndices) : null;
+  const inPicked = picked
+    ? (cell: { row: number; col: number }) => picked.has(layout === 'columns' ? cell.col : cell.row)
+    : undefined;
+  const formulaWarning = formulasWithoutResultNote(sheet, inPicked) ?? undefined;
+  if (formulaWarning) warnings.push(formulaWarning);
+
   const dataFields = fields.filter((f) => f.role !== 'x');
   const ok = end > start && dataFields.some((f) => f.values.some((v) => !isBlank(v)));
   const span =
@@ -546,7 +568,18 @@ export function extractSheetWithRecipe(sheet: XlsxSheet, recipe: ExcelImportReci
     : rules.length > 0 && fields.length === 0
       ? 'Skipped: none of the requested titles or positions were found'
       : 'Skipped: no data found';
-  return { ...base, ok, message, headerIndex, dataStart: start, dataEnd: end, skippedLines, fields, warnings };
+  return {
+    ...base,
+    ok,
+    message,
+    headerIndex,
+    dataStart: start,
+    dataEnd: end,
+    skippedLines,
+    fields,
+    warnings,
+    ...(formulaWarning ? { formulaWarning } : {}),
+  };
 }
 
 // ============================================================================
@@ -1015,8 +1048,11 @@ export function runExcelImportRecipe(
   const usable = sheets.filter((s) => s.ok);
   const warnings: string[] = [];
   for (const s of sheets) {
-    if (s.ok) for (const w of s.warnings) warnings.push(`${s.sheetName}: ${w}`);
-    else if (s.included) warnings.push(`${s.sheetName}: ${s.message.replace(/^Skipped: /, 'skipped, ')}`);
+    if (s.ok) {
+      for (const w of s.warnings) if (w !== s.formulaWarning) warnings.push(`${s.sheetName}: ${w}`);
+    } else if (s.included) warnings.push(`${s.sheetName}: ${s.message.replace(/^Skipped: /, 'skipped, ')}`);
+    // Said for a skipped sheet too: blank formula cells may be why it holds no data.
+    if (s.included && s.formulaWarning) warnings.push(s.formulaWarning);
   }
   if (usable.length === 0) return { sheets, tables: [], tableSheets: [], tableCounts: [], warnings };
 

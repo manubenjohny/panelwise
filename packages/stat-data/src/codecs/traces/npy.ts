@@ -44,6 +44,15 @@ function halfToFloat(h: number): number {
   return (s ? -1 : 1) * Math.pow(2, e - 15) * (1 + f / 1024);
 }
 
+/** Item sizes in bytes that are read, for each kind of dtype (`b` and `?` are booleans). */
+const NPY_ITEM_SIZES: Record<string, readonly number[]> = {
+  f: [2, 4, 8],
+  i: [1, 2, 4, 8],
+  u: [1, 2, 4, 8],
+  b: [1],
+  '?': [1],
+};
+
 /** Detect the `.npy` magic string. */
 export function isNpyFile(bytes: Uint8Array): boolean {
   return (
@@ -64,13 +73,16 @@ export function parseNpy(bytes: Uint8Array): NpyArray {
     headerLen = dv.getUint16(8, true);
     headerStart = 10;
   } else if (major === 2 || major === 3) {
+    // Versions 2 and 3 store the header length in four bytes, not two.
+    if (bytes.length < 12) throw new Error('The .npy file is truncated');
     headerLen = dv.getUint32(8, true);
     headerStart = 12;
   } else {
     throw new Error(`Unsupported .npy format version ${major}`);
   }
+  if (headerStart + headerLen > bytes.length) throw new Error('The .npy file is truncated');
   let header = '';
-  for (let i = 0; i < headerLen && headerStart + i < bytes.length; i++) header += String.fromCharCode(bytes[headerStart + i]!);
+  for (let i = 0; i < headerLen; i++) header += String.fromCharCode(bytes[headerStart + i]!);
   const { descr, fortran, shape } = parseHeaderDict(header);
   const dataStart = headerStart + headerLen;
   const m = /^([<>|=]?)([fiub?])(\d*)$/.exec(descr);
@@ -78,6 +90,13 @@ export function parseNpy(bytes: Uint8Array): NpyArray {
   const order = m[1];
   const kind = m[2]!;
   const size = kind === '?' ? 1 : Number(m[3] || '1');
+  if (!NPY_ITEM_SIZES[kind]!.includes(size)) {
+    // Read at another size, the numbers would be wrong without any sign of it.
+    if (kind === 'f' && size > 8) {
+      throw new Error(`This NumPy file stores ${size * 8}-bit floats, which cannot be read. Save it as float64 and import again.`);
+    }
+    throw new Error(`Unsupported .npy dtype "${descr}" (only numeric arrays can be read)`);
+  }
   const little = order !== '>';
   const count = shape.reduce((a, b) => a * b, 1);
   if (dataStart + count * size > bytes.length) throw new Error('The .npy file is truncated');

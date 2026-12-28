@@ -11,6 +11,28 @@ import { SuiteHandoffPayloadSchema, type SuiteHandoffPayload } from '@sigcurve/s
 
 export const DEFAULT_WS_BRIDGE_URL = 'ws://127.0.0.1:47841';
 
+/** How this window names itself on the messages it sends. */
+export const WEB_STUDIO_SOURCE = 'sigcurve-web-studio';
+
+/** One per open window, so a window knows its own message when the connection hands it back. */
+const WINDOW_INSTANCE = `w-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+/** The message that hands the open project to the other programs on the local connection. */
+export function workspaceSyncMessage(workspace: SigCurveWorkspace): Record<string, unknown> {
+  return {
+    type: 'workspace_sync',
+    source: WEB_STUDIO_SOURCE,
+    instance: WINDOW_INSTANCE,
+    timestamp: new Date().toISOString(),
+    workspace,
+  };
+}
+
+/** True for a message this very window sent out. */
+export function isOwnSyncMessage(message: Record<string, unknown>): boolean {
+  return message.instance === WINDOW_INSTANCE;
+}
+
 export type WsSyncState = 'disconnected' | 'connecting' | 'connected';
 
 export interface WsSyncLogEntry {
@@ -157,6 +179,9 @@ export class SigCurveWsSyncClient {
       return;
     }
 
+    // A project this window sent out itself (through the desktop app) coming back to it.
+    if (isOwnSyncMessage(parsed)) return;
+
     // Handle full workspace push from MCP server or CLI `--sync`
     const maybeWs =
       parsed.workspace ??
@@ -200,12 +225,7 @@ export class SigCurveWsSyncClient {
   }
 
   broadcastWorkspace(workspace: SigCurveWorkspace): boolean {
-    const ok = this.send({
-      type: 'workspace_sync',
-      source: 'sigcurve-web-studio',
-      timestamp: new Date().toISOString(),
-      workspace,
-    });
+    const ok = this.send(workspaceSyncMessage(workspace));
     if (ok) {
       this.log('out', 'workspace_sync', `Synced "${workspace.name}" to :47841`);
     }

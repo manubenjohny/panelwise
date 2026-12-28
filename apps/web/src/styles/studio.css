@@ -173,15 +173,18 @@ body,
   --print-ink: #111114;
 }
 
+/* Everything but the inside of a drawing. A graph can hold tens of thousands of marks; none has
+   a box or a scrollbar, and its text takes its numerals from the drawing itself, so matching
+   every mark only slows each redraw. :where() keeps these rules as weak as ".app *" was. */
 .app,
-.app *,
-.app *::before,
-.app *::after {
+.app :where(:not(.sc-scene-svg *)),
+.app :where(:not(.sc-scene-svg *))::before,
+.app :where(:not(.sc-scene-svg *))::after {
   box-sizing: border-box;
   font-variant-numeric: lining-nums tabular-nums;
 }
 
-.app * {
+.app :where(:not(.sc-scene-svg *)) {
   scrollbar-width: thin;
   scrollbar-color: var(--soft) transparent;
 }
@@ -4027,6 +4030,20 @@ button.sc-magic-pill:hover:not(:disabled) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* Help ▸ Licenses: the license files, word for word. */
+.sc-license-text {
+  margin: 0;
+  max-height: 56vh;
+  overflow: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  font: 12px/1.5 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
 }
 
 .sc-cmdk-kbd {

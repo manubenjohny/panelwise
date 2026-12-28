@@ -19,7 +19,7 @@
  *   gradient stop opacity, and extra standard-14 fonts next to `/F1`–`/F3`).
  *
  * The file is assembled as bytes (objects may carry binary streams) with an exact xref table.
- * Documents without images or vector diagrams are written exactly as before.
+ * The page's drawing commands are Flate-compressed (`/Filter /FlateDecode`), like the pictures.
  */
 
 import { zlibSync } from 'fflate';
@@ -299,16 +299,31 @@ interface PdfObjectBody {
   streamEol?: boolean;
 }
 
+/** The page's drawing commands as a Flate-compressed stream (the same zlib call as the pictures). */
+function compressedContentObject(content: Uint8Array): PdfObjectBody {
+  const data = zlibSync(content, { level: 6 });
+  return { dict: `<< /Filter /FlateDecode /Length ${data.length} >>`, stream: data };
+}
+
 /** Resource object created while writing the page; numbered after the ExtGState objects. */
 interface PdfExtraObject {
   dict: (ref: (index: number) => string) => string;
   stream?: Uint8Array;
 }
 
+export interface PdfExportOptions {
+  /**
+   * Internal, for tests and for reading a file by eye: false writes the page's drawing commands
+   * as plain text instead of Flate-compressed. Everything else in the file stays the same.
+   * Default true.
+   */
+  compressContent?: boolean;
+}
+
 /**
  * Export a `SceneDocument` to a standards-compliant Vector PDF 1.4 `Uint8Array`.
  */
-export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
+export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions = {}): Uint8Array {
   const doc = bakeSceneImageLevels(docIn);
   const widthPt = doc.widthMm * MM_TO_PT;
   const heightPt = doc.heightMm * MM_TO_PT;
@@ -779,6 +794,12 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
 
   const streamContent = cmds.join('\n') + '\n';
   const streamBytes = enc.encode(streamContent);
+  // A figure with many marks is mostly these commands, and they compress several times over.
+  const contentObject: PdfObjectBody =
+    options.compressContent === false
+      ? // The content text already ends with a newline, which is part of the stream.
+        { dict: `<< /Length ${streamBytes.length} >>`, stream: streamBytes, streamEol: false }
+      : compressedContentObject(streamBytes);
 
   // Object numbers: 1–7 fixed, ExtGState alpha states from 8, then the resource objects
   // (pictures, shadings, soft masks, extra fonts) in creation order.
@@ -813,8 +834,7 @@ export function exportSceneToPdf(docIn: SceneDocument): Uint8Array {
     { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ${TEXT_ENCODING} >>` },
     { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold ${TEXT_ENCODING} >>` },
     { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Oblique ${TEXT_ENCODING} >>` },
-    // The content text already ends with a newline, which is part of the stream.
-    { dict: `<< /Length ${streamBytes.length} >>`, stream: streamBytes, streamEol: false },
+    contentObject,
     ...gsObjects,
     ...extras.map((x): PdfObjectBody => ({ dict: x.dict(ref), stream: x.stream })),
   ];

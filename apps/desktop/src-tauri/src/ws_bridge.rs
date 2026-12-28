@@ -836,10 +836,61 @@ async fn handle_connection(
 
                                     let msg_id = parsed.get("id").and_then(|v| v.as_str());
 
+                                    // A message that carries a whole project takes the open
+                                    // project's place in the window. Only a sender that holds this
+                                    // session's token (the one a hand-off needs) may send one.
+                                    let carries_project = parsed.get("workspace").is_some()
+                                        || parsed
+                                            .get("payload")
+                                            .and_then(|p| p.get("workspace"))
+                                            .is_some();
+                                    let mut outgoing = raw;
+                                    if carries_project {
+                                        let authorized = parsed
+                                            .get("token")
+                                            .and_then(|v| v.as_str())
+                                            .map(|t| {
+                                                constant_time_eq(
+                                                    t.as_bytes(),
+                                                    handoff_token.as_bytes(),
+                                                )
+                                            })
+                                            .unwrap_or(false);
+                                        if !authorized {
+                                            let mut reject_ack = serde_json::json!({
+                                                "type": "ack",
+                                                "event": event_type,
+                                                "status": "error",
+                                                "error": "unauthorized"
+                                            });
+                                            if let Some(id_val) = msg_id {
+                                                reject_ack["id"] =
+                                                    serde_json::Value::String(id_val.to_string());
+                                            }
+                                            let send_res = tokio::time::timeout(
+                                                timeouts.write,
+                                                ws_sink.send(Message::Text(
+                                                    reject_ack.to_string().into(),
+                                                )),
+                                            )
+                                            .await;
+                                            if !matches!(send_res, Ok(Ok(()))) {
+                                                break;
+                                            }
+                                            continue;
+                                        }
+                                        // The token stays here: other clients never see it.
+                                        let mut forwarded = parsed.clone();
+                                        if let Some(obj) = forwarded.as_object_mut() {
+                                            obj.remove("token");
+                                        }
+                                        outgoing = forwarded.to_string();
+                                    }
+
                                     if event_type != "ping" {
                                         let _ = broadcast_tx.send(BroadcastEnvelope {
                                             sender_id: Some(client_id),
-                                            payload: raw,
+                                            payload: outgoing,
                                         });
                                     }
 
@@ -1373,7 +1424,91 @@ mod tests {
         assert!(fwd_json.get("token").is_none());
         assert_eq!(fwd_json["payload"]["handoffId"], "fc-live-42");
 
-        // 5. Shutdown cleans up desktop-runtime.json automatically.
+        // 5. A message that carries a whole project needs the same token: without it nothing
+        //    reaches the window, with it the project arrives and the token does not.
+        for (label, msg) in [
+            ("no token", serde_json::json!({ "type": "workspace_sync", "id": "w1", "workspace": { "name": "Made up" } })),
+            ("wrong token", serde_json::json!({ "type": "workspace", "id": "w2", "token": "00", "payload": { "workspace": { "name": "Made up" } } })),
+            ("any type", serde_json::json!({ "type": "note", "id": "w3", "workspace": { "name": "Made up" } })),
+        ] {
+            sender_ws
+                .send(Message::Text(msg.to_string().into()))
+                .await
+                .unwrap();
+            let raw = tokio::time::timeout(Duration::from_secs(2), sender_ws.next())
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            let ack: serde_json::Value =
+                serde_json::from_str(raw.into_text().unwrap().as_str()).unwrap();
+            assert_eq!(ack["type"], "ack", "{label}");
+            assert_eq!(ack["status"], "error", "{label}");
+            assert_eq!(ack["error"], "unauthorized", "{label}");
+            assert_eq!(ack["id"], msg["id"], "{label}");
+        }
+        assert!(
+            tokio::time::timeout(Duration::from_millis(120), webview_ws.next())
+                .await
+                .is_err(),
+            "a project sent without the token MUST NOT reach the window"
+        );
+
+        let project_msg = serde_json::json!({
+            "type": "workspace_sync",
+            "id": "w4",
+            "token": token,
+            "source": "made-up-tool",
+            "workspace": { "name": "Made up" }
+        });
+        sender_ws
+            .send(Message::Text(project_msg.to_string().into()))
+            .await
+            .unwrap();
+        let ok_raw = tokio::time::timeout(Duration::from_secs(2), sender_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let ok: serde_json::Value =
+            serde_json::from_str(ok_raw.into_text().unwrap().as_str()).unwrap();
+        assert_eq!(ok["status"], "ok");
+        assert_eq!(ok["id"], "w4");
+        let got_raw = tokio::time::timeout(Duration::from_secs(2), webview_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let got_text = got_raw.into_text().unwrap();
+        assert!(!got_text.contains(&token), "a forwarded project MUST NOT carry the token");
+        let got: serde_json::Value = serde_json::from_str(got_text.as_str()).unwrap();
+        assert_eq!(got["type"], "workspace_sync");
+        assert_eq!(got["workspace"]["name"], "Made up");
+        assert_eq!(got["source"], "made-up-tool");
+
+        // A message without a project passes as before.
+        sender_ws
+            .send(Message::Text(serde_json::json!({ "type": "select", "id": "s1", "section": "graphs" }).to_string().into()))
+            .await
+            .unwrap();
+        let sel_ack_raw = tokio::time::timeout(Duration::from_secs(2), sender_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let sel_ack: serde_json::Value =
+            serde_json::from_str(sel_ack_raw.into_text().unwrap().as_str()).unwrap();
+        assert_eq!(sel_ack["status"], "ok");
+        let sel_raw = tokio::time::timeout(Duration::from_secs(2), webview_ws.next())
+            .await
+            .unwrap()
+            .unwrap()
+            .unwrap();
+        let sel: serde_json::Value =
+            serde_json::from_str(sel_raw.into_text().unwrap().as_str()).unwrap();
+        assert_eq!(sel["type"], "select");
+
+        // 6. Shutdown cleans up desktop-runtime.json automatically.
         bridge.shutdown();
         assert!(
             !runtime_path.exists(),

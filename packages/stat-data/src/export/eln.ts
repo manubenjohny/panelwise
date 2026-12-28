@@ -23,6 +23,7 @@ import {
   type SceneDocument,
   plainText,
   plainTextDeep,
+  plotAnalysisIds,
   pushAll,
 } from '@sigcurve/stat-core';
 import {
@@ -418,11 +419,7 @@ function resolvePrimaryScene(
   if (plot) {
     const tbl = summary.resolvedTables[plot.sourceId] ?? ws.tables.find((t) => t.id === plot.sourceId);
     if (tbl) {
-      const linkedResults: AnalysisResult[] = (
-        plot.analysisIds.length > 0 || plot.ownAnalyses
-          ? plot.analysisIds
-          : ws.analyses.filter((a) => a.sourceId === tbl.id || a.sourceId === plot.sourceId).map((a) => a.id)
-      )
+      const linkedResults: AnalysisResult[] = plotAnalysisIds(plot, ws.analyses)
         .map((id) => results[id])
         .filter((r): r is AnalysisResult => Boolean(r));
       const scene = buildPlotScene(plot, tbl, linkedResults);

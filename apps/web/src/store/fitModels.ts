@@ -188,7 +188,7 @@ export const WEIGHTING_LABELS: Record<string, string> = {
   '1/Y': '1/Y: Poisson-like scatter',
   '1/X': '1/X',
   '1/X2': '1/X²',
-  '1/SD2': '1/SD²: points with tighter replicates count more',
+  '1/SD2': '1/SD²: each X counts by its own SD (tighter replicates count more)',
 };
 
 export const ROBUST_LABELS: Record<string, string> = {

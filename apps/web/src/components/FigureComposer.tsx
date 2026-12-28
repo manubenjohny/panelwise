@@ -4,6 +4,7 @@ import { exportReady } from '../store/exportReady';
 import {
   useCallback,
   useEffect,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -61,6 +62,7 @@ import {
   type MoleculePanelContent,
   type PanelInset,
   type PanelLabelStyle,
+  type DataTable,
   type PlotSpec,
   type SceneDocument,
   type WorkspaceAsset,
@@ -402,9 +404,38 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     setZoom((z) => Math.max(0.45, Math.min(2.2, Math.round((z + step) * 20) / 20)));
   };
 
+  // Graph drawings made for this state of the project, kept for as long as it lasts. A panel
+  // drag or resize draws the figure again on every frame; the graphs that are the same size as
+  // a frame ago are not worked out again. (A drawing is never changed once made, so one can
+  // stand in several figures in a row.)
+  const graphScenes = useMemo(
+    () => new Map<string, SceneDocument>(),
+    // Started afresh whenever anything a graph is drawn from changes.
+    [s.workspace, s.resolvedTables, s.snapshot, s.cvdPreview],
+  );
+
   // Build live panel SceneDocuments (honoring non-destructive CVD simulation preview!)
   const buildLayoutSceneWithCvd = useCallback(
     (targetLayout: LayoutSpec, allowCvdPreview: boolean): SceneDocument => {
+      const drawGraph = (plotSpec: PlotSpec, tbl: DataTable, widthMm: number, heightMm: number): SceneDocument => {
+        const cvdSimulation = allowCvdPreview
+          ? s.cvdPreview !== 'none'
+            ? s.cvdPreview
+            : plotSpec.cvdSimulation
+          : ('none' as const);
+        const key = `${plotSpec.id}|${widthMm}|${heightMm}|${cvdSimulation ?? ''}`;
+        let scene = graphScenes.get(key);
+        if (!scene) {
+          if (graphScenes.size >= 96) graphScenes.clear(); // a long resize leaves one size per frame
+          scene = buildPlotScene(
+            { ...plotSpec, widthMm, heightMm, cvdSimulation },
+            tbl,
+            plotResults(plotSpec, s.workspace.analyses, s.snapshot.results),
+          );
+          graphScenes.set(key, scene);
+        }
+        return scene;
+      };
       const preRendered = new Map<string, SceneDocument>();
       for (const panel of targetLayout.panels) {
         const plotSpec = s.workspace.plots.find((p) => p.id === panel.plotId);
@@ -413,18 +444,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
           s.resolvedTables[plotSpec.sourceId] ??
           s.workspace.tables.find((t) => t.id === plotSpec.sourceId);
         if (!tbl) continue;
-        const linkedResults = plotResults(plotSpec, s.workspace.analyses, s.snapshot.results);
-        const effectiveSpec = {
-          ...plotSpec,
-          widthMm: panel.widthMm,
-          heightMm: panel.heightMm,
-          cvdSimulation: allowCvdPreview
-            ? s.cvdPreview !== 'none'
-              ? s.cvdPreview
-              : plotSpec.cvdSimulation
-            : ('none' as const),
-        };
-        preRendered.set(panel.id, buildPlotScene(effectiveSpec, tbl, linkedResults));
+        preRendered.set(panel.id, drawGraph(plotSpec, tbl, panel.widthMm, panel.heightMm));
       }
 
       const ws = { ...s.workspace, computedSnapshot: s.snapshot };
@@ -433,32 +453,32 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         const tbl =
           s.resolvedTables[plotSpec.sourceId] ?? s.workspace.tables.find((t) => t.id === plotSpec.sourceId);
         if (!tbl) return renderWorkspaceGraph(ws, plotSpec, widthMm, heightMm);
-        const cvd = allowCvdPreview
-          ? s.cvdPreview !== 'none'
-            ? s.cvdPreview
-            : plotSpec.cvdSimulation
-          : ('none' as const);
-        return buildPlotScene(
-          { ...plotSpec, widthMm, heightMm, cvdSimulation: cvd },
-          tbl,
-          plotResults(plotSpec, s.workspace.analyses, s.snapshot.results),
-        );
+        return drawGraph(plotSpec, tbl, widthMm, heightMm);
       };
       return buildLayoutScene(targetLayout, ws, preRendered, { renderGraph });
     },
-    [s.workspace, s.resolvedTables, s.snapshot, s.cvdPreview],
+    [s.workspace, s.resolvedTables, s.snapshot, s.cvdPreview, graphScenes],
   );
 
+  // A panel that is being moved is shifted on the screen as it is, and the figure is drawn again
+  // once, where it is let go: drawing a whole figure of pictures for every frame of the move is
+  // what made dragging slow. Two cases are still drawn again as they go: a resize (what is in the
+  // panel changes size), and a graph in a figure that lines its axes up (its axes show where they
+  // will land).
+  const shiftsOnScreen =
+    drag?.mode === 'move' &&
+    viewLayout.panels.some((p) => p.id === drag.panelId && !(layout.alignAxes && !p.content));
+  const sceneDrag = drag && !shiftsOnScreen ? drag : null;
   const layoutScene = useMemo<SceneDocument>(() => {
     const base = viewLayout;
-    const activeLayout: LayoutSpec = drag
+    const activeLayout: LayoutSpec = sceneDrag
       ? {
           ...base,
-          panels: base.panels.map((p) => (p.id === drag.panelId ? { ...p, ...drag.cur } : p)),
+          panels: base.panels.map((p) => (p.id === sceneDrag.panelId ? { ...p, ...sceneDrag.cur } : p)),
         }
       : base;
     return buildLayoutSceneWithCvd(activeLayout, true);
-  }, [viewLayout, drag, buildLayoutSceneWithCvd]);
+  }, [viewLayout, sceneDrag, buildLayoutSceneWithCvd]);
 
   // Export scene ALWAYS builds with cvdSimulation: 'none' (never leaks CVD preview colors!)
   const buildExportLayoutScene = useCallback(
@@ -494,6 +514,44 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       }),
     [layoutScene],
   );
+
+  // The on-screen shift of a panel being moved (see `shiftsOnScreen`): every part of the drawing
+  // that belongs to the panel (its layers, its letter, its title) is moved by the same amount, and
+  // put back before the drawing is next brought up to date.
+  const artboardRef = useRef<HTMLDivElement>(null);
+  const shiftId = drag && shiftsOnScreen && drag.moved ? drag.panelId : null;
+  const shiftDx = shiftId ? drag!.cur.xMm - drag!.orig.xMm : 0;
+  const shiftDy = shiftId ? drag!.cur.yMm - drag!.orig.yMm : 0;
+  const shiftParts = useRef<{ markup: string; panelId: string; parts: Element[] } | null>(null);
+  useLayoutEffect(() => {
+    if (shiftId === null) {
+      shiftParts.current = null;
+      return;
+    }
+    const svg = artboardRef.current?.querySelector('svg.sc-scene-svg');
+    if (!svg || (shiftDx === 0 && shiftDy === 0)) return;
+    let found = shiftParts.current;
+    if (!found || found.markup !== svgMarkup || found.panelId !== shiftId) {
+      const parts: Element[] = [];
+      for (const el of svg.querySelectorAll('[data-panelid]')) {
+        if (el.getAttribute('data-panelid') !== shiftId) continue;
+        // A part inside a part already found moves with it.
+        if (parts.some((p) => p.contains(el))) continue;
+        parts.push(el);
+      }
+      found = { markup: svgMarkup, panelId: shiftId, parts };
+      shiftParts.current = found;
+    }
+    const own = found.parts.map((el) => el.getAttribute('transform'));
+    found.parts.forEach((el, i) => el.setAttribute('transform', `translate(${shiftDx} ${shiftDy})${own[i] ? ` ${own[i]}` : ''}`));
+    const { parts } = found;
+    return () => {
+      parts.forEach((el, i) => {
+        if (own[i] === null) el.removeAttribute('transform');
+        else el.setAttribute('transform', own[i]!);
+      });
+    };
+  }, [shiftId, shiftDx, shiftDy, svgMarkup]);
 
   // Lazy visual thumbnails for "+ Add Panel" popover
   const plotThumbnails = useMemo(() => {
@@ -2100,6 +2158,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
           <div
             className="sc-paper-sheet"
             data-testid="composer-artboard"
+            ref={artboardRef}
             style={{ width: boardW, height: boardH }}
             onDragOver={(e) => {
               if (Array.from(e.dataTransfer.items ?? []).some((it) => it.kind === 'file')) {

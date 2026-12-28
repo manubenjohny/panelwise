@@ -13,6 +13,7 @@
 import {
   getMethodSignatureForAnalysis,
   type MethodSignature,
+  linkedAnalysisIds,
   plainTextDeep,
   pushAll,
 } from '@sigcurve/stat-core';
@@ -130,7 +131,7 @@ function resolveRelevantAnalysesR(
   };
   add(primary);
   if (plot) {
-    for (const id of plot.analysisIds) {
+    for (const id of linkedAnalysisIds(plot, workspace.analyses)) {
       add(workspace.analyses.find((a) => a.id === id));
     }
   }

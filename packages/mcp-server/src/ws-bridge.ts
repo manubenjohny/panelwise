@@ -1,6 +1,9 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import http from 'node:http';
 import net from 'node:net';
+import os from 'node:os';
+import path from 'node:path';
 import {
   hasDuplicateHostHeader,
   hasDuplicateOriginHeader,
@@ -645,13 +648,48 @@ export class CanvasWsBridge implements WsBridgeBroadcaster {
   }
 }
 
+/** `~/.sigcurve/desktop-runtime.json`: written by Panelwise Desktop while it runs, removed when it closes. */
+export function desktopRuntimeFilePath(): string {
+  const home = process.env.HOME || process.env.USERPROFILE;
+  return home ? path.join(home, '.sigcurve', 'desktop-runtime.json') : path.join(os.tmpdir(), 'sigcurve-desktop-runtime.json');
+}
+
+/**
+ * The token Panelwise Desktop asks for before it takes a whole project from another program.
+ * It is in the file the desktop app writes while it runs (`SIGCURVE_HANDOFF_TOKEN` overrides
+ * the file), and is given only when that file names the port being talked to.
+ */
+export function desktopHandoffToken(port: number, runtimeFile: string = desktopRuntimeFilePath()): string | undefined {
+  const fromEnv = process.env.SIGCURVE_HANDOFF_TOKEN?.trim();
+  if (fromEnv) return fromEnv;
+  try {
+    const info = JSON.parse(fs.readFileSync(runtimeFile, 'utf8')) as { wsUrl?: unknown; handoffToken?: unknown };
+    if (typeof info.handoffToken !== 'string' || typeof info.wsUrl !== 'string') return undefined;
+    return new URL(info.wsUrl).port === String(port) ? info.handoffToken : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/** True for an event that holds a whole project (`workspace`, at the top or in its payload). */
+function carriesProject(event: WsBridgeMessage): boolean {
+  const top = event as unknown as Record<string, unknown>;
+  const payload = top.payload;
+  return (
+    top.workspace !== undefined ||
+    (payload !== null && typeof payload === 'object' && (payload as Record<string, unknown>).workspace !== undefined)
+  );
+}
+
 /**
  * Pure-Node RFC 6455 client helper to push a single event to `ws://127.0.0.1:47841`
  * and wait for the server's `ack` frame (used by CLI `--sync` and MCP client relay).
+ * An event that carries a whole project goes out with the desktop app's session token, which
+ * the desktop app requires for those; other events never carry it.
  */
 export async function pushWsBridgeEvent(
   event: WsBridgeMessage,
-  options: { host?: string; port?: number; wsUrl?: string; origin?: string; timeoutMs?: number } = {},
+  options: { host?: string; port?: number; wsUrl?: string; origin?: string; timeoutMs?: number; handoffToken?: string } = {},
 ): Promise<{ ok: boolean; statusCode?: number; ack?: WsBridgeMessage; error?: string }> {
   const endpoint = resolveWsBridgeEndpoint({
     host: options.host,
@@ -662,6 +700,11 @@ export async function pushWsBridgeEvent(
   const hostHeader = formatHostForAuthority(host);
   const port = endpoint.port;
   const timeoutMs = options.timeoutMs ?? 2000;
+  const token =
+    carriesProject(event) && (event as { token?: unknown }).token === undefined
+      ? (options.handoffToken ?? desktopHandoffToken(port))
+      : undefined;
+  const wire = token ? { ...event, token } : event;
 
   return new Promise((resolve) => {
     const socket = net.createConnection({ host, port });
@@ -717,7 +760,7 @@ export async function pushWsBridgeEvent(
         }
         upgraded = true;
         rxBuf = rxBuf.subarray(headerEnd + 4);
-        const payload = Buffer.from(JSON.stringify(event), 'utf8');
+        const payload = Buffer.from(JSON.stringify(wire), 'utf8');
         socket.write(encodeClientFrame(0x1, payload));
       }
 

@@ -483,6 +483,68 @@ describe('store: figure-only and graph-only edits (real StudioProvider, queue an
     expect(m.studio.analysisErrors).toEqual(fresh(m.studio.workspace).errors);
   });
 
+  it('Undo and Redo of a panel move start no calculation and keep the results on screen', async () => {
+    const m = await mount(buildProject());
+    await user(() => m.studio.updateLayout('L', movePanels, 'Moved panels'));
+    const before = m.studio.snapshot;
+
+    await user(() => m.studio.undo());
+    expect(m.studio.workspace.layouts[0]!.panels[0]!.xMm).toBe(4);
+    expect(client.calls).toEqual([]);
+    expect(m.studio.snapshot).toBe(before);
+    expect(m.studio.computing).toBe(false);
+    expect(m.studio.canRedo).toBe(true);
+    expectSameAsFresh(m.studio, m.studio.workspace, 'after undoing a panel move');
+
+    await user(() => m.studio.redo());
+    expect(m.studio.workspace.layouts[0]!.panels[0]!.xMm).toBe(9);
+    expect(client.calls).toEqual([]);
+    expect(m.studio.snapshot).toBe(before);
+    expect(m.studio.canRedo).toBe(false);
+    expectSameAsFresh(m.studio, m.studio.workspace, 'after redoing a panel move');
+  });
+
+  it('Undo of a style change refreshes the checks only, and Undo of a table edit recalculates', async () => {
+    const m = await mount(buildProject());
+    await user(() => m.studio.updatePlot('p-col', barOnly, 'Bar only'));
+    expect(m.studio.snapshot.diagnostics.map((d) => d.code)).toContain('small_n_bar_hides_points');
+    const styled = m.studio.snapshot;
+    client.calls = [];
+
+    await user(() => m.studio.undo());
+    expect(client.calls).toHaveLength(1);
+    expect(client.calls[0]!.dirty).toEqual([]);
+    for (const id of ['aov', 'fit', 'cell-t']) expect(m.studio.snapshot.results[id], id).toBe(styled.results[id]);
+    expect(m.studio.snapshot.diagnostics.map((d) => d.code)).not.toContain('small_n_bar_hides_points');
+    expectSameAsFresh(m.studio, m.studio.workspace, 'after undoing a style change');
+
+    await user(() => m.studio.updateTable('t-col', editColumn, 'edit'));
+    client.calls = [];
+    await user(() => m.studio.undo());
+    expect(client.calls).toHaveLength(1);
+    expect(client.calls[0]!.dirty).toBeUndefined();
+    expectSameAsFresh(m.studio, m.studio.workspace, 'after undoing a table edit');
+  });
+
+  it('two Undo steps in the same moment go back two steps, and two Redo steps return', async () => {
+    const m = await mount(buildProject());
+    await user(() => m.studio.updateLayout('L', movePanels, 'Moved panels'));
+    await user(() => m.studio.updateLayout('L', movePanels, 'Moved panels'));
+    expect(m.studio.workspace.layouts[0]!.panels[0]!.xMm).toBe(14);
+    await user(() => {
+      m.studio.undo();
+      m.studio.undo();
+    });
+    expect(m.studio.workspace.layouts[0]!.panels[0]!.xMm).toBe(4);
+    expect(m.studio.canUndo).toBe(false);
+    await user(() => {
+      m.studio.redo();
+      m.studio.redo();
+    });
+    expect(m.studio.workspace.layouts[0]!.panels[0]!.xMm).toBe(14);
+    expect(m.studio.canRedo).toBe(false);
+  });
+
   it('placing a picture (figure and assets change, nothing else) starts no calculation', async () => {
     const m = await mount(buildProject());
     await user(() =>

@@ -244,6 +244,30 @@ test.describe('Data table editing, exclusion with a reason, and keyboard undo/re
 // 2. Small-n bar-graph guardrail (Weissgerber) and its one-click fix
 // ---------------------------------------------------------------------------------------------
 
+test.describe('An analysis pointed at another table', () => {
+  test('leaves the graph of the first table, which no longer draws its curve; Undo brings it back', async ({ page }) => {
+    await openSample(page, 'showcase-multipanel', { plot: 'plot-ic50' });
+    const curves = sceneSvg(page).locator('[data-role="fit-curve"]');
+    await expect(curves).not.toHaveCount(0);
+
+    // The fit of the dose-response table is told to read the other table of the project.
+    await page.getByRole('button', { name: /^4PL Variable Slope Fit/ }).first().click();
+    await page.getByLabel('Analysis source table').selectOption('tbl-nested-superplot');
+    await expect(page.getByTestId('toast-stack')).toContainText('reads other data now, so it was taken off graph');
+    await waitForDagSettled(page);
+
+    // The dose-response graph keeps its points and loses the curve, which is no longer a fit of them.
+    await page.getByRole('button', { name: /IC50 Dose-Response Curve/ }).first().click();
+    await expect(sceneSvg(page).locator('[data-role="data-point"]').first()).toBeVisible();
+    await expect(curves).toHaveCount(0);
+
+    // One Undo step puts the source and the link back together.
+    await page.getByTestId('undo-btn').click();
+    await waitForDagSettled(page);
+    await expect(curves).not.toHaveCount(0);
+  });
+});
+
 test.describe('Small-n bar graph guardrail', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 

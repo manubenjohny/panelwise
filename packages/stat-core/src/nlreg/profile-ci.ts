@@ -21,6 +21,7 @@ import {
   type NonlinearFitResult,
   type ParameterConstraint,
   type RawLMProblem,
+  type RawLMSolution,
   resolveEquation,
   runLevenbergMarquardt,
 } from './optimizer.js';
@@ -436,7 +437,26 @@ export function computeProfileLikelihoodCIs(
         ...(evalJacobian ? { evalJacobian } : {}),
       });
 
-      let sol = runLevenbergMarquardt(makeProblem(warmStart), weights, maxIter, nuisanceTol);
+      // The solver is deterministic and its budget only caps the number of iterations. So a
+      // start with the same values as one already solved here gives the same answer again,
+      // unless the earlier run or this one is cut short by its budget. Such a repeat is not
+      // solved a second time; its answer can never replace the best one kept below.
+      const solved: Array<{ seed: Float64Array; budget: number; sol: RawLMSolution }> = [];
+      const solve = (seed: Float64Array, budget: number): RawLMSolution => {
+        for (const prior of solved) {
+          if (
+            (prior.budget === budget || prior.sol.iterations < Math.min(prior.budget, budget)) &&
+            prior.seed.every((v, k) => Object.is(v, seed[k]))
+          ) {
+            return prior.sol;
+          }
+        }
+        const fresh = runLevenbergMarquardt(makeProblem(seed), weights, budget, nuisanceTol);
+        solved.push({ seed, budget, sol: fresh });
+        return fresh;
+      };
+
+      let sol = solve(warmStart, maxIter);
 
       // Guard against poisoned warm-starts or unconverged nuisance LM on diverging ridges:
       // whenever primary solve is non-finite, did not converge, or approaches/exceeds ssTarget,
@@ -450,12 +470,7 @@ export function computeProfileLikelihoodCIs(
       if (needsFallbackCheck) {
         const retryBudget = Math.max(maxIter * 3, 500);
         if (!sol.converged && Number.isFinite(sol.ssWeighted)) {
-          const contSol = runLevenbergMarquardt(
-            makeProblem(sol.freeParams),
-            weights,
-            retryBudget,
-            nuisanceTol,
-          );
+          const contSol = solve(sol.freeParams, retryBudget);
           if (
             Number.isFinite(contSol.ssWeighted) &&
             (contSol.ssWeighted < sol.ssWeighted ||
@@ -465,12 +480,7 @@ export function computeProfileLikelihoodCIs(
           }
         }
         if (extraWarmStart && extraWarmStart !== warmStart) {
-          const extraSol = runLevenbergMarquardt(
-            makeProblem(extraWarmStart),
-            weights,
-            retryBudget,
-            nuisanceTol,
-          );
+          const extraSol = solve(extraWarmStart, retryBudget);
           if (
             Number.isFinite(extraSol.ssWeighted) &&
             (!Number.isFinite(sol.ssWeighted) ||
@@ -481,12 +491,7 @@ export function computeProfileLikelihoodCIs(
           }
         }
         if (altWarmStart && altWarmStart !== warmStart && altWarmStart !== extraWarmStart) {
-          const altSol = runLevenbergMarquardt(
-            makeProblem(altWarmStart),
-            weights,
-            retryBudget,
-            nuisanceTol,
-          );
+          const altSol = solve(altWarmStart, retryBudget);
           if (
             Number.isFinite(altSol.ssWeighted) &&
             (!Number.isFinite(sol.ssWeighted) ||
@@ -501,12 +506,7 @@ export function computeProfileLikelihoodCIs(
           altWarmStart !== bestNuisance &&
           extraWarmStart !== bestNuisance
         ) {
-          const baseSol = runLevenbergMarquardt(
-            makeProblem(bestNuisance),
-            weights,
-            maxIter,
-            nuisanceTol,
-          );
+          const baseSol = solve(bestNuisance, maxIter);
           if (
             Number.isFinite(baseSol.ssWeighted) &&
             (!Number.isFinite(sol.ssWeighted) ||

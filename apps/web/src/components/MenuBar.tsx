@@ -419,6 +419,8 @@ export function MenuBar({ right }: { right?: ReactNode }) {
       items: [
         { label: 'Welcome Screen…', onSelect: () => ui.openWelcome('startup') },
         { label: 'Quick Guide & Shortcuts', shortcut: '?', onSelect: () => s.setActiveModal('help-guide') },
+        { separator: true },
+        { label: 'Licenses…', onSelect: () => s.setActiveModal('licenses') },
       ],
     },
   ];

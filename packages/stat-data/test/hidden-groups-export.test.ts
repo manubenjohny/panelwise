@@ -12,7 +12,8 @@ const samples = graphSamples();
 function figureOf(plot: PlotSpec, table: DataTable): SigCurveWorkspace {
   const ws = createEmptyWorkspace({ id: 'ws', name: 'Hidden groups', now: '2026-01-01T00:00:00.000Z' });
   const layout = createDefaultLayoutSpec({ id: 'fig', name: 'Figure 1' });
-  layout.panels = [{ id: 'panel', label: 'A', plotId: plot.id, row: 0, col: 0, rowSpan: 1, colSpan: 1 } as (typeof layout.panels)[number]];
+  // The panel has a place and a size: a graph drawn into no size has nowhere to put its points.
+  layout.panels = [{ id: 'panel', label: 'A', plotId: plot.id, row: 0, col: 0, rowSpan: 1, colSpan: 1, xMm: 10, yMm: 10, widthMm: 80, heightMm: 60 } as (typeof layout.panels)[number]];
   return { ...ws, tables: [table], plots: [plot], layouts: [layout] };
 }
 /** Everything written on the panel's sheet, one cell a line. */

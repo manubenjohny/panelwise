@@ -1419,9 +1419,15 @@ mod tests {
             .iter()
             .map(|v| v.as_str().unwrap())
             .collect();
+        // The license and the notices of the open-source parts travel with every installer.
         assert_eq!(
             resources,
-            vec!["resources/cli/index.mjs", "resources/mcp/index.mjs"]
+            vec![
+                "resources/cli/index.mjs",
+                "resources/mcp/index.mjs",
+                "resources/LICENSE.txt",
+                "resources/THIRD_PARTY_NOTICES.md"
+            ]
         );
 
         let icons: Vec<&str> = conf["bundle"]["icon"]

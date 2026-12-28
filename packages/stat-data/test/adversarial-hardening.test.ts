@@ -60,6 +60,7 @@ import {
   writePzfx,
   writeXlsxWorkbook,
 } from '../src/index.js';
+import { pdfPlainText } from './audit-fix-pdf-text.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
 const VENV_PYTHON = path.join(REPO_ROOT, '.venv', 'bin', 'python');
@@ -803,7 +804,8 @@ describe('4. Code Injection, R/Python Eject, .prism/.pzfx & Vector/Raster Harden
       ],
     };
 
-    const pdfText = new TextDecoder('latin1').decode(exportSceneToPdf(doc));
+    // The drawing commands are compressed in the file: read them inflated.
+    const pdfText = pdfPlainText(exportSceneToPdf(doc));
     // Small characters are smaller and off the baseline; Greek letters come from the Symbol font.
     expect(pdfText).toMatch(/\(IC\) Tj \/F1 5\.6 Tf -1\.28 Ts \(50\) Tj \/F1 8 Tf 0 Ts \( = 12\.4 \\265M \\\(10\) Tj/);
     expect(pdfText).toMatch(/\/F1 5\.6 Tf 2\.64 Ts \(\\2206\) Tj/);

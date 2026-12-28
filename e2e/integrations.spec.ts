@@ -744,12 +744,17 @@ test.describe('Bench-instrument import: drop a file, then Import & Plot Now', ()
     await expect(page.getByTestId('toast-stack')).toContainText(/Qubit/i);
     await expect(page.getByTestId('data-grid').locator('.excluded').first()).toBeVisible();
 
+    // The first import was never saved, so the next file asks before it takes its place.
     await dropFileOnStudio(page, 'tapestation_trace.csv', E2E_TAPESTATION_TRACE_CSV, 'text/csv');
+    await expect(page.getByTestId('save-changes-dialog')).toBeVisible();
+    await expect(sceneSvg(page)).toContainText(/Qubit/i);
+    await page.getByTestId('save-changes-discard').click();
     await waitForDagSettled(page);
     await expect(page.getByTestId('split-view-shell')).toBeVisible();
     await expect(sceneSvg(page)).toContainText(/Size|FU/i);
 
     await dropFileOnStudio(page, 'tapestation_rine.xml', E2E_TAPESTATION_XML, 'application/xml');
+    await page.getByTestId('save-changes-discard').click();
     await waitForDagSettled(page);
     await expect(page.getByTestId('split-view-shell')).toBeVisible();
     await expect.poll(() => sceneSvg(page).locator('[data-role="reference-line"]').count()).toBeGreaterThanOrEqual(1);

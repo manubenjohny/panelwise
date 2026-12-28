@@ -13,6 +13,7 @@ import { exportSceneToEps } from '../src/export/eps.js';
 import { encodeRgbaToPng, exportSceneToPng, rasterizeScene } from '../src/export/raster.js';
 import { decodeJpeg, decodePng, parseDataUri } from '../src/image/index.js';
 import { importPdfAsVectorDrawing } from '../src/import/pdf-vector.js';
+import { pdfPlainText } from './audit-fix-pdf-text.js';
 
 // ---------------------------------------------------------------- fixtures
 
@@ -736,7 +737,8 @@ describe('picture labels and marks in every export format', () => {
       30,
       DEFAULT_TYPOGRAPHY,
     );
-    const pdf = latin1(exportSceneToPdf(doc));
+    // The drawing commands are compressed in the file: read them inflated.
+    const pdf = pdfPlainText(exportSceneToPdf(doc));
     expect(pdf).toContain('kDa');
     expect(pdf).toContain('EGF');
     const eps = exportSceneToEps(doc);

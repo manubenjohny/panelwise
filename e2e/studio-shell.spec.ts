@@ -968,6 +968,58 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
     await expect(welcome).toHaveCount(0);
   });
 
+  test('a project dropped on the window asks about unsaved changes and is never saved into the file opened before', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    const bytes = [...fs.readFileSync((await saved.path())!)];
+    // The desktop app, started on "Fig 1.panelwise" from Explorer. It notes every save it is asked for.
+    await page.addInitScript((content) => {
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
+      const saves: string[] = [];
+      (window as unknown as { saves: string[] }).saves = saves;
+      const invoke = async (command: string, args: { path?: string; suggestedFilename?: string } = {}) => {
+        if (command === 'get_opened_files') return [{ path: 'C:\\Data\\Fig 1.panelwise', name: 'Fig 1.panelwise' }];
+        if (command === 'read_opened_file') return new Uint8Array(content).buffer;
+        if (command === 'save_project_to_path') return saves.push(`path ${args.path}`), args.path;
+        if (command === 'save_file_with_dialog') return saves.push(`dialog ${args.suggestedFilename}`), `D:\\Drafts\\${args.suggestedFilename}`;
+        return null;
+      };
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+    }, bytes);
+    const saves = () => page.evaluate(() => (window as unknown as { saves: string[] }).saves);
+    const edit = async (colour: string) => {
+      await page.getByTestId('nav-graphs-plot-ic50').click();
+      await page.getByTestId('series-color-0').fill(colour);
+    };
+    await page.goto('/');
+    await expect(page).toHaveTitle('Fig 1 — Panelwise');
+
+    // An unsaved edit, then another project with the same file name is dropped on the window.
+    await edit('#112233');
+    await expect(page).toHaveTitle('• Fig 1 — Panelwise');
+    await page.getByTestId('sigcurve-studio').evaluate((target, content) => {
+      const dt = new DataTransfer();
+      dt.items.add(new File([new Uint8Array(content)], 'Fig 1.panelwise'));
+      target.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt }));
+    }, bytes);
+    await expect(page.getByTestId('save-changes-dialog')).toBeVisible();
+    await page.getByTestId('save-changes-discard').click();
+    await expect(page).toHaveTitle('Fig 1 — Panelwise');
+    expect(await saves()).toEqual([]);
+
+    // The dropped project has no file of its own: Save asks where, and leaves C:\Data alone.
+    await page.keyboard.press('Control+s');
+    await expect.poll(saves).toEqual(['dialog Fig 1.panelwise']);
+
+    // "Save" in the Save changes window saves, and then carries on with what was asked.
+    await edit('#445566');
+    await expect(page).toHaveTitle('• Fig 1 — Panelwise');
+    await clickMenu(page, 'File', 'New Project…');
+    await page.getByTestId('save-changes-save').click();
+    await expect(page.getByTestId('welcome-dialog')).toBeVisible();
+    expect(await saves()).toEqual(['dialog Fig 1.panelwise', 'path D:\\Drafts\\Fig 1.panelwise']);
+  });
+
   test('rejects empty and corrupt imports and never connects to ws://127.0.0.1:47841', async ({ page }) => {
     // Record every attempt to open the live bridge. (A page-level route: the fixture's context-level
     // route already closes these sockets, and routed sockets do not fire page.on('websocket').)
@@ -1035,4 +1087,17 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
     );
     expect(bridgeAttempts).toHaveLength(1);
   });
+});
+
+test('Help shows the Panelwise license and the notices of the open-source parts inside it', async ({ page }) => {
+  await openSample(page, 'showcase-multipanel');
+  await clickMenu(page, 'Help', 'Licenses…');
+  const text = page.getByTestId('licenses-text');
+  await expect(text).toContainText('MIT License');
+  await expect(text).toContainText('Permission is hereby granted, free of charge');
+  await page.getByTestId('licenses-part-parts').click();
+  await expect(text).toContainText('Third-Party Notices');
+  await expect(text).toContainText('SIL Open Font License');
+  await page.keyboard.press('Escape');
+  await expect(page.locator('#licenses-modal')).toHaveCount(0);
 });

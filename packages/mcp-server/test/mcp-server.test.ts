@@ -26,6 +26,7 @@ import {
   MCP_PROMPT_DEFINITIONS,
   MCP_PROTOCOL_VERSION,
   MCP_RESOURCE_DEFINITIONS,
+  desktopHandoffToken,
   pushWsBridgeEvent,
   resolveSafeWorkspacePath,
   SIGCURVE_TOOL_DEFINITIONS,
@@ -1366,6 +1367,32 @@ describe('@sigcurve/mcp-server Streamable HTTP hardening & WS bridge relay', () 
     await secondary.bridge.flush?.();
 
     expect(received.some((m) => m.type === 'workspace:update')).toBe(true);
+  });
+
+  it('sends the desktop session token with an event that carries a whole project, and with no other', async () => {
+    const received: WsBridgeMessage[] = [];
+    const primary = new CanvasWsBridge({ port: 0, onMessage: (msg) => received.push(msg) });
+    const port = await primary.start();
+    cleanups.push(() => primary.stop());
+
+    // The file Panelwise Desktop writes while it runs.
+    const token = 'ab'.repeat(32);
+    const runtimeFile = path.join(makeTempDir(), 'desktop-runtime.json');
+    fs.writeFileSync(runtimeFile, JSON.stringify({ version: '1.2.0', pid: 1, wsUrl: `ws://127.0.0.1:${port}`, handoffToken: token }));
+    expect(desktopHandoffToken(port, runtimeFile)).toBe(token);
+    // Another port is not that desktop session; a missing or unreadable file gives nothing.
+    expect(desktopHandoffToken(port + 1, runtimeFile)).toBeUndefined();
+    expect(desktopHandoffToken(port, path.join(makeTempDir(), 'none.json'))).toBeUndefined();
+    fs.writeFileSync(runtimeFile, 'not json');
+    expect(desktopHandoffToken(port, runtimeFile)).toBeUndefined();
+
+    const tokenOf = (m: WsBridgeMessage | undefined) => (m as unknown as { token?: string } | undefined)?.token;
+    await pushWsBridgeEvent({ type: 'workspace:update', payload: { workspace: { name: 'Made up' } } }, { port, handoffToken: token });
+    await pushWsBridgeEvent({ type: 'plot:update', payload: { plotId: 'p1' } }, { port, handoffToken: token });
+    expect(received.map((m) => [m.type, tokenOf(m)])).toEqual([
+      ['workspace:update', token],
+      ['plot:update', undefined],
+    ]);
   });
 
   it('attaches methodSignature provenance to MCP analysis tools and SHA-256 certificate digest to run_self_test', async () => {

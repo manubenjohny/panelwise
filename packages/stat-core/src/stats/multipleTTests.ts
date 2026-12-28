@@ -150,7 +150,9 @@ export function runMultipleTTests(
       const qa = st.vA / st.nA;
       const qb = st.vB / st.nB;
       se = Math.sqrt(qa + qb);
-      df = (qa + qb) ** 2 / (qa ** 2 / (st.nA - 1) + qb ** 2 / (st.nB - 1));
+      // No scatter in either group makes Welch's df 0/0: use nA + nB − 2, as the Welch t test does,
+      // so the row is tested (and counted in the correction) by the no-scatter rule below.
+      df = qa + qb === 0 ? st.nA + st.nB - 2 : (qa + qb) ** 2 / (qa ** 2 / (st.nA - 1) + qb ** 2 / (st.nB - 1));
     } else {
       df = st.nA + st.nB - 2;
       const sp = ((st.nA - 1) * st.vA + (st.nB - 1) * st.vB) / df;

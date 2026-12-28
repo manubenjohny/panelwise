@@ -116,7 +116,7 @@ import {
 } from '../stats/index.js';
 import { applyTransformNode } from './transforms.js';
 import { PANELWISE_VERSION } from '../version.js';
-import { xyTableAsGrouped } from './tableViews.js';
+import { isXyRowExcluded, xyTableAsGrouped } from './tableViews.js';
 import { evaluateColumnAnalysis } from './columnAnalyses.js';
 import { withClopperPearsonRocCis } from '../stats/rocExtra.js';
 import {
@@ -329,15 +329,35 @@ interface ExtractedXYSeriesData {
   readonly nExcluded: number;
 }
 
+/** Sample SD of two or more values; exactly 0 when they are all the same. */
+function sampleSdOf(values: readonly number[]): number {
+  const n = values.length;
+  if (n < 2) return Number.NaN;
+  if (values.every((v) => v === values[0])) return 0;
+  const mean = values.reduce((a, b) => a + b, 0) / n;
+  return Math.sqrt(values.reduce((a, v) => a + (v - mean) * (v - mean), 0) / (n - 1));
+}
+
+/**
+ * The X/Y points of each data set for curve fitting.
+ *
+ * `weighting` matters only for 1/SD²: each point then needs a real SD. On a replicates table every
+ * replicate of a row gets the sample SD of that row's included replicates (so a row of n replicates
+ * weighs n/SD², the same as a Mean/SD/N row), and a row that cannot give an SD is an error instead
+ * of a silent weight of 1. A 95% CI half-width is always turned into an SD at 95%, whatever
+ * confidence level the fit reports.
+ */
 function extractXYSeriesData(
   table: XYTable,
   seriesIds?: readonly string[],
-  confidenceLevel = 0.95,
+  weighting?: string,
 ): ExtractedXYSeriesData[] {
   const filter = seriesIds && seriesIds.length > 0 ? new Set(seriesIds) : null;
   const targetSeries = table.series.filter((s) => !filter || filter.has(s.id));
+  const weightBySd = weighting === '1/SD2' || weighting === '1/SD^2';
 
   return targetSeries.map((s) => {
+    const setName = `"${s.name?.trim() || `Data set ${table.series.indexOf(s) + 1}`}"`;
     const xs: number[] = [];
     const ys: number[] = [];
     const sds: number[] = [];
@@ -370,11 +390,22 @@ function extractXYSeriesData(
         const errVal = getEffectiveCellValue(table, { columnId: s.id, subcolumnIndex: 1, rowIndex: r });
         const nVal = getEffectiveCellValue(table, { columnId: s.id, subcolumnIndex: 2, rowIndex: r });
         const nRep = typeof nVal === 'number' && nVal >= 1 ? nVal : 1;
+        if (weightBySd && !(typeof errVal === 'number' && errVal > 0)) {
+          const errName =
+            table.subcolumnFormat === 'mean_sem_n' ? 'SEM' : table.subcolumnFormat === 'mean_ci_n' ? '95% CI' : 'SD';
+          const article = errName === '95% CI' ? 'a' : 'an';
+          throw new Error(
+            `1/SD² weighting needs ${article} ${errName} above zero at every X. ${setName}, row ${r + 1} has ${
+              typeof errVal === 'number' ? `${article} ${errName} of ${errVal}` : `no ${errName}`
+            }. Enter it, exclude that row, or choose another weighting.`,
+          );
+        }
         let sd = typeof errVal === 'number' && errVal > 0 ? errVal : 1;
         if (table.subcolumnFormat === 'mean_sem_n' && nRep > 1) {
           sd = sd * Math.sqrt(nRep);
         } else if (table.subcolumnFormat === 'mean_ci_n' && nRep > 1) {
-          const tCrit = tQuantile(0.5 + 0.5 * confidenceLevel, nRep - 1);
+          // The table's half-widths are 95% intervals; the fit's own confidence level plays no part.
+          const tCrit = tQuantile(0.975, nRep - 1);
           sd = (sd / Math.max(tCrit, 1e-6)) * Math.sqrt(nRep);
         }
 
@@ -385,6 +416,7 @@ function extractXYSeriesData(
         rowIndices.push(r);
         subcolumnIndices.push(0);
       } else {
+        const rowStart = ys.length;
         for (let sub = 0; sub < s.subcolumns.length; sub++) {
           const rawY = s.subcolumns[sub]?.[r];
           if (isCellExcluded(table, { columnId: s.id, subcolumnIndex: sub, rowIndex: r })) {
@@ -399,6 +431,22 @@ function extractXYSeriesData(
             subcolumnIndices.push(sub);
           }
         }
+        const nRow = ys.length - rowStart;
+        if (weightBySd && nRow > 0) {
+          // 1/SD²: the SD of this row's included replicates, given to each of them.
+          const rowSd = sampleSdOf(ys.slice(rowStart));
+          if (!(rowSd > 0)) {
+            throw new Error(
+              `1/SD² weighting needs at least two different replicate values at every X. ${setName}, row ${r + 1} has ${
+                nRow < 2 ? 'only one value' : 'replicates that are all the same (SD = 0)'
+              }. Add replicates, exclude that row, or choose another weighting.`,
+            );
+          }
+          for (let k = 0; k < nRow; k++) {
+            sds.push(rowSd);
+            nReps.push(1);
+          }
+        }
       }
     }
 
@@ -407,7 +455,7 @@ function extractXYSeriesData(
       name: s.name,
       x: xs,
       y: ys,
-      ...(isSummary ? { sd: sds, nReplicates: nReps } : {}),
+      ...(isSummary || weightBySd ? { sd: sds, nReplicates: nReps } : {}),
       rowIndices,
       subcolumnIndices,
       nExcluded,
@@ -543,7 +591,9 @@ function evaluateNonlinearRegressionSpec(
   const robustLoss = spec.robustLoss ?? (spec.routQPercent !== undefined ? 'lorentzian' : 'none');
   const ciMethod = spec.ciMethod ?? 'profile_likelihood';
 
-  const seriesData = extractXYSeriesData(table, spec.seriesIds, confidenceLevel);
+  // Deming and Passing-Bablok have a closed form and use no weighting, so they ask for no SDs.
+  const closedForm = spec.equationId === 'deming' || spec.equationId === 'passing_bablok';
+  const seriesData = extractXYSeriesData(table, spec.seriesIds, closedForm ? 'none' : weighting);
   if (seriesData.length === 0) {
     throw new Error('No XY series available for nonlinear regression');
   }
@@ -1256,6 +1306,55 @@ function evaluateOneSampleSpec(table: DataTable, spec: OneSampleTestSpec): Analy
   });
 }
 
+/**
+ * Two data sets as matched pairs for a paired test: entry i of `a` and entry i of `b` come from the
+ * same row (and, on a replicates table, the same subcolumn). A blank or excluded value is null, so
+ * the test drops that one pair. Tables that hold no matched pairs are an Error.
+ */
+function extractMatchedPairs(
+  table: DataTable,
+  idA: string,
+  idB: string,
+): { a: (number | null)[]; b: (number | null)[] } {
+  const a: (number | null)[] = [];
+  const b: (number | null)[] = [];
+  const value = (columnId: string, subcolumnIndex: number, rowIndex: number): number | null => {
+    const v = getEffectiveCellValue(table, { columnId, subcolumnIndex, rowIndex });
+    return typeof v === 'number' && Number.isFinite(v) ? v : null;
+  };
+  if (table.kind === 'column' || table.kind === 'multiple_variables') {
+    const lengths = table.columns.filter((c) => c.id === idA || c.id === idB).map((c) => c.values.length);
+    const nRows = maxOfAll(0, lengths);
+    for (let r = 0; r < nRows; r++) {
+      a.push(value(idA, 0, r));
+      b.push(value(idB, 0, r));
+    }
+    return { a, b };
+  }
+  if (table.kind === 'xy' || table.kind === 'grouped') {
+    if (table.subcolumnFormat !== 'replicates') {
+      throw new Error(
+        'Paired tests need each pair of values. This table holds means with SD, SEM or CI and N; enter the replicate values, or choose an unpaired test.',
+      );
+    }
+    const sets = (table.kind === 'xy' ? table.series : table.groups).filter((s) => s.id === idA || s.id === idB);
+    const nSub = maxOfAll(0, sets.map((s) => s.subcolumns.length));
+    const nRows = maxOfAll(0, sets.flatMap((s) => s.subcolumns.map((sc) => sc.length)));
+    for (let r = 0; r < nRows; r++) {
+      // A row whose X value is excluded is left out, as everywhere else.
+      if (table.kind === 'xy' && isXyRowExcluded(table, r)) continue;
+      for (let sub = 0; sub < nSub; sub++) {
+        a.push(value(idA, sub, r));
+        b.push(value(idB, sub, r));
+      }
+    }
+    return { a, b };
+  }
+  throw new Error(
+    `Paired tests need two data sets with matched values side by side in each row; a ${table.kind.replace(/_/g, ' ')} table has none. Use a Column table, or choose an unpaired test.`,
+  );
+}
+
 function evaluateTwoSampleSpec(table: DataTable, spec: TwoSampleTestSpec): AnalysisResult {
   const groups = extractNamedNumericGroups(table);
   const gA = spec.groupAId ? groups.find((g) => g.id === spec.groupAId) : groups[0];
@@ -1266,29 +1365,18 @@ function evaluateTwoSampleSpec(table: DataTable, spec: TwoSampleTestSpec): Analy
     throw new Error('Two-sample test requires at least two groups');
   }
 
-  // For paired tests on ColumnTable, preserve row alignment so excluded cells drop the matching pair
+  // Paired tests keep the values lined up by row (and replicate), so a blank or excluded value drops
+  // its own pair instead of shifting every later pair.
   let valsA: ArrayLike<number | null | undefined> = gA.values;
   let valsB: ArrayLike<number | null | undefined> = gB.values;
   const isPaired =
     spec.method === 'paired_t' ||
     spec.method === 'ratio_paired_t' ||
     spec.method === 'wilcoxon_signed_rank';
-  if (isPaired && table.kind === 'column') {
-    const colA = table.columns.find((c) => c.id === gA.id);
-    const colB = table.columns.find((c) => c.id === gB.id);
-    if (colA && colB) {
-      const nRows = Math.max(colA.values.length, colB.values.length);
-      const pairedA: (number | null)[] = [];
-      const pairedB: (number | null)[] = [];
-      for (let r = 0; r < nRows; r++) {
-        const va = getEffectiveCellValue(table, { columnId: colA.id, subcolumnIndex: 0, rowIndex: r });
-        const vb = getEffectiveCellValue(table, { columnId: colB.id, subcolumnIndex: 0, rowIndex: r });
-        pairedA.push(typeof va === 'number' ? va : null);
-        pairedB.push(typeof vb === 'number' ? vb : null);
-      }
-      valsA = pairedA;
-      valsB = pairedB;
-    }
+  if (isPaired) {
+    const pairs = extractMatchedPairs(table, gA.id, gB.id);
+    valsA = pairs.a;
+    valsB = pairs.b;
   }
 
   const opts = {
@@ -1445,6 +1533,41 @@ function summarySd(format: GroupedTable['subcolumnFormat'], err: number, n: numb
 }
 
 /**
+ * One Mean / error / N cell of a summary table, read through the exclusions (a masked value is never
+ * used, whatever is typed behind the mask).
+ *
+ * Null when the cell is left out: its mean is blank or excluded, or its error value or its N is
+ * excluded (an exclusion on any of the three leaves the whole cell out). A cell that is used must
+ * hold a whole N of 1 or more and, when N is 2 or more, an error value of 0 or more; anything else
+ * is an Error that names the cell (`where`) instead of a guess.
+ */
+function readSummaryCell(
+  t: GroupedTable,
+  columnId: string,
+  rowIndex: number,
+  where: string,
+): { mean: number; sd: number; n: number } | null {
+  const ref = (subcolumnIndex: number) => ({ columnId, subcolumnIndex, rowIndex });
+  const mean = getEffectiveCellValue(t, ref(0));
+  if (typeof mean !== 'number' || !Number.isFinite(mean)) return null;
+  if (isCellExcluded(t, ref(1)) || isCellExcluded(t, ref(2))) return null;
+  const found = (v: number | string | null) => (v === null || v === '' ? 'nothing' : String(v));
+  const n = getEffectiveCellValue(t, ref(2));
+  if (typeof n !== 'number' || !Number.isInteger(n) || n < 1) {
+    throw new Error(`${where}: N must be a whole number of 1 or more (found ${found(n)}).`);
+  }
+  // One value has no spread, so its error value is not needed.
+  if (n === 1) return { mean, sd: 0, n };
+  const err = getEffectiveCellValue(t, ref(1));
+  if (typeof err !== 'number' || !Number.isFinite(err) || err < 0) {
+    const errName =
+      t.subcolumnFormat === 'mean_sem_n' ? 'SEM' : t.subcolumnFormat === 'mean_ci_n' ? '95% CI' : 'SD';
+    throw new Error(`${where}: the ${errName} must be a number of 0 or more (found ${found(err)}).`);
+  }
+  return { mean, sd: summarySd(t.subcolumnFormat, err, n), n };
+}
+
+/**
  * n values with exactly the given mean and sample SD. Any linear-model ANOVA depends on a cell only
  * through its n, mean and SD, so analysing these reproduces the ANOVA of the original raw data.
  */
@@ -1495,6 +1618,10 @@ function evaluateMultipleTTestsSpec(table: DataTable, spec: MultipleTTestsSpec):
       const read = (g: typeof gA) => {
         const m = cell(g, 0, r);
         const n = Number.isFinite(cell(g, 2, r)) ? cell(g, 2, r) : Number.NaN;
+        // A blank N leaves the row without a test; a typed N that is not a count is a mistake.
+        if (Number.isFinite(m) && Number.isFinite(n) && !(Number.isInteger(n) && n >= 1)) {
+          throw new Error(`"${labels[r]!}", "${g.name}": N must be a whole number of 1 or more (found ${n}).`);
+        }
         const sd = summarySd(t.subcolumnFormat, cell(g, 1, r), n);
         return { mean: m, sd, n };
       };
@@ -1544,6 +1671,11 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
     'Row',
   );
   const colNames = uniqueNames(grpTable.groups.map((g) => g.name), 'Data set');
+  // On XY data a row whose X value is excluded is left out altogether, as if it had been deleted.
+  const usedRows = Array.from({ length: nRows }, (_, r) => r).filter(
+    (r) => !(table.kind === 'xy' && isXyRowExcluded(table, r)),
+  );
+  const usedRowLabels = usedRows.map((r) => rowLabels[r]!);
 
   const isSummary = grpTable.subcolumnFormat !== 'replicates';
   if (isSummary && spec.method !== 'ordinary_type3') {
@@ -1554,16 +1686,12 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
 
   if (spec.method === 'ordinary_type3') {
     const obs: TwoWayObservation[] = [];
-    for (let r = 0; r < rowLabels.length; r++) {
+    for (const r of usedRows) {
       for (const [gi, g] of grpTable.groups.entries()) {
         if (isSummary) {
-          const mean = getEffectiveCellValue(grpTable, { columnId: g.id, subcolumnIndex: 0, rowIndex: r });
-          if (typeof mean !== 'number' || !Number.isFinite(mean)) continue;
-          const nRaw = g.subcolumns[2]?.[r];
-          const n = typeof nRaw === 'number' && nRaw >= 1 ? Math.round(nRaw) : 1;
-          const errRaw = g.subcolumns[1]?.[r];
-          const sd = summarySd(grpTable.subcolumnFormat, typeof errRaw === 'number' ? errRaw : Number.NaN, n);
-          for (const y of pseudoValuesFromSummary(mean, sd, n)) {
+          const cell = readSummaryCell(grpTable, g.id, r, `"${rowLabels[r]!}", "${colNames[gi]!}"`);
+          if (!cell) continue;
+          for (const y of pseudoValuesFromSummary(cell.mean, cell.sd, cell.n)) {
             obs.push({ y, row: rowLabels[r]!, col: colNames[gi]! });
           }
           continue;
@@ -1588,7 +1716,8 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
       colLevels: colNames.filter((c) => obs.some((o) => o.col === c)),
       postHoc: spec.postHoc,
       ...(spec.includeInteraction !== undefined ? { includeInteraction: spec.includeInteraction } : {}),
-      ...(spec.residuals ? { residuals: spec.residuals } : {}),
+      // Residuals of a summary table would be those of the stand-in values, not of real data.
+      ...(spec.residuals && !isSummary ? { residuals: spec.residuals } : {}),
     });
     if (res.table.length === 0) {
       const rowsWithData = new Set(obs.map((o) => o.row)).size;
@@ -1598,6 +1727,15 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
           ? `Two-way ANOVA needs values in at least 2 rows and 2 data sets (found ${rowsWithData} row${rowsWithData === 1 ? '' : 's'} and ${setsWithData} data set${setsWithData === 1 ? '' : 's'} with values).`
           : (res as { warnings?: string[] }).warnings?.[0] ?? 'Not enough values to fit the two-way ANOVA model.',
       );
+    }
+    if (isSummary && spec.residuals && Object.values(spec.residuals).some(Boolean)) {
+      return {
+        ...res,
+        warnings: [
+          ...(res.warnings ?? []),
+          'Residual checks need the individual values; this table holds means, so they were not run.',
+        ],
+      };
     }
     return res;
   }
@@ -1609,7 +1747,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
       for (let sub = 0; sub < g.subcolumns.length; sub++) {
         const vals: number[] = [];
         let ok = true;
-        for (let r = 0; r < rowLabels.length; r++) {
+        for (const r of usedRows) {
           const v = getEffectiveCellValue(grpTable, {
             columnId: g.id,
             subcolumnIndex: sub,
@@ -1633,7 +1771,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
     return rmTwoWayMixedAnova({
       subjects,
       betweenLevels: colNames,
-      withinLevels: rowLabels,
+      withinLevels: usedRowLabels,
       method: 'rm_row',
       betweenFactorName: grpTable.columnFactorName,
       withinFactorName: grpTable.rowFactorName,
@@ -1646,7 +1784,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
     // Each subcolumn within each row is a subject measured repeatedly across all columns
     const maxSub = maxOfAll(0, grpTable.groups.map((g) => g.subcolumns.length));
     const subjects: Array<{ subjectId: string; betweenGroup: string; withinValues: number[] }> = [];
-    for (let r = 0; r < rowLabels.length; r++) {
+    for (const r of usedRows) {
       for (let sub = 0; sub < maxSub; sub++) {
         const vals: number[] = [];
         let ok = true;
@@ -1673,7 +1811,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
     }
     return rmTwoWayMixedAnova({
       subjects,
-      betweenLevels: rowLabels,
+      betweenLevels: usedRowLabels,
       withinLevels: colNames,
       method: 'rm_column',
       betweenFactorName: grpTable.rowFactorName,
@@ -1689,7 +1827,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
   for (let sub = 0; sub < maxSub; sub++) {
     const tensor: number[][] = [];
     let ok = true;
-    for (let r = 0; r < rowLabels.length; r++) {
+    for (const r of usedRows) {
       const rowVals: number[] = [];
       for (const g of grpTable.groups) {
         const v = getEffectiveCellValue(grpTable, {
@@ -1710,7 +1848,7 @@ function evaluateTwoWayAnovaSpec(table: DataTable, spec: TwoWayAnovaSpec): Analy
   }
   return rmTwoWayBothAnova({
     subjects,
-    rowLevels: rowLabels,
+    rowLevels: usedRowLabels,
     colLevels: colNames,
     rowFactorName: grpTable.rowFactorName,
     colFactorName: grpTable.columnFactorName,
@@ -1868,20 +2006,41 @@ function evaluateContingencySpec(table: DataTable, spec: ContingencyAnalysisSpec
   }
   const ct = table as ContingencyTable;
   const nRows = maxOfAll(ct.rowLabels.length, ct.columns.map((c) => c.counts.length));
-  const matrix: number[][] = [];
-  for (let r = 0; r < nRows; r++) {
-    const row: number[] = [];
-    for (const c of ct.columns) {
-      const v = getEffectiveCellValue(ct, { columnId: c.id, subcolumnIndex: 0, rowIndex: r });
-      row.push(typeof v === 'number' && Number.isFinite(v) && v >= 0 ? Math.round(v) : 0);
-    }
-    matrix.push(row);
+  type Col = ContingencyTable['columns'][number];
+  const ref = (c: Col, r: number) => ({ columnId: c.id, subcolumnIndex: 0, rowIndex: r });
+  const count = (c: Col, r: number) => getEffectiveCellValue(ct, ref(c, r));
+  // A row with no usable count (every cell blank, or every cell excluded) is a category that is left
+  // out, and so is such a column. Any other blank, excluded or impossible count is an Error: read as
+  // 0 it would quietly change the test.
+  const rows = Array.from({ length: nRows }, (_, r) => r).filter((r) => ct.columns.some((c) => count(c, r) !== null));
+  const cols = ct.columns.filter((c) => rows.some((r) => count(c, r) !== null));
+  if (rows.length < 2 || cols.length < 2) {
+    throw new Error(
+      `A contingency test needs counts in at least 2 rows and 2 columns (found ${rows.length} row${rows.length === 1 ? '' : 's'} and ${cols.length} column${cols.length === 1 ? '' : 's'} with counts).`,
+    );
   }
+  const rowNames = rows.map((r) => String(ct.rowLabels[r] ?? '').trim() || `Row ${r + 1}`);
+  const colNames = cols.map((c) => (c.name ?? '').trim() || `Column ${ct.columns.indexOf(c) + 1}`);
+  const matrix: number[][] = rows.map((r, i) =>
+    cols.map((c, j) => {
+      const where = `"${rowNames[i]!}", "${colNames[j]!}"`;
+      if (isCellExcluded(ct, ref(c, r))) {
+        throw new Error(
+          `${where} is excluded; a contingency test needs every count, so exclude the whole row or column instead.`,
+        );
+      }
+      const v = count(c, r);
+      if (v === null) throw new Error(`${where} has no count.`);
+      if (typeof v !== 'number' || !Number.isInteger(v) || v < 0) {
+        throw new Error(`${where} must be a whole number of 0 or more (found ${v}).`);
+      }
+      return v;
+    }),
+  );
   const { kind: _ck, ...contingencyOptions } = spec;
-  return runContingencyAnalysisExtended(matrix, contingencyOptions, {
-    rows: Array.from({ length: nRows }, (_, r) => String(ct.rowLabels[r] ?? '')),
-    cols: ct.columns.map((c) => c.name ?? ''),
-  });
+  // Untitled rows and columns keep the name of their place in the table ("Row 3"), also when an
+  // earlier row was left out.
+  return runContingencyAnalysisExtended(matrix, contingencyOptions, { rows: rowNames, cols: colNames });
 }
 
 function evaluateSurvivalSpec(table: DataTable, spec: SurvivalAnalysisSpec): AnalysisResult {

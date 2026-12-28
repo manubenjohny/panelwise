@@ -21,9 +21,11 @@ import {
   writePzfx,
 } from '../src/index.js';
 import { graphSamples } from '../../stat-core/test/support/graph-samples.js';
+import { pdfPlainText } from './audit-fix-pdf-text.js';
 
 const samples = graphSamples();
-const latin1 = (b: Uint8Array) => Buffer.from(b).toString('latin1');
+/** The PDF as text, with its drawing commands (compressed in the file) inflated. */
+const pdfText = (doc: SceneDocument) => pdfPlainText(exportSceneToPdf(doc));
 const NAME = 'K_{d}α';
 
 /** Give every data set (not the numbers) of a table the name `K_{d}α` with its number. */
@@ -72,7 +74,7 @@ describe('small characters and Greek letters', () => {
     expect(auditPublicationSvg(svg).warnings).toEqual([]);
     // Names in `data-…` attributes are for the app, not drawn.
     expect(svg.replace(/ data-[\w-]+="[^"]*"/g, '')).not.toMatch(/[_^]\{/);
-    const pdf = latin1(exportSceneToPdf(doc));
+    const pdf = pdfText(doc);
     const eps = exportSceneToEps(doc);
     for (const file of [pdf, eps]) expect(file).not.toMatch(/[_^]\{/);
     expect(exportSceneToPng(doc, { dpi: 72 }).length).toBeGreaterThan(500);
@@ -97,7 +99,7 @@ describe('small characters and Greek letters', () => {
   it('keep Greek letters real text in PDF and EPS, through the Symbol font', () => {
     const g = samples['XY']!;
     const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, title: 'ΔF/F₀ β ≤ 5 Müller' } }, g.table, g.results);
-    const pdf = latin1(exportSceneToPdf(doc));
+    const pdf = pdfText(doc);
     expect(pdf).toContain('/BaseFont /Symbol');
     expect(pdf).toMatch(/\(D\) Tj .*\(F\/F\) Tj .*Ts \(0\) Tj .*\(b\) Tj .*\(\\243\) Tj .*\( 5 M\\374ller\) Tj/);
     const eps = exportSceneToEps(doc);
@@ -109,7 +111,7 @@ describe('small characters and Greek letters', () => {
     const doc = buildPlotScene({ ...g.plot, yAxis: { ...g.plot.yAxis, scale: 'log10', min: 1e-7, max: 1e-4 } }, g.table, g.results);
     const [tick] = nodesOf(doc).flatMap((n) => (n.kind === 'text' && n.text === '10⁻⁷' ? [n] : []));
     expect(tick.textAnchor).toBe('end');
-    const pdf = latin1(exportSceneToPdf(doc));
+    const pdf = pdfText(doc);
     const size = tick.fontSizePt;
     const at = /BT \/F1 [\d.]+ Tf 1 0 0 1 ([\d.]+) [\d.]+ Tm \(10\) Tj \/F1 [\d.]+ Tf [\d.]+ Ts \(\\2207\) Tj ET/.exec(pdf);
     expect(at).not.toBeNull();
@@ -136,7 +138,7 @@ describe('small characters and Greek letters', () => {
     const g = samples['XY']!;
     const doc = buildPlotScene({ ...g.plot, xAxis: { ...g.plot.xAxis, title: 'Dose' }, yAxis: { ...g.plot.yAxis, title: '𝘒_{a,EFF} 𝛼 (M)' } }, g.table, g.results);
     expect(exportSceneToSvg(doc)).toContain('<tspan font-style="italic">K</tspan>');
-    const pdf = latin1(exportSceneToPdf(doc));
+    const pdf = pdfText(doc);
     // Helvetica-Oblique; slanted Symbol letters; then upright again.
     expect(pdf).toMatch(/\/F3 8 Tf [-\d. ]+ Tm \(K\) Tj \/F1 5\.6 Tf -1\.28 Ts \(a,EFF\) Tj/);
     expect(pdf).toMatch(/\/F\d+ 8 Tf 0 1 -1 0\.213 [\d. ]+ Tm \(a\) Tj \/F1 8 Tf 0 1 -1 0 [\d. ]+ Tm \( \\\(M\\\)\) Tj/);

@@ -69,6 +69,7 @@ import {
   estimateTextWidthMm,
   formatExactPValue,
   formatPValueLabel,
+  isInsidePlotBox,
   layoutSignificanceBrackets,
   registerPlotClip,
   renderAxesToScene,
@@ -147,6 +148,7 @@ import {
   normalizePlotAxisStyles,
   renderAtPlotInsets,
 } from './plot-insets.js';
+import { graphSettings, scaleBarBlockedBy } from './graph-settings.js';
 import { maxOfAll, pushAll } from '../math/spread-safe.js';
 
 // ---------------------------------------------------------------------------
@@ -539,12 +541,23 @@ function columnErrorEnds(
   return ext ? [ext.low, ext.high] : [];
 }
 
-/** Gaussian KDE for smooth violin / raincloud contours (Silverman bandwidth). */
+/**
+ * Gaussian KDE for smooth violin / raincloud contours (Silverman bandwidth). For a log value axis
+ * (`logAxis`) the density is that of the logarithms of the positive values (bandwidth and grid in
+ * log units, mapped back to values), which is the shape the data have along such an axis: its tails
+ * never reach 0 or below, and data symmetric on the log axis give a symmetric outline.
+ */
 function computeGaussianKde(
   values: readonly number[],
   s: GroupDistSummary,
   nGrid = 48,
+  logAxis = false,
 ): Array<{ y: number; density: number }> {
+  if (logAxis) {
+    const logs = values.filter((v) => Number.isFinite(v) && v > 0).map((v) => Math.log(v));
+    if (logs.length < 2) return [];
+    return computeGaussianKde(logs, summarizeValues(logs), nGrid).map((pt) => ({ y: Math.exp(pt.y), density: pt.density }));
+  }
   if (s.n < 2) return [];
   const finite = s.n === values.length ? values : values.filter(Number.isFinite);
   const sigma = s.sd > 1e-12 ? s.sd : Math.max(1e-6, (s.max - s.min) * 0.25);
@@ -1350,10 +1363,23 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
   renderReferenceLines(doc, spec?.referenceLines, box, xAxis, yAxis, typo);
   renderPlotOverlays(doc, spec, box, { xToMm: xAxis.toMm, yToMm: yAxis.toMm }, typo);
 
+  // Lines, curves, bands and error bars are clipped to the plot area. Data points are not: a point
+  // is drawn whole when its centre is inside the frame (a point at the axis minimum keeps its left
+  // half) and left out, with its error bars, when it is outside.
   const clipId = registerPlotClip(doc, 'xy-plot-clip', {
     x: box.x,
     y: box.y - 0.5,
     width: box.width + 0.5,
+    height: box.height + 1.0,
+  });
+  const inFrame = (xMm: number, yMm: number) => isInsidePlotBox(box, xMm, yMm);
+  // Error bars belong to points inside the frame, so they are cut only where they run past its top
+  // or bottom: the cap of a point on the left or right edge of the frame stays whole. (A horizontal
+  // error bar is shortened to the frame where it is built.)
+  const errorClipId = registerPlotClip(doc, 'xy-error-clip', {
+    x: box.x - 20,
+    y: box.y - 0.5,
+    width: box.width + 40,
     height: box.height + 1.0,
   });
 
@@ -1384,13 +1410,13 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
     const r = Math.min(hi, Math.max(lo, rawR));
     const sw = errorW;
     if (Math.abs(r - l) > 1e-9) {
-      errorLayer.nodes.push({ kind: 'line', x1: l, y1: pyMm, x2: r, y2: pyMm, stroke: color, strokeWidth: sw, clipId, dataAttr: { role: 'x-error-bar', seriesId } });
+      errorLayer.nodes.push({ kind: 'line', x1: l, y1: pyMm, x2: r, y2: pyMm, stroke: color, strokeWidth: sw, clipId: errorClipId, dataAttr: { role: 'x-error-bar', seriesId } });
     }
     if (inside(rawL) && err.lo > 0 && capHalfH > 0) {
-      errorLayer.nodes.push({ kind: 'line', x1: rawL, y1: pyMm - capHalfH, x2: rawL, y2: pyMm + capHalfH, stroke: color, strokeWidth: sw, clipId });
+      errorLayer.nodes.push({ kind: 'line', x1: rawL, y1: pyMm - capHalfH, x2: rawL, y2: pyMm + capHalfH, stroke: color, strokeWidth: sw, clipId: errorClipId });
     }
     if (inside(rawR) && err.hi > 0 && capHalfH > 0) {
-      errorLayer.nodes.push({ kind: 'line', x1: rawR, y1: pyMm - capHalfH, x2: rawR, y2: pyMm + capHalfH, stroke: color, strokeWidth: sw, clipId });
+      errorLayer.nodes.push({ kind: 'line', x1: rawR, y1: pyMm - capHalfH, x2: rawR, y2: pyMm + capHalfH, stroke: color, strokeWidth: sw, clipId: errorClipId });
     }
   };
 
@@ -1446,12 +1472,13 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
         if (showExcluded) {
           for (const ey of excludedY) {
             if (!drawableY(ey)) continue;
+            const eyMm = yAxis.toMm(ey);
+            if (!inFrame(px, eyMm)) continue;
             pointsLayer.nodes.push(
-              createMarkerNode('cross', px, yAxis.toMm(ey), radiusMm * 0.95, {
+              createMarkerNode('cross', px, eyMm, radiusMm * 0.95, {
                 stroke: typo.mutedColor,
                 strokeWidth: 0.22,
                 strokeOpacity: 0.7,
-                clipId,
                 dataAttr: { role: 'excluded-point', seriesId: s.id },
               }),
             );
@@ -1474,9 +1501,12 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
               hiddenYNonPositive += 1;
               continue;
             }
-            if (xErr && !showMean) pushXErrorBar(xv, yAxis.toMm(iy), xErr, errorColor, s.id, xCapHalfH);
+            const iyMm = yAxis.toMm(iy);
+            // Outside a typed axis range: neither the point nor its error bar is drawn.
+            if (!inFrame(px, iyMm)) continue;
+            if (xErr && !showMean) pushXErrorBar(xv, iyMm, xErr, errorColor, s.id, xCapHalfH);
             pointsLayer.nodes.push(
-              createMarkerNode(shape, px, yAxis.toMm(iy), behindMean ? radiusMm * 0.7 : radiusMm, {
+              createMarkerNode(shape, px, iyMm, behindMean ? radiusMm * 0.7 : radiusMm, {
                 ...markerStyle(
                   {
                     fillOpacity: behindMean ? 0.35 : (override?.fillOpacity ?? 0.85),
@@ -1485,7 +1515,6 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
                   },
                   behindMean ? 0.5 : undefined,
                 ),
-                clipId,
                 dataAttr: { role: behindMean ? 'replicate-point' : 'data-point', seriesId: s.id },
               }),
             );
@@ -1498,18 +1527,20 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
           if (hasConnectLine) tracePts.push({ x: xv, y: centerY });
           const py = yAxis.toMm(centerY);
           const capW = errorCapHalfMm(spec, Math.max(0.8, radiusMm * 1.15));
-          // A mean ≤ 0 has no place on a log Y axis: neither it nor its error bar is drawn.
-          const centerDrawable = drawableY(centerY);
-          if (!centerDrawable && !showEach) hiddenYNonPositive += 1;
+          // A mean ≤ 0 has no place on a log Y axis: neither it nor its error bar is drawn. The
+          // same goes for a mean outside a typed axis range.
+          const centerOnAxis = drawableY(centerY);
+          if (!centerOnAxis && !showEach) hiddenYNonPositive += 1;
+          const centerDrawable = centerOnAxis && inFrame(px, py);
 
           if (xErr && centerDrawable) pushXErrorBar(xv, py, xErr, errorColor, s.id, xCapHalfH);
           if (ext && centerDrawable) {
             const topY = yAxis.toMm(ext.high);
             const botY = up ? py : yAxis.toMm(ext.low);
-            errorLayer.nodes.push({ kind: 'line', x1: px, y1: topY, x2: px, y2: botY, stroke: errorColor, strokeWidth: errorW, clipId, dataAttr: { role: 'error-bar', seriesId: s.id } });
+            errorLayer.nodes.push({ kind: 'line', x1: px, y1: topY, x2: px, y2: botY, stroke: errorColor, strokeWidth: errorW, clipId: errorClipId, dataAttr: { role: 'error-bar', seriesId: s.id } });
             if (capW > 0) {
               for (const y of up ? [topY] : [topY, botY]) {
-                errorLayer.nodes.push({ kind: 'line', x1: px - capW, y1: y, x2: px + capW, y2: y, stroke: errorColor, strokeWidth: errorW, clipId });
+                errorLayer.nodes.push({ kind: 'line', x1: px - capW, y1: y, x2: px + capW, y2: y, stroke: errorColor, strokeWidth: errorW, clipId: errorClipId });
               }
             }
           }
@@ -1517,7 +1548,6 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
           if (centerDrawable) pointsLayer.nodes.push(
             createMarkerNode(shape, px, py, radiusMm, {
               ...markerStyle({ fillOpacity: override?.fillOpacity ?? 0.9, stroke: '#FFFFFF', strokeWidth: 0.18 }),
-              clipId,
               dataAttr: { role: 'data-point', seriesId: s.id },
             }),
           );
@@ -1538,6 +1568,8 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
         }
         if (hasConnectLine) tracePts.push({ x: xv, y: mean });
         const py = yAxis.toMm(mean);
+        // Outside a typed axis range: neither the point nor its error bars are drawn.
+        if (!inFrame(px, py)) continue;
         if (xErr) pushXErrorBar(xv, py, xErr, errorColor, s.id, xCapHalfH);
         const half = summaryErrorHalfWidth(
           table.subcolumnFormat,
@@ -1549,17 +1581,16 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
           const topY = yAxis.toMm(mean + half);
           const botY = up ? py : yAxis.toMm(mean - half);
           const capW = errorCapHalfMm(spec, Math.max(0.8, radiusMm * 1.15));
-          errorLayer.nodes.push({ kind: 'line', x1: px, y1: topY, x2: px, y2: botY, stroke: errorColor, strokeWidth: errorW, clipId, dataAttr: { role: 'error-bar', seriesId: s.id } });
+          errorLayer.nodes.push({ kind: 'line', x1: px, y1: topY, x2: px, y2: botY, stroke: errorColor, strokeWidth: errorW, clipId: errorClipId, dataAttr: { role: 'error-bar', seriesId: s.id } });
           if (capW > 0) {
             for (const y of up ? [topY] : [topY, botY]) {
-              errorLayer.nodes.push({ kind: 'line', x1: px - capW, y1: y, x2: px + capW, y2: y, stroke: errorColor, strokeWidth: errorW, clipId });
+              errorLayer.nodes.push({ kind: 'line', x1: px - capW, y1: y, x2: px + capW, y2: y, stroke: errorColor, strokeWidth: errorW, clipId: errorClipId });
             }
           }
         }
         pointsLayer.nodes.push(
           createMarkerNode(shape, px, py, radiusMm, {
             ...markerStyle({ fillOpacity: override?.fillOpacity ?? 0.9, stroke: '#FFFFFF', strokeWidth: 0.18 }),
-            clipId,
             dataAttr: { role: 'data-point', seriesId: s.id },
           }),
         );
@@ -1717,7 +1748,6 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
               fill: '#FFFFFF',
               stroke: color,
               strokeWidth: 0.9 * PT_TO_MM,
-              clipId,
               dataAttr: { role: 'ec50-node', seriesId: fit.seriesId },
             });
           }
@@ -1782,6 +1812,48 @@ function clipPolygonToBandY(points: ReadonlyArray<readonly [number, number]>, yT
   return pts;
 }
 
+/**
+ * Cut a line to the horizontal band yTop ≤ y ≤ yBottom (mm): the parts inside, each ending on
+ * the band's edge where the line leaves it. A line wholly inside comes back as it is.
+ */
+function clipPolylineToBandY(points: ReadonlyArray<readonly [number, number]>, yTop: number, yBottom: number): Array<Array<[number, number]>> {
+  const tol = 1e-6;
+  const inside = (y: number) => y >= yTop - tol && y <= yBottom + tol;
+  if (points.every((p) => inside(p[1]))) return [points.map((p) => [p[0], p[1]])];
+  const runs: Array<Array<[number, number]>> = [];
+  let run: Array<[number, number]> = [];
+  const close = () => {
+    if (run.length >= 2) runs.push(run);
+    run = [];
+  };
+  for (let i = 0; i + 1 < points.length; i++) {
+    const [x0, y0] = points[i]!;
+    const [x1, y1] = points[i + 1]!;
+    // The part of this segment inside the band, as t from 0 (its start) to 1 (its end).
+    let t0 = 0;
+    let t1 = 1;
+    if (y1 !== y0) {
+      const ta = (yTop - y0) / (y1 - y0);
+      const tb = (yBottom - y0) / (y1 - y0);
+      t0 = Math.max(0, Math.min(ta, tb));
+      t1 = Math.min(1, Math.max(ta, tb));
+    } else if (!inside(y0)) {
+      t1 = -1;
+    }
+    if (t1 - t0 <= 1e-12) {
+      close();
+      continue;
+    }
+    const at = (t: number): [number, number] => [x0 + t * (x1 - x0), y0 + t * (y1 - y0)];
+    if (t0 > 0) close();
+    if (run.length === 0) run.push(t0 > 0 ? at(t0) : [x0, y0]);
+    run.push(t1 < 1 ? at(t1) : [x1, y1]);
+    if (t1 < 1) close();
+  }
+  close();
+  return runs;
+}
+
 /** Draw one vertical distribution group at `centerX` according to `representation`. */
 function renderDistributionGroup(
   doc: SceneDocument,
@@ -1820,7 +1892,8 @@ function renderDistributionGroup(
 
   // Everything stays inside the plot area (column graphs have no clip path): an error bar or
   // whisker reaching past the axis is cut at the axis and loses its cap, the violin is cut flat,
-  // and on a log axis values ≤ 0 (which have no position on it) are not drawn.
+  // a point outside the axis range is not drawn, and on a log axis values ≤ 0 (which have no
+  // position on it) are not drawn.
   const yLog = yAxis.scale !== 'linear';
   const plotTop = box.y;
   const plotBottom = box.y + box.height;
@@ -1905,10 +1978,15 @@ function renderDistributionGroup(
         const eTop = yAxis.toMm(ext.high);
         const eBot = yAxis.toMm(ext.low);
         const capW = Math.min(barW * 0.3, 2.2);
-        if (clampY(eTop) < topYMm) topYMm = clampY(eTop);
-        // Without data points only the upper half shows, unless the graph says otherwise.
+        // Without data points only one half shows, unless the graph says otherwise: the half that
+        // points away from the baseline, so it is never hidden inside the bar. A bar that hangs
+        // below a baseline inside the plot (a negative mean under 0) shows the lower half.
         const up = (meta.measures?.errorBarDirection ?? (representation === 'bar_only' ? 'up' : 'both')) === 'up';
-        pushErrorBar(centerX, eTop, up ? meanY : eBot, capW, 0.75 * PT_TO_MM, {
+        const hangsBelow = barVal < baselineVal && baselineVal > yAxis.domainMin;
+        const outerEnd = up && hangsBelow ? eBot : eTop;
+        const topEnd = up ? Math.min(clampY(outerEnd), meanY) : clampY(eTop);
+        if (topEnd < topYMm) topYMm = topEnd;
+        pushErrorBar(centerX, outerEnd, up ? meanY : eBot, capW, 0.75 * PT_TO_MM, {
           capB: !up,
           dataAttr: { role: 'error-bar', groupId: meta.groupId },
         });
@@ -1918,7 +1996,7 @@ function renderDistributionGroup(
 
   // 2. Violin / Raincloud KDE density polygon
   if ((representation === 'violin_points' || representation === 'raincloud') && s.n >= 2) {
-    const kde = computeGaussianKde(values, s, 44);
+    const kde = computeGaussianKde(values, s, 44, yLog);
     if (kde.length >= 2) {
       const autoHalfW = Math.min(slotW * 0.36, 6.8);
       const maxHalfW = representation === 'raincloud' ? autoHalfW : barWidthMm(meta.measures, slotW, autoHalfW * 2) / 2;
@@ -2046,16 +2124,17 @@ function renderDistributionGroup(
   // 5. Individual Data Points (rendered for ALL styles except `bar_only`!)
   if (representation !== 'bar_only') {
     const finite = values.filter(Number.isFinite);
-    const shown = finite.filter(drawableVal);
-    hiddenNonPositive += finite.length - shown.length;
-    const yMms = shown.map((v) => yAxis.toMm(v));
+    const onAxis = finite.filter(drawableVal);
+    hiddenNonPositive += finite.length - onAxis.length;
+    // A point outside a typed axis range is not drawn (it would stand over the title or the group names).
+    const yMms = onAxis.map((v) => yAxis.toMm(v)).filter(insideY);
     const offsets =
       representation === 'before_after'
-        ? shown.map(() => 0)
+        ? yMms.map(() => 0)
         : computeBeeswarmOffsetsMm(yMms, pointR, representation === 'raincloud' ? swarmHalfW * 0.65 : swarmHalfW);
     const xBase = representation === 'raincloud' ? centerX + Math.min(slotW * 0.16, 2.4) : centerX;
 
-    for (let i = 0; i < shown.length; i++) {
+    for (let i = 0; i < yMms.length; i++) {
       const px = xBase + offsets[i];
       const py = yMms[i];
       if (py < topYMm) topYMm = py;
@@ -2073,6 +2152,7 @@ function renderDistributionGroup(
     for (const ev of excludedValues) {
       if (!drawableVal(ev)) continue;
       const py = yAxis.toMm(ev);
+      if (!insideY(py)) continue;
       if (py < topYMm) topYMm = py;
       pointsLayer.nodes.push(
         createMarkerNode('cross', centerX, py, pointR * 0.9, {
@@ -2323,10 +2403,11 @@ export function buildColumnPlotScene(input: ColumnPlotRenderInput): SceneDocumen
           pts.push([xCats[c].xMm, yAxis.toMm(v)]);
         }
       }
-      if (pts.length >= 2) {
+      // A line to a value outside a typed axis range is cut at the frame, like its point is left out.
+      for (const run of pts.length >= 2 ? clipPolylineToBandY(pts, box.y, box.y + box.height) : []) {
         fitLayer.nodes.push({
           kind: 'polyline',
-          points: pts,
+          points: run,
           fill: 'none',
           stroke: typo.mutedColor,
           strokeWidth: 0.5 * PT_TO_MM,
@@ -2768,6 +2849,15 @@ export function buildRocPlotScene(input: RocPlotRenderInput): SceneDocument {
     strokeDasharray: [1.2, 1.0],
   });
 
+  // The curves are clipped to the plot area: a log axis or a typed range can put part of a curve
+  // outside it. Half a millimetre of slack keeps a line along the frame at its full width.
+  const clipId = registerPlotClip(doc, 'roc-plot-clip', {
+    x: box.x - 0.5,
+    y: box.y - 0.5,
+    width: box.width + 1.0,
+    height: box.height + 1.0,
+  });
+
   const legendItems = legendItemsFor(legendOutsideRight || (!legendAbove && box.width < 42));
   for (const curve of shownCurves) {
     const own = seriesStyleOf(spec, curve.id);
@@ -2785,15 +2875,22 @@ export function buildRocPlotScene(input: RocPlotRenderInput): SceneDocument {
         strokeWidth: own?.lineWidthPt ? own.lineWidthPt * PT_TO_MM : typo.dataLineWidthMm,
         strokeLinejoin: 'round',
         ...(dash ? { strokeDasharray: dash } : {}),
+        clipId,
         dataAttr: { role: 'roc-curve', curveId: curve.id, seriesId: curve.id },
       });
     }
 
-    // Optimal Youden J cutoff point
+    // Optimal Youden J cutoff point (left out when it lies outside the plot area)
     const opt = curve.optimalCutoff;
-    if (spec?.roc?.showCutoff !== false && opt && Number.isFinite(opt.sensitivity) && Number.isFinite(opt.specificity)) {
-      const ox = xAxis.toMm(1 - opt.specificity);
-      const oy = yAxis.toMm(opt.sensitivity);
+    const ox = opt ? xAxis.toMm(1 - opt.specificity) : Number.NaN;
+    const oy = opt ? yAxis.toMm(opt.sensitivity) : Number.NaN;
+    if (
+      spec?.roc?.showCutoff !== false &&
+      opt &&
+      Number.isFinite(opt.sensitivity) &&
+      Number.isFinite(opt.specificity) &&
+      isInsidePlotBox(box, ox, oy)
+    ) {
       pointsLayer.nodes.push({
         kind: 'circle',
         cx: ox,
@@ -3305,6 +3402,8 @@ export function buildPcaBiplotScene(input: PcaPlotRenderInput): SceneDocument {
     const look = groupLooks.get(grp)!;
     const px = xAxis.toMm(res.scores[i][pcX] ?? 0);
     const py = yAxis.toMm(res.scores[i][pcY] ?? 0);
+    // A sample outside a typed axis range is not drawn.
+    if (!isInsidePlotBox(box, px, py)) continue;
     scorePts.push({ x: px, y: py });
     pointsLayer.nodes.push(
       createMarkerNode(look.shape, px, py, look.radiusMm, {
@@ -3938,6 +4037,14 @@ export function buildQqPlotScene(
 
   const curveLayer = getOrCreateLayer(doc, 'fit-curves');
   const pointsLayer = getOrCreateLayer(doc, 'data-points');
+  // The reference lines are clipped to the plot area (half a millimetre of slack, as on ROC graphs);
+  // a point is drawn whole when its centre is inside the frame and left out when it is not.
+  const clipId = registerPlotClip(doc, 'qq-plot-clip', {
+    x: box.x - 0.5,
+    y: box.y - 0.5,
+    width: box.width + 1.0,
+    height: box.height + 1.0,
+  });
 
   for (const g of shownGroups) {
     const own = seriesStyleOf(spec, g.groupId);
@@ -3956,11 +4063,15 @@ export function buildQqPlotScene(
         stroke: own?.lineColor ? applyCvdHex(own.lineColor, spec?.cvdSimulation) : color,
         strokeWidth: own?.lineWidthPt ? own.lineWidthPt * PT_TO_MM : 0.28,
         strokeDasharray: own?.lineStyle ? lineDashOf(own) : [1.2, 0.8],
+        clipId,
       });
     }
     for (const pt of g.qqPoints) {
+      const px = xAxis.toMm(pt.theoretical);
+      const py = yAxis.toMm(pt.observed);
+      if (!isInsidePlotBox(box, px, py)) continue;
       pointsLayer.nodes.push(
-        createMarkerNode(own?.symbol ?? 'circle', xAxis.toMm(pt.theoretical), yAxis.toMm(pt.observed), symbolTypo.markerRadiusMm, {
+        createMarkerNode(own?.symbol ?? 'circle', px, py, symbolTypo.markerRadiusMm, {
           ...resolveSeriesMarkerStyle(symbolStyle, color, { fillOpacity: 0.82, stroke: '#FFFFFF', strokeWidth: 0.14 }),
           dataAttr: { role: 'data-point', seriesId: g.groupId },
         }),
@@ -4076,7 +4187,7 @@ export function buildPlotScene(
       (spec.xAxis.offsetMm ?? 0) > 0 || (spec.yAxis.offsetMm ?? 0) > 0,
     );
   }
-  const resolved = normalizePlotAxisStyles(spec);
+  const resolved = withDrawableScaleBars(normalizePlotAxisStyles(spec), table);
   // Hidden / scale-bar / offset axes: reclaim or add margin so the plot area uses the space well.
   const render = (w: number, h: number) =>
     drawPlotBaseline(buildPlotSceneCore({ ...resolved, widthMm: w, heightMm: h }, table, analyses, options), resolved);
@@ -4087,6 +4198,23 @@ export function buildPlotScene(
   const target = axisStyleInsets(resolved, natural);
   const out = renderAtPlotInsets(render, resolved.widthMm, resolved.heightMm, target, natural) ?? natural;
   return natural.metadata?.axisPlacement ? pinGraphTitle(out, natural) : out;
+}
+
+/**
+ * The graph with an ordinary axis in place of a scale bar wherever a scale bar would not be to
+ * scale: on a log axis and on an axis with a break (see `scaleBarBlockedBy`).
+ */
+function withDrawableScaleBars(spec: PlotSpec, table: DataTable): PlotSpec {
+  if (spec.xAxis?.style !== 'scale_bar' && spec.yAxis?.style !== 'scale_bar') return spec;
+  const settings = graphSettings(spec, table);
+  const xBlocked = spec.xAxis?.style === 'scale_bar' && scaleBarBlockedBy(spec.xAxis, settings.xAxis) !== null;
+  const yBlocked = spec.yAxis?.style === 'scale_bar' && scaleBarBlockedBy(spec.yAxis, settings.yAxis) !== null;
+  if (!xBlocked && !yBlocked) return spec;
+  return {
+    ...spec,
+    xAxis: xBlocked ? { ...spec.xAxis, style: 'axis' } : spec.xAxis,
+    yAxis: yBlocked ? { ...spec.yAxis, style: 'axis' } : spec.yAxis,
+  };
 }
 
 /** True when the graph gives each data set a symbol shape of its own; survival, Q–Q and nested graphs do not. */

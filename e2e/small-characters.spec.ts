@@ -168,11 +168,16 @@ test.describe('subscripts, superscripts and Greek letters', () => {
     if (process.env.SHOTS) fs.writeFileSync(`${process.env.SHOTS}/small.pdf`, pdf);
     const raw = pdf.toString('latin1');
     const streams = [...raw.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map((m) => {
-      try {
-        return zlib.inflateSync(Buffer.from(m[1], 'latin1')).toString('latin1');
-      } catch {
-        return m[1];
+      // Compressed bytes may end in a carriage return, which the pattern above takes for the
+      // line end before "endstream": try the stream with that byte given back as well.
+      for (const body of [m[1], `${m[1]}\r`]) {
+        try {
+          return zlib.inflateSync(Buffer.from(body, 'latin1')).toString('latin1');
+        } catch {
+          // not this one
+        }
       }
+      return m[1];
     });
     expect(streams.join('\n')).toMatch(/\(K\) Tj .*Ts \(d\) Tj .*\(D\) Tj/);
     expect(raw).toContain('/BaseFont /Symbol');

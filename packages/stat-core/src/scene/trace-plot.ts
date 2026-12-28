@@ -76,6 +76,9 @@ export const DEFAULT_TRACE_PLOT_OPTIONS: TracePlotOptions = {
   lineWidthPt: 0.5,
 };
 
+/** White space above and below the protocol inside its own drawing, as a fraction of its range. */
+const PROTOCOL_PAD_FRACTION = 0.08;
+
 const RAMPS: Record<NonNullable<TracePlotOptions['colourRamp']>, readonly string[]> = {
   viridis: ['#440154', '#3B528B', '#21918C', '#5EC962', '#C8D932'],
   magma: ['#000004', '#51127C', '#B73779', '#FC8961', '#F3C86B'],
@@ -438,7 +441,13 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     pLo -= 1;
     pHi += 1;
   }
-  const protoBarLen = opts.protocolScaleBar && opts.protocolScaleBar > 0 ? opts.protocolScaleBar : niceTraceBarLength(pHi - pLo, 0.5);
+  // A typed scale-bar length that is taller than the protocol's own drawing cannot be drawn to
+  // scale (a shortened bar would not match its label): the automatic length and its label are used.
+  const protoBarTyped = opts.protocolScaleBar && opts.protocolScaleBar > 0 ? opts.protocolScaleBar : null;
+  const protoBarLen =
+    protoBarTyped !== null && protoBarTyped <= (pHi - pLo) * (1 + 2 * PROTOCOL_PAD_FRACTION)
+      ? protoBarTyped
+      : niceTraceBarLength(pHi - pLo, 0.5);
   const protoBarLabel = proto ? formatTraceBarLabel(protoBarLen, proto.unit) : '';
   const protoHasBar = Boolean(proto) && axisStyle !== 'none' && (protoLabels === 'scale_bar' || protoLabels === 'both');
   const protoHasLevels = Boolean(proto) && (protoLabels === 'levels' || protoLabels === 'both');
@@ -663,7 +672,7 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     const padTop = marks.some((m) => m.above) || (holdingInside && holdingAbove) ? levelH + 0.5 : 0;
     const padBottom = marks.some((m) => !m.above) || (holdingInside && !holdingAbove) ? levelH + 0.5 : 0;
     const inner = { y: protoBox.y + padTop, height: Math.max(1.5, protoBox.height - padTop - padBottom) };
-    const pPad = (pHi - pLo) * 0.08;
+    const pPad = (pHi - pLo) * PROTOCOL_PAD_FRACTION;
     const pToMm = (v: number) => inner.y + inner.height - ((v - (pLo - pPad)) / (pHi - pLo + 2 * pPad)) * inner.height;
     // An inset keeps the traces' time window but squeezes it into its own box.
     const pxToMm = inset ? (t: number) => protoBox!.x + ((t - xMin) / (xMax - xMin)) * protoBox!.width : xToMm;

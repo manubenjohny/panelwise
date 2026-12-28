@@ -15,7 +15,7 @@ import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from 'fflate';
 import { base64ToBytes, bytesToBase64 } from '../image/base64.js';
 import { serializeWorkspace } from './workspace.js';
 import { safeParseWorkspaceWithRepair, type WorkspaceRepair } from './workspace-repair.js';
-import { readZipNative, writeZipNative, type ZipEntry } from './native-zip.js';
+import { MAX_ZIP_UNPACKED_BYTES, readZipNative, writeZipNative, type ZipEntry } from './native-zip.js';
 import { cytometryPackagePath, workspaceWithoutCytometryData } from './cytometry-data.js';
 
 export const PROJECT_PACKAGE_EXTENSION = '.panelwise';
@@ -115,10 +115,26 @@ function decodeText(bytes: Uint8Array): string {
   return text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
 }
 
+/**
+ * For the plain JavaScript unzip: refuses a package whose files, by their declared sizes, unpack
+ * to more than the limit. (Each file is inflated into a buffer of its declared size, so none
+ * can take more than it says.)
+ */
+function withinUnpackedLimit(): (file: { originalSize: number }) => boolean {
+  let declared = 0;
+  return (file) => {
+    declared += file.originalSize;
+    if (declared > MAX_ZIP_UNPACKED_BYTES) {
+      throw new Error(`it unpacks to more than ${MAX_ZIP_UNPACKED_BYTES / (1024 * 1024 * 1024)} GB`);
+    }
+    return true;
+  };
+}
+
 function unpackRaw(bytes: Uint8Array, unzipped?: Record<string, Uint8Array>): { raw: unknown; files: Record<string, Uint8Array> } {
   let files: Record<string, Uint8Array>;
   try {
-    files = unzipped ?? unzipSync(bytes);
+    files = unzipped ?? unzipSync(bytes, { filter: withinUnpackedLimit() });
   } catch (err) {
     throw new Error(`Not a readable Panelwise package: ${err instanceof Error ? err.message : String(err)}`);
   }

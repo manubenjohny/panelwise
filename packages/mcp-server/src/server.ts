@@ -66,6 +66,7 @@ import {
   pushAll,
   PANELWISE_VERSION,
   GRAPH_LOOK_FIELDS,
+  linkedAnalysisIds,
   seriesStylesByPlace,
   withSeriesStylesByPlace,
   type SeriesStyleOverride,
@@ -96,6 +97,7 @@ import {
   importInstrumentToWorkspace,
   importPlateOrQpcr,
   importXlsxToWorkspace,
+  xlsxImportWarnings,
   parseAiPatchResponse,
   parseCsvGrid,
   parseLocaleNumber,
@@ -1277,7 +1279,7 @@ export function loadWorkspaceFromPath(
       tableKind: options.tableKind,
       workspaceName: baseName,
     });
-    return { workspace: ws, detectedFormat: 'xlsx', warnings: [] };
+    return { workspace: ws, detectedFormat: 'xlsx', warnings: xlsxImportWarnings(ws) };
   }
 
   // Raw instrument exports (TapeStation CSV/XML, Qubit CSV, NanoDrop TSV, Seahorse XF, Incucyte, Bio-Rad CFX, BMG, QuantStudio, BioTek, SoftMax, Tecan)
@@ -1462,7 +1464,7 @@ export function buildSceneForWorkspace(
   }
 
   const linkedResults: AnalysisResult[] = [];
-  for (const aid of plot.analysisIds) {
+  for (const aid of linkedAnalysisIds(plot, evaluated.analyses)) {
     const res = evaluated.computedSnapshot?.results?.[aid];
     if (res) linkedResults.push(res);
   }
@@ -3819,7 +3821,7 @@ function collectLinkedResultsForPlot(
 ): AnalysisResult[] {
   const results = workspace.computedSnapshot?.results ?? {};
   const linked: AnalysisResult[] = [];
-  for (const aid of plot.analysisIds) {
+  for (const aid of linkedAnalysisIds(plot, workspace.analyses)) {
     const res = results[aid];
     if (res) linked.push(res);
   }

@@ -84,6 +84,12 @@ function hasMissing(ctx: ParamsContext): boolean {
 
 const isRm = (d: Draft) => d.method !== 'ordinary_type3';
 
+/** A table of means with SD, SEM or CI and N: it has no individual values, so no residuals. */
+function isSummaryTable(ctx: ParamsContext): boolean {
+  const t = grouped(ctx);
+  return Boolean(t && t.subcolumnFormat !== 'replicates');
+}
+
 /** Repeated measures run as a mixed-effects model when chosen, when values are missing ("It
  * depends"), or when multiple comparisons are wanted (they come from the mixed model). */
 function usesMixedModel(d: Draft, ctx: ParamsContext): boolean {
@@ -314,7 +320,13 @@ function Body({ tab, spec, set, ctx }: ParamsFormProps<Draft>) {
     <ResidualsTab
       residuals={spec.residuals}
       setResiduals={(r) => set({ residuals: r })}
-      unavailable={rm ? 'Residual diagnostics are available for ordinary (not repeated-measures) two-way ANOVA.' : undefined}
+      unavailable={
+        rm
+          ? 'Residual diagnostics are available for ordinary (not repeated-measures) two-way ANOVA.'
+          : isSummaryTable(ctx)
+            ? 'Residual checks need the individual values. This table holds means with SD, SEM or CI and N, so they cannot be run.'
+            : undefined
+      }
     />
   );
 }
@@ -408,7 +420,7 @@ export const twoWayAnovaForm: ParamsFormDef<Draft> = {
     }
     if (d.postHoc) lines.push(comparisonLine(d.postHoc));
     const res = d.residuals;
-    if (!isRm(d) && res) {
+    if (!isRm(d) && !isSummaryTable(ctx) && res) {
       const g = [res.residualPlot && 'residual plot', res.homoscedasticityPlot && 'homoscedasticity plot', res.qqPlot && 'QQ plot'].filter(Boolean);
       if (g.length) lines.push(`Graphs: ${g.join(', ')}`);
       if (res.normalityTests) lines.push('Normality tests of the residuals');
@@ -452,7 +464,7 @@ export const twoWayAnovaForm: ParamsFormDef<Draft> = {
       rowFactorName,
       columnFactorName,
     };
-    if (isRm(out)) delete out.residuals;
+    if (isRm(out) || isSummaryTable(ctx)) delete out.residuals;
     if (!columnIds) delete out.columnIds;
     if (!rowFactorName) delete out.rowFactorName;
     if (!columnFactorName) delete out.columnFactorName;

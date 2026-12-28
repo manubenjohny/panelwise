@@ -11,7 +11,8 @@
  * Pure TypeScript (zero DOM, zero Node builtins).
  */
 
-import { unzlibSync, zlibSync } from 'fflate';
+import { zlibSync } from 'fflate';
+import { inflateCapped, UnpacksTooLargeError } from '../capped-inflate.js';
 import { maxOfAll } from '@sigcurve/stat-core';
 
 export type MatValue =
@@ -28,6 +29,9 @@ export interface MatFile {
 }
 
 // Data types (mi*) and array classes (mx*), MAT-file format reference.
+/** The most one compressed variable may unpack to. (A version 5 file cannot hold a variable of 2 GB or more.) */
+const MAX_MAT_VARIABLE_BYTES = 1024 * 1024 * 1024;
+
 const MI = { INT8: 1, UINT8: 2, INT16: 3, UINT16: 4, INT32: 5, UINT32: 6, SINGLE: 7, DOUBLE: 9, INT64: 12, UINT64: 13, MATRIX: 14, COMPRESSED: 15, UTF8: 16, UTF16: 17, UTF32: 18 } as const;
 const MX_CLASS: Record<number, string> = {
   1: 'cell', 2: 'struct', 3: 'object', 4: 'char', 5: 'sparse', 6: 'double', 7: 'single', 8: 'int8', 9: 'uint8',
@@ -78,7 +82,15 @@ class Reader {
     const start = pos + 8;
     const end = Math.min(buf.length, start + size);
     if (type === MI.COMPRESSED) {
-      const inflated = unzlibSync(buf.subarray(start, end));
+      let inflated: Uint8Array;
+      try {
+        inflated = inflateCapped(buf.subarray(start, end), 'zlib', MAX_MAT_VARIABLE_BYTES);
+      } catch (err) {
+        if (err instanceof UnpacksTooLargeError) {
+          throw new Error('A variable in this MATLAB file unpacks to more than 1 GB, which is more than can be read here.');
+        }
+        throw err;
+      }
       const inner = this.element(inflated, 0);
       // Compressed elements are not padded.
       return inner ? { type: inner.type, data: inner.data, next: end } : null;
@@ -116,7 +128,7 @@ class Reader {
     if (el.type === MI.UTF8 || el.type === MI.INT8 || el.type === MI.UINT8) {
       return new TextDecoder('utf-8').decode(el.data);
     }
-    return String.fromCodePoint(...Array.from(this.numbers(el)));
+    return textFromCodePoints(this.numbers(el));
   }
 
   /** Parse an miMATRIX element's data into a value; returns its name too. */
@@ -216,11 +228,26 @@ class Reader {
   }
 }
 
+/** How many code points one `String.fromCodePoint` call is given. */
+const CODE_POINT_CHUNK = 8192;
+
+/**
+ * Text from its code points, built piece by piece: handing a long text to one call as separate
+ * arguments overflows the call stack, and the variable was then lost.
+ */
+function textFromCodePoints(codes: ArrayLike<number>): string {
+  let out = '';
+  for (let i = 0; i < codes.length; i += CODE_POINT_CHUNK) {
+    out += String.fromCodePoint(...Array.prototype.slice.call(codes, i, i + CODE_POINT_CHUNK));
+  }
+  return out;
+}
+
 /** Char arrays are stored column-major; rows become lines. */
 function charMatrixText(codes: number[], dims: number[]): string {
   const rows = dims[0] ?? 1;
   const cols = codes.length / Math.max(1, rows);
-  if (rows <= 1) return String.fromCodePoint(...codes).replace(/\0+$/, '');
+  if (rows <= 1) return textFromCodePoints(codes).replace(/\0+$/, '');
   const lines: string[] = [];
   for (let r = 0; r < rows; r++) {
     let s = '';

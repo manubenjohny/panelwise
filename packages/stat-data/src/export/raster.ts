@@ -1455,6 +1455,7 @@ class SoftwareCanvas {
       dominantBaseline?: 'auto' | 'middle' | 'hanging' | 'central';
       rotateDeg?: number;
     } = {},
+    clip?: ClipBoxPx,
   ): void {
     if (!text) return;
     const totalW = measureVectorTextPx(text, heightPx);
@@ -1493,13 +1494,13 @@ class SoftwareCanvas {
         for (const stroke of glyph.strokes) {
           if (stroke.length === 1) {
             const [px, py] = at(stroke[0]);
-            this.drawCircle(px, py, strokeW * 0.65, rgb, alpha, null, 0, 0);
+            this.drawCircle(px, py, strokeW * 0.65, rgb, alpha, null, 0, 0, clip);
             continue;
           }
           for (let i = 0; i < stroke.length - 1; i++) {
             const [ax, ay] = at(stroke[i]);
             const [bx, by] = at(stroke[i + 1]);
-            this.drawSegment(ax, ay, bx, by, strokeW * (run.script ? 0.85 : 1), rgb, alpha, 'round');
+            this.drawSegment(ax, ay, bx, by, strokeW * (run.script ? 0.85 : 1), rgb, alpha, 'round', clip);
           }
         }
         cursor += glyph.advance * heightPx * scale;
@@ -1508,11 +1509,11 @@ class SoftwareCanvas {
   }
 
   /** Paint text drawn elsewhere, in one colour. */
-  drawMask(mask: RasterTextMask, rgb: [number, number, number], alpha: number): void {
+  drawMask(mask: RasterTextMask, rgb: [number, number, number], alpha: number, clip?: ClipBoxPx): void {
     for (let y = 0; y < mask.height; y++) {
       for (let x = 0; x < mask.width; x++) {
         const c = mask.coverage[y * mask.width + x];
-        if (c) this.blendPixel(mask.x + x, mask.y + y, rgb[0], rgb[1], rgb[2], (c / 255) * alpha);
+        if (c) this.blendPixel(mask.x + x, mask.y + y, rgb[0], rgb[1], rgb[2], (c / 255) * alpha, clip);
       }
     }
   }
@@ -1837,8 +1838,9 @@ export function rasterizeScene(
           fontFamily: node.fontFamily ?? 'Arial, Helvetica, sans-serif',
           fontWeight: node.fontWeight === 'bold' ? 700 : typeof node.fontWeight === 'number' ? node.fontWeight : 400,
         });
+        // Text keeps to the clip it is drawn under (a cropped drawing, a clipped group), like every other mark.
         if (mask) {
-          canvas.drawMask(mask, rgb, alpha);
+          canvas.drawMask(mask, rgb, alpha, clip);
           break;
         }
         canvas.drawText(
@@ -1855,6 +1857,7 @@ export function rasterizeScene(
             dominantBaseline: node.dominantBaseline,
             rotateDeg: node.rotateDeg,
           },
+          clip,
         );
         break;
       }

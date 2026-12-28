@@ -25,6 +25,37 @@ async function through(make: Maker, format: 'gzip' | 'deflate-raw', bytes: Uint8
   return new Uint8Array(await new native.Response!(out).arrayBuffer());
 }
 
+/** The most a zip read here may unpack to, all its files together. */
+export const MAX_ZIP_UNPACKED_BYTES = 4 * 1024 * 1024 * 1024;
+
+interface ChunkReader {
+  read(): Promise<{ done: boolean; value?: Uint8Array }>;
+  cancel(): Promise<void>;
+}
+
+/**
+ * A deflated zip entry, inflated into a buffer of the size the zip declares for it. Unpacking
+ * stops as soon as more than that comes out: a file cannot unpack to more than it says.
+ */
+async function inflateExactly(make: Maker, bytes: Uint8Array, size: number): Promise<Uint8Array> {
+  const stream = new native.Blob!([bytes]).stream().pipeThrough(new make('deflate-raw')) as { getReader(): ChunkReader };
+  const reader = stream.getReader();
+  const out = new Uint8Array(size);
+  let at = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done || !value) break;
+    if (at + value.length > size) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error('size differs');
+    }
+    out.set(value, at);
+    at += value.length;
+  }
+  if (at !== size) throw new Error('size differs');
+  return out;
+}
+
 const CRC_TABLE = (() => {
   const t = new Uint32Array(256);
   for (let n = 0; n < 256; n++) {
@@ -122,7 +153,9 @@ export async function readZipNative(bytes: Uint8Array): Promise<Record<string, U
     const count = v.getUint16(end + 10, true);
     let at = v.getUint32(end + 16, true);
     if (count === 0xffff || at === 0xffffffff) return null; // the 64-bit form
-    const files: Array<Promise<[string, Uint8Array]>> = [];
+    // The whole list is checked before anything is unpacked.
+    const entries: Array<{ name: string; deflated: boolean; body: Uint8Array; fullSize: number }> = [];
+    let declared = 0;
     for (let i = 0; i < count; i++) {
       if (v.getUint32(at, true) !== 0x02014b50) return null;
       const flags = v.getUint16(at + 8, true);
@@ -136,19 +169,27 @@ export async function readZipNative(bytes: Uint8Array): Promise<Record<string, U
       // Encrypted, 64-bit, or a name in an unknown alphabet: not ours.
       if (flags & 1 || packedSize === 0xffffffff || fullSize === 0xffffffff || start === 0xffffffff || (!plainName && !(flags & 0x800))) return null;
       if (method !== 0 && method !== 8) return null;
+      declared += fullSize;
+      if (declared > MAX_ZIP_UNPACKED_BYTES) return null; // the caller's own reader says why
       const name = new TextDecoder().decode(rawName);
       const from = start + 30 + v.getUint16(start + 26, true) + v.getUint16(start + 28, true);
       if (v.getUint32(start, true) !== 0x04034b50 || from + packedSize > bytes.length) return null;
-      const body = bytes.subarray(from, from + packedSize);
-      files.push(
-        (method === 0 ? Promise.resolve(body) : through(native.DecompressionStream, 'deflate-raw', body)).then((b) => {
-          if (b.length !== fullSize) throw new Error('size differs');
-          return [name, b];
-        }),
-      );
+      if (method === 0 && packedSize !== fullSize) return null;
+      entries.push({ name, deflated: method === 8, body: bytes.subarray(from, from + packedSize), fullSize });
       at += 46 + nameLength + v.getUint16(at + 30, true) + v.getUint16(at + 32, true);
     }
-    return Object.fromEntries(await Promise.all(files));
+    const make = native.DecompressionStream;
+    const files = entries.map(
+      async (e): Promise<[string, Uint8Array]> => [e.name, e.deflated ? await inflateExactly(make, e.body, e.fullSize) : e.body],
+    );
+    // allSettled: every unpacking has ended, and none is left to fail unseen, before the answer.
+    const done = await Promise.allSettled(files);
+    const out: Record<string, Uint8Array> = {};
+    for (const d of done) {
+      if (d.status === 'rejected') return null;
+      out[d.value[0]] = d.value[1];
+    }
+    return out;
   } catch {
     return null;
   }

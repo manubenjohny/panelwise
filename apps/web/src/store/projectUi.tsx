@@ -20,6 +20,7 @@ import {
   pickSpreadsheetFile,
   projectDisplayName,
   saveProject as saveProjectToDisk,
+  setReplaceGuard,
 } from './projectFile';
 import {
   buildProjectTree,
@@ -89,7 +90,8 @@ export interface ProjectUiValue {
   openProject: (skipGuard?: boolean) => void;
   /** File ▸ Import Excel…: pick a workbook and open the rule-based Excel import dialog. */
   importExcel: () => void;
-  saveProject: (saveAs?: boolean) => Promise<void>;
+  /** Resolves to true when the project as it is on screen is in its file. */
+  saveProject: (saveAs?: boolean) => Promise<boolean>;
   closeProject: () => void;
   openSample: (fixtureId: string, skipGuard?: boolean) => void;
   newFigure: () => void;
@@ -158,23 +160,28 @@ export function ProjectUiProvider({
   );
   const closeWelcome = useCallback(() => setWelcome(null), []);
 
-  const saving = useRef<Promise<void> | null>(null);
+  const saving = useRef<Promise<unknown> | null>(null);
   const toldUnused = useRef(new Set<string>());
-  const saveOnce = useCallback(async (saveAs: boolean) => {
+  const saveOnce = useCallback(async (saveAs: boolean): Promise<boolean> => {
     const cur = sRef.current;
     const ws = cur.workspace;
     try {
       const out = await saveProjectToDisk(ws, { saveAs, currentFileName: cur.projectFileName });
-      if (!out.fileName) return;
-      sRef.current.markProjectSaved(out.fileName, ws);
+      if (!out.fileName) return false;
+      // Another project opened while this one was being written: the file is this project's, and
+      // the open project keeps its own name and its own unsaved changes.
+      if (!out.replaced) sRef.current.markProjectSaved(out.fileName, ws);
       // Said once per project: pictures left over from deleted panels, when they weigh something.
       const unused = unusedPictures(ws);
       const tell = unused.bytes > 2e6 && !toldUnused.current.has(ws.id);
       if (tell) toldUnused.current.add(ws.id);
       const extra = tell ? `. ${unused.ids.size} unused picture${unused.ids.size === 1 ? '' : 's'} (${pictureSize(unused.bytes)}) can be removed in Project info` : '';
       sRef.current.notify(`${out.downloaded ? 'Downloaded' : 'Saved'} "${out.fileName}"${extra}`);
+      // Saved, unless the project was edited (or another one opened) while the file was being written.
+      return !out.replaced && sRef.current.workspace === ws;
     } catch (err) {
       sRef.current.notify(`Save failed: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
     }
   }, []);
   /** One save at a time: a second one waits for the first, then saves the project as it is then. */
@@ -186,8 +193,9 @@ export function ProjectUiProvider({
       }
       const run = saveOnce(saveAs);
       saving.current = run;
-      await run;
+      const saved = await run;
       saving.current = null;
+      return saved;
     },
     [saveOnce],
   );
@@ -206,14 +214,23 @@ export function ProjectUiProvider({
             action();
             return;
           }
-          void saveProject(false).then(() => {
-            if (!sRef.current.isDirty) action();
+          // The save's own answer decides: the window has not redrawn yet, so its "unsaved"
+          // mark still shows the state from before the save.
+          void saveProject(false).then((saved) => {
+            if (saved) action();
           });
         },
       });
     },
     [saveProject],
   );
+
+  // A file dropped on the window or opened from Explorer takes the project's place as well:
+  // the store asks through this before it lets one.
+  useEffect(() => {
+    setReplaceGuard(guardUnsaved);
+    return () => setReplaceGuard(null);
+  }, [guardUnsaved]);
 
   const newProject = useCallback(() => {
     guardUnsaved(() => setWelcome({ mode: 'project', layoutId: null, tab: 'create', guarded: true }));
@@ -223,10 +240,10 @@ export function ProjectUiProvider({
     const run = skipGuard ? (fn: () => void) => fn() : guardUnsaved;
     run(() => {
       void (async () => {
-        const file = await pickFileToOpen();
-        if (!file) return;
-        const opened = await sRef.current.openProjectFile(file);
-        if (!opened) forgetProjectHandle();
+        const picked = await pickFileToOpen();
+        if (!picked) return;
+        // Save writes to the picked file only once it is the project on screen.
+        await sRef.current.openProjectFile(picked.file, { origin: picked.origin });
         setWelcome(null);
       })().catch((err) => sRef.current.notify(`Could not open the file: ${err instanceof Error ? err.message : String(err)}`));
     });

@@ -302,11 +302,21 @@ function estimate(
 /**
  * Gauss–Jordan inverse of a small symmetric matrix. A column whose pivot vanishes (a parameter
  * the data and penalty cannot pin down) gets an infinite variance instead of failing.
+ *
+ * The matrix is first scaled to a unit diagonal (D⁻¹AD⁻¹ with D = √diag(A)) and the inverse scaled
+ * back, so pivots are judged per parameter. Without this, parameters of very different size (an
+ * EC50 near 1e-9 beside a Top near 100) put entries 20 or more orders of magnitude apart on the
+ * diagonal and the well-determined small ones looked singular. A parameter whose own diagonal
+ * entry is zero or not finite stays singular. `condition` is that of the scaled matrix.
  */
 function invertSymmetric(a: number[][]): { inv: number[][]; rank: number; condition: number } {
   const p = a.length;
-  const m = a.map((row, i) => [...row, ...Array.from({ length: p }, (_, j) => (i === j ? 1 : 0))]);
-  const scale = maxOfAll(1e-300, a.map((r, i) => Math.abs(r[i]!)));
+  const d = a.map((row, i) => (Number.isFinite(row[i]!) && row[i]! > 0 ? Math.sqrt(row[i]!) : 0));
+  const m = a.map((row, i) => [
+    ...row.map((v, j) => (d[i]! > 0 && d[j]! > 0 ? v / (d[i]! * d[j]!) : 0)),
+    ...Array.from({ length: p }, (_, j) => (i === j ? 1 : 0)),
+  ]);
+  const scale = maxOfAll(1e-300, m.map((r, i) => Math.abs(r[i]!)));
   const singular = new Set<number>();
   let rank = 0;
   let maxPivot = 0;
@@ -334,7 +344,7 @@ function invertSymmetric(a: number[][]): { inv: number[][]; rank: number; condit
       for (let k = 0; k < 2 * p; k++) m[r]![k] = m[r]![k]! - f * rowC[k]!;
     }
   }
-  const inv = m.map((row) => row.slice(p));
+  const inv = m.map((row, i) => row.slice(p).map((v, j) => (d[i]! > 0 && d[j]! > 0 ? v / (d[i]! * d[j]!) : v)));
   for (const c of singular) {
     for (let k = 0; k < p; k++) {
       inv[c]![k] = k === c ? Infinity : Number.NaN;
@@ -391,6 +401,17 @@ function summarize(
   let ssTotal = 0;
   for (let i = 0; i < n; i++) ssTotal += w[i]! * (ys[i]! - yBar) ** 2;
 
+  // Finite-difference steps, for an equation without an analytic Jacobian. As in the main fitter,
+  // a step is in proportion to its parameter (an EC50 of 1e-12 needs a step near 1e-17, not 1e-12;
+  // only an exactly zero parameter falls back to an absolute step) and stays inside the bounds: one
+  // side is dropped (a one-sided difference) when it would leave them.
+  const fdSteps = freeIdx.map((j) => {
+    const tj = theta[j]!;
+    const h = 6.055454452393343e-6 * (Math.abs(tj) > 1e-300 ? Math.abs(tj) : 1e-6);
+    const { lb, ub } = boundsFor(eq, options, j);
+    return { plus: tj + h <= ub ? h : 0, minus: tj - h >= lb ? h : 0 };
+  });
+
   // Weighted Jacobian of the model (n × nFree)
   const J: number[][] = Array.from({ length: n }, () => new Array<number>(nFree).fill(0));
   const row = new Float64Array(pAll);
@@ -403,12 +424,13 @@ function summarize(
       });
     } else {
       freeIdx.forEach((j, k) => {
-        const h = 6.055454452393343e-6 * Math.max(Math.abs(theta[j]!), 1e-6);
+        const { plus, minus } = fdSteps[k]!;
+        if (plus + minus === 0) return;
         const tp = Float64Array.from(theta);
         const tm = Float64Array.from(theta);
-        tp[j] = theta[j]! + h;
-        tm[j] = theta[j]! - h;
-        J[i]![k] = (sw * (eq.evaluate(xs[i]!, tp) - eq.evaluate(xs[i]!, tm))) / (2 * h);
+        tp[j] = theta[j]! + plus;
+        tm[j] = theta[j]! - minus;
+        J[i]![k] = (sw * (eq.evaluate(xs[i]!, tp) - eq.evaluate(xs[i]!, tm))) / (plus + minus);
       });
     }
   }

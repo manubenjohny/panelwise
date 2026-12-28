@@ -59,6 +59,11 @@ export function formatScaleBarLabel(length: number, unit: string | undefined): s
   return `${trimNumber(v)} ${u}`;
 }
 
+/**
+ * An axis that gets a bar. It must be linear and without a break: the bar is measured from the
+ * axis minimum, and only there does one length stand for one amount all along the axis.
+ * (`renderAxesToScene` draws the ordinary axis for a log or broken axis instead.)
+ */
 export interface ScaleBarAxisInput {
   /** Data → mm along this axis. */
   toMm: (value: number) => number;

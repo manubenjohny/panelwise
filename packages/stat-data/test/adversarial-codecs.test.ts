@@ -41,6 +41,7 @@ import {
 } from '../src/codecs/plates.js';
 import { auditPublicationSvg, exportSceneToSvg } from '../src/export/svg.js';
 import { exportSceneToPdf } from '../src/export/pdf.js';
+import { pdfPlainText } from './audit-fix-pdf-text.js';
 import { exportSceneToEps } from '../src/export/eps.js';
 import { exportSceneToPng, exportSceneToTiff } from '../src/export/raster.js';
 
@@ -174,8 +175,8 @@ function validatePdf14Binary(pdfBytes: Uint8Array, widthMm: number, heightMm: nu
   expect(Number(mbMatch![1])).toBeCloseTo(widthMm * MM_TO_PT, 2);
   expect(Number(mbMatch![2])).toBeCloseTo(heightMm * MM_TO_PT, 2);
 
-  // Verify editable Type1 text operators exist
-  expect(text).toMatch(/BT \/F[123] [0-9.]+ Tf .*? Tj ET/);
+  // Verify editable Type1 text operators exist (the drawing commands are compressed in the file)
+  expect(pdfPlainText(pdfBytes)).toMatch(/BT \/F[123] [0-9.]+ Tf .*? Tj ET/);
 
   // Verify xref table byte offsets point to exact `${id} 0 obj` headers
   const startxrefMatch = /startxref\n(\d+)\n%%EOF/.exec(text);

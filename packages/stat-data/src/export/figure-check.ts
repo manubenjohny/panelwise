@@ -28,6 +28,7 @@ import {
   panelsInReadingOrder,
   pictureResolutionsByPanel,
   PRINT_MIN_PPI,
+  linkedAnalysisIds,
   plainTextDeep,
   PT_TO_MM,
   sceneNodeBounds,
@@ -376,7 +377,7 @@ function seriesNames(ws: SigCurveWorkspace, plot: PlotSpec | undefined): Map<str
   if (!plot) return new Map();
   const table: DataTable | undefined =
     ws.tables.find((t) => t.id === plot.sourceId) ?? ws.computedSnapshot?.derivedTables?.[plot.sourceId];
-  const results = plot.analysisIds.flatMap((id) => ws.computedSnapshot?.results[id] ?? []);
+  const results = linkedAnalysisIds(plot, ws.analyses).flatMap((id) => ws.computedSnapshot?.results[id] ?? []);
   return new Map(
     graphSeries(plot, table, results).map((g) => [g.id, plot.seriesStyles?.find((s) => s.seriesId === g.id)?.label?.trim() || g.name]),
   );

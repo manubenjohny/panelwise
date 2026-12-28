@@ -22,15 +22,16 @@
   --shadow-lg: 0 6px 20px rgba(0, 0, 0, 0.5);
 }
 
-/* No entrance springs, pulses, flashes or slide-ins. */
-body *,
-body *::before,
-body *::after {
+/* No entrance springs, pulses, flashes or slide-ins. (Not matched against the marks inside a
+   drawing, which have none: see the note on ".app" in studio.css.) */
+body :where(:not(.sc-scene-svg *)),
+body :where(:not(.sc-scene-svg *))::before,
+body :where(:not(.sc-scene-svg *))::after {
   animation: none !important;
 }
 
 /* No frosted glass. */
-body * {
+body :where(:not(.sc-scene-svg *)) {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
 }

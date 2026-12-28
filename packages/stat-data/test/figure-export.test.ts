@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import { inflateSync } from 'fflate';
 import {
   buildLayoutScene,
   createDefaultLayoutSpec,
@@ -8,6 +7,7 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { encodeRgbaToPng, exportSceneToEps, exportSceneToPdf, exportSceneToPng, exportSceneToSvg, decodePng } from '../src/index.js';
+import { pdfPageContent } from './audit-fix-pdf-text.js';
 
 // 4×2 picture: left half pure red, right half pure blue.
 function picture(): string {
@@ -48,22 +48,9 @@ function workspace(): SigCurveWorkspace {
   };
 }
 
+/** The page's drawing commands (compressed in the file). */
 function pdfContent(pdf: Uint8Array): string {
-  const text = Buffer.from(pdf).toString('latin1');
-  let out = '';
-  const re = /stream\r?\n/g;
-  let m: RegExpExecArray | null;
-  while ((m = re.exec(text))) {
-    const start = m.index + m[0].length;
-    const end = text.indexOf('endstream', start);
-    const raw = Buffer.from(text.slice(start, end), 'latin1');
-    try {
-      out += Buffer.from(inflateSync(new Uint8Array(raw))).toString('latin1');
-    } catch {
-      out += raw.toString('latin1');
-    }
-  }
-  return out;
+  return pdfPageContent(pdf).text;
 }
 
 describe('a figure with a graph, a picture and a vector diagram exports everywhere', () => {

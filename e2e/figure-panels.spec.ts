@@ -330,4 +330,72 @@ test.describe('panels on a figure', () => {
     expect((await labels())[2]).toEqual({ pt: figurePt, font: 'Times New Roman' });
     await expect(match).toBeEnabled();
   });
+  test('a panel being moved is drawn under the pointer, and nothing of the move is left behind', async ({ page }) => {
+    await openFigure(page);
+    await drop(page, 'plot.svg', { svg: plotSvg });
+    await expect(status(page)).toContainText('3 panels');
+    const scene = page.getByTestId('composer-artboard').locator('svg.sc-scene-svg').first();
+    const markup = () => scene.evaluate((svg) => svg.innerHTML);
+    /** Where the first drawn part of a panel is on the screen. */
+    const partAt = (id: string) =>
+      scene.evaluate((svg, panelId) => {
+        const r = [...svg.querySelectorAll('[data-panelid]')].find((el) => el.getAttribute('data-panelid') === panelId)!.getBoundingClientRect();
+        return { x: r.left, y: r.top };
+      }, id);
+
+    /** Take a panel 30 px right and 20 px down without snapping; resolves to how far it was drawn from its place meanwhile. */
+    const move = async (id: string) => {
+      const from = await partAt(id);
+      const b = (await page.getByTestId(`composer-panel-${id}`).first().boundingBox())!;
+      const [x, y] = [b.x + b.width / 2, b.y + b.height / 2];
+      await page.keyboard.down('Alt');
+      await page.mouse.move(x, y);
+      await page.mouse.down();
+      await page.mouse.move(x + 12, y + 8, { steps: 3 });
+      await page.mouse.move(x + 30, y + 20, { steps: 3 });
+      await expect(page.getByTestId('composer-drag-badge')).toBeVisible();
+      await expect.poll(async () => Math.round((await partAt(id)).x - from.x)).toBeGreaterThan(20);
+      const during = await partAt(id);
+      await page.mouse.up();
+      await page.keyboard.up('Alt');
+      await expect(page.getByTestId('composer-drag-badge')).toHaveCount(0);
+      return { dx: during.x - from.x, dy: during.y - from.y };
+    };
+    /** The figure as it stands is exactly what a fresh drawing of it holds. */
+    const sameAsFresh = async () => {
+      await page.mouse.move(5, 5);
+      const now = await markup();
+      await page.getByRole('button', { name: 'Graph', exact: true }).first().click();
+      await expect(page.getByTestId('composer-artboard')).toHaveCount(0);
+      await page.getByRole('button', { name: 'Figure', exact: true }).first().click();
+      await expect(scene).toBeVisible();
+      expect(await markup()).toBe(now);
+    };
+
+    // A drawing is shifted on the screen as it is.
+    const [graph, , drawing] = await panels(page);
+    const before = await markup();
+    let by = await move(drawing.id);
+    expect(by.dx).toBeGreaterThan(26);
+    expect(by.dx).toBeLessThan(34);
+    // Downwards it goes no further than the page lets it.
+    expect(by.dy).toBeGreaterThan(5);
+    expect(by.dy).toBeLessThan(24);
+    await expect.poll(markup).not.toBe(before);
+    await sameAsFresh();
+
+    // A graph in a figure that lines its axes up is drawn again as it goes; it follows the pointer too.
+    await expect(page.getByTestId('composer-align-axes')).toHaveAttribute('aria-pressed', 'true');
+    by = await move(graph.id);
+    expect(by.dx).toBeGreaterThan(20);
+    await sameAsFresh();
+
+    // Without lined-up axes the graph is shifted as it is, like the drawing.
+    await page.getByTestId('composer-align-axes').click();
+    await expect(page.getByTestId('composer-align-axes')).toHaveAttribute('aria-pressed', 'false');
+    by = await move(graph.id);
+    expect(by.dx).toBeGreaterThan(26);
+    expect(by.dx).toBeLessThan(34);
+    await sameAsFresh();
+  });
 });

@@ -417,7 +417,8 @@ function scopeWorkspaceToPlotForEmbed(
 
   collectUpstream(targetPlot.sourceId);
   const linkedAnalyses = stripped.analyses.filter(
-    (a) => targetPlot.analysisIds.includes(a.id) || (!targetPlot.ownAnalyses && a.sourceId === targetPlot.sourceId),
+    // Only analyses of the graph's own data: a link to one that reads another table is not drawn.
+    (a) => a.sourceId === targetPlot.sourceId && (targetPlot.analysisIds.includes(a.id) || !targetPlot.ownAnalyses),
   );
   for (const an of linkedAnalyses) {
     collectUpstream(an.sourceId);

@@ -3,7 +3,7 @@
  * `packages/stat-core/test/graph-settings.test.ts` draws every type of graph and checks each
  * setting named here against the drawing.
  */
-import type { AnalysisResult, DataTable, PlotSpec } from '../schema/index.js';
+import type { AnalysisResult, AxisSpec, DataTable, PlotSpec } from '../schema/index.js';
 import { forestData } from './forest.js';
 import { seriesStyleOptions, tableSeries, type GraphSeries, type SeriesStyleOptions } from './series-order.js';
 
@@ -54,6 +54,22 @@ const PLAIN: AxisSettings = { scale: false, range: true, ticks: true, direction:
 const SIGNED: AxisSettings = { scale: false, range: true, ticks: true, direction: true };
 /** Names of groups. */
 const CATEGORIES: AxisSettings = { scale: false, range: false, ticks: false, direction: false };
+
+/**
+ * Why an axis cannot be shown as a scale bar, or null when it can. A scale bar is a calibration
+ * only on a linear axis without a break: one length stands for one amount all along it. On a log
+ * axis or an axis with a break the ordinary axis is drawn instead. `settings` are the axis
+ * settings the graph has (a graph that has no log scale or break for this axis ignores a leftover one).
+ */
+export function scaleBarBlockedBy(
+  axis: Pick<AxisSpec, 'scale' | 'axisBreak'> | undefined,
+  settings: AxisSettings | null = NUMERIC,
+): 'log' | 'break' | null {
+  if (!axis || !settings) return null;
+  if (settings.scale && axis.scale !== undefined && axis.scale !== 'linear') return 'log';
+  if (settings.direction && axis.axisBreak) return 'break';
+  return null;
+}
 
 /**
  * The groups a significance bracket can join, as brackets name them; empty when the graph draws no

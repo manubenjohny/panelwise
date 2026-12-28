@@ -680,6 +680,49 @@ function steppedTicks(
 }
 
 /**
+ * A typed limit a log axis can use: a positive, finite number. Zero or a negative number has no
+ * place on a log axis, so a limit typed that way counts as "automatic".
+ */
+function typedLogLimit(v: number | undefined): number | undefined {
+  return v !== undefined && Number.isFinite(v) && v > 0 ? v : undefined;
+}
+
+/**
+ * A typed maximum of a log axis is used when it lies above the axis minimum, else it is automatic.
+ * (Above by more than rounding: a minimum typed as 5 comes back from its logarithm as 4.999…)
+ */
+function typedLogMax(v: number | undefined, domMin: number): number | undefined {
+  const typed = typedLogLimit(v);
+  return typed !== undefined && typed > domMin * (1 + 1e-9) ? typed : undefined;
+}
+
+/**
+ * Numbered ticks for a log axis that holds fewer than two whole powers of its base (a typed range
+ * such as 2 to 8, or 0.5 to 5), so that at least two ticks carry a number: on a log 10 axis the
+ * 1-2-5 steps inside the range, else every whole step 1 to 9; on any log axis round values spaced
+ * evenly, else the two ends.
+ */
+function shortLogAxisTicks(domMin: number, domMax: number, decadeSteps: boolean): number[] {
+  const inRange = (v: number) => v >= domMin * (1 - 1e-9) && v <= domMax * (1 + 1e-9);
+  if (decadeSteps) {
+    const eLow = Math.floor(Math.log10(domMin) + 1e-9);
+    const eHigh = Math.floor(Math.log10(domMax) + 1e-9);
+    for (const steps of [[1, 2, 5], [1, 2, 3, 4, 5, 6, 7, 8, 9]]) {
+      const out: number[] = [];
+      for (let e = eLow; e <= eHigh; e++) {
+        for (const m of steps) {
+          const v = Number((m * Math.pow(10, e)).toPrecision(12));
+          if (inRange(v)) out.push(v);
+        }
+      }
+      if (out.length >= 2) return out;
+    }
+  }
+  const even = computeNiceLinearTicks(domMin, domMax, 5, false).ticks.filter(inRange);
+  return even.length >= 2 ? even : [domMin, domMax];
+}
+
+/**
  * Create a physical-mm AxisMapper supporting linear, log10, log2, and split axis breaks.
  * Note: For Y-axis in SVG coordinates (origin top-left), pass rangeStartMm = bottomY and rangeEndMm = topY.
  */
@@ -706,11 +749,15 @@ export function createAxisMapper(
   if (scale === 'log10') {
     // A log axis is ranged from the positive values only: a zero (vehicle) or negative value has no
     // place on it, so it must not drag the axis away from the data (callers pass the positive minimum).
-    const posMin = Math.max(1e-30, spec.min ?? (dataMin > 0 ? dataMin : dataMax > 0 ? dataMax / 100 : 1e-3));
-    const posMax = Math.max(posMin * 10, spec.max ?? (dataMax > posMin ? dataMax : posMin * 100));
-    const expMin = spec.min !== undefined ? Math.log10(posMin) : Math.floor(Math.log10(posMin));
-    const expMax = spec.max !== undefined ? Math.log10(posMax) : Math.ceil(Math.log10(posMax));
+    // A minimum typed as 0 or less, and a maximum typed at or below the minimum, are automatic.
+    const typedMin = typedLogLimit(spec.min);
+    const posMin = Math.max(1e-30, typedMin ?? (dataMin > 0 ? dataMin : dataMax > 0 ? dataMax / 100 : 1e-3));
+    const expMin = typedMin !== undefined ? Math.log10(posMin) : Math.floor(Math.log10(posMin));
     const domMin = Math.pow(10, expMin);
+    // A typed maximum is kept as typed, also when it is less than a decade above the minimum.
+    const typedMax = typedLogMax(spec.max, domMin);
+    const posMax = typedMax ?? Math.max(posMin * 10, dataMax > posMin ? dataMax : posMin * 100);
+    const expMax = typedMax !== undefined ? Math.log10(posMax) : Math.ceil(Math.log10(posMax));
     const domMax = Math.pow(10, expMax);
     const logSpan = Math.max(1e-9, expMax - expMin);
 
@@ -723,6 +770,30 @@ export function createAxisMapper(
     const ticks: ComputedTick[] = [];
     const eStart = Math.ceil(expMin - 1e-9);
     const eEnd = Math.floor(expMax + 1e-9);
+    if (eEnd - eStart < 1) {
+      // Fewer than two whole decades to number: number the steps inside the range instead.
+      const majors = shortLogAxisTicks(domMin, domMax, true);
+      for (const val of majors) ticks.push({ value: val, positionMm: toMm(val), label: formatLog10Label(val), major: true });
+      if (spec.showMinorTicks !== false) {
+        for (let e = Math.floor(expMin + 1e-9); e <= eEnd; e++) {
+          for (let m = 1; m <= 9; m++) {
+            const mv = Number((m * Math.pow(10, e)).toPrecision(12));
+            if (mv < domMin * (1 - 1e-9) || mv > domMax * (1 + 1e-9)) continue;
+            if (majors.some((v) => Math.abs(v - mv) <= 1e-9 * mv)) continue;
+            ticks.push({ value: mv, positionMm: toMm(mv), label: '', major: false });
+          }
+        }
+      }
+      return {
+        scale,
+        domainMin: domMin,
+        domainMax: domMax,
+        rangeStartMm: effStartMm,
+        rangeEndMm: effEndMm,
+        toMm,
+        ticks,
+      };
+    }
     const decadeStep = Math.max(1, Math.ceil((eEnd - eStart) / Math.max(3, targetTicks)));
     for (let e = eStart; e <= eEnd; e++) {
       const val = Math.pow(10, e);
@@ -759,11 +830,13 @@ export function createAxisMapper(
   }
 
   if (scale === 'log2') {
-    const posMin = Math.max(1e-12, spec.min ?? (dataMin > 0 ? dataMin : dataMax > 0 ? dataMax / 16 : 1));
-    const posMax = Math.max(posMin * 2, spec.max ?? (dataMax > posMin ? dataMax : posMin * 16));
-    const expMin = spec.min !== undefined ? Math.log2(posMin) : Math.floor(Math.log2(posMin));
-    const expMax = spec.max !== undefined ? Math.log2(posMax) : Math.ceil(Math.log2(posMax));
+    const typedMin = typedLogLimit(spec.min);
+    const posMin = Math.max(1e-12, typedMin ?? (dataMin > 0 ? dataMin : dataMax > 0 ? dataMax / 16 : 1));
+    const expMin = typedMin !== undefined ? Math.log2(posMin) : Math.floor(Math.log2(posMin));
     const domMin = Math.pow(2, expMin);
+    const typedMax = typedLogMax(spec.max, domMin);
+    const posMax = typedMax ?? Math.max(posMin * 2, dataMax > posMin ? dataMax : posMin * 16);
+    const expMax = typedMax !== undefined ? Math.log2(posMax) : Math.ceil(Math.log2(posMax));
     const domMax = Math.pow(2, expMax);
     const logSpan = Math.max(1e-9, expMax - expMin);
     const toMm = (val: number): number => {
@@ -774,24 +847,33 @@ export function createAxisMapper(
     const eStart = Math.ceil(expMin);
     const eEnd = Math.floor(expMax);
     const step = Math.max(1, Math.ceil((eEnd - eStart) / Math.max(3, targetTicks)));
-    for (let e = eStart; e <= eEnd; e += step) {
-      const val = Math.pow(2, e);
-      ticks.push({
-        value: val,
-        positionMm: toMm(val),
-        label: formatCustomTick(val),
-        major: true,
-      });
+    if (eEnd - eStart < 1) {
+      // Fewer than two whole powers of 2 to number: number round values inside the range instead.
+      for (const val of shortLogAxisTicks(domMin, domMax, false)) {
+        ticks.push({ value: val, positionMm: toMm(val), label: formatCustomTick(val), major: true });
+      }
+    } else {
+      for (let e = eStart; e <= eEnd; e += step) {
+        const val = Math.pow(2, e);
+        ticks.push({
+          value: val,
+          positionMm: toMm(val),
+          label: formatCustomTick(val),
+          major: true,
+        });
+      }
     }
     return { scale, domainMin: domMin, domainMax: domMax, rangeStartMm: effStartMm, rangeEndMm: effEndMm, toMm, ticks };
   }
 
   if (scale === 'ln') {
-    const posMin = Math.max(1e-12, spec.min ?? (dataMin > 0 ? dataMin : 1));
-    const posMax = Math.max(posMin * Math.E, spec.max ?? (dataMax > posMin ? dataMax : posMin * Math.exp(4)));
-    const lnMin = spec.min !== undefined ? Math.log(posMin) : Math.floor(Math.log(posMin));
-    const lnMax = spec.max !== undefined ? Math.log(posMax) : Math.ceil(Math.log(posMax));
+    const typedMin = typedLogLimit(spec.min);
+    const posMin = Math.max(1e-12, typedMin ?? (dataMin > 0 ? dataMin : 1));
+    const lnMin = typedMin !== undefined ? Math.log(posMin) : Math.floor(Math.log(posMin));
     const domMin = Math.exp(lnMin);
+    const typedMax = typedLogMax(spec.max, domMin);
+    const posMax = typedMax ?? Math.max(posMin * Math.E, dataMax > posMin ? dataMax : posMin * Math.exp(4));
+    const lnMax = typedMax !== undefined ? Math.log(posMax) : Math.ceil(Math.log(posMax));
     const domMax = Math.exp(lnMax);
     const logSpan = Math.max(1e-9, lnMax - lnMin);
     const toMm = (val: number): number => {
@@ -802,14 +884,21 @@ export function createAxisMapper(
     const eStart = Math.ceil(lnMin);
     const eEnd = Math.floor(lnMax);
     const step = Math.max(1, Math.ceil((eEnd - eStart) / Math.max(3, targetTicks)));
-    for (let e = eStart; e <= eEnd; e += step) {
-      const val = Math.exp(e);
-      ticks.push({
-        value: val,
-        positionMm: toMm(val),
-        label: `e${toSuperscript(String(e))}`,
-        major: true,
-      });
+    if (eEnd - eStart < 1) {
+      // Fewer than two whole powers of e to number: number round values inside the range instead.
+      for (const val of shortLogAxisTicks(domMin, domMax, false)) {
+        ticks.push({ value: val, positionMm: toMm(val), label: formatCustomTick(val), major: true });
+      }
+    } else {
+      for (let e = eStart; e <= eEnd; e += step) {
+        const val = Math.exp(e);
+        ticks.push({
+          value: val,
+          positionMm: toMm(val),
+          label: `e${toSuperscript(String(e))}`,
+          major: true,
+        });
+      }
     }
     return { scale, domainMin: domMin, domainMax: domMax, rangeStartMm: effStartMm, rangeEndMm: effEndMm, toMm, ticks };
   }
@@ -994,6 +1083,30 @@ export function minorGridPositionsMm(axis: AxisMapper): number[] {
 }
 
 /**
+ * True when a point (mm) lies inside the plot frame or on its edge. A data-point marker is drawn
+ * whole when its centre is inside and left out when it is not. Markers are never clipped: a
+ * clipped marker at the axis minimum would lose half of itself against the axis line.
+ */
+export function isInsidePlotBox(box: PlotBoxMm, xMm: number, yMm: number, toleranceMm = 1e-6): boolean {
+  return (
+    xMm >= box.x - toleranceMm &&
+    xMm <= box.x + box.width + toleranceMm &&
+    yMm >= box.y - toleranceMm &&
+    yMm <= box.y + box.height + toleranceMm
+  );
+}
+
+/**
+ * How an axis is drawn. A scale bar is a calibration only on a linear axis without a break (one
+ * length stands for one amount everywhere along it), so a log or broken axis set to "scale bar" is
+ * drawn as an ordinary axis.
+ */
+function drawnAxisStyle(style: AxisDisplayStyle | undefined, axis: AxisMapper | null): AxisDisplayStyle {
+  if (style === 'scale_bar' && axis && (axis.scale !== 'linear' || axis.axisBreak)) return 'axis';
+  return style ?? 'axis';
+}
+
+/**
  * Render clean publication L-axes (X bottom, Y left) with round caps, so line ends and the
  * bottom-left origin corner are rounded (and never notch in Adobe Illustrator / Figma).
  */
@@ -1014,8 +1127,8 @@ export function renderAxesToScene(
 ): void {
   const gridLayer = getOrCreateLayer(doc, 'grid');
   const axesLayer = getOrCreateLayer(doc, 'axes');
-  const xStyle: AxisDisplayStyle = xSpec.style ?? 'axis';
-  const yStyle: AxisDisplayStyle = ySpec.style ?? 'axis';
+  const xStyle = drawnAxisStyle(xSpec.style, xAxis);
+  const yStyle = drawnAxisStyle(ySpec.style, yAxis);
   // Axis crossing: the X axis may run through a Y value and the Y axis through an X value
   // (e.g. both through 0 for an I–V curve) instead of along the bottom and left edges. Values
   // outside the range sit at the edge; a categorical X axis has no X value to cross at.
@@ -1130,13 +1243,18 @@ export function renderAxesToScene(
 
   // Y-axis spine (supports axis break gap + diagonal slash marks!)
   if (yAxis.breakSlashMm) {
-    const [lowY, highY] = yAxis.breakSlashMm; // note lowY > highY in SVG coords
+    const [lowY, highY] = yAxis.breakSlashMm; // note lowY > highY in SVG coords (the other way on a reversed axis)
+    // Each segment runs from its own end of the axis to the gap: a reversed axis has its lower
+    // values at the top, so its lower segment starts there.
+    const yReversed = yAxis.rangeStartMm < yAxis.rangeEndMm;
+    const yLowEnd = yReversed ? box.y : bottomY;
+    const yHighEnd = yReversed ? bottomY : box.y;
     axesLayer.nodes.push(
       {
         kind: 'line',
         id: 'axis-y-lower',
         x1: yLineX,
-        y1: bottomY,
+        y1: yLowEnd,
         x2: yLineX,
         y2: lowY,
         stroke: typo.inkColor,
@@ -1149,7 +1267,7 @@ export function renderAxesToScene(
         x1: yLineX,
         y1: highY,
         x2: yLineX,
-        y2: box.y,
+        y2: yHighEnd,
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
         strokeLinecap: 'round',
@@ -1194,11 +1312,15 @@ export function renderAxesToScene(
   if (!options.hideBottomAxisLine) {
     if (xAxis?.breakSlashMm) {
       const [lowX, highX] = xAxis.breakSlashMm;
+      // As for Y: on a reversed axis the lower segment starts at the right.
+      const xReversed = xAxis.rangeStartMm > xAxis.rangeEndMm;
+      const xLowEnd = xReversed ? box.x + box.width : box.x;
+      const xHighEnd = xReversed ? box.x : box.x + box.width;
       axesLayer.nodes.push(
         {
           kind: 'line',
           id: 'axis-x-lower',
-          x1: box.x,
+          x1: xLowEnd,
           y1: xLineY,
           x2: lowX,
           y2: xLineY,
@@ -1211,7 +1333,7 @@ export function renderAxesToScene(
           id: 'axis-x-upper',
           x1: highX,
           y1: xLineY,
-          x2: box.x + box.width,
+          x2: xHighEnd,
           y2: xLineY,
           stroke: typo.inkColor,
           strokeWidth: typo.axisLineWidthMm,

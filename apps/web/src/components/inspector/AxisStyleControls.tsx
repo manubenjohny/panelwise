@@ -8,7 +8,9 @@
  */
 import { useEffect, useState, type CSSProperties } from 'react';
 import {
+  graphSettings,
   normalizePlotAxisStyles,
+  scaleBarBlockedBy,
   type AxisDisplayStyle,
   type AxisScaleBarSpec,
   type AxisSpec,
@@ -36,6 +38,21 @@ const BAR_POSITIONS: ReadonlyArray<{ id: NonNullable<AxisScaleBarSpec['position'
   { id: 'bottom_left', label: 'Bottom left' },
   { id: 'trace_end', label: 'End of trace' },
 ];
+
+/**
+ * Why a log axis or an axis with a break has no scale bar: on the disabled choice, and under the
+ * choice when it was made before the axis became log or got its break (the axis is then drawn).
+ */
+const SCALE_BAR_BLOCKED: Record<'log' | 'break', { title: string; note: string }> = {
+  log: {
+    title: 'A scale bar is not to scale on a log axis',
+    note: 'A scale bar is not to scale on a log axis, so the axis is drawn. Choose a linear scale to show the bar.',
+  },
+  break: {
+    title: 'A scale bar is not to scale on an axis with a break',
+    note: 'A scale bar is not to scale on an axis with a break, so the axis is drawn. Remove the break to show the bar.',
+  },
+};
 
 /** Graph kinds whose X axis shows categories, which cannot be replaced by a scale bar. */
 const CATEGORY_X_KINDS: ReadonlySet<PlotKind> = new Set<PlotKind>([
@@ -286,6 +303,8 @@ export function AxisDisplayControls({
   const offsetOn = offset > 0;
   const unitHint = tableAxisUnits(table)[axisKey];
   const barDisabled = axisKey === 'x' && CATEGORY_X_KINDS.has(plot.kind);
+  // A scale bar is a calibration only on a linear axis without a break.
+  const barBlocked = barDisabled ? null : scaleBarBlockedBy(axis, graphSettings(plot, table)[axisKey === 'x' ? 'xAxis' : 'yAxis']);
   const crossing = axisCanCross(plot.kind, axisKey) && axis.crossesAt !== null && axis.crossesAt !== undefined;
 
   const update = (patch: (a: AxisSpec) => AxisSpec, summary: string) =>
@@ -311,7 +330,7 @@ export function AxisDisplayControls({
         >
           {STYLE_OPTIONS.map((opt) => {
             const active = style === opt.id;
-            const disabled = opt.id === 'scale_bar' && barDisabled && !active;
+            const disabled = opt.id === 'scale_bar' && (barDisabled || barBlocked !== null) && !active;
             return (
               <button
                 key={opt.id}
@@ -319,7 +338,13 @@ export function AxisDisplayControls({
                 role="radio"
                 aria-checked={active}
                 disabled={disabled}
-                title={disabled ? 'A category axis cannot be shown as a scale bar' : opt.title}
+                title={
+                  !disabled
+                    ? opt.title
+                    : barBlocked
+                      ? SCALE_BAR_BLOCKED[barBlocked].title
+                      : 'A category axis cannot be shown as a scale bar'
+                }
                 data-testid={`${axisKey}-axis-style-${opt.id}`}
                 className={`sc-subtab ${active ? 'active' : ''}`}
                 onClick={() => {
@@ -405,7 +430,13 @@ export function AxisDisplayControls({
         </>
       )}
 
-      {style === 'scale_bar' && (
+      {style === 'scale_bar' && barBlocked && (
+        <span className="sc-section-muted" style={{ fontSize: 11, lineHeight: 1.4 }} data-testid={`${axisKey}-scale-bar-blocked`}>
+          {SCALE_BAR_BLOCKED[barBlocked].note}
+        </span>
+      )}
+
+      {style === 'scale_bar' && !barBlocked && (
         <>
           <div className="sc-field-row">
             <span className="sc-field-label">Bar length</span>

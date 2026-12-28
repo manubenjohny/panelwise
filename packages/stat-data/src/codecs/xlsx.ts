@@ -33,9 +33,28 @@ import { maxOfAll, plainTextDeep } from '@sigcurve/stat-core';
 
 export type XlsxCellValue = string | number | boolean | null;
 
+/** Where a cell is: 0-based row and column. */
+export interface XlsxCellPosition {
+  row: number;
+  col: number;
+}
+
+/**
+ * Formula cells that hold no stored result. A workbook written by a script (not saved by Excel)
+ * has none, and formulas are not worked out here, so these cells read as blank.
+ */
+export interface XlsxFormulasWithoutResult {
+  /** How many such cells the sheet has. */
+  count: number;
+  /** The first of them, in file order (at most `MAX_XLSX_FORMULA_CELLS_LISTED`). */
+  cells: XlsxCellPosition[];
+}
+
 export interface XlsxSheet {
   name: string;
   rows: XlsxCellValue[][];
+  /** Present only when the sheet has formula cells with no stored result. */
+  formulasWithoutResult?: XlsxFormulasWithoutResult;
 }
 
 export interface XlsxWorkbook {
@@ -59,6 +78,10 @@ const RATIO_CHECK_MIN_BYTES = 1024 * 1024;
 const MAX_EXCEL_ROW = 1_048_576;
 const MAX_EXCEL_COL = 16_384;
 const MAX_XLSX_MATERIALIZED_CELLS = 5_000_000;
+/** Formula cells with no stored result are counted in full; this many are listed by position. */
+export const MAX_XLSX_FORMULA_CELLS_LISTED = 100_000;
+/** Cell names spelled out in the note about formula cells with no stored result. */
+const FORMULA_CELLS_NAMED = 5;
 
 /** Convert 0-based column index to Excel column letters (0 -> 'A', 25 -> 'Z', 26 -> 'AA'). */
 export function colIndexToLetters(index: number): string {
@@ -193,24 +216,60 @@ function extractSharedStringText(si: XmlElement): string {
 
 const MAX_WORKSHEET_XML_DEPTH = 128;
 
-function resolveWorkbookSheetDefs(
-  entries: Record<string, Uint8Array>,
-): Array<{ name: string; path: string }> {
+/**
+ * The files inside a workbook, found by name. Excel treats these names without regard to letter
+ * case, and other programs write `xl/SharedStrings.xml` or `xl/Worksheets/Sheet1.xml`: a name is
+ * looked up as written first, then with its case ignored.
+ */
+interface XlsxParts {
+  get(path: string): Uint8Array | undefined;
+  names: string[];
+}
+
+function indexXlsxParts(entries: Record<string, Uint8Array>): XlsxParts {
+  const exact = new Map<string, Uint8Array>();
+  const lower = new Map<string, Uint8Array>();
+  for (const [name, bytes] of Object.entries(entries)) {
+    exact.set(name, bytes);
+    const key = name.toLowerCase();
+    if (!lower.has(key)) lower.set(key, bytes);
+  }
+  return {
+    get: (path) => exact.get(path) ?? lower.get(path.toLowerCase()),
+    names: [...exact.keys()],
+  };
+}
+
+const SHARED_STRINGS_PATH = 'xl/sharedStrings.xml';
+
+interface XlsxWorkbookLayout {
+  sheetDefs: Array<{ name: string; path: string }>;
+  /** The shared-strings file the workbook's relationships name, else the usual place. */
+  sharedStringsPath: string;
+}
+
+function resolveWorkbookLayout(parts: XlsxParts): XlsxWorkbookLayout {
   // Parse workbook relationships (rId -> worksheet target path)
   const relMap = new Map<string, string>();
-  if (entries['xl/_rels/workbook.xml.rels']) {
-    const relRoot = parseXml(strFromU8(entries['xl/_rels/workbook.xml.rels']));
+  let sharedStringsPath = SHARED_STRINGS_PATH;
+  const relBytes = parts.get('xl/_rels/workbook.xml.rels');
+  if (relBytes) {
+    const relRoot = parseXml(strFromU8(relBytes));
     for (const rel of findChildren(relRoot, 'Relationship')) {
-      if (rel.attrs.Id && rel.attrs.Target) {
-        relMap.set(rel.attrs.Id, normalizeZipPath('xl', rel.attrs.Target));
+      if (!rel.attrs.Target) continue;
+      const target = normalizeZipPath('xl', rel.attrs.Target);
+      if (rel.attrs.Id) relMap.set(rel.attrs.Id, target);
+      if (/\/sharedStrings$/i.test(rel.attrs.Type ?? '') && rel.attrs.TargetMode !== 'External' && parts.get(target)) {
+        sharedStringsPath = target;
       }
     }
   }
 
   // Parse workbook.xml for sheet names & order
   const sheetDefs: Array<{ name: string; path: string }> = [];
-  if (entries['xl/workbook.xml']) {
-    const wbRoot = parseXml(strFromU8(entries['xl/workbook.xml']));
+  const workbookBytes = parts.get('xl/workbook.xml');
+  if (workbookBytes) {
+    const wbRoot = parseXml(strFromU8(workbookBytes));
     const sheetsEl = findChild(wbRoot, 'sheets');
     if (sheetsEl) {
       let idx = 1;
@@ -224,12 +283,12 @@ function resolveWorkbookSheetDefs(
     }
   } else {
     // Fallback: scan xl/worksheets/sheet*.xml
-    const wsPaths = Object.keys(entries)
+    const wsPaths = parts.names
       .filter((p) => /^xl\/worksheets\/sheet\d+\.xml$/i.test(p))
       .sort();
     wsPaths.forEach((path, i) => sheetDefs.push({ name: `Sheet${i + 1}`, path }));
   }
-  return sheetDefs;
+  return { sheetDefs, sharedStringsPath };
 }
 
 function shouldSkipSheet(
@@ -265,7 +324,7 @@ function parseWorksheetSheetData(
   sharedStrings: readonly string[],
   sheetName: string,
   maxRows?: number,
-): XlsxCellValue[][] {
+): { rows: XlsxCellValue[][]; formulasWithoutResult?: XlsxFormulasWithoutResult } {
   assertXmlSafe(wsXml);
 
   const src = wsXml.charCodeAt(0) === 0xfeff ? wsXml.slice(1) : wsXml;
@@ -292,6 +351,9 @@ function parseWorksheetSheetData(
   let cellType = 'n';
   let cellValueBuf = '';
   let hasValueTag = false;
+  let hasFormulaTag = false;
+  let formulaCount = 0;
+  const formulaCells: XlsxCellPosition[] = [];
   let inInlineStr = false;
   let inlineStrDepth = -1;
   let inRPh = false;
@@ -337,6 +399,17 @@ function parseWorksheetSheetData(
     if (raw === '') return null;
     const num = Number(raw);
     return Number.isFinite(num) ? num : raw;
+  };
+
+  /**
+   * A formula whose result was never stored: no `<v>` at all, or an empty one. An empty `<v>` in a
+   * text cell (`t="str"`) is a stored result, the empty text Excel writes for `=""`.
+   */
+  const noteFormulaWithoutResult = (r: number, c: number): void => {
+    if (!hasFormulaTag || cellType === 'inlineStr' || r < 0 || c < 0) return;
+    if (hasValueTag && (cellType === 'str' || cellValueBuf.trim() !== '')) return;
+    formulaCount++;
+    if (formulaCells.length < MAX_XLSX_FORMULA_CELLS_LISTED) formulaCells.push({ row: r, col: c });
   };
 
   while (pos < len) {
@@ -413,6 +486,7 @@ function parseWorksheetSheetData(
       }
       if (inCell && depth === cellDepth) {
         recordCell(cellRow, cellCol, resolveCellValue());
+        noteFormulaWithoutResult(cellRow, cellCol);
         inCell = false;
         cellDepth = -1;
       }
@@ -487,6 +561,7 @@ function parseWorksheetSheetData(
         cellType = attrs.t ?? 'n';
         cellValueBuf = '';
         hasValueTag = false;
+        hasFormulaTag = false;
         inInlineStr = false;
         inlineStrDepth = -1;
         inRPh = false;
@@ -513,7 +588,9 @@ function parseWorksheetSheetData(
     }
 
     // Inside <c ...> ... </c>
-    if (localTag === 'v' && !inInlineStr) {
+    if (localTag === 'f' && elemDepth === cellDepth + 1) {
+      hasFormulaTag = true;
+    } else if (localTag === 'v' && !inInlineStr) {
       hasValueTag = true;
       if (!selfClosing) {
         capturingText = true;
@@ -542,7 +619,31 @@ function parseWorksheetSheetData(
     }
     rows.push(rowArr);
   }
-  return rows;
+  return formulaCount > 0 ? { rows, formulasWithoutResult: { count: formulaCount, cells: formulaCells } } : { rows };
+}
+
+/**
+ * The note about a sheet's formula cells that hold no stored result, or null when it has none.
+ * With `reads`, only the cells it accepts count (the ones an import takes its data from); cells
+ * past the listed ones cannot be placed, so they always count.
+ */
+export function formulasWithoutResultNote(
+  sheet: XlsxSheet,
+  reads?: (cell: XlsxCellPosition) => boolean,
+): string | null {
+  const info = sheet.formulasWithoutResult;
+  if (!info || !(info.count > 0)) return null;
+  const listed = reads ? info.cells.filter(reads) : info.cells;
+  const count = listed.length + Math.max(0, info.count - info.cells.length);
+  if (count === 0) return null;
+  const names = listed.slice(0, FORMULA_CELLS_NAMED).map((cell) => `${colIndexToLetters(cell.col)}${cell.row + 1}`);
+  if (count > names.length && names.length > 0) names.push('…');
+  const where = names.length > 0 ? ` (${names.join(', ')})` : '';
+  const what =
+    count === 1
+      ? `1 formula cell in "${sheet.name}" has no stored result and was read as blank`
+      : `${count} formula cells in "${sheet.name}" have no stored result and were read as blank`;
+  return `${what}${where}. Open the workbook in Excel, save it, and import again.`;
 }
 
 /**
@@ -552,8 +653,8 @@ export function readXlsxSheetNames(
   bytes: Uint8Array,
   options: { maxUncompressedBytes?: number } = {},
 ): string[] {
-  const entries = safeUnzipXlsx(bytes, options.maxUncompressedBytes);
-  return resolveWorkbookSheetDefs(entries).map((d) => d.name);
+  const parts = indexXlsxParts(safeUnzipXlsx(bytes, options.maxUncompressedBytes));
+  return resolveWorkbookLayout(parts).sheetDefs.map((d) => d.name);
 }
 
 /**
@@ -565,10 +666,10 @@ export function readXlsxWorkbook(
   bytes: Uint8Array,
   options: ReadXlsxOptions = {},
 ): XlsxWorkbook {
-  const entries = safeUnzipXlsx(bytes, options.maxUncompressedBytes);
+  const parts = indexXlsxParts(safeUnzipXlsx(bytes, options.maxUncompressedBytes));
 
   // 1. Resolve sheet names & paths first so we can skip parsing sharedStrings if 0 sheets match
-  const sheetDefs = resolveWorkbookSheetDefs(entries);
+  const { sheetDefs, sharedStringsPath } = resolveWorkbookLayout(parts);
   const selectedDefs = sheetDefs.filter((def, idx) => !shouldSkipSheet(def.name, idx, options));
 
   if (selectedDefs.length === 0) {
@@ -577,8 +678,9 @@ export function readXlsxWorkbook(
 
   // 2. Parse optional sharedStrings.xml
   const sharedStrings: string[] = [];
-  if (entries['xl/sharedStrings.xml']) {
-    const sstRoot = parseXml(strFromU8(entries['xl/sharedStrings.xml']));
+  const sharedStringsBytes = parts.get(sharedStringsPath) ?? parts.get(SHARED_STRINGS_PATH);
+  if (sharedStringsBytes) {
+    const sstRoot = parseXml(strFromU8(sharedStringsBytes));
     for (const si of findChildren(sstRoot, 'si')) {
       sharedStrings.push(extractSharedStringText(si));
     }
@@ -587,15 +689,15 @@ export function readXlsxWorkbook(
   // 3. Stream-parse each selected worksheet `<sheetData>` cleanly without building huge DOM trees
   const sheets: XlsxSheet[] = [];
   for (const def of selectedDefs) {
-    const rawSheet = entries[def.path];
+    const rawSheet = parts.get(def.path);
     if (!rawSheet) continue;
-    const rows = parseWorksheetSheetData(
+    const parsed = parseWorksheetSheetData(
       strFromU8(rawSheet),
       sharedStrings,
       def.name,
       options.maxRows,
     );
-    sheets.push({ name: def.name, rows });
+    sheets.push({ name: def.name, ...parsed });
   }
 
   return { sheets };
@@ -975,12 +1077,29 @@ export function importXlsxToWorkspace(
     }
   }
 
+  // This import returns the project only, so what was read as blank is said in its change log.
+  const notes = wb.sheets
+    .filter((sheet) => sheet.rows.length > 0)
+    .map((sheet) => formulasWithoutResultNote(sheet))
+    .filter((note): note is string => note !== null);
   ws.provenance.push({
     id: 'prov-import-xlsx',
     timestamp: now,
     actor: 'importer',
     action: 'import_xlsx',
-    summary: `Imported ${ws.tables.length} sheet(s) from OOXML .xlsx (strings preserved verbatim)`,
+    summary:
+      `Imported ${ws.tables.length} sheet(s) from OOXML .xlsx (strings preserved verbatim)` +
+      (notes.length > 0 ? `. ${notes.join(' ')}` : ''),
+    ...(notes.length > 0 ? { details: { warnings: notes } } : {}),
   });
   return ws;
+}
+
+/**
+ * What `importXlsxToWorkspace` had to say about the workbook it read (formula cells without a
+ * stored result, read as blank), for a caller that shows import notes.
+ */
+export function xlsxImportWarnings(ws: SigCurveWorkspace): string[] {
+  const warnings = ws.provenance.find((entry) => entry.id === 'prov-import-xlsx')?.details?.warnings;
+  return Array.isArray(warnings) ? warnings.filter((w): w is string => typeof w === 'string') : [];
 }

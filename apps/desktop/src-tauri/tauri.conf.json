@@ -36,7 +36,9 @@
     "longDescription": "Panelwise is a local-first studio for publication figures: multi-panel layouts at 1, 1.5 and 2 column widths, with the data tables, statistics, curve fits, recordings and images behind every panel kept in one project file.",
     "resources": [
       "resources/cli/index.mjs",
-      "resources/mcp/index.mjs"
+      "resources/mcp/index.mjs",
+      "resources/LICENSE.txt",
+      "resources/THIRD_PARTY_NOTICES.md"
     ],
     "icon": [
       "icons/32x32.png",

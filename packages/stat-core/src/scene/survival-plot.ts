@@ -17,6 +17,7 @@ import {
   estimateLegendMetricsMm,
   estimateTextWidthMm,
   formatPValueLabel,
+  isInsidePlotBox,
   registerPlotClip,
   renderAxesToScene,
   renderLegendToScene,
@@ -343,6 +344,7 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
   );
   renderPlotTitleToScene(doc, input.title, typo);
 
+  // Curves and bands are clipped to the plot area; censoring marks are not (see below).
   const clipId = registerPlotClip(doc, 'km-plot-clip', {
     x: box.x,
     y: box.y - 0.5,
@@ -464,11 +466,13 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
       for (const ct of censorTimes) {
         const cx = xAxis.toMm(ct);
         const sy = yAxis.toMm(evaluateSurvivalAtTime(seq, ct, yScale));
+        // A censoring mark is never clipped: it is drawn whole when its centre is inside the plot
+        // frame (at time 0 or at 100% it keeps both halves) and left out when it is outside.
+        if (!isInsidePlotBox(box, cx, sy)) continue;
         if (arm.censorMarker) {
           pointsLayer.nodes.push(
             createMarkerNode(arm.censorMarker.shape, cx, sy, arm.censorMarker.radiusMm, {
               ...arm.censorMarker.style,
-              clipId,
               dataAttr: { role: 'censor-tick', arm: arm.label, seriesId: arm.id },
             }),
           );
@@ -482,7 +486,6 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
           y2: sy + tickHalfH,
           stroke: color,
           strokeWidth: 0.28,
-          clipId,
           dataAttr: { role: 'censor-tick', arm: arm.label, seriesId: arm.id },
         });
       }

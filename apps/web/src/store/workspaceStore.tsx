@@ -47,6 +47,7 @@ import {
   panelsInLetterOrder,
   placePanelInOrder,
   plotAnalysisIds,
+  unlinkAnalysesOfOtherData,
   plotResults,
   maxOfAll,
   minOfAll,
@@ -67,6 +68,7 @@ import {
   safeDeserializeWorkspaceWithRepair,
   describeWorkspaceRepairs,
   safeReadProjectBytesAsync,
+  type SafeReadProjectResult,
   workspaceWithoutAssetData,
   safeParseAiPatchResponse,
   serializeWorkspace,
@@ -80,6 +82,7 @@ import {
 import { EvaluationQueue } from './evaluationQueue';
 import { computeClient } from '../workers/computeClient';
 import {
+  broadcastWsBridge,
   getStrictOffline,
   isDesktopRuntime,
   readOpenedDesktopFile,
@@ -96,7 +99,7 @@ import {
 } from './importers';
 import { graphInContext, panelDisplayLabel, panelLetter, panelLetterIn, placeNextPanel, type PanelRef } from './projectTree';
 import { renameColumnIn } from './tableClipboard';
-import { isProjectFileName, setDesktopProjectPath } from './projectFile';
+import { askBeforeReplacing, isProjectFileName, setProjectOrigin, type ProjectOrigin } from './projectFile';
 import { openNonlinearFitDialog } from './fitModels';
 import { applyOutlierOutputs, outlierOutputsMayChange } from './outlierActions';
 import { isTraceImportFile, openTraceImport } from './traceUi';
@@ -107,6 +110,7 @@ import { fillProjectData, missingProjectDataIds, persistCytometryData } from './
 import {
   DEFAULT_WS_BRIDGE_URL,
   SigCurveWsSyncClient,
+  workspaceSyncMessage,
   type WsSyncLogEntry,
   type WsSyncState,
 } from './wsSync';
@@ -151,7 +155,8 @@ export type ModalId =
   | 'agent-hub'
   | 'audit-log'
   | 'new-table'
-  | 'help-guide';
+  | 'help-guide'
+  | 'licenses';
 
 export interface CloneFamilyResult {
   tableId: string;
@@ -257,6 +262,24 @@ const STORAGE_INSPECTOR_KEY = 'sigcurve:inspector-open:v1';
 const STORAGE_SPLIT_VIEW_KEY = 'sigcurve:split-view:v1';
 const STORAGE_SPLIT_RATIO_KEY = 'sigcurve:split-ratio:v1';
 const MAX_UNDO_HISTORY = 80;
+
+/**
+ * What a step from one state of the project to another needs worked out again, for an edit as
+ * for Undo and Redo. A panel moved or resized on a figure touches no result, check or Methods
+ * text: nothing. Graph styling, names and notes can change the checks and Methods, never a
+ * scientific input: the checks only. Data, transforms, analyses, recordings: everything.
+ */
+export function recalculationNeed(prev: SigCurveWorkspace, next: SigCurveWorkspace): 'none' | 'checks' | 'all' {
+  const sameInputs =
+    prev.tables === next.tables &&
+    prev.transforms === next.transforms &&
+    prev.analyses === next.analyses &&
+    prev.traceMeasurements === next.traceMeasurements &&
+    prev.traceSets === next.traceSets &&
+    prev.cytometrySets === next.cytometrySets;
+  if (!sameInputs) return 'all';
+  return prev.layouts !== next.layouts && prev.plots === next.plots ? 'none' : 'checks';
+}
 const MAX_AGENT_FEED = 25;
 
 export const SPLIT_RATIO_MIN = 0.28;
@@ -1636,7 +1659,12 @@ export interface StudioContextValue {
   isDirty: boolean;
   markProjectSaved: (fileName: string | null, saved: SigCurveWorkspace) => void;
   /** Resolves true when the file opened as a Panelwise project (false → routed to import). */
-  openProjectFile: (file: File) => Promise<boolean>;
+  /**
+   * Opens a project file in place of the open project. `origin` is the file it lives in, so
+   * Save can write back to it; `ask` offers to save unsaved changes first. Resolves to true
+   * when the file is a project (with `ask` the answer may still be pending).
+   */
+  openProjectFile: (file: File, from?: { origin?: ProjectOrigin | null; ask?: boolean }) => Promise<boolean>;
 
   // Import Excel (rule-based, sheet by sheet)
   excelImport: ExcelImportSession | null;
@@ -1921,6 +1949,8 @@ export function StudioProvider({
   const lastUndoCoalesceRef = useRef<{ key: string; at: number } | null>(null);
   const workspaceRef = useRef(workspace);
   workspaceRef.current = workspace;
+  /** Each project that gave way to another one (a file opened, an example, an import), and the one that took its place. */
+  const replacedByRef = useRef(new WeakMap<SigCurveWorkspace, SigCurveWorkspace>());
   const snapshotRef = useRef(snapshot);
   snapshotRef.current = snapshot;
   const receiveSuiteHandoffRef = useRef<
@@ -1996,7 +2026,13 @@ export function StudioProvider({
     (res, evaluatedWs) => {
       setSnapshot(res.snapshot);
       // Raw tables stay the project's own objects, whichever engine answered.
-      setResolvedTables({ ...res.resolvedTables, ...Object.fromEntries(evaluatedWs.tables.map((t) => [t.id, t])) });
+      // One rule for what an id means, here and in the calculation: a table as the project holds
+      // it, and under an id that a transform also uses, the transform's output.
+      setResolvedTables({
+        ...res.resolvedTables,
+        ...Object.fromEntries(evaluatedWs.tables.map((t) => [t.id, t])),
+        ...(res.snapshot.derivedTables ?? {}),
+      });
       setAnalysisErrors((prev) => {
         // Keep errors of analyses and transforms this (incremental) run did not touch, that still
         // exist and still have no result.
@@ -2088,7 +2124,11 @@ export function StudioProvider({
     [notify, pushAgentFeed, runEvaluation],
   );
   receiveSuiteHandoffRef.current = receiveSuiteHandoff;
-  const openProjectFileRef = useRef<(file: File) => Promise<boolean>>(async () => false);
+  const openProjectFileRef = useRef<
+    (file: File, from?: { origin?: ProjectOrigin | null; ask?: boolean }) => Promise<boolean>
+  >(async () => false);
+  const replaceWorkspaceRef = useRef<(next: SigCurveWorkspace, summary?: string) => void>(() => {});
+  const openInstrumentImportRef = useRef<(result: InstrumentImportResult) => void>(() => {});
 
   // Channel 3 post-boot cleanup: strip `#handoff=...` / `?handoff=...` so refreshes never overwrite edits,
   // persist Live Split View, notify the user, and listen for live `hashchange` handoffs.
@@ -2253,33 +2293,20 @@ export function StudioProvider({
               continue;
             }
             // A Panelwise project opened from Explorer: open it as the project (not as an
-            // import) and remember its path so File ▸ Save writes back to it.
+            // import). It offers to save the open project first, and only once the new one is
+            // on screen does File ▸ Save write to its path.
             if (isProjectFileName(name) || /\.zip$/i.test(name)) {
-              setDesktopProjectPath(entry.path);
-              const opened = await openProjectFileRef.current(new File([new Uint8Array(bytes)], name));
-              if (!opened) setDesktopProjectPath(null);
+              await openProjectFileRef.current(new File([new Uint8Array(bytes)], name), {
+                origin: { desktopPath: entry.path },
+                ask: true,
+              });
               continue;
             }
             if (!isExplicitWorkspaceOrPrismFile(name)) {
               const detected = detectInstrumentFile(bytes, name);
               if (detected && detected.matched && detected.confidence >= 0.7) {
                 const imported = importInstrumentToWorkspace(bytes, name, detected.instrumentId);
-                setWorkspace(imported.workspace);
-                setPast([]);
-                setFuture([]);
-                setActiveFixtureId('custom');
-                if (imported.workspace.computedSnapshot) {
-                  setSnapshot(imported.workspace.computedSnapshot);
-                }
-                setResolvedTables(
-                  Object.fromEntries(imported.workspace.tables.map((t) => [t.id, t])),
-                );
-                setSection('graphs');
-                setActiveId(imported.primaryPlotId || imported.workspace.plots[0]?.id || '');
-                setSplitViewState(true);
-                writeStorage(STORAGE_SPLIT_VIEW_KEY, 'true');
-                runEvaluation(imported.workspace);
-                notify(formatInstrumentImportToast(imported));
+                askBeforeReplacing(() => openInstrumentImportRef.current(imported));
                 continue;
               }
             }
@@ -2290,21 +2317,14 @@ export function StudioProvider({
             }
             const preview = previewImportFile(name, bytes);
             const ws = buildWorkspaceFromPreview(preview);
-            setWorkspace(ws);
-            setPast([]);
-            setFuture([]);
-            setActiveFixtureId('custom');
-            const sel = pickInitialSelection(ws);
-            setSection(sel.section);
-            setActiveId(sel.id);
-            runEvaluation(ws);
-            notify(`Opened ${name}`);
+            // The file's tables become a new project with no file of its own: Save asks where.
+            askBeforeReplacing(() => replaceWorkspaceRef.current(ws, `Opened ${name}`));
           }
         })().catch((e) => notify(`Failed to open file: ${String(e)}`));
       },
       (warn) => notify(warn),
     );
-  }, [isDesktop, notify, runEvaluation]);
+  }, [isDesktop, notify]);
 
   // Live localhost :47841 WS canvas sync client (disabled in frameless Notion embed).
   // Auto-connect ONLY inside Tauri Desktop runtime; in standalone browser mode, stay silent
@@ -2324,7 +2344,16 @@ export function StudioProvider({
         onStatusChange: (st) => setWsStatus(st),
         onWorkspaceReceived: (incoming, source) => {
           lastUndoCoalesceRef.current = null;
-          setPast((p) => [...p.slice(-(MAX_UNDO_HISTORY - 1)), workspaceRef.current]);
+          const outgoing = workspaceRef.current;
+          if (incoming.id !== outgoing.id) {
+            // Another project, not a newer state of the open one: it must not inherit the open
+            // project's file. Save asks where to put it, and Undo back to the project that was
+            // open does not bring the file back either (the same as opening a file).
+            replacedByRef.current.set(outgoing, incoming);
+            setProjectOrigin(null);
+            setProjectFileName(null);
+          }
+          setPast((p) => [...p.slice(-(MAX_UNDO_HISTORY - 1)), outgoing]);
           setFuture([]);
           setWorkspace(incoming);
           setActiveFixtureId('custom');
@@ -2462,47 +2491,57 @@ export function StudioProvider({
           lastUndoCoalesceRef.current = coalesceKey ? { key: coalesceKey, at: nowMs } : null;
         }
         setFuture([]);
-        // A panel move cannot affect results, guardrails or Methods. Plot styling
-        // can affect the latter two, but never changes scientific inputs.
-        const presentationOnly = prev.tables === next.tables && prev.transforms === next.transforms &&
-          prev.analyses === next.analyses && prev.traceMeasurements === next.traceMeasurements &&
-          prev.traceSets === next.traceSets && prev.cytometrySets === next.cytometrySets;
         // Figure-only edits need no calculation, unless the last one failed: any edit retries it.
         // Other presentation edits (graph styling, names, notes) only refresh checks and Methods.
-        const figureOnly = presentationOnly && prev.layouts !== next.layouts && prev.plots === next.plots;
-        if (evaluationFailedRef.current) runEvaluation(next);
-        else if (!figureOnly) runEvaluation(next, presentationOnly ? [] : dirtyNodeIds);
+        const need = evaluationFailedRef.current ? 'all' : recalculationNeed(prev, next);
+        if (need === 'all') runEvaluation(next, evaluationFailedRef.current ? undefined : dirtyNodeIds);
+        else if (need === 'checks') runEvaluation(next, []);
         return next;
       });
     },
     [runEvaluation],
   );
 
-  const undo = useCallback(() => {
-    lastUndoCoalesceRef.current = null;
-    setPast((prevPast) => {
-      if (prevPast.length === 0) return prevPast;
-      const previous = prevPast[prevPast.length - 1];
-      setFuture((f) => [workspace, ...f.slice(0, MAX_UNDO_HISTORY - 1)]);
-      setWorkspace(previous);
-      runEvaluation(previous);
-      notify('Undid last change');
-      return prevPast.slice(0, -1);
-    });
-  }, [workspace, runEvaluation, notify]);
+  const pastRef = useRef(past);
+  pastRef.current = past;
+  const futureRef = useRef(future);
+  futureRef.current = future;
 
-  const redo = useCallback(() => {
-    lastUndoCoalesceRef.current = null;
-    setFuture((prevFuture) => {
-      if (prevFuture.length === 0) return prevFuture;
-      const next = prevFuture[0];
-      setPast((p) => [...p.slice(-(MAX_UNDO_HISTORY - 1)), workspace]);
-      setWorkspace(next);
-      runEvaluation(next);
-      notify('Redid change');
-      return prevFuture.slice(1);
-    });
-  }, [workspace, runEvaluation, notify]);
+  /** Undo and Redo: the project steps to its neighbour in the history, and the one on screen takes its place there. */
+  const stepHistory = useCallback(
+    (direction: 'undo' | 'redo') => {
+      const from = workspaceRef.current;
+      const target = direction === 'undo' ? pastRef.current[pastRef.current.length - 1] : futureRef.current[0];
+      if (!target) return;
+      lastUndoCoalesceRef.current = null;
+      const nextPast =
+        direction === 'undo' ? pastRef.current.slice(0, -1) : [...pastRef.current.slice(-(MAX_UNDO_HISTORY - 1)), from];
+      const nextFuture =
+        direction === 'undo' ? [from, ...futureRef.current.slice(0, MAX_UNDO_HISTORY - 1)] : futureRef.current.slice(1);
+      // Kept current here too, so a second step in the same moment starts from this one.
+      pastRef.current = nextPast;
+      futureRef.current = nextFuture;
+      workspaceRef.current = target;
+      setPast(nextPast);
+      setFuture(nextFuture);
+      setWorkspace(target);
+      // A step across the opening of another project: the file on record is the other project's,
+      // so Save asks where to write instead of putting this project into that file.
+      const [earlier, later] = direction === 'undo' ? [target, from] : [from, target];
+      if (replacedByRef.current.get(earlier) === later) {
+        setProjectOrigin(null);
+        setProjectFileName(null);
+      }
+      // The same rule as for an edit: a step that only moved a panel recalculates nothing.
+      const need = evaluationFailedRef.current ? 'all' : recalculationNeed(from, target);
+      if (need === 'all') runEvaluation(target);
+      else if (need === 'checks') runEvaluation(target, []);
+      notify(direction === 'undo' ? 'Undid last change' : 'Redid change');
+    },
+    [runEvaluation, notify],
+  );
+  const undo = useCallback(() => stepHistory('undo'), [stepHistory]);
+  const redo = useCallback(() => stepHistory('redo'), [stepHistory]);
 
   const setSplitRatio = useCallback((ratio: number) => {
     const clamped = clampSplitRatio(ratio);
@@ -2678,6 +2717,8 @@ export function StudioProvider({
       lastUndoCoalesceRef.current = null;
       const next = buildStudioFixture(fixtureId);
       backupBeforeRisk(workspace, 'opened an example', projectFileName);
+      setProjectOrigin(null);
+      replacedByRef.current.set(workspace, next);
       setPast((p) => [...p.slice(-(MAX_UNDO_HISTORY - 1)), workspace]);
       setFuture([]);
       setWorkspace(next);
@@ -2708,6 +2749,10 @@ export function StudioProvider({
     ) => {
       lastUndoCoalesceRef.current = null;
       backupBeforeRisk(workspace, summary ?? 'another project was opened', projectFileName);
+      // Another project is on screen now: the file the last one was opened from is not its
+      // file, so Save must not write there. Whoever opened it from a file says so afterwards.
+      setProjectOrigin(null);
+      replacedByRef.current.set(workspace, next);
       setPast((p) => [...p.slice(-(MAX_UNDO_HISTORY - 1)), workspace]);
       setFuture([]);
       setWorkspace(next);
@@ -3165,21 +3210,38 @@ export function StudioProvider({
 
   const updateAnalysis = useCallback(
     (analysisId: string, updater: (a: AnalysisNode) => AnalysisNode, summary?: string) => {
-      const current = workspaceRef.current.analyses.find((a) => a.id === analysisId);
-      const sideEffects = current ? outlierOutputsMayChange(current, updater(current)) : false;
+      const ws = workspaceRef.current;
+      const current = ws.analyses.find((a) => a.id === analysisId);
+      const proposed = current ? updater(current) : undefined;
+      const sideEffects = current && proposed ? outlierOutputsMayChange(current, proposed) : false;
       commitWorkspace(
         (prev) => {
           const before = prev.analyses.find((a) => a.id === analysisId);
           const after = before ? updater(before) : undefined;
-          const next = { ...prev, analyses: prev.analyses.map((a) => (a.id === analysisId && after ? after : a)) };
+          let next = { ...prev, analyses: prev.analyses.map((a) => (a.id === analysisId && after ? after : a)) };
+          // Pointed at other data: in the same step, the graphs of the earlier data let go of it,
+          // or they would go on drawing its curve, now fitted to another table, over their points.
+          if (before && after && before.sourceId !== after.sourceId) next = unlinkAnalysesOfOtherData(next).workspace;
           return applyOutlierOutputs(next, before, after);
         },
         summary ? { action: 'edit_analysis', targetId: analysisId, summary } : undefined,
         sideEffects ? undefined : [analysisId],
         summary ? undefined : { coalesceKey: `analysis:${analysisId}` },
       );
+      if (current && proposed && current.sourceId !== proposed.sourceId) {
+        const left = unlinkAnalysesOfOtherData({
+          plots: ws.plots,
+          analyses: ws.analyses.map((a) => (a.id === analysisId ? proposed : a)),
+        }).unlinked.filter((u) => u.analysisId === analysisId);
+        if (left.length > 0) {
+          const names = left.map((u) => `"${ws.plots.find((p) => p.id === u.plotId)?.name ?? u.plotId}"`);
+          notify(
+            `"${proposed.name}" reads other data now, so it was taken off ${names.length === 1 ? `graph ${names[0]}` : `${names.length} graphs of the earlier data`}`,
+          );
+        }
+      }
     },
-    [commitWorkspace],
+    [commitWorkspace, notify],
   );
 
   const updateAnalysisSpec = useCallback(
@@ -3892,6 +3954,38 @@ export function StudioProvider({
     [workspace, resolvedTables, runEvaluation, notify],
   );
 
+  replaceWorkspaceRef.current = replaceWorkspace;
+  openInstrumentImportRef.current = openInstrumentImport;
+
+  /**
+   * A project file takes the open project's place. `origin` is the file it lives in (none for
+   * a file dropped on the window, whose first Save therefore asks where to write).
+   */
+  const adoptProjectFile = useCallback(
+    (
+      parsed: Extract<SafeReadProjectResult, { success: true }>,
+      fileName: string,
+      origin: ProjectOrigin | null,
+      ask: boolean,
+    ) => {
+      const adopt = () => {
+        replaceWorkspace(parsed.data, `Opened "${fileName}"`);
+        setProjectOrigin(origin);
+        setProjectFileName(fileName);
+        setSavedWorkspace(parsed.data);
+        if (parsed.missingAssets.length > 0) {
+          notify(`Some pictures were missing from the project file: ${parsed.missingAssets.join(', ')}`);
+        }
+        if (parsed.repairs.length > 0) {
+          setStartupNotice(`"${fileName}" opened, but ${describeWorkspaceRepairs(parsed.repairs).replace(/^./, (c) => c.toLowerCase())} The file itself is unchanged.`);
+        }
+      };
+      if (ask) askBeforeReplacing(adopt);
+      else adopt();
+    },
+    [replaceWorkspace, notify],
+  );
+
   const handleDropFiles = useCallback(
     async (files: FileList | File[]) => {
       const list = Array.from(files);
@@ -3916,9 +4010,7 @@ export function StudioProvider({
         if (/\.(panelwise|sigcurve|zip)$/i.test(first.name)) {
           const parsed = await safeReadProjectBytesAsync(bytes);
           if (parsed.success) {
-            replaceWorkspace(parsed.data, `Opened "${first.name}"`);
-            setProjectFileName(first.name);
-            setSavedWorkspace(parsed.data);
+            adoptProjectFile(parsed, first.name, null, true);
             return;
           }
           // A .zip may hold something else; the import steps below decide.
@@ -3931,7 +4023,7 @@ export function StudioProvider({
           const detected = detectInstrumentFile(bytes, first.name);
           if (detected && detected.matched && detected.confidence >= 0.7) {
             const imported = importInstrumentToWorkspace(bytes, first.name, detected.instrumentId);
-            openInstrumentImport(imported);
+            askBeforeReplacing(() => openInstrumentImport(imported));
             return;
           }
         }
@@ -3946,11 +4038,11 @@ export function StudioProvider({
         notify(`Import failed: ${err instanceof Error ? err.message : String(err)}`);
       }
     },
-    [notify, openInstrumentImport, receiveSuiteHandoff, replaceWorkspace],
+    [notify, openInstrumentImport, receiveSuiteHandoff, adoptProjectFile],
   );
 
   const openProjectFile = useCallback(
-    async (file: File): Promise<boolean> => {
+    async (file: File, from?: { origin?: ProjectOrigin | null; ask?: boolean }): Promise<boolean> => {
       const lower = file.name.toLowerCase();
       // Panelwise 1.1.0 could save a project as .zip by mistake: those open too.
       if (/\.(panelwise|sigcurve|zip|json)$/.test(lower)) {
@@ -3960,15 +4052,7 @@ export function StudioProvider({
           if (!tryParseSuiteHandoffJson(bytes)) {
             const parsed = await safeReadProjectBytesAsync(bytes);
             if (parsed.success) {
-              replaceWorkspace(parsed.data, `Opened "${file.name}"`);
-              setProjectFileName(file.name);
-              setSavedWorkspace(parsed.data);
-              if (parsed.missingAssets.length > 0) {
-                notify(`Some pictures were missing from the project file: ${parsed.missingAssets.join(', ')}`);
-              }
-              if (parsed.repairs.length > 0) {
-                setStartupNotice(`"${file.name}" opened, but ${describeWorkspaceRepairs(parsed.repairs).replace(/^./, (c) => c.toLowerCase())} The file itself is unchanged.`);
-              }
+              adoptProjectFile(parsed, file.name, from?.origin ?? null, from?.ask ?? false);
               return true;
             }
           }
@@ -3979,7 +4063,7 @@ export function StudioProvider({
       await handleDropFiles([file]);
       return false;
     },
-    [replaceWorkspace, handleDropFiles, notify],
+    [adoptProjectFile, handleDropFiles],
   );
 
   openProjectFileRef.current = openProjectFile;
@@ -4086,10 +4170,19 @@ export function StudioProvider({
   }, []);
 
   const syncWorkspaceToWs = useCallback(() => {
+    if (isDesktop) {
+      // Through the desktop app itself: its local connection takes a whole project only from a
+      // sender it knows, and the window is not given the token other programs must show.
+      void broadcastWsBridge(JSON.stringify(workspaceSyncMessage(workspace))).then(
+        () => notify('Synced workspace to localhost :47841'),
+        () => notify('WS bridge is not connected'),
+      );
+      return true;
+    }
     const ok = wsClientRef.current?.broadcastWorkspace(workspace) ?? false;
     notify(ok ? 'Synced workspace to localhost :47841' : 'WS bridge is not connected');
     return ok;
-  }, [workspace, notify]);
+  }, [workspace, notify, isDesktop]);
 
   const activeTable = useMemo(() => {
     if (section === 'tables') return workspace.tables.find((t) => t.id === activeId) ?? workspace.tables[0];
