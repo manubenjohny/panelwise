@@ -73,6 +73,33 @@ describe('opening a project that fails a check', () => {
     expect((raw.plots as { name: string }[]).map((p) => p.name)).toContain('Broken graph');
   });
 
+  it('opens a project with a long change log as a short one: a run of look-only edits is one line', () => {
+    const raw = project({ visible: false, umPerPixel: 0, lengthUm: 0 });
+    const plotId = (raw.plots as { id: string }[])[0]!.id;
+    const t0 = Date.parse('2030-01-05T10:00:00.000Z');
+    const before = (raw.provenance as unknown[]).length;
+    for (let i = 0; i < 500; i++) {
+      (raw.provenance as unknown[]).push({ id: `prov-drag-${i}`, timestamp: new Date(t0 + i * 25).toISOString(), actor: 'user', action: 'edit_plot', targetId: plotId, summary: `Set Group A color to #0000${String(i % 100).padStart(2, '0')}` });
+    }
+    (raw.provenance as unknown[]).push({ id: 'prov-data', timestamp: new Date(t0 + 60_000).toISOString(), actor: 'user', action: 'edit_table', targetId: 'tbl', summary: 'Changed a value' });
+    const r = safeParseWorkspaceWithRepair(raw);
+    expect(r.success).toBe(true);
+    if (!r.success) return;
+    expect(r.repairs).toEqual([]);
+    expect(r.data.provenance).toHaveLength(before + 2);
+    const run = r.data.provenance[before]!;
+    expect(run.id).toBe('prov-drag-0');
+    expect(run.summary).toBe('Set Group A color to #000099');
+    expect(run.details).toMatchObject({ changes: 500, since: new Date(t0).toISOString() });
+    expect(r.data.provenance.at(-1)?.action).toBe('edit_table');
+    // Written and read again it stays as it is, and a version without this reads it too.
+    const again = safeDeserializeWorkspaceWithRepair(JSON.stringify(r.data));
+    expect(again.success && again.data.provenance).toEqual(r.data.provenance);
+    expect(safeDeserializeWorkspace(JSON.stringify(r.data)).success).toBe(true);
+    // The input itself is never changed.
+    expect((raw.provenance as unknown[]).length).toBe(before + 501);
+  });
+
   it('gives up, rather than guess, when the project itself is not a project', () => {
     expect(safeDeserializeWorkspaceWithRepair('{"tables": 3}').success).toBe(false);
     expect(safeDeserializeWorkspaceWithRepair('not json').success).toBe(false);

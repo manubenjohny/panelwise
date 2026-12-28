@@ -50,6 +50,7 @@ import {
   plotResults,
   maxOfAll,
   minOfAll,
+  appendProvenance,
 } from '@sigcurve/stat-core';
 import { GRAPH_LOOK_FIELDS, seriesStylesByPlace, withGraphType, withSeriesStylesByPlace, type TableGraphType } from '@sigcurve/stat-core';
 import {
@@ -2442,7 +2443,8 @@ export function StudioProvider({
             targetId: provenance.targetId,
             summary: provenance.summary,
           };
-          next = { ...next, updatedAt: now, provenance: [...next.provenance, entry] };
+          // A run of look-only edits (a slider or colour drag, a panel being moved) is one line of the log.
+          next = { ...next, updatedAt: now, provenance: appendProvenance(next.provenance, entry) };
         } else {
           next = { ...next, updatedAt: now };
         }

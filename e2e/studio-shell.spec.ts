@@ -602,6 +602,46 @@ test.describe('Colour in the interface', () => {
 });
 
 // ============================================================================
+// 3c. The change log: a colour drag is one line, not one per step
+// ============================================================================
+
+test.describe('Change log', () => {
+  test('a run of colour changes on one graph is one line of the Audit trail, with its count', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
+    const pill = page.getByTestId('audit-log-pill');
+    const events = async () => Number(/Audit trail: (\d+) events/.exec((await pill.getAttribute('title')) ?? '')?.[1] ?? NaN);
+    const before = await events();
+    expect(before).toBeGreaterThan(0);
+
+    // What a colour picker sends while it is dragged: one change after another.
+    for (const colour of ['#112233', '#223344', '#334455', '#445566', '#556677']) {
+      await page.getByTestId('series-color-0').fill(colour);
+    }
+    await expect.poll(events).toBe(before + 1);
+    // Another data set of the same graph belongs to the same run.
+    await page.getByTestId('series-color-1').fill('#aa5500');
+    await expect.poll(events).toBe(before + 1);
+
+    await pill.click();
+    const newest = page.getByTestId('audit-log-modal').locator('tbody tr').first();
+    await expect(newest).toContainText('color to #aa5500');
+    await expect(newest.getByTestId('audit-run')).toContainText('6 changes since');
+    await page.keyboard.press('Escape');
+
+    // Each change is still its own Undo step.
+    await page.getByTestId('undo-btn').click();
+    await expect(page.getByTestId('series-color-1')).not.toHaveValue('#aa5500');
+    await expect(page.getByTestId('series-color-0')).toHaveValue('#556677');
+
+    // The short log is what is stored: the project comes back with it (without ?fixture the last project reopens).
+    await page.waitForTimeout(700);
+    await page.goto('/');
+    await waitForDagSettled(page);
+    await expect.poll(events).toBe(before + 1);
+  });
+});
+
+// ============================================================================
 // 4. Canvas tool pills fit inside the canvas (split from the old layout check)
 // ============================================================================
 

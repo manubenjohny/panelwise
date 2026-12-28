@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   countActiveExclusions,
+  provenanceChangeCount,
+  provenanceRunStart,
   type SubcolumnFormat,
   type TableKind,
 } from '@sigcurve/stat-core';
@@ -446,7 +448,14 @@ export function AuditLogModal({ close }: { close: () => void }) {
                   <td className="sc-mono" style={{ fontSize: 11 }}>{p.timestamp.slice(0, 19).replace('T', ' ')}</td>
                   <td><span className="sc-badge">{p.actor}</span></td>
                   <td className="sc-mono" style={{ fontSize: 11 }}>{p.action}</td>
-                  <td>{p.summary}</td>
+                  <td>
+                    {p.summary}
+                    {provenanceChangeCount(p) > 1 && (
+                      <span className="sc-section-muted" data-testid="audit-run">
+                        {' '}· {provenanceChangeCount(p)} changes since {provenanceRunStart(p).slice(0, 19).replace('T', ' ')}
+                      </span>
+                    )}
+                  </td>
                 </tr>
               ))}
             </tbody>

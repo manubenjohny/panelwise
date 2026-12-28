@@ -8,6 +8,7 @@ export * from './trace-types.js';
 export * from './trace-zod.js';
 export * from './cytometry-types.js';
 export * from './cytometry-zod.js';
+export * from './provenance-log.js';
 
 import {
   DEFAULT_COLUMN_REPRESENTATION,

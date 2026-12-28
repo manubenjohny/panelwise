@@ -3,7 +3,7 @@
  * time and as little as possible, so the rest of the project opens, and say what was taken out.
  * A whole project is never given up because one setting is out of range.
  */
-import { safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
+import { condenseProvenance, safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 
 export interface WorkspaceRepair {
   /** Where it was, in words: "Figure 1 › panel 4 › scale bar › µm per pixel". */
@@ -95,7 +95,7 @@ function removeAt(root: unknown, path: readonly PathKey[]): boolean {
  */
 export function safeParseWorkspaceWithRepair(raw: unknown): RepairedWorkspaceParse {
   const first = safeParseWorkspace(raw);
-  if (first.success) return { success: true, data: first.data, repairs: [] };
+  if (first.success) return { success: true, data: withShortLog(first.data), repairs: [] };
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { success: false, error: first.error as unknown as Error };
   }
@@ -111,7 +111,7 @@ export function safeParseWorkspaceWithRepair(raw: unknown): RepairedWorkspacePar
   let lastError: unknown = first.error;
   for (let round = 0; round < MAX_REPAIRS; round++) {
     const parsed = safeParseWorkspace(work);
-    if (parsed.success) return { success: true, data: parsed.data, repairs };
+    if (parsed.success) return { success: true, data: withShortLog(parsed.data), repairs };
     lastError = parsed.error;
     const issue = parsed.error.issues[0];
     if (!issue) break;
@@ -136,6 +136,12 @@ export function safeParseWorkspaceWithRepair(raw: unknown): RepairedWorkspacePar
   }
   const message = lastError instanceof Error ? lastError.message : String(lastError);
   return { success: false, error: new Error(`This project could not be read: ${message}`) };
+}
+
+/** A project as the program opens it: runs of look-only edits in its change log are one line each. */
+function withShortLog(workspace: SigCurveWorkspace): SigCurveWorkspace {
+  const log = condenseProvenance(workspace.provenance);
+  return log === workspace.provenance ? workspace : { ...workspace, provenance: log };
 }
 
 /** `safeDeserializeWorkspace` that repairs what it can (see `safeParseWorkspaceWithRepair`). */
