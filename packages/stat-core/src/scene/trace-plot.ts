@@ -520,6 +520,7 @@ export function buildTracePlotScene(input: TracePlotRenderInput): SceneDocument 
     min: yMin,
     max: yMax,
     showGrid: spec?.yAxis?.showGrid,
+    showMinorGrid: spec?.yAxis?.showMinorGrid,
     crossesAt: spec?.yAxis?.crossesAt ?? undefined,
     side: spec?.yAxis?.side,
     numbersSide: spec?.yAxis?.numbersSide,

@@ -43,6 +43,7 @@ const AXIS_CHANGES: Record<keyof AxisSettings, (key: AxisKey) => Record<string, 
     minimum: (g) => { const d = shown(g, key); return axis(key, { min: d.min + (d.max - d.min) * 0.23 })(g); },
     maximum: (g) => { const d = shown(g, key); return axis(key, { max: d.max - (d.max - d.min) * 0.23 })(g); },
     gridlines: (g) => axis(key, { showGrid: !g.plot[key].showGrid })(g),
+    'minor gridlines': (g) => axis(key, { showMinorGrid: !g.plot[key].showMinorGrid })(g),
   }),
   ticks: (key) => ({
     'minor ticks': (g) => axis(key, { showMinorTicks: !g.plot[key].showMinorTicks })(g),

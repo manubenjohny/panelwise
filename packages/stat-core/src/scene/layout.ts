@@ -43,6 +43,8 @@ export interface SceneAxisSpec {
   autoMax?: boolean;
   includeZero?: boolean;
   showGrid?: boolean;
+  /** Thinner gridlines where the minor ticks are, or would be. */
+  showMinorGrid?: boolean;
   showMinorTicks?: boolean;
   tickLengthMm?: number;
   axisBreak?: SceneAxisBreakSpec;
@@ -937,6 +939,60 @@ export function createAxisMapper(
   };
 }
 
+/** Thickness of gridlines (mm): at major ticks, and the thinner ones between them. */
+const GRID_WIDTH_MM = 0.18;
+const MINOR_GRID_WIDTH_MM = 0.09;
+
+/**
+ * Where an axis has its minor gridlines (mm along the axis): where its minor ticks are, or would
+ * be were they shown. Linear: halfway between neighbouring major ticks (not across a break).
+ * Log 10: 2 to 9 of each decade while the decades are few enough to tell them apart, and the
+ * decades that carry no number. Log 2 and natural log: the whole powers that carry no number.
+ * None stands on a major line or on the ends of the axis.
+ */
+export function minorGridPositionsMm(axis: AxisMapper): number[] {
+  const majors = axis.ticks.filter((t) => t.major && Number.isFinite(t.positionMm));
+  const values: number[] = [];
+  if (axis.scale === 'linear') {
+    const brk = axis.axisBreak;
+    for (let i = 0; i + 1 < majors.length; i++) {
+      const a = majors[i]!.value;
+      const b = majors[i + 1]!.value;
+      if (brk && Math.min(a, b) <= brk.start && Math.max(a, b) >= brk.end) continue;
+      values.push(a / 2 + b / 2);
+    }
+  } else {
+    const [log, pow] =
+      axis.scale === 'log10'
+        ? [Math.log10, (e: number) => Math.pow(10, e)]
+        : axis.scale === 'log2'
+          ? [Math.log2, (e: number) => Math.pow(2, e)]
+          : [Math.log, (e: number) => Math.exp(e)];
+    if (!(axis.domainMin > 0) || !(axis.domainMax > axis.domainMin)) return [];
+    // From the decade the axis starts in (it may start part-way, as a ratio axis from 0.5 does).
+    const eLow = Math.floor(log(axis.domainMin) + 1e-9);
+    const eEnd = Math.floor(log(axis.domainMax) + 1e-9);
+    if (eEnd - eLow > 400) return [];
+    const between = axis.scale === 'log10' && eEnd - Math.ceil(log(axis.domainMin) - 1e-9) <= 6;
+    for (let e = eLow; e <= eEnd; e++) {
+      values.push(pow(e));
+      if (between) for (let m = 2; m <= 9; m++) values.push(m * pow(e));
+    }
+  }
+  const lo = Math.min(axis.rangeStartMm, axis.rangeEndMm);
+  const hi = Math.max(axis.rangeStartMm, axis.rangeEndMm);
+  const out: number[] = [];
+  for (const v of values) {
+    if (v < axis.domainMin || v > axis.domainMax) continue;
+    const at = axis.toMm(v);
+    if (!Number.isFinite(at) || at <= lo + 0.05 || at >= hi - 0.05) continue;
+    // A major line already stands here.
+    if (majors.some((t) => Math.abs(t.positionMm - at) < 0.05)) continue;
+    out.push(at);
+  }
+  return out;
+}
+
 /**
  * Render clean publication L-axes (X bottom, Y left) with round caps, so line ends and the
  * bottom-left origin corner are rounded (and never notch in Adobe Illustrator / Figma).
@@ -1010,7 +1066,37 @@ export function renderAxesToScene(
   const yLineInside = yLineCrossX !== null && (yDir < 0 ? yLineX > box.x + 0.5 : yLineX < rightX - 0.5);
   const crossInside = xLineInside && yLineInside;
 
-  // Optional grid lines (subtle, behind everything)
+  // Optional grid lines (subtle, behind everything): the thin ones between the ticks first.
+  if (ySpec.showMinorGrid) {
+    for (const at of minorGridPositionsMm(yAxis)) {
+      if (at < box.y - 0.1 || at > bottomY + 0.1) continue;
+      gridLayer.nodes.push({
+        kind: 'line',
+        x1: box.x,
+        y1: at,
+        x2: box.x + box.width,
+        y2: at,
+        stroke: typo.gridColor,
+        strokeWidth: MINOR_GRID_WIDTH_MM,
+        dataAttr: { role: 'grid-minor' },
+      });
+    }
+  }
+  if (xSpec.showMinorGrid && xAxis) {
+    for (const at of minorGridPositionsMm(xAxis)) {
+      if (at < box.x - 0.1 || at > box.x + box.width + 0.1) continue;
+      gridLayer.nodes.push({
+        kind: 'line',
+        x1: at,
+        y1: box.y,
+        x2: at,
+        y2: bottomY,
+        stroke: typo.gridColor,
+        strokeWidth: MINOR_GRID_WIDTH_MM,
+        dataAttr: { role: 'grid-minor' },
+      });
+    }
+  }
   if (ySpec.showGrid) {
     for (const t of yAxis.ticks) {
       if (!t.major) continue;
@@ -1022,7 +1108,7 @@ export function renderAxesToScene(
         x2: box.x + box.width,
         y2: t.positionMm,
         stroke: typo.gridColor,
-        strokeWidth: 0.18,
+        strokeWidth: GRID_WIDTH_MM,
       });
     }
   }
@@ -1037,7 +1123,7 @@ export function renderAxesToScene(
         x2: t.positionMm,
         y2: bottomY,
         stroke: typo.gridColor,
-        strokeWidth: 0.18,
+        strokeWidth: GRID_WIDTH_MM,
       });
     }
   }

@@ -2208,7 +2208,10 @@ export interface AxisSpec {
   tickFormat?: 'auto' | 'scientific' | 'power10' | 'integer' | 'percent';
   showMinorTicks?: boolean;
   axisBreak?: AxisBreakSpec;
+  /** Gridlines at the major ticks. */
   showGrid?: boolean;
+  /** Thinner gridlines where the minor ticks are (or would be), with or without the major ones. */
+  showMinorGrid?: boolean;
   reverse?: boolean;
   /**
    * `'axis'` (default): line, ticks, tick labels and title. `'scale_bar'`: a calibrated bar

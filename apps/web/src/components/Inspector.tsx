@@ -624,7 +624,7 @@ function AxisEditor({
       )}
 
       {(settings.ticks || settings.range) && (
-      <div className="sc-row" style={{ gap: 14 }}>
+      <div className="sc-row" style={{ columnGap: 14, rowGap: 4, flexWrap: 'wrap' }}>
         {settings.ticks && (
         <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}>
           <input
@@ -640,9 +640,26 @@ function AxisEditor({
           <input
             type="checkbox"
             checked={Boolean(axis.showGrid)}
-            onChange={(e) => onChange({ ...axis, showGrid: e.target.checked })}
+            aria-label={`${axisKey.toUpperCase()} axis gridlines`}
+            onChange={(e) => onChange({ ...axis, showGrid: e.target.checked, ...(e.target.checked ? {} : { showMinorGrid: false }) })}
           />
           <span>Gridlines</span>
+        </label>
+        )}
+        {settings.range && (
+        <label
+          className="sc-row"
+          style={{ gap: 5, fontSize: 12, cursor: 'pointer' }}
+          title="Thinner lines between the major gridlines, where the minor ticks are"
+        >
+          <input
+            type="checkbox"
+            checked={Boolean(axis.showMinorGrid)}
+            aria-label={`${axisKey.toUpperCase()} axis minor gridlines`}
+            data-testid={`${axisKey}-axis-minor-grid`}
+            onChange={(e) => onChange({ ...axis, showMinorGrid: e.target.checked, ...(e.target.checked ? { showGrid: true } : {}) })}
+          />
+          <span>Minor gridlines</span>
         </label>
         )}
       </div>

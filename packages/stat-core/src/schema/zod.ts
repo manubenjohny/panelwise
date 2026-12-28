@@ -2041,6 +2041,7 @@ export const AxisSpecSchema = z.object({
     })
     .optional(),
   showGrid: z.boolean().optional(),
+  showMinorGrid: z.boolean().optional(),
   reverse: z.boolean().optional(),
   style: z.enum(['axis', 'scale_bar', 'hidden']).optional(),
   scaleBar: z

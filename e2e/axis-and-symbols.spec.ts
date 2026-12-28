@@ -162,4 +162,50 @@ test.describe('axis placement and symbol styles', () => {
     await waitForDagSettled(page);
     expect(await settings()).toEqual(before);
   });
+
+  test('minor gridlines: thinner lines between the major ones, switched on with them and off with them', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
+    await openAxesFit(page);
+    const svg = sceneSvg(page);
+    const minor = svg.locator('#layer-grid line[data-role="grid-minor"]');
+    const all = svg.locator('#layer-grid line');
+    const yGrid = page.getByLabel('Y axis gridlines', { exact: true });
+    const yMinor = page.getByTestId('y-axis-minor-grid');
+    await expect(minor).toHaveCount(0);
+    await expect(yMinor).not.toBeChecked();
+
+    // Ticking the minor ones brings the major ones along.
+    await yMinor.check();
+    await waitForDagSettled(page);
+    await expect(yGrid).toBeChecked();
+    const n = await minor.count();
+    expect(n).toBeGreaterThan(1);
+    // Level lines, thinner than the major ones.
+    const lines = await all.evaluateAll((els) =>
+      els.map((el) => ({ minor: el.getAttribute('data-role') === 'grid-minor', w: Number(el.getAttribute('stroke-width')), level: el.getAttribute('y1') === el.getAttribute('y2') })),
+    );
+    const thin = lines.filter((l) => l.minor);
+    const thick = lines.filter((l) => !l.minor && l.level);
+    expect(thick.length).toBeGreaterThan(1);
+    expect(thin.every((l) => l.level)).toBe(true);
+    expect(Math.max(...thin.map((l) => l.w))).toBeLessThan(Math.min(...thick.map((l) => l.w)));
+
+    // The X axis has its own, upright.
+    await page.getByTestId('x-axis-minor-grid').check();
+    await waitForDagSettled(page);
+    await expect(page.getByLabel('X axis gridlines', { exact: true })).toBeChecked();
+    expect(await minor.count()).toBeGreaterThan(n);
+
+    // Switching the gridlines off takes the minor ones with them; Undo brings both back.
+    // (Changes to one graph made within 0.6 s of each other share one Undo step.)
+    await page.waitForTimeout(800);
+    await yGrid.uncheck();
+    await waitForDagSettled(page);
+    await expect(yMinor).not.toBeChecked();
+    expect(await minor.evaluateAll((els) => els.length > 0 && els.every((el) => el.getAttribute('x1') === el.getAttribute('x2')))).toBe(true);
+    await page.getByTestId('undo-btn').click();
+    await waitForDagSettled(page);
+    await expect(yMinor).toBeChecked();
+    await expect(yGrid).toBeChecked();
+  });
 });

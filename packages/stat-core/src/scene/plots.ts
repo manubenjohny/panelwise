@@ -586,6 +586,7 @@ function toSceneAxisSpec(axis?: SchemaAxisSpec, fallbackLabel?: string): SceneAx
     min: axis.min ?? undefined,
     max: axis.max ?? undefined,
     showGrid: axis.showGrid,
+    showMinorGrid: axis.showMinorGrid,
     showMinorTicks: axis.showMinorTicks,
     tickFormat: axis.tickFormat,
     tickStep: axis.tickStep ?? undefined,

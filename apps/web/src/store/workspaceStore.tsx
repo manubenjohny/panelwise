@@ -331,6 +331,7 @@ export function extractPlotStyle(plot: PlotSpec, table?: DataTable, results?: re
       title: plot.xAxis.title,
       scale: plot.xAxis.scale,
       showGrid: plot.xAxis.showGrid,
+      showMinorGrid: plot.xAxis.showMinorGrid,
       showMinorTicks: plot.xAxis.showMinorTicks,
       tickFormat: plot.xAxis.tickFormat,
     },
@@ -338,6 +339,7 @@ export function extractPlotStyle(plot: PlotSpec, table?: DataTable, results?: re
       title: plot.yAxis.title,
       scale: plot.yAxis.scale,
       showGrid: plot.yAxis.showGrid,
+      showMinorGrid: plot.yAxis.showMinorGrid,
       showMinorTicks: plot.yAxis.showMinorTicks,
       tickFormat: plot.yAxis.tickFormat,
     },
@@ -422,6 +424,7 @@ export function applyPlotStylePatch(
           ...plot.xAxis,
           scale: style.xAxis.scale ?? plot.xAxis.scale,
           showGrid: style.xAxis.showGrid ?? plot.xAxis.showGrid,
+          showMinorGrid: style.xAxis.showMinorGrid ?? plot.xAxis.showMinorGrid,
           showMinorTicks: style.xAxis.showMinorTicks ?? plot.xAxis.showMinorTicks,
           tickFormat: style.xAxis.tickFormat ?? plot.xAxis.tickFormat,
         }
@@ -431,6 +434,7 @@ export function applyPlotStylePatch(
           ...plot.yAxis,
           scale: style.yAxis.scale ?? plot.yAxis.scale,
           showGrid: style.yAxis.showGrid ?? plot.yAxis.showGrid,
+          showMinorGrid: style.yAxis.showMinorGrid ?? plot.yAxis.showMinorGrid,
           showMinorTicks: style.yAxis.showMinorTicks ?? plot.yAxis.showMinorTicks,
           tickFormat: style.yAxis.tickFormat ?? plot.yAxis.tickFormat,
         }

@@ -3907,12 +3907,14 @@ function applyCopiedPlotStyle(
           xAxis: {
             ...target.xAxis,
             showGrid: source.xAxis.showGrid,
+            showMinorGrid: source.xAxis.showMinorGrid,
             showMinorTicks: source.xAxis.showMinorTicks,
             tickFormat: source.xAxis.tickFormat,
           },
           yAxis: {
             ...target.yAxis,
             showGrid: source.yAxis.showGrid,
+            showMinorGrid: source.yAxis.showMinorGrid,
             showMinorTicks: source.yAxis.showMinorTicks,
             tickFormat: source.yAxis.tickFormat,
           },
