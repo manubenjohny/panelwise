@@ -786,6 +786,117 @@ describe('a shape with a hole', () => {
   });
 });
 
+describe('a clip that is not a rectangle', () => {
+  const WHITE = [255, 255, 255];
+  const RED = [255, 0, 0];
+  type Item = VectorDrawing['items'][number];
+  const closed = (...pts: Array<[number, number]>): PathCommand[] => [{ op: 'M', x: pts[0][0], y: pts[0][1] }, ...pts.slice(1).map(([x, y]) => ({ op: 'L' as const, x, y })), { op: 'Z' }];
+  const redSheet: Item = { type: 'path', commands: closed([0, 0], [60, 0], [60, 60], [0, 60]), fill: { type: 'solid', color: '#ff0000' }, stroke: null };
+  const render = (items: Item[], node: Record<string, unknown> = {}, wrap?: (n: SceneDocument['layers'][number]['nodes'][number]) => SceneDocument['layers'][number]['nodes'][number]) => {
+    const vector = { kind: 'vector', x: 0, y: 0, width: 60, height: 60, drawing: { viewBox: { x: 0, y: 0, width: 60, height: 60 }, warnings: [], items }, ...node } as SceneDocument['layers'][number]['nodes'][number];
+    const img = rasterizeScene({ widthMm: 60, heightMm: 60, backgroundColor: '#ffffff', layers: [{ id: 'annotations', nodes: [wrap ? wrap(vector) : vector] }] }, { dpi: 254, supersample: 1 }); // 10 px / mm
+    return (xMm: number, yMm: number) => {
+      const i = (Math.round(yMm * 10) * img.width + Math.round(xMm * 10)) * 4;
+      return [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]];
+    };
+  };
+  /** A picture of one colour, as a data address. */
+  const flatPng = (w: number, h: number, colour: number[]) => {
+    const rgba = new Uint8Array(w * h * 4);
+    for (let i = 0; i < rgba.length; i++) rgba[i] = colour[i % 4];
+    return `data:image/png;base64,${Buffer.from(encodeRgbaToPng(w, h, rgba, 72)).toString('base64')}`;
+  };
+  /** A triangle: level base from (10, 50) to (50, 50), point at (30, 10). */
+  const triangle = closed([10, 50], [50, 50], [30, 10]);
+
+  it('cuts to its outline, not to the box around it', () => {
+    const px = render([{ type: 'group', clip: { commands: triangle }, items: [redSheet] }]);
+    expect(px(30, 40)).toEqual(RED);
+    expect(px(30, 14)).toEqual(RED);
+    expect(px(22, 30)).toEqual(RED); // just inside the left side (x = 20 at this height)
+    expect(px(18, 30)).toEqual(WHITE); // just outside it
+    expect(px(12, 12)).toEqual(WHITE); // inside the box, outside the triangle
+    expect(px(48, 12)).toEqual(WHITE);
+    expect(px(30, 55)).toEqual(WHITE); // below the box
+  });
+
+  it('cuts a picture too, and softens the slanted edge', () => {
+    const picture: Item = { type: 'image', x: 0, y: 0, width: 60, height: 60, href: flatPng(4, 4, [255, 0, 0, 255]), mimeType: 'image/png', pixelWidth: 4, pixelHeight: 4 };
+    const px = render([{ type: 'group', clip: { commands: triangle }, items: [picture] }]);
+    expect(px(30, 40)).toEqual(RED);
+    expect(px(12, 12)).toEqual(WHITE);
+    // On the slanted side at y = 30 (x = 20): the pixel the side runs through is partly covered.
+    const edge = px(19.9, 30);
+    expect(edge[0]).toBe(255);
+    expect(edge[1]).toBeGreaterThan(20);
+    expect(edge[1]).toBeLessThan(235);
+  });
+
+  it('leaves a level rectangle to its box, exactly as before', () => {
+    const boxClip = closed([10.3, 12.7], [48.6, 12.7], [48.6, 41.2], [10.3, 41.2]);
+    const asClip = rasterizeScene(
+      { widthMm: 60, heightMm: 60, backgroundColor: '#ffffff', layers: [{ id: 'annotations', nodes: [{ kind: 'vector', x: 0, y: 0, width: 60, height: 60, drawing: { viewBox: { x: 0, y: 0, width: 60, height: 60 }, warnings: [], items: [{ type: 'group', clip: { commands: boxClip }, items: [redSheet] }] } }] }] },
+      { dpi: 254, supersample: 1 },
+    ).rgba;
+    const asRect = rasterizeScene(
+      { widthMm: 60, heightMm: 60, backgroundColor: '#ffffff', clips: [{ id: 'c', x: 10.3, y: 12.7, width: 38.3, height: 28.5 }], layers: [{ id: 'annotations', nodes: [{ kind: 'group', clipId: 'c', children: [{ kind: 'rect', x: 0, y: 0, width: 60, height: 60, fill: '#ff0000', stroke: 'none' }] }] }] },
+      { dpi: 254, supersample: 1 },
+    ).rgba;
+    let different = 0;
+    for (let i = 0; i < asClip.length; i += 4) if (asClip[i + 1] !== asRect[i + 1]) different += 1;
+    expect(different).toBe(0);
+  });
+
+  it('applies every clip of nested groups, and a hole in a clip', () => {
+    // A level band inside the triangle: only where both let through.
+    const band: Item = { type: 'group', clip: { commands: closed([0, 25], [60, 25], [60, 35], [0, 35]) }, items: [redSheet] };
+    const both = render([{ type: 'group', clip: { commands: triangle }, items: [band] }]);
+    expect(both(30, 30)).toEqual(RED);
+    expect(both(30, 40)).toEqual(WHITE); // in the triangle, outside the band
+    expect(both(12, 30)).toEqual(WHITE); // in the band, outside the triangle
+    // Two shapes that are not rectangles.
+    const slanted = closed([0, 20], [60, 30], [60, 40], [0, 30]);
+    const two = render([{ type: 'group', clip: { commands: triangle }, items: [{ type: 'group', clip: { commands: slanted }, items: [redSheet] }] }]);
+    expect(two(30, 30)).toEqual(RED);
+    expect(two(30, 45)).toEqual(WHITE);
+    expect(two(14, 26)).toEqual(WHITE);
+    // A ring, by the even-odd rule: the middle shows nothing.
+    const ring = [...closed([10, 10], [50, 10], [50, 50], [10, 50]), ...closed([20, 20], [40, 20], [40, 40], [20, 40])];
+    const holed = render([{ type: 'group', clip: { commands: ring, fillRule: 'evenodd' }, items: [redSheet] }]);
+    expect(holed(15, 30)).toEqual(RED);
+    expect(holed(30, 30)).toEqual(WHITE);
+  });
+
+  it('moves and turns with the drawing', () => {
+    // The drawing drawn at half size in the lower right quarter of the page.
+    const small = render([{ type: 'group', clip: { commands: triangle }, items: [redSheet] }], { x: 30, y: 30, width: 30, height: 30 });
+    expect(small(45, 50)).toEqual(RED); // (30, 40) of the drawing
+    expect(small(36, 36)).toEqual(WHITE); // (12, 12): inside the box, outside the triangle
+    expect(small(15, 20)).toEqual(WHITE);
+    // The clip turned a quarter with its group: the point of the triangle now points right.
+    const turned = render([{ type: 'group', transform: [0, 1, -1, 0, 60, 0], items: [{ type: 'group', clip: { commands: triangle }, items: [redSheet] }] }]);
+    expect(turned(20, 30)).toEqual(RED);
+    expect(turned(46, 30)).toEqual(RED);
+    expect(turned(46, 12)).toEqual(WHITE);
+    // Inside a moved group of the page, the mask moves along.
+    const moved = render([{ type: 'group', clip: { commands: triangle }, items: [redSheet] }], { width: 30, height: 30 }, (n) => ({ kind: 'group', translateX: 20.04, translateY: 10.07, children: [n] }));
+    expect(moved(35, 30)).toEqual(RED); // (30, 40) of the drawing, halved, moved
+    expect(moved(26.5, 16.5)).toEqual(WHITE); // (12, 12)
+  });
+
+  it('paints nothing more than once when two groups share one clip', () => {
+    const half: Item = { ...redSheet, fillOpacity: 0.5 } as Item;
+    const px = render([
+      { type: 'group', clip: { commands: triangle }, items: [half] },
+      { type: 'group', clip: { commands: triangle }, items: [half] },
+    ]);
+    const twice = px(30, 40);
+    expect(twice[0]).toBe(255);
+    expect(Math.abs(twice[1] - 64)).toBeLessThanOrEqual(2); // two half-clear layers
+    expect(px(12, 12)).toEqual(WHITE);
+  });
+});
+
 describe('a picture of a drawing that is mirrored or turned', () => {
   // A 2 × 2 picture: red and green on top, blue and yellow below.
   const RED = [255, 0, 0];

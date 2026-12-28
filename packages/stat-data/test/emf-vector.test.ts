@@ -90,7 +90,7 @@ describe('metafile basics', () => {
     // Canvas lays the copy out in pixels of 1/96 inch (here 148 × 176 of them, drawn in units of
     // 1/150 inch), and states its size for the monitor's own pixels: 0.175 mm on this one.
     const screen = { bounds: [147, 175] as [number, number], frame: [2572, 3062] as [number, number], device: [1920, 1200] as [number, number], mm: [336, 210] as [number, number] };
-    const records = [record(17, 8), record(9, 231, 275), record(11, 148, 176), font(1, -17, 'Arial'), select(1), textOut(30, 60, 'Label'), pen(2, 2, rgb(0, 0, 0)), select(2), record(27, 0, 0), record(54, 150, 0)];
+    const records = [record(17, 8), record(9, 231, 275), record(11, 148, 176), font(1, -17, 'Arial'), select(1), textOut(30, 60, 'Label'), pen(2, 2, rgb(0, 0, 0)), select(2), record(27, 0, 90), record(54, 150, 90)];
     const canvas = importEmfAsVectorDrawing(emfFrom({ ...screen, description: 'Canvas 9.0\0Enhanced Metafile\0\0' }, ...records)).drawing;
     const inch = 25.4;
     expect(canvas.intrinsicWidthMm).toBeCloseTo((147 / 96) * inch, 1);
@@ -128,6 +128,122 @@ describe('metafile basics', () => {
   it('draws one-pixel lines as hairlines, not as wide as an old screen pixel', () => {
     const big = read(record(38, 1, 0, 0, 0, 0), select(1), record(27, 0, 0), record(54, 100, 0));
     expect(path(big.items[0]).stroke!.width).toBeCloseTo(0.1, 5);
+  });
+});
+
+describe('the frame', () => {
+  const ROUND = 0x10000; // a wide pen with round ends and corners
+  const box = (...records: number[][]) => {
+    const { viewBox: v, intrinsicWidthMm, intrinsicHeightMm } = read(...records);
+    expect([intrinsicWidthMm, intrinsicHeightMm]).toEqual([v.width, v.height]);
+    return [v.x, v.y, v.width, v.height];
+  };
+
+  it('is widened by the pen of a shape drawn along its edge, which programs leave out', () => {
+    // A 60 × 45 mm rectangle, which is the whole frame, drawn with a 1 mm pen.
+    expect(box(pen(1, 10, 0), select(1), select(NULL_BRUSH), record(43, 0, 0, 600, 450))).toEqual([-0.5, -0.5, 61, 46]);
+    // A shape rounded to the next screen pixel still counts as lying in the frame.
+    expect(box(pen(1, 10, 0), select(1), select(NULL_BRUSH), record(43, 0, 0, 601, 450))).toEqual([-0.5, -0.5, 61.1, 46]);
+  });
+
+  it('stays as stated when nothing touches its edge', () => {
+    expect(box(pen(1, 10, 0), select(1), record(43, 100, 100, 500, 350))).toEqual([0, 0, 60, 45]);
+    // Half the pen fits between the shape and the edge.
+    expect(box(pen(1, 10, 0), select(1), record(43, 5, 5, 595, 445))).toEqual([0, 0, 60, 45]);
+  });
+
+  it('gives a line that ends on the edge only what its end needs', () => {
+    const line = [record(27, 0, 200), record(54, 600, 200)];
+    // A flat end stops at the edge; a round one reaches half the pen beyond it.
+    expect(box(pen(1, 10, 0), select(1), ...line)).toEqual([0, 0, 60, 45]);
+    expect(box(pen(1, 10, 0, ROUND), select(1), ...line)).toEqual([-0.5, 0, 61, 45]);
+    // Along the top edge it needs half its width above.
+    expect(box(pen(1, 10, 0), select(1), record(27, 100, 0), record(54, 500, 0))).toEqual([0, -0.5, 60, 45.5]);
+  });
+
+  it('follows a pointed corner to its point, and a curve along the edge', () => {
+    // A right angle at the top left corner of the frame: its point lies half a pen out both ways.
+    const corner = box(pen(1, 10, 0), select(1), record(27, 300, 0), record(54, 0, 0), record(54, 0, 300));
+    expect(corner).toEqual([-0.5, -0.5, 60.5, 45.5]);
+    // An ellipse that fills the frame.
+    const [x, y, w, h] = box(pen(1, 10, 0), select(1), select(NULL_BRUSH), record(42, 0, 0, 600, 450));
+    expect(x).toBeCloseTo(-0.5, 2);
+    expect(y).toBeCloseTo(-0.5, 2);
+    expect(w).toBeCloseTo(61, 2);
+    expect(h).toBeCloseTo(46, 2);
+  });
+
+  it('still cuts what the program left outside it', () => {
+    // A shape that runs well beyond the frame was not framed: it stays cut, pen and all.
+    expect(box(pen(1, 10, 0), select(1), record(43, -200, -200, 300, 300))).toEqual([0, 0, 60, 45]);
+    // A shape shown through a clip needs no more room than the clip lets through.
+    expect(box(pen(1, 10, 0), select(1), record(30, 0, 0, 200, 200), record(43, 0, 0, 200, 200))).toEqual([0, 0, 60, 45]);
+  });
+
+  it('is widened for a copy from Canvas, whose shapes sit on the frame', () => {
+    const screen = { bounds: [147, 175] as [number, number], frame: [2572, 3062] as [number, number], device: [1920, 1200] as [number, number], mm: [336, 210] as [number, number] };
+    // The frame is 147 × 175 pixels of 1/96 inch; a shape with a 2-unit pen (of 1/150 inch) fills it.
+    const d = importEmfAsVectorDrawing(
+      emfFrom({ ...screen, description: 'Canvas 9.0\0Enhanced Metafile\0\0' }, record(17, 8), record(9, 231, 275), record(11, 148, 176), pen(1, 2, 0), select(1), select(NULL_BRUSH), record(43, 0, 0, 229, 273)),
+    ).drawing;
+    const half = 25.4 / 150;
+    expect(d.viewBox.x).toBeCloseTo(-half, 2);
+    expect(d.viewBox.y).toBeCloseTo(-half, 2);
+    const px = (units: number) => units * (148 / 231) * (25.4 / 96);
+    expect(d.viewBox.width).toBeCloseTo(px(229) + 2 * half, 1);
+    expect(d.intrinsicHeightMm).toBeCloseTo(px(273) + 2 * half, 1);
+    // Without the pen it is the stated frame.
+    expect(d.viewBox.width - 2 * half).toBeCloseTo((147 / 96) * 25.4, 0);
+  });
+});
+
+describe('a shaded fill cut out by screen pixels', () => {
+  /** Region clip: the rectangles, in pixels, and how it combines (1 = with the clip so far). */
+  const region = (rects: number[][], mode = 1) => {
+    const xs = rects.flatMap((r) => [r[0], r[2]]);
+    const ys = rects.flatMap((r) => [r[1], r[3]]);
+    return record(75, 32 + rects.length * 16, mode, 32, 1, rects.length, rects.length * 16, Math.min(...xs), Math.min(...ys), Math.max(...xs), Math.max(...ys), ...rects.flat());
+  };
+  /** A triangle traced as a path and thrown away, as a program does to find the pixels it covers. */
+  const traced = [record(59), record(27, 100, 100), record(54, 300, 100), record(54, 200, 300), record(61), record(60), record(68)];
+  const steps = [
+    [100, 100, 300, 150],
+    [125, 150, 275, 200],
+    [150, 200, 250, 250],
+    [175, 250, 225, 300],
+  ];
+  const fill = [brush(1, rgb(250, 220, 0)), select(1), select(NULL_PEN), record(43, 0, 0, 400, 400)];
+  const clipOf = (...records: number[][]) => {
+    const group = read(...records).items[0] as VectorGroupItem;
+    expect(group.type).toBe('group');
+    return points({ commands: group.clip!.commands });
+  };
+
+  it('is cut out by the shape traced just before, not by the staircase', () => {
+    expect(clipOf(...traced, region(steps), ...fill)).toBe('M10,10 L30,10 L20,30 Z');
+    // The same when the clip replaces the one before.
+    expect(clipOf(...traced, region(steps, 5), ...fill)).toBe('M10,10 L30,10 L20,30 Z');
+  });
+
+  it('keeps the rectangles when they are not that shape', () => {
+    const staircase = 'M10,10 L30,10 L30,15 L10,15 Z M12.5,15 L27.5,15 L27.5,20 L12.5,20 Z M15,20 L25,20 L25,25 L15,25 Z M17.5,25 L22.5,25 L22.5,30 L17.5,30 Z';
+    // No shape was traced.
+    expect(clipOf(region(steps), ...fill)).toBe(staircase);
+    // The rectangles lie somewhere else.
+    const moved = steps.map((r) => [r[0] + 200, r[1], r[2] + 200, r[3]]);
+    expect(clipOf(...traced, region(moved), ...fill)).toContain('M30,10 L50,10');
+    // Something was drawn in between: the traced shape belongs to that.
+    const group = read(...traced, ...fill, region(steps), ...fill).items[1] as VectorGroupItem;
+    expect(points({ commands: group.clip!.commands })).toBe(staircase);
+    // One rectangle is a rectangle.
+    expect(clipOf(...traced, region([[100, 100, 300, 300]]), ...fill)).toBe('M10,10 L30,10 L30,30 L10,30 Z');
+  });
+
+  it('draws the traced shape itself only when it is painted', () => {
+    // Traced and thrown away: nothing is drawn. Traced and filled: one shape, no clip.
+    expect(() => read(...traced)).toThrow(VectorImportError);
+    const d = read(brush(1, rgb(1, 2, 3)), select(1), select(NULL_PEN), ...traced.slice(0, 6), record(62, ...NO_BOUNDS));
+    expect(d.items.map((i) => i.type)).toEqual(['path']);
   });
 });
 

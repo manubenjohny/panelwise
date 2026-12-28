@@ -7,11 +7,12 @@
  *   coordinates: paths become `path` nodes with absolute mm commands (affine maps keep Béziers
  *   exact; quadratics stay quadratics). Stroke width and dash lengths are scaled by
  *   sqrt(|det|) of the full transform.
- * - Clipping: the rasterizer only knows axis-aligned clip rectangles, so the effective clip of
- *   every node is the intersection of the node rectangle, `opts.outerClip` and the group clip
- *   paths' bounding boxes — exact for axis-aligned rectangular clips, the bounding box for any
- *   other clip shape. Clip rectangles are returned in `clips` and referenced by `clipId`.
- *   Content entirely outside its clip is dropped.
+ * - Clipping: the effective clip of every node is the intersection of the node rectangle,
+ *   `opts.outerClip` and the group clip paths. Each is returned in `clips` as the rectangle
+ *   around it, referenced by `clipId`; a clip path that is not a level rectangle (a rounded
+ *   shape cutting out a shaded fill, a circle around a photo) also puts its outline in the
+ *   clip's `shapes`, and the rasterizer cuts to all of them. Content entirely outside the
+ *   rectangle is dropped.
  * - Fills: solid colours as-is. Linear gradients whose colour varies along one mm axis only
  *   (the usual horizontal / vertical gradient, after all transforms) are drawn as up to 64
  *   colour bands, each the same path clipped to a strip; spread pad / reflect / repeat are
@@ -78,9 +79,21 @@ export interface FlattenVectorOptions {
   outerClip?: { x: number; y: number; width: number; height: number };
 }
 
+/** The outline of a clip that is not a level rectangle, in the node's mm frame. */
+export interface ClipShape {
+  commands: PathCommand[];
+  /** Filled by the even-odd rule; by winding otherwise. */
+  evenOdd?: boolean;
+}
+
+/** A clip rectangle, and the outlines that cut further within it: all of them apply. */
+export interface ShapedClipRect extends SceneClipRect {
+  shapes?: ClipShape[];
+}
+
 export interface FlattenedVectorNode {
   nodes: SceneNode[];
-  clips: SceneClipRect[];
+  clips: ShapedClipRect[];
 }
 
 interface Box {
@@ -273,21 +286,68 @@ function applySpread(t: number, spread: 'pad' | 'reflect' | 'repeat' | undefined
 
 interface FlatCtx {
   nodes: SceneNode[];
-  clips: SceneClipRect[];
+  clips: ShapedClipRect[];
   clipIds: Map<string, string>;
   prefix: string;
+  /** The clip outlines in force, outermost first; `key` stands for the outline. */
+  shapes: Array<{ key: number; shape: ClipShape }>;
+  shapeKeys: Map<string, number>;
 }
 
 function clipIdFor(ctx: FlatCtx, box: Box): string {
   const r = (v: number) => Math.round(v * 1e6) / 1e6;
-  const key = `${r(box.x0)},${r(box.y0)},${r(box.x1)},${r(box.y1)}`;
+  const cut = ctx.shapes.length > 0 ? `|${ctx.shapes.map((s) => s.key).join(',')}` : '';
+  const key = `${r(box.x0)},${r(box.y0)},${r(box.x1)},${r(box.y1)}${cut}`;
   let id = ctx.clipIds.get(key);
   if (!id) {
     id = `${ctx.prefix}-clip${ctx.clipIds.size + 1}`;
     ctx.clipIds.set(key, id);
-    ctx.clips.push({ id, x: box.x0, y: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 });
+    const clip: ShapedClipRect = { id, x: box.x0, y: box.y0, width: box.x1 - box.x0, height: box.y1 - box.y0 };
+    if (ctx.shapes.length > 0) clip.shapes = ctx.shapes.map((s) => s.shape);
+    ctx.clips.push(clip);
   }
   return id;
+}
+
+/** Is the outline one rectangle with level and upright sides? Then the box around it says it all. */
+function isLevelRectangle(commands: readonly PathCommand[]): boolean {
+  const pts: Array<[number, number]> = [];
+  for (const c of commands) {
+    if (c.op === 'C' || c.op === 'Q') return false;
+    if (c.op === 'Z') continue;
+    if (c.op === 'M' && pts.length > 0) return false;
+    pts.push([c.x, c.y]);
+  }
+  const eps = 1e-6;
+  const same = (a: number, b: number) => Math.abs(a - b) <= eps;
+  if (pts.length === 5 && same(pts[0][0], pts[4][0]) && same(pts[0][1], pts[4][1])) pts.pop();
+  if (pts.length !== 4) return false;
+  for (let i = 0; i < 4; i++) {
+    const p = pts[i];
+    const q = pts[(i + 1) % 4];
+    const level = same(p[1], q[1]);
+    const upright = same(p[0], q[0]);
+    if (level === upright) return false; // a slanted side, or a side of no length
+  }
+  return true;
+}
+
+/** The number that stands for a clip outline: the same outline gets the same number. */
+function shapeKeyFor(ctx: FlatCtx, commands: readonly PathCommand[], evenOdd: boolean): number {
+  const r = (v: number) => Math.round(v * 1e4) / 1e4;
+  let text = evenOdd ? 'e' : 'n';
+  for (const c of commands) {
+    text += c.op;
+    if (c.op === 'C') text += `${r(c.x1)},${r(c.y1)},${r(c.x2)},${r(c.y2)},`;
+    else if (c.op === 'Q') text += `${r(c.x1)},${r(c.y1)},`;
+    if (c.op !== 'Z') text += `${r(c.x)},${r(c.y)}`;
+  }
+  let key = ctx.shapeKeys.get(text);
+  if (key === undefined) {
+    key = ctx.shapeKeys.size + 1;
+    ctx.shapeKeys.set(text, key);
+  }
+  return key;
 }
 
 /**
@@ -509,6 +569,7 @@ function flattenImage(ctx: FlatCtx, item: VectorImageItem, m: Matrix2D, clip: Bo
 
 function flattenGroup(ctx: FlatCtx, item: VectorGroupItem, m: Matrix2D, clip: Box, opacity: number): void {
   let inner: Box | null = clip;
+  let shaped = false;
   if (item.clip) {
     const ct = item.clip.transform;
     if (ct && !isUsableMatrix(ct)) return;
@@ -518,9 +579,21 @@ function flattenGroup(ctx: FlatCtx, item: VectorGroupItem, m: Matrix2D, clip: Bo
     const bounds = pathCommandsBounds(cmds);
     if (!bounds) return;
     inner = intersectBox(clip, bounds);
+    if (inner && !isLevelRectangle(cmds)) {
+      const evenOdd = item.clip.fillRule === 'evenodd';
+      const key = shapeKeyFor(ctx, cmds, evenOdd);
+      // The same outline a second time cuts nothing more.
+      if (!ctx.shapes.some((s) => s.key === key)) {
+        const shape: ClipShape = { commands: cmds };
+        if (evenOdd) shape.evenOdd = true;
+        ctx.shapes.push({ key, shape });
+        shaped = true;
+      }
+    }
   }
   if (!inner) return;
   for (const child of item.items ?? []) flattenItem(ctx, child, m, inner, opacity);
+  if (shaped) ctx.shapes.pop();
 }
 
 function flattenItem(ctx: FlatCtx, item: VectorItem, parent: Matrix2D, clip: Box, parentOpacity: number): void {
@@ -560,6 +633,8 @@ export function flattenVectorNode(node: SceneVectorNode, opts: FlattenVectorOpti
     clips: [],
     clipIds: new Map(),
     prefix: opts.idPrefix ?? `vec${safeId ? `-${safeId}` : ''}-${flattenCounter}`,
+    shapes: [],
+    shapeKeys: new Map(),
   };
   const placement = vectorPlacementMatrix(node);
   if (!placement || !node.drawing) return { nodes: [], clips: [] };

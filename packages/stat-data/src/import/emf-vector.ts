@@ -13,6 +13,14 @@
  * whose text is stored as glyph numbers of an unknown font, are refused with a clear message, so
  * the caller can use another form of the picture instead of a wrong drawing.
  *
+ * Two things are read more exactly than the file states them:
+ * - The frame. Programs frame a copy by the outlines of its shapes and leave the pen out, so a
+ *   line along the edge would be cut down its middle (Canvas does this on every copy). The
+ *   drawing's frame is widened by what the pens of the shapes at its edge need.
+ * - A shaded fill. Canvas draws one as a small picture cut out by a list of screen-pixel
+ *   rectangles, right after tracing the shape itself without drawing it. The picture is cut out
+ *   by that shape, not by the staircase.
+ *
  * Reference: Microsoft [MS-EMF]. Pure TypeScript, no DOM.
  */
 import {
@@ -309,6 +317,12 @@ class EmfPlayer {
   private chain: { item: VectorPathItem; x: number; y: number; pen: Pen; key: string } | null = null;
   /** A mask waiting for the picture it cuts out (the two-step Windows transparency). */
   private mask: { at: string; bmp: Bitmap; place: Matrix2D } | null = null;
+  /**
+   * A shape that was traced and thrown away without being drawn. A program does that to work
+   * out the screen pixels the shape covers, which it then clips by; the shape itself is the
+   * better clip.
+   */
+  private traced: { commands: PathCommand[]; rule: 'nonzero' | 'evenodd' } | null = null;
 
   constructor(
     private readonly mmPerPx: [number, number],
@@ -395,6 +409,7 @@ class EmfPlayer {
     }
     this.groupItems.push(item);
     this.drawn += 1;
+    this.traced = null;
   }
 
   private stroke(): VectorStroke | null {
@@ -616,6 +631,7 @@ class EmfPlayer {
     this.path = [];
     this.pathTexts = [];
     this.pathOpen = false;
+    this.traced = null;
   }
 
   private finished: PathCommand[] = [];
@@ -645,6 +661,7 @@ class EmfPlayer {
   }
 
   discardPath(): void {
+    this.traced = this.path === null && this.finished.length > 0 ? { commands: this.finished, rule: this.st.polyFill } : null;
     this.path = null;
     this.finished = [];
     this.pathTexts = [];
@@ -701,6 +718,25 @@ class EmfPlayer {
       return;
     }
     const [kx, ky] = this.mmPerPx;
+    const traced = this.traced;
+    this.traced = null;
+    if (traced && rects.length > 1 && (mode === 1 || mode === 5)) {
+      // The rectangles are the screen pixels of the shape traced just before: the same box, to
+      // within a pixel or two. Then the shape is what is meant.
+      const shape = boxOfCommands(traced.commands);
+      const px = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const r of rects) {
+        px.x0 = Math.min(px.x0, r[0] * kx);
+        px.y0 = Math.min(px.y0, r[1] * ky);
+        px.x1 = Math.max(px.x1, r[2] * kx);
+        px.y1 = Math.max(px.y1, r[3] * ky);
+      }
+      const near = (a: number, b: number, k: number) => Math.abs(a - b) <= 2 * k;
+      if (shape && near(shape.x0, px.x0, kx) && near(shape.x1, px.x1, kx) && near(shape.y0, px.y0, ky) && near(shape.y1, px.y1, ky)) {
+        this.addClip(traced.commands, traced.rule, mode);
+        return;
+      }
+    }
     const all = rects.flatMap((r) => rectCommands(r[0] * kx, r[1] * ky, (r[2] - r[0]) * kx, (r[3] - r[1]) * ky));
     this.addClip(all.length > 0 ? all : rectCommands(this.frame.x - 1, this.frame.y - 1, 0, 0), 'nonzero', mode);
   }
@@ -1393,6 +1429,219 @@ function screenPixelSize(app: string | undefined, device: readonly number[], mmP
   return [SCREEN_PX_MM, SCREEN_PX_MM];
 }
 
+// ---------------------------------------------------------------------------------------------
+// The frame
+// ---------------------------------------------------------------------------------------------
+
+interface Box {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+
+const noBox = (): Box => ({ x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity });
+const isBox = (b: Box) => b.x1 >= b.x0 && b.y1 >= b.y0;
+
+function addPoint(b: Box, x: number, y: number): void {
+  if (!Number.isFinite(x) || !Number.isFinite(y)) return;
+  if (x < b.x0) b.x0 = x;
+  if (y < b.y0) b.y0 = y;
+  if (x > b.x1) b.x1 = x;
+  if (y > b.y1) b.y1 = y;
+}
+
+/** The outlines of a path as runs of points, curves in short pieces. */
+function outlinesOf(commands: readonly PathCommand[], m: Matrix2D): Array<{ pts: Array<[number, number]>; closed: boolean }> {
+  const out: Array<{ pts: Array<[number, number]>; closed: boolean }> = [];
+  let cur: Array<[number, number]> = [];
+  let at: [number, number] = [0, 0];
+  const end = (closed: boolean) => {
+    if (cur.length > 1) out.push({ pts: cur, closed });
+    cur = [];
+  };
+  const PIECES = 16;
+  for (const c of commands) {
+    if (c.op === 'Z') {
+      const first = cur[0];
+      end(true);
+      if (first) at = first;
+      continue;
+    }
+    const to = applyMatrix2D(m, c.x, c.y);
+    if (c.op === 'M') {
+      end(false);
+      cur = [to];
+    } else {
+      if (cur.length === 0) cur = [at];
+      if (c.op === 'L') {
+        cur.push(to);
+      } else {
+        const q = applyMatrix2D(m, c.x1, c.y1);
+        const c1: [number, number] = c.op === 'C' ? q : [at[0] + (2 / 3) * (q[0] - at[0]), at[1] + (2 / 3) * (q[1] - at[1])];
+        const c2: [number, number] = c.op === 'C' ? applyMatrix2D(m, c.x2, c.y2) : [to[0] + (2 / 3) * (q[0] - to[0]), to[1] + (2 / 3) * (q[1] - to[1])];
+        for (let i = 1; i <= PIECES; i++) {
+          const t = i / PIECES;
+          const u = 1 - t;
+          cur.push([
+            u * u * u * at[0] + 3 * u * u * t * c1[0] + 3 * u * t * t * c2[0] + t * t * t * to[0],
+            u * u * u * at[1] + 3 * u * u * t * c1[1] + 3 * u * t * t * c2[1] + t * t * t * to[1],
+          ]);
+        }
+      }
+    }
+    at = to;
+  }
+  end(false);
+  return out;
+}
+
+/** The box of a path's outlines, without its pen. Null when it draws nothing. */
+function boxOfCommands(commands: readonly PathCommand[], m: Matrix2D = IDENTITY_MATRIX): Box | null {
+  const b = noBox();
+  for (const o of outlinesOf(commands, m)) for (const [x, y] of o.pts) addPoint(b, x, y);
+  return isBox(b) ? b : null;
+}
+
+/**
+ * The box a pen covers when it draws these outlines: half its width to either side of every
+ * piece, and beyond a line's end or around a corner only as far as its ends and corners go (a
+ * flat end adds nothing, a round one half the width, a pointed corner its point).
+ */
+function boxOfPen(commands: readonly PathCommand[], m: Matrix2D, stroke: VectorStroke): Box {
+  const b = noBox();
+  const half = (stroke.width / 2) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2]));
+  const cap = stroke.lineCap ?? 'butt';
+  const join = stroke.lineJoin ?? 'miter';
+  const limit = stroke.miterLimit ?? 10;
+  const around = (p: readonly [number, number]) => {
+    addPoint(b, p[0] - half, p[1] - half);
+    addPoint(b, p[0] + half, p[1] + half);
+  };
+  for (const { pts: all, closed } of outlinesOf(commands, m)) {
+    // Pieces of no length have no direction.
+    const pts = all.filter((p, i) => i === 0 || Math.hypot(p[0] - all[i - 1][0], p[1] - all[i - 1][1]) > 1e-9);
+    if (closed && pts.length > 1 && Math.hypot(pts[0][0] - pts[pts.length - 1][0], pts[0][1] - pts[pts.length - 1][1]) <= 1e-9) pts.pop();
+    if (pts.length < 2) {
+      if (pts.length === 1 && cap !== 'butt') around(pts[0]);
+      continue;
+    }
+    const n = pts.length;
+    const pieces = closed ? n : n - 1;
+    const dir = (i: number): [number, number] => {
+      const p = pts[i % n];
+      const q = pts[(i + 1) % n];
+      const len = Math.hypot(q[0] - p[0], q[1] - p[1]);
+      return [(q[0] - p[0]) / len, (q[1] - p[1]) / len];
+    };
+    for (let i = 0; i < pieces; i++) {
+      const p = pts[i];
+      const q = pts[(i + 1) % n];
+      const [dx, dy] = dir(i);
+      for (const e of [p, q]) {
+        addPoint(b, e[0] - dy * half, e[1] + dx * half);
+        addPoint(b, e[0] + dy * half, e[1] - dx * half);
+      }
+    }
+    // Corners.
+    for (let i = closed ? 0 : 1; i < (closed ? n : n - 1); i++) {
+      const v = pts[i];
+      if (join === 'round') {
+        around(v);
+      } else if (join === 'miter') {
+        const a = dir((i - 1 + n) % n);
+        const c = dir(i);
+        const cos = -(a[0] * c[0] + a[1] * c[1]); // of the angle between the two pieces
+        const sinHalf = Math.sqrt(Math.max(0, (1 - cos) / 2));
+        if (sinHalf > 1e-6 && 1 / sinHalf <= limit) {
+          // The point lies on the outer side, along the bisector, half / sin(angle / 2) away.
+          let bx = a[0] - c[0];
+          let by = a[1] - c[1];
+          const len = Math.hypot(bx, by);
+          if (len > 1e-9) {
+            bx /= len;
+            by /= len;
+            addPoint(b, v[0] + (bx * half) / sinHalf, v[1] + (by * half) / sinHalf);
+          }
+        }
+      }
+    }
+    // Ends.
+    if (!closed && cap !== 'butt') {
+      const first = dir(0);
+      const last = dir(n - 2);
+      const ends: Array<[readonly [number, number], [number, number]]> = [
+        [pts[0], [-first[0], -first[1]]],
+        [pts[n - 1], last],
+      ];
+      for (const [p, d] of ends) {
+        if (cap === 'round') around(p);
+        else {
+          addPoint(b, p[0] + d[0] * half - d[1] * half, p[1] + d[1] * half + d[0] * half);
+          addPoint(b, p[0] + d[0] * half + d[1] * half, p[1] + d[1] * half - d[0] * half);
+        }
+      }
+    }
+  }
+  return b;
+}
+
+/**
+ * The frame, widened by what the pens of the shapes inside it need. A shape counts when its own
+ * outline lies within the frame, give or take the screen pixel (`slack`) frames are rounded to:
+ * then the frame was drawn around it, and only its pen is missing. What reaches further out was
+ * left out of the frame by the program and stays cut. Text is not measured: its width depends
+ * on the font.
+ */
+function frameWithPens(
+  frame: { x: number; y: number; width: number; height: number },
+  items: readonly VectorItem[],
+  slack: number,
+): { x: number; y: number; width: number; height: number } {
+  const f: Box = { x0: frame.x, y0: frame.y, x1: frame.x + frame.width, y1: frame.y + frame.height };
+  const out: Box = { ...f };
+  const inside = (b: Box) => b.x0 >= f.x0 - slack && b.y0 >= f.y0 - slack && b.x1 <= f.x1 + slack && b.y1 <= f.y1 + slack;
+  const walk = (list: readonly VectorItem[], parent: Matrix2D, within: Box | null): void => {
+    for (const item of list) {
+      const m = item.transform ? multiplyMatrix2D(parent, item.transform) : parent;
+      if (item.type === 'group') {
+        let clip = within;
+        if (item.clip) {
+          const c = boxOfCommands(item.clip.commands, item.clip.transform ? multiplyMatrix2D(m, item.clip.transform) : m);
+          if (!c) continue;
+          clip = clip ? { x0: Math.max(clip.x0, c.x0), y0: Math.max(clip.y0, c.y0), x1: Math.min(clip.x1, c.x1), y1: Math.min(clip.y1, c.y1) } : c;
+          if (!isBox(clip)) continue;
+        }
+        walk(item.items, m, clip);
+        continue;
+      }
+      let shape: Box | null = null;
+      let ink: Box | null = null;
+      if (item.type === 'path') {
+        shape = boxOfCommands(item.commands, m);
+        ink = shape && item.stroke && item.stroke.width > 0 ? boxOfPen(item.commands, m, item.stroke) : shape;
+      } else if (item.type === 'image') {
+        shape = noBox();
+        for (const x of [item.x, item.x + item.width]) for (const y of [item.y, item.y + item.height]) addPoint(shape, ...applyMatrix2D(m, x, y));
+        ink = shape;
+      }
+      if (!shape || !ink || !isBox(ink) || !inside(shape)) continue;
+      if (within) ink = { x0: Math.max(ink.x0, within.x0), y0: Math.max(ink.y0, within.y0), x1: Math.min(ink.x1, within.x1), y1: Math.min(ink.y1, within.y1) };
+      if (!isBox(ink)) continue;
+      out.x0 = Math.min(out.x0, ink.x0);
+      out.y0 = Math.min(out.y0, ink.y0);
+      out.x1 = Math.max(out.x1, ink.x1);
+      out.y1 = Math.max(out.y1, ink.y1);
+    }
+  };
+  walk(items, IDENTITY_MATRIX, null);
+  if (out.x0 === f.x0 && out.y0 === f.y0 && out.x1 === f.x1 && out.y1 === f.y1) return frame;
+  // Outwards to the stored precision, so rounding cuts nothing off again.
+  const x = Math.floor(out.x0 * 1e4) / 1e4;
+  const y = Math.floor(out.y0 * 1e4) / 1e4;
+  return { x, y, width: Math.ceil((out.x1 - x) * 1e4) / 1e4, height: Math.ceil((out.y1 - y) * 1e4) / 1e4 };
+}
+
 /** Convert an enhanced metafile into a vector drawing, in millimetres. */
 export function importEmfAsVectorDrawing(bytes: Uint8Array): ImportedVector {
   if (!isEmf(bytes)) throw new VectorImportError('not-emf', 'This file is not a Windows metafile (EMF).');
@@ -1454,6 +1703,7 @@ export function importEmfAsVectorDrawing(bytes: Uint8Array): ImportedVector {
   }
   if (damaged > 0) player.warn('Part of the metafile is damaged and was left out');
 
+  frame = frameWithPens(frame, player.items, Math.max(mmPerPx[0], mmPerPx[1]));
   const drawing: VectorDrawing = {
     viewBox: { x: round4(frame.x), y: round4(frame.y), width: round4(frame.width), height: round4(frame.height) },
     intrinsicWidthMm: round4(frame.width),

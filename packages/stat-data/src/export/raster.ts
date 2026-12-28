@@ -43,7 +43,7 @@ import { bytesToBase64, decodeImage, parseDataUri, type DecodedImage } from '../
 import { sceneImagePlacement } from './pdf.js';
 import { encodeRgbaToJpeg } from './jpeg-encode.js';
 import { withoutAccent } from './text-runs.js';
-import { flattenVectorNode, type FilledPathNode, type PlacedImageNode } from './vector-raster.js';
+import { flattenVectorNode, type ClipShape, type FilledPathNode, type PlacedImageNode } from './vector-raster.js';
 
 export interface RasterizeOptions {
   /** Physical resolution in dots per inch. Default: 150 (300 or 600 for publication export). */
@@ -790,6 +790,155 @@ interface ClipBoxPx {
   y0: number;
   x1: number;
   y1: number;
+  /** How much of each pixel a clip that is not a rectangle lets through. */
+  mask?: ClipMaskPx;
+}
+
+/** Cover (0–255) of every pixel of a block of the canvas, row by row. */
+interface ClipMaskPx {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  cover: Uint8Array;
+}
+
+/** A clip mask larger than this is not made: the clip then cuts to its rectangle only. */
+const MAX_CLIP_MASK_PIXELS = 64_000_000;
+
+/**
+ * Walk the rows a shape of several outlines covers, calling `span` with each stretch of a row
+ * that is inside: by winding (an outline running the other way round inside another cuts a
+ * hole) or even-odd (every outline inside another does). One sample per row, taken at its
+ * middle; the ends of a stretch are exact. Edges are kept sorted by their top, so a shape of
+ * thousands of small outlines costs each row only the edges that cross it.
+ */
+function scanOutlines(
+  outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+  evenOdd: boolean,
+  rowFrom: number,
+  rowTo: number,
+  span: (py: number, from: number, to: number) => void,
+): void {
+  let most = 0;
+  for (const pts of outlines) if (pts.length >= 3) most += pts.length;
+  if (most === 0) return;
+  // Every edge, top end first; `turn` is +1 for an edge drawn downwards, -1 upwards.
+  const topX = new Float64Array(most);
+  const topY = new Float64Array(most);
+  const endX = new Float64Array(most);
+  const endY = new Float64Array(most);
+  const turn = new Int8Array(most);
+  let n = 0;
+  let minY = Infinity;
+  let maxY = -Infinity;
+  for (const pts of outlines) {
+    const len = pts.length;
+    if (len < 3) continue;
+    for (let i = 0, j = len - 1; i < len; j = i++) {
+      const xa = pts[j][0];
+      const ya = pts[j][1];
+      const xb = pts[i][0];
+      const yb = pts[i][1];
+      if (ya === yb || !Number.isFinite(xa + ya + xb + yb)) continue; // level edges cross no row
+      if (ya < yb) {
+        topX[n] = xa;
+        topY[n] = ya;
+        endX[n] = xb;
+        endY[n] = yb;
+        turn[n] = 1;
+      } else {
+        topX[n] = xb;
+        topY[n] = yb;
+        endX[n] = xa;
+        endY[n] = ya;
+        turn[n] = -1;
+      }
+      if (topY[n] < minY) minY = topY[n];
+      if (endY[n] > maxY) maxY = endY[n];
+      n += 1;
+    }
+  }
+  if (n < 2) return;
+  const order = new Uint32Array(n);
+  for (let i = 0; i < n; i++) order[i] = i;
+  order.sort((p, q) => topY[p] - topY[q]);
+
+  const yStart = Math.max(rowFrom, Math.floor(minY));
+  const yEnd = Math.min(rowTo, Math.ceil(maxY));
+  const live: number[] = []; // edges crossing the row
+  const hitX: number[] = [];
+  const hitTurn: number[] = [];
+  const rank: number[] = [];
+  let next = 0;
+  for (let py = yStart; py <= yEnd; py++) {
+    const scanY = py + 0.5;
+    while (next < n && topY[order[next]] <= scanY) live.push(order[next++]);
+    let kept = 0;
+    for (let k = 0; k < live.length; k++) {
+      const e = live[k];
+      if (endY[e] > scanY) live[kept++] = e;
+    }
+    live.length = kept;
+    if (kept < 2) continue;
+    hitX.length = kept;
+    hitTurn.length = kept;
+    rank.length = kept;
+    for (let k = 0; k < kept; k++) {
+      const e = live[k];
+      hitX[k] = topX[e] + ((scanY - topY[e]) * (endX[e] - topX[e])) / (endY[e] - topY[e]);
+      hitTurn[k] = turn[e];
+      rank[k] = k;
+    }
+    rank.sort((p, q) => hitX[p] - hitX[q]);
+    let winding = 0;
+    let from = 0;
+    for (let k = 0; k < kept; k++) {
+      const h = rank[k];
+      const was = evenOdd ? (winding & 1) !== 0 : winding !== 0;
+      winding += evenOdd ? 1 : hitTurn[h];
+      const now = evenOdd ? (winding & 1) !== 0 : winding !== 0;
+      if (!was && now) from = hitX[h];
+      else if (was && !now) span(py, from, hitX[h]);
+    }
+  }
+}
+
+/**
+ * The mask of a clip that is not a rectangle: for every pixel of the clip's rectangle, how much
+ * of it lies inside all of `shapes` (outlines in canvas pixels). Null when the rectangle holds
+ * no pixel, or more than a mask may take.
+ */
+function clipMaskOf(
+  shapes: ReadonlyArray<{ outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>; evenOdd: boolean }>,
+  box: ClipBoxPx,
+  canvasWidth: number,
+  canvasHeight: number,
+): ClipMaskPx | null {
+  const x = Math.max(0, Math.floor(box.x0));
+  const y = Math.max(0, Math.floor(box.y0));
+  const w = Math.min(canvasWidth, Math.ceil(box.x1)) - x;
+  const h = Math.min(canvasHeight, Math.ceil(box.y1)) - y;
+  if (!(w > 0 && h > 0) || w * h > MAX_CLIP_MASK_PIXELS) return null;
+  let cover: Uint8Array | null = null;
+  for (const shape of shapes) {
+    const one = new Uint8Array(w * h);
+    scanOutlines(shape.outlines, shape.evenOdd, y, y + h - 1, (py, from, to) => {
+      const row = (py - y) * w - x;
+      const x0 = Math.max(x, Math.floor(from));
+      const x1 = Math.min(x + w - 1, Math.ceil(to));
+      for (let px = x0; px <= x1; px++) {
+        const cov = Math.min(px + 1, to) - Math.max(px, from);
+        if (cov > 0) one[row + px] = Math.min(255, one[row + px] + Math.round(Math.min(1, cov) * 255));
+      }
+    });
+    if (cover) {
+      for (let i = 0; i < one.length; i++) cover[i] = Math.round((cover[i] * one[i]) / 255);
+    } else {
+      cover = one;
+    }
+  }
+  return cover ? { x, y, w, h, cover } : null;
 }
 
 class SoftwareCanvas {
@@ -812,7 +961,18 @@ class SoftwareCanvas {
   blendPixel(x: number, y: number, r: number, g: number, b: number, alpha: number, clip?: ClipBoxPx): void {
     if (alpha <= 0.002) return;
     if (x < 0 || y < 0 || x >= this.width || y >= this.height) return;
-    if (clip && (x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1)) return;
+    if (clip) {
+      if (x < clip.x0 || x >= clip.x1 || y < clip.y0 || y >= clip.y1) return;
+      const mask = clip.mask;
+      if (mask) {
+        const c = mask.cover[(y - mask.y) * mask.w + (x - mask.x)];
+        if (!c) return;
+        if (c < 255) {
+          alpha = (alpha >= 1 ? 1 : alpha) * (c / 255);
+          if (alpha <= 0.002) return;
+        }
+      }
+    }
     const a = alpha >= 1 ? 1 : alpha;
     const off = (y * this.width + x) * 4;
     if (a >= 0.998) {
@@ -1009,8 +1169,7 @@ class SoftwareCanvas {
    * (the counter of an outlined letter, a ring) where the fill rule says so: by winding
    * (SVG's default: an outline running the other way round cuts a hole) or even-odd (every
    * outline inside another does). One sample per row, exact cover along the row, as
-   * `fillPolygon`. Edges are kept sorted by their top, so a shape of thousands of small
-   * outlines costs each row only the edges that cross it.
+   * `fillPolygon`.
    */
   fillPolygons(
     outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
@@ -1019,101 +1178,21 @@ class SoftwareCanvas {
     clip?: ClipBoxPx,
     evenOdd = false,
   ): void {
-    let most = 0;
-    for (const pts of outlines) if (pts.length >= 3) most += pts.length;
-    if (most === 0) return;
-    // Every edge, top end first; `turn` is +1 for an edge drawn downwards, -1 upwards.
-    const topX = new Float64Array(most);
-    const topY = new Float64Array(most);
-    const endX = new Float64Array(most);
-    const endY = new Float64Array(most);
-    const turn = new Int8Array(most);
-    let n = 0;
-    let minY = Infinity;
-    let maxY = -Infinity;
-    for (const pts of outlines) {
-      const len = pts.length;
-      if (len < 3) continue;
-      for (let i = 0, j = len - 1; i < len; j = i++) {
-        const xa = pts[j][0];
-        const ya = pts[j][1];
-        const xb = pts[i][0];
-        const yb = pts[i][1];
-        if (ya === yb || !Number.isFinite(xa + ya + xb + yb)) continue; // level edges cross no row
-        if (ya < yb) {
-          topX[n] = xa;
-          topY[n] = ya;
-          endX[n] = xb;
-          endY[n] = yb;
-          turn[n] = 1;
-        } else {
-          topX[n] = xb;
-          topY[n] = yb;
-          endX[n] = xa;
-          endY[n] = ya;
-          turn[n] = -1;
-        }
-        if (topY[n] < minY) minY = topY[n];
-        if (endY[n] > maxY) maxY = endY[n];
-        n += 1;
-      }
-    }
-    if (n < 2) return;
-    const order = new Uint32Array(n);
-    for (let i = 0; i < n; i++) order[i] = i;
-    order.sort((p, q) => topY[p] - topY[q]);
-
-    let yStart = Math.max(0, Math.floor(minY));
-    let yEnd = Math.min(this.height - 1, Math.ceil(maxY));
+    let yStart = 0;
+    let yEnd = this.height - 1;
     if (clip) {
       yStart = Math.max(yStart, Math.floor(clip.y0));
       yEnd = Math.min(yEnd, Math.ceil(clip.y1));
     }
-    const live: number[] = []; // edges crossing the row
-    const hitX: number[] = [];
-    const hitTurn: number[] = [];
-    const rank: number[] = [];
-    let next = 0;
-    for (let py = yStart; py <= yEnd; py++) {
-      const scanY = py + 0.5;
-      while (next < n && topY[order[next]] <= scanY) live.push(order[next++]);
-      let kept = 0;
-      for (let k = 0; k < live.length; k++) {
-        const e = live[k];
-        if (endY[e] > scanY) live[kept++] = e;
+    const last = this.width - 1;
+    scanOutlines(outlines, evenOdd, yStart, yEnd, (py, from, to) => {
+      const x0 = Math.max(0, Math.floor(from));
+      const x1 = Math.min(last, Math.ceil(to));
+      for (let px = x0; px <= x1; px++) {
+        const cov = Math.min(px + 1, to) - Math.max(px, from);
+        if (cov > 0) this.blendPixel(px, py, rgb[0], rgb[1], rgb[2], alpha * Math.min(1, cov), clip);
       }
-      live.length = kept;
-      if (kept < 2) continue;
-      hitX.length = kept;
-      hitTurn.length = kept;
-      rank.length = kept;
-      for (let k = 0; k < kept; k++) {
-        const e = live[k];
-        hitX[k] = topX[e] + ((scanY - topY[e]) * (endX[e] - topX[e])) / (endY[e] - topY[e]);
-        hitTurn[k] = turn[e];
-        rank[k] = k;
-      }
-      rank.sort((p, q) => hitX[p] - hitX[q]);
-      let winding = 0;
-      let from = 0;
-      for (let k = 0; k < kept; k++) {
-        const h = rank[k];
-        const was = evenOdd ? (winding & 1) !== 0 : winding !== 0;
-        winding += evenOdd ? 1 : hitTurn[h];
-        const now = evenOdd ? (winding & 1) !== 0 : winding !== 0;
-        if (!was && now) {
-          from = hitX[h];
-        } else if (was && !now) {
-          const to = hitX[h];
-          const x0 = Math.max(0, Math.floor(from));
-          const x1 = Math.min(this.width - 1, Math.ceil(to));
-          for (let px = x0; px <= x1; px++) {
-            const cov = Math.min(px + 1, to) - Math.max(px, from);
-            if (cov > 0) this.blendPixel(px, py, rgb[0], rgb[1], rgb[2], alpha * Math.min(1, cov), clip);
-          }
-        }
-      }
-    }
+    });
   }
 
   /** Scanline polygon fill (even-odd rule). */
@@ -1439,6 +1518,13 @@ class SoftwareCanvas {
   }
 }
 
+/** A clip as the canvas uses it, with the outlines (mm) of a clip that is not a rectangle. */
+interface ClipEntry extends ClipBoxPx {
+  shapes?: readonly ClipShape[];
+  /** Its masks, by where the clip is drawn. */
+  masks?: Map<string, ClipMaskPx | null>;
+}
+
 /** Flatten SVG PathCommands into subpaths (polylines) with Bezier tessellation. */
 function flattenPathCommands(
   commands: readonly PathCommand[],
@@ -1564,8 +1650,25 @@ export function rasterizeScene(
   const bgRgb = hexToRgb(doc.backgroundColor ?? '#FFFFFF');
   const canvas = new SoftwareCanvas(renderW, renderH, bgRgb);
 
-  const clipMap = new Map<string, ClipBoxPx>();
+  const clipMap = new Map<string, ClipEntry>();
   const clipMmMap = new Map<string, { x: number; y: number; width: number; height: number }>();
+  /** The mask of a clip with outlines, where the clip is drawn moved by (ox, oy) mm. */
+  const maskOf = (entry: ClipEntry, box: ClipBoxPx, ox: number, oy: number): ClipMaskPx | undefined => {
+    if (!entry.shapes || entry.shapes.length === 0) return undefined;
+    const key = `${ox},${oy}`;
+    entry.masks ??= new Map();
+    let mask = entry.masks.get(key);
+    if (mask === undefined) {
+      mask = clipMaskOf(
+        entry.shapes.map((s) => ({ outlines: flattenPathCommands(s.commands, ox, oy, pxPerMm).map((sp) => sp.points), evenOdd: s.evenOdd === true })),
+        box,
+        canvas.width,
+        canvas.height,
+      );
+      entry.masks.set(key, mask);
+    }
+    return mask ?? undefined;
+  };
   for (const c of doc.clips ?? []) {
     clipMap.set(c.id, {
       x0: c.x * pxPerMm,
@@ -1623,6 +1726,7 @@ export function rasterizeScene(
           y1: rawClip.y1 + clipOy * pxPerMm,
         }
       : undefined;
+    if (ownClip && rawClip) ownClip.mask = maskOf(rawClip, ownClip, clipOx, clipOy);
     const clip = ownClip ?? inheritedClip;
 
     switch (node.kind) {
@@ -1840,6 +1944,7 @@ export function rasterizeScene(
             y0: c.y * pxPerMm,
             x1: (c.x + c.width) * pxPerMm,
             y1: (c.y + c.height) * pxPerMm,
+            shapes: c.shapes,
           });
         }
         for (const child of flat.nodes) {
