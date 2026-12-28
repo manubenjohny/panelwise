@@ -288,6 +288,7 @@ export function MenuBar({ right }: { right?: ReactNode }) {
         },
         { separator: true },
         { label: 'Dark Mode', checked: s.theme === 'dark', onSelect: () => s.setTheme(s.theme === 'dark' ? 'light' : 'dark') },
+        { label: 'Colorful Interface', checked: s.look === 'colour', onSelect: () => s.setLook(s.look === 'colour' ? 'plain' : 'colour') },
         {
           label: 'Interface Font',
           submenu: fonts.map((f) => ({

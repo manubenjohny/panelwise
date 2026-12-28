@@ -59,6 +59,7 @@ function RibbonButton({
     <button
       type="button"
       className={`pr-btn ${active ? 'active' : ''}`}
+      data-icon={icon}
       title={title}
       aria-label={ariaLabel ?? label}
       aria-pressed={ariaPressed}

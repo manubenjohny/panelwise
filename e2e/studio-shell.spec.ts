@@ -550,6 +550,58 @@ for (const [width, height] of [
 }
 
 // ============================================================================
+// 3b. Colour: one colour per kind of sheet, and the switch that takes it away
+// ============================================================================
+
+test.describe('Colour in the interface', () => {
+  test('each kind of sheet has its colour, and View ▸ Colorful Interface switches it off and is remembered', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
+    const studio = page.locator(STUDIO);
+    const iconOf = (testId: string) => page.getByTestId(testId).locator('.pr-btn-icon');
+    const GRAPH = 'rgb(200, 84, 27)';
+    const DATA = 'rgb(31, 111, 191)';
+    const INK = 'rgb(58, 58, 66)';
+
+    // Coloured from the start: the toolbar's Data and Graph buttons, and the sheet on screen.
+    await expect(studio).toHaveAttribute('data-look', 'colour');
+    await expect(studio).toHaveAttribute('data-sheet', 'graphs');
+    await expect(iconOf('workflow-step-data')).toHaveCSS('color', DATA);
+    await expect(iconOf('workflow-step-plot')).toHaveCSS('color', GRAPH);
+    const current = page.locator('.pn-row.active');
+    await expect(current).toHaveCount(1);
+    expect(await current.evaluate((el) => getComputedStyle(el).boxShadow)).toContain(GRAPH);
+    // The paper a graph is drawn on stays white whatever is around it.
+    await expect(page.getByTestId('paper-sheet')).toHaveCSS('background-color', 'rgb(255, 255, 255)');
+
+    // The data table is the blue kind.
+    await clickMenu(page, 'Window', 'Go to Data Table');
+    await expect(studio).toHaveAttribute('data-sheet', 'tables');
+    expect(await page.locator('.pn-row.active').evaluate((el) => getComputedStyle(el).boxShadow)).toContain(DATA);
+
+    // Switched off: ink and grey, as before.
+    await clickMenu(page, 'View', 'Colorful Interface');
+    await expect(studio).toHaveAttribute('data-look', 'plain');
+    await expect(iconOf('workflow-step-data')).toHaveCSS('color', 'rgb(17, 17, 20)');
+    await expect(iconOf('workflow-step-plot')).toHaveCSS('color', INK);
+
+    // Remembered after a reload, and shown unticked in the menu.
+    await page.reload();
+    await waitForDagSettled(page);
+    await expect(studio).toHaveAttribute('data-look', 'plain');
+    await page.getByTestId('menu-view').click();
+    await expect(
+      page.getByTestId('menu-bar').locator('.pm-menu [role="menuitem"]', { hasText: 'Colorful Interface' }),
+    ).toHaveAttribute('aria-checked', 'false');
+    await page.keyboard.press('Escape');
+
+    // And back on.
+    await clickMenu(page, 'View', 'Colorful Interface');
+    await expect(studio).toHaveAttribute('data-look', 'colour');
+    await expect(iconOf('workflow-step-plot')).toHaveCSS('color', GRAPH);
+  });
+});
+
+// ============================================================================
 // 4. Canvas tool pills fit inside the canvas (split from the old layout check)
 // ============================================================================
 

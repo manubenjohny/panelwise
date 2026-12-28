@@ -546,7 +546,7 @@ export function NavigatorSidebar() {
   const diagCount = s.snapshot.diagnostics.filter((d) => !s.dismissedGuardrails.has(d.id)).length;
 
   const folderHeader = (key: string, label: string, count: number, icon: IconName, onAdd?: () => void, addTitle?: string) => (
-    <div className="pn-folder">
+    <div className="pn-folder" data-kind={key}>
       <button
         type="button"
         className="pn-folder-toggle"

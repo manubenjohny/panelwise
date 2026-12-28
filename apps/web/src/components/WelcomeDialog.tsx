@@ -61,8 +61,9 @@ const KIND_LAYOUT: Partial<Record<TableKind, string>> = {
 type YMode = 'single' | 'replicates' | 'summary';
 type SummaryFormat = Exclude<SubcolumnFormat, 'replicates' | 'mean_ci_n'>;
 
-const TEAL = '#3a3a42';
-const ORANGE = '#a1a1aa';
+// The two series of the small graph pictures: grey in the plain look, coloured by colour.css otherwise.
+const TEAL = 'var(--thumb-a, #3a3a42)';
+const ORANGE = 'var(--thumb-b, #a1a1aa)';
 
 function GraphThumb({ kind }: { kind: TableKind }) {
   const axis = <path d="M14 6V62H112" stroke="#888" strokeWidth="1" strokeLinecap="round" fill="none" />;

@@ -113,6 +113,8 @@ import {
 export type StudioSection = 'tables' | 'transforms' | 'analyses' | 'graphs' | 'layouts' | 'traces';
 export type ThemeMode = 'light' | 'dark';
 export type FontPreset = 'native' | 'plex' | 'source' | 'publication';
+/** How the interface is coloured: each kind of sheet in its own colour, or ink and grey only. */
+export type InterfaceLook = 'colour' | 'plain';
 
 export type InspectorSectionId =
   | 'representation'
@@ -249,6 +251,7 @@ const STORAGE_WS_BEFORE_REPAIR_KEY = 'sigcurve:workspace:v1:as-saved';
 const STORAGE_PROJECT_FILE_KEY = 'sigcurve:project-file-name:v1';
 const STORAGE_THEME_KEY = 'sigcurve:theme';
 const STORAGE_FONT_KEY = 'sigcurve:font-preset';
+const STORAGE_LOOK_KEY = 'panelwise:interface-look';
 const STORAGE_INSPECTOR_KEY = 'sigcurve:inspector-open:v1';
 const STORAGE_SPLIT_VIEW_KEY = 'sigcurve:split-view:v1';
 const STORAGE_SPLIT_RATIO_KEY = 'sigcurve:split-ratio:v1';
@@ -770,6 +773,14 @@ export function getInitialTheme(): ThemeMode {
   }
   const saved = readStorage(STORAGE_THEME_KEY);
   return saved === 'dark' ? 'dark' : 'light';
+}
+
+export function getInitialLook(): InterfaceLook {
+  if (typeof window !== 'undefined') {
+    const asked = new URLSearchParams(window.location.search).get('look');
+    if (asked === 'plain' || asked === 'colour') return asked;
+  }
+  return readStorage(STORAGE_LOOK_KEY) === 'plain' ? 'plain' : 'colour';
 }
 
 export function getInitialFontPreset(): FontPreset {
@@ -1460,6 +1471,8 @@ export interface StudioContextValue {
   setTheme: (mode: ThemeMode) => void;
   fontPreset: FontPreset;
   setFontPreset: (preset: FontPreset) => void;
+  look: InterfaceLook;
+  setLook: (look: InterfaceLook) => void;
   cvdPreview: CvdSimulationMode;
   setCvdPreview: (mode: CvdSimulationMode) => void;
   dismissedGuardrails: ReadonlySet<string>;
@@ -1844,6 +1857,7 @@ export function StudioProvider({
 
   const [theme, setThemeState] = useState<ThemeMode>(() => getInitialTheme());
   const [fontPreset, setFontPresetState] = useState<FontPreset>(() => getInitialFontPreset());
+  const [look, setLookState] = useState<InterfaceLook>(() => getInitialLook());
   const [cvdPreview, setCvdPreview] = useState<CvdSimulationMode>('none');
   const [dismissedGuardrails, setDismissedGuardrails] = useState<Set<string>>(() => new Set());
 
@@ -1953,6 +1967,11 @@ export function StudioProvider({
     if (typeof document !== 'undefined') {
       document.documentElement.style.background = mode === 'dark' ? '#0c0c0e' : '#f4f4f2';
     }
+  }, []);
+
+  const setLook = useCallback((next: InterfaceLook) => {
+    setLookState(next);
+    writeStorage(STORAGE_LOOK_KEY, next);
   }, []);
 
   const setFontPreset = useCallback((preset: FontPreset) => {
@@ -4375,6 +4394,8 @@ export function StudioProvider({
       setTheme,
       fontPreset,
       setFontPreset,
+      look,
+      setLook,
       cvdPreview,
       setCvdPreview,
       dismissedGuardrails,
@@ -4506,6 +4527,8 @@ export function StudioProvider({
       setTheme,
       fontPreset,
       setFontPreset,
+      look,
+      setLook,
       cvdPreview,
       dismissedGuardrails,
       dismissGuardrail,

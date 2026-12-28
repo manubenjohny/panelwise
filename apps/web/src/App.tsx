@@ -797,6 +797,8 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
     <div
       className={appClasses}
       data-theme={s.theme}
+      data-look={s.look}
+      data-sheet={s.section}
       data-split-view={isSplitActive ? 'true' : undefined}
       data-agent-pulse={s.agentPulseActive ? 'true' : undefined}
       data-testid="sigcurve-studio"

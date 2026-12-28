@@ -27,6 +27,7 @@ import './styles/analysis-dialogs.css';
 import './styles/results-sheet.css';
 import './styles/plain.css';
 import './styles/welcome.css';
+import './styles/colour.css';
 import { App } from './App';
 import { drawPictureTextWithScreenFonts } from './store/canvasText';
 import { getInitialFontPreset, getInitialTheme } from './store/workspaceStore';
