@@ -778,9 +778,15 @@ export function figureTypography(layout: Pick<LayoutSpec, 'journalPreset'>): Typ
   return { ...DEFAULT_TYPOGRAPHY, fontFamily: preset?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily };
 }
 
+/** Extra space (mm) the figure keeps under panel letters and titles (`labelPaddingMm`, 0 to 20). */
+export function panelLabelPaddingMm(layout: Pick<LayoutSpec, 'labelPaddingMm'>): number {
+  const v = layout.labelPaddingMm;
+  return typeof v === 'number' && Number.isFinite(v) ? Math.max(0, Math.min(20, v)) : 0;
+}
+
 /** Height (mm) of the strip kept above a lettered panel when `reserveLabelSpace` is on. */
-export function panelLabelStripMm(layout: Pick<LayoutSpec, 'panelLabelFontSizePt' | 'reserveLabelSpace'>): number {
-  return layout.reserveLabelSpace ? layout.panelLabelFontSizePt * PT_TO_MM + 1.2 : 0;
+export function panelLabelStripMm(layout: Pick<LayoutSpec, 'panelLabelFontSizePt' | 'reserveLabelSpace' | 'labelPaddingMm'>): number {
+  return layout.reserveLabelSpace ? layout.panelLabelFontSizePt * PT_TO_MM + 1.2 + panelLabelPaddingMm(layout) : 0;
 }
 
 /** Black or white, whichever reads better on a colour. */
@@ -821,8 +827,9 @@ export function panelTitleBox(
   const size = t.fontSizePt ?? 8;
   const lines = wrapTextToWidthMm(t.text.trim(), size, w - (t.fill ? 2 : 0), { bold: t.bold !== false, maxLines: 6, ellipsis: true });
   const h = lines.length * size * PT_TO_MM * 1.2 + (t.fill ? 1.2 : 0.4);
-  const letterStrip = letter ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true }) : 0;
-  return { x: panel.xMm + left, y: panel.yMm, w, h, lines, stripMm: Math.max(h + 1, letterStrip) };
+  const pad = panelLabelPaddingMm(layout);
+  const letterStrip = letter ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true, labelPaddingMm: pad }) : 0;
+  return { x: panel.xMm + left, y: panel.yMm, w, h, lines, stripMm: Math.max(h + 1 + pad, letterStrip) };
 }
 
 function panelTitleNodes(panel: LayoutPanel, box: PanelTitleBox, typo: TypographySpec): SceneNode[] {
@@ -861,7 +868,9 @@ export function panelTopStripMm(layout: LayoutSpec, panel: LayoutPanel, letters:
   // micrograph would hide a black letter); graphs keep theirs in the margin unless asked.
   const kind = panel.content?.kind;
   const always = kind === 'image' || kind === 'diagram' || kind === 'molecule' || layout.reserveLabelSpace === true;
-  const letter = letters.get(panel.id) ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: always }) : 0;
+  const letter = letters.get(panel.id)
+    ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: always, labelPaddingMm: layout.labelPaddingMm })
+    : 0;
   return Math.max(letter, panelTitleBox(layout, panel, letters)?.stripMm ?? 0);
 }
 

@@ -529,8 +529,8 @@ function checkLetters(layout: LayoutSpec): FigureIssue[] {
       });
     }
   }
-  // Letters out of reading order (rows top to bottom, left to right in each row). A figure
-  // arranged by hand is lettered by place; a layout grid letters its cells in their own order.
+  // Letters out of reading order (rows top to bottom, left to right in each row). The letters
+  // follow the order of the list, which the user sets; this only points out a difference.
   if (lettered.length > 2) {
     const reading = panelsInReadingOrder(lettered).map((p) => p.id);
     const order = panelsInLetterOrder(layout)
@@ -543,7 +543,7 @@ function checkLetters(layout: LayoutSpec): FigureIssue[] {
         code: 'panel_letters',
         severity: 'note',
         message: 'Panel letters do not follow reading order',
-        detail: `Read row by row, the letters come as ${seq}.`,
+        detail: `Read row by row, the letters come as ${seq}. To change them, reorder the panels in the list beside the figure.`,
       });
     }
   }

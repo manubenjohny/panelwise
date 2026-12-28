@@ -12,7 +12,7 @@
 
 import type { LayoutPanel, LayoutSpec, LayoutTemplateCell, LayoutTemplateState } from '../schema/types.js';
 import { maxOfAll } from '../math/spread-safe.js';
-import { panelsInLetterOrder } from './multi-panel.js';
+import { panelsInLetterOrder, panelsInReadingOrder } from './multi-panel.js';
 
 export interface FigureLayoutTemplateCell {
   col: number;
@@ -376,7 +376,9 @@ function reflow(layout: LayoutSpec, state: LayoutTemplateState): LayoutSpec {
   const others = layout.panels
     .filter((p) => !placedIds.has(p.id))
     .map((p) => (isArrangeablePanel(p) ? { ...p, unplaced: true } : p));
-  return { ...layout, template: state, panels: [...placed, ...others] };
+  // A grid letters its cells in order: an order set by hand before is now the order of the cells.
+  const { letterOrder: _order, ...base } = layout;
+  return { ...base, template: state, panels: [...placed, ...others] };
 }
 
 /**
@@ -388,7 +390,7 @@ export function applyLayoutTemplate(
   template: FigureLayoutTemplate,
   options: ApplyLayoutTemplateOptions = {},
 ): LayoutSpec {
-  // In letter order, so a figure arranged by hand keeps its letters when it takes a grid.
+  // In letter order, so a figure reordered by hand keeps its letters when it takes a grid.
   const inOrder = panelsInLetterOrder(layout).filter(isArrangeablePanel);
   const candidates = [...inOrder.filter((p) => !p.unplaced), ...inOrder.filter((p) => p.unplaced)];
   const cells: LayoutTemplateCell[] = template.cells.map((c, i) => ({
@@ -419,6 +421,50 @@ export function reflowLayoutTemplate(layout: LayoutSpec): LayoutSpec {
     cells: layout.template.cells.map((c) => (c.panelId && !ids.has(c.panelId) ? { ...c, panelId: null } : c)),
   };
   return reflow(layout, state);
+}
+
+/** The same ids in the same order. */
+function sameOrder(a: readonly string[], b: readonly string[]): boolean {
+  return a.length === b.length && a.every((id, i) => id === b[i]);
+}
+
+/** A hand-arranged figure with its panels lettered in the order `ids`. */
+function withLetterOrder(layout: LayoutSpec, ids: string[]): LayoutSpec {
+  const { letterOrder: _order, ...rest } = layout;
+  // The order panels were added needs no note of its own.
+  return sameOrder(ids, layout.panels.map((p) => p.id)) ? rest : { ...rest, letterOrder: ids };
+}
+
+/**
+ * Give a panel another place in the order of the letters (the list beside the figure). `to`
+ * counts among the other panels. In a figure arranged by hand only the order changes: nothing
+ * moves on the page and what lies on top stays on top. A layout grid letters its cells in
+ * order, so there the panels move through the cells instead.
+ */
+export function placePanelInOrder(layout: LayoutSpec, panelId: string, to: number): LayoutSpec {
+  const order = panelsInLetterOrder(layout).map((p) => p.id);
+  if (!order.includes(panelId)) return layout;
+  const ids = order.filter((id) => id !== panelId);
+  ids.splice(Math.max(0, Math.min(ids.length, Math.round(to))), 0, panelId);
+  if (sameOrder(ids, order)) return layout;
+  const t = layout.template;
+  if (!t) return withLetterOrder(layout, ids);
+  const held = new Set(t.cells.map((c) => c.panelId).filter((id): id is string => Boolean(id)));
+  if (!held.has(panelId)) return layout; // set aside: it has no cell to move from
+  const next = ids.filter((id) => held.has(id));
+  let k = 0;
+  return reflow(layout, { ...t, cells: t.cells.map((c) => (c.panelId ? { ...c, panelId: next[k++]! } : c)) });
+}
+
+/**
+ * Letter the panels of a hand-arranged figure by where they sit: rows from the top, left to
+ * right in a row (`panelsInReadingOrder`); panels set aside come last. Done when the user asks
+ * for it, never by itself.
+ */
+export function orderPanelsByPlace(layout: LayoutSpec): LayoutSpec {
+  if (layout.template) return layout;
+  const ids = [...panelsInReadingOrder(layout.panels.filter((p) => !p.unplaced)), ...layout.panels.filter((p) => p.unplaced)].map((p) => p.id);
+  return sameOrder(ids, panelsInLetterOrder(layout).map((p) => p.id)) ? layout : withLetterOrder(layout, ids);
 }
 
 /** Swap two panels: their cells when the figure has a template, otherwise their rectangles. */

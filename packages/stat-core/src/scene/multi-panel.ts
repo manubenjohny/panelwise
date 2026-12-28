@@ -259,26 +259,31 @@ export function panelsInReadingOrder<T extends Pick<LayoutPanel, 'xMm' | 'yMm' |
 }
 
 /**
- * The panels of a figure in the order of their letters. A layout grid keeps `layout.panels` in
- * the order of its cells. A free arrangement is read by place (`panelsInReadingOrder`), so a
- * panel added or moved later takes the letter of where it sits; panels set aside come last.
- * The order of `layout.panels` itself stays the order panels are drawn in.
+ * The panels of a figure in the order of their letters, which is the order of the list beside
+ * the figure. A layout grid keeps `layout.panels` in the order of its cells. A figure arranged
+ * by hand is in the order panels were added, until the user reorders them (`letterOrder`):
+ * then the named panels come in that order and any other panel after them. Where a panel sits
+ * on the page plays no part. The order of `layout.panels` itself stays the order panels are
+ * drawn in.
  */
-export function panelsInLetterOrder<P extends Pick<LayoutPanel, 'xMm' | 'yMm' | 'heightMm' | 'unplaced'>>(layout: {
+export function panelsInLetterOrder<P extends Pick<LayoutPanel, 'id'>>(layout: {
   panels: readonly P[];
   template?: unknown;
+  letterOrder?: readonly string[];
 }): P[] {
-  if (layout.template) return [...layout.panels];
-  return [...panelsInReadingOrder(layout.panels.filter((p) => !p.unplaced)), ...layout.panels.filter((p) => p.unplaced)];
+  if (layout.template || !layout.letterOrder?.length) return [...layout.panels];
+  const rank = new Map(layout.letterOrder.map((id, i) => [id, i] as const));
+  const named = layout.panels.filter((p) => rank.has(p.id)).sort((a, b) => rank.get(a.id)! - rank.get(b.id)!);
+  return [...named, ...layout.panels.filter((p) => !rank.has(p.id))];
 }
 
 /**
- * Panel letters in reading order (`panelsInLetterOrder`, not z-order), shared by the rendered
+ * Panel letters in the order of the list (`panelsInLetterOrder`, not z-order), shared by the rendered
  * figure and the project navigator so the two always agree. Panels without a letter
  * map to `''`. With `forNavigation`, letters are produced even when the style is `'none'`.
  */
 export function layoutPanelLetters(
-  layout: Pick<LayoutSpec, 'panels' | 'panelLabelStyle' | 'template'>,
+  layout: Pick<LayoutSpec, 'panels' | 'panelLabelStyle' | 'template' | 'letterOrder'>,
   options: { forNavigation?: boolean } = {},
 ): Map<string, string> {
   const out = new Map<string, string>();

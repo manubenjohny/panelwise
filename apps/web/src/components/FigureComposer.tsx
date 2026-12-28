@@ -1767,6 +1767,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                 onReserveLabelSpace={(on) =>
                   updateSpacing({ reserveLabelSpace: on || undefined }, on ? 'Kept space for panel letters' : 'Letters drawn over panels')
                 }
+                onLabelPadding={(mm) =>
+                  updateSpacing({ labelPaddingMm: mm > 0 ? mm : undefined }, `Set the space below panel letters and titles to ${formatMm(mm)} mm`)
+                }
                 onGrid={(r, c) =>
                   applyTemplate(gridLayoutTemplate(r, c), { fitHeight: false, label: `Arranged as ${r} × ${c} grid` })
                 }

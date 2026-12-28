@@ -3172,10 +3172,23 @@ export interface LayoutSpec {
   alignAxes?: boolean;
   /** Keep a strip above each lettered panel for its letter instead of drawing over the content. */
   reserveLabelSpace?: boolean;
+  /**
+   * Extra space (mm) under a panel's letter and title before its content starts, wherever a
+   * panel keeps room for them (pictures and drawings always, graphs with `reserveLabelSpace`
+   * or a title). The panels keep their place and size; the content gives up the space.
+   */
+  labelPaddingMm?: number;
   /** Layout grid the panels were arranged with (absent: free arrangement). */
   template?: LayoutTemplateState;
   /** Recently applied layout template ids, most recent first. */
   recentTemplates?: string[];
+  /**
+   * A figure arranged by hand (no layout grid): panel ids in the order of their letters, as the
+   * user put them in the list. Panels not named follow, in the order they were added. Without
+   * it the letters follow the order panels were added. The order of `panels` is the order they
+   * are drawn in (what lies on top), which reordering the letters never changes.
+   */
+  letterOrder?: string[];
   /**
    * Re-space the figure when a picture is added or labels are put around it, so rows stay full
    * width and panels in a row share one height. On unless false. Cropping never does this: it

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { createDefaultLayoutSpec } from '@sigcurve/stat-core';
+import { createDefaultLayoutSpec, placePanelInOrder } from '@sigcurve/stat-core';
 import { buildStudioFixture } from '../src/store/fixtures';
 import {
   buildProjectTree,
@@ -88,15 +88,19 @@ describe('Project › Figures › Panels tree', () => {
   });
 });
 
-describe('a figure arranged by hand: the list follows the place of the panels', () => {
+describe('a figure arranged by hand: the list is in the order the user gives it', () => {
   const panel = (id: string, xMm: number, yMm: number) => ({ id, plotId: '', xMm, yMm, widthMm: 40, heightMm: 30 });
 
-  it('lists and letters panels by where they sit, not by when they were added', () => {
+  it('lists and letters panels in the order they were added, then in the order they are put in', () => {
     const ws = buildStudioFixture('showcase-multipanel');
     const layout = { ...createDefaultLayoutSpec({ id: 'L', name: 'By hand', journalPreset: 'nature-2col' }), panels: [panel('right', 90, 5), panel('below', 5, 40), panel('left', 5, 5)] };
-    const fig = buildProjectTree({ ...ws, layouts: [layout] }).figures[0]!;
-    expect(fig.panels.map((n) => `${n.label}:${n.panel.id}`)).toEqual(['a:left', 'b:right', 'c:below']);
-    expect(panelLetterIn(layout, 'below')).toBe('c');
+    const list = (l: typeof layout) => buildProjectTree({ ...ws, layouts: [l] }).figures[0]!.panels.map((n) => `${n.label}:${n.panel.id}`);
+    // Where a panel sits plays no part.
+    expect(list(layout)).toEqual(['a:right', 'b:below', 'c:left']);
+    const reordered = placePanelInOrder(layout, 'left', 0);
+    expect(list(reordered)).toEqual(['a:left', 'b:right', 'c:below']);
+    expect(panelLetterIn(reordered, 'below')).toBe('c');
+    expect(reordered.panels).toEqual(layout.panels);
   });
 });
 

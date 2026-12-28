@@ -83,7 +83,7 @@ describe('figure studio: composer pieces render', () => {
   it('spacing menu and panel properties render', () => {
     const l = figure();
     const spacing = renderToStaticMarkup(
-      <FigureSpacingMenu layout={l} onMargins={() => {}} onGap={() => {}} onReserveLabelSpace={() => {}} onGrid={() => {}} />,
+      <FigureSpacingMenu layout={l} onMargins={() => {}} onGap={() => {}} onReserveLabelSpace={() => {}} onLabelPadding={() => {}} onGrid={() => {}} />,
     );
     expect(spacing).toContain('Gap between panels');
     const props = renderToStaticMarkup(

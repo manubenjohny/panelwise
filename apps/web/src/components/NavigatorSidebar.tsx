@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import {
   countActiveExclusions,
   type AnalysisNode,
@@ -110,7 +110,21 @@ interface RowProps {
   onDoubleClick?: () => void;
   onMenu?: (x: number, y: number) => void;
   iconClass?: string;
+  /** Pointer and key handlers of a row that can be dragged to another place. */
+  dragProps?: RowDragProps;
 }
+
+interface RowDragProps {
+  onPointerDown: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerMove: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerUp: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onPointerCancel: (e: ReactPointerEvent<HTMLButtonElement>) => void;
+  onKeyDown: (e: ReactKeyboardEvent<HTMLButtonElement>) => void;
+}
+
+/** Pointer travel before a press on a row becomes a drag, and the edge band that scrolls the list. */
+const ROW_DRAG_PX = 5;
+const ROW_SCROLL_EDGE_PX = 28;
 
 function TreeRow({
   depth,
@@ -129,6 +143,7 @@ function TreeRow({
   onDoubleClick,
   onMenu,
   iconClass,
+  dragProps,
 }: RowProps) {
   return (
     <div
@@ -166,6 +181,7 @@ function TreeRow({
         type="button"
         className="pn-row-main"
         data-testid={testId}
+        {...dragProps}
         onClick={onClick}
         onDoubleClick={(e) => {
           e.stopPropagation();
@@ -229,6 +245,85 @@ export function NavigatorSidebar() {
   const [renaming, setRenaming] = useState<{ sec: StudioSection; id: string; draft: string; at: string } | null>(null);
   const [projectRename, setProjectRename] = useState<string | null>(null);
   const [menu, setMenu] = useState<{ target: MenuTarget; x: number; y: number } | null>(null);
+
+  // ── Dragging a panel to another place in its figure's list (the letters follow the list) ──
+  const [panelDrag, setPanelDrag] = useState<{ layoutId: string; id: string; to: number; lineY: number } | null>(null);
+  const panelDragNow = useRef(panelDrag);
+  panelDragNow.current = panelDrag;
+  const panelPress = useRef<{ layoutId: string; id: string; list: HTMLElement; startY: number; y: number; timer: number } | null>(null);
+  /** True from a drag until just after its click, so the drop does not also open the panel. */
+  const panelDragged = useRef(false);
+  const trackPanelDrag = () => {
+    const p = panelPress.current;
+    if (!p) return;
+    const top = p.list.getBoundingClientRect().top;
+    const others = [...p.list.querySelectorAll<HTMLElement>(':scope > [data-panel-row]')]
+      .filter((el) => el.dataset.panelRow !== p.id)
+      .map((el) => el.getBoundingClientRect());
+    const to = others.filter((r) => r.top + r.height / 2 < p.y).length;
+    const before = others[to - 1];
+    const after = others[to];
+    const y = before && after ? (before.bottom + after.top) / 2 : before ? before.bottom : after ? after.top : top;
+    setPanelDrag({ layoutId: p.layoutId, id: p.id, to, lineY: y - top });
+  };
+  const endPanelDrag = (commit: boolean) => {
+    const p = panelPress.current;
+    window.clearInterval(p?.timer);
+    panelPress.current = null;
+    const d = panelDragNow.current;
+    if (commit && p && d) s.placePanel(d.layoutId, d.id, d.to);
+    setPanelDrag(null);
+  };
+  const panelDragProps = (layoutId: string, id: string): RowDragProps => ({
+    onPointerDown: (e) => {
+      panelDragged.current = false;
+      const list = e.currentTarget.closest<HTMLElement>('[data-panel-list]');
+      if (e.button !== 0 || !list) return;
+      e.currentTarget.setPointerCapture?.(e.pointerId);
+      let scroller: HTMLElement | null = null;
+      for (let el = list.parentElement; el && !scroller; el = el.parentElement) {
+        if (el.scrollHeight > el.clientHeight + 1 && /(auto|scroll)/.test(getComputedStyle(el).overflowY)) scroller = el;
+      }
+      // Near the top or bottom edge the list scrolls under a drag.
+      const timer = window.setInterval(() => {
+        const p = panelPress.current;
+        if (!p || !scroller || !panelDragNow.current) return;
+        const box = scroller.getBoundingClientRect();
+        const by = p.y < box.top + ROW_SCROLL_EDGE_PX ? -8 : p.y > box.bottom - ROW_SCROLL_EDGE_PX ? 8 : 0;
+        if (by === 0) return;
+        scroller.scrollTop += by;
+        trackPanelDrag();
+      }, 16);
+      panelPress.current = { layoutId, id, list, startY: e.clientY, y: e.clientY, timer };
+    },
+    onPointerMove: (e) => {
+      const p = panelPress.current;
+      if (!p) return;
+      p.y = e.clientY;
+      if (!panelDragNow.current && Math.abs(p.y - p.startY) < ROW_DRAG_PX) return;
+      panelDragged.current = true;
+      trackPanelDrag();
+    },
+    onPointerUp: () => {
+      endPanelDrag(true);
+      window.setTimeout(() => (panelDragged.current = false), 0);
+    },
+    onPointerCancel: () => {
+      endPanelDrag(false);
+      panelDragged.current = false;
+    },
+    onKeyDown: (e) => {
+      if (e.key === 'Escape' && panelPress.current) {
+        e.stopPropagation();
+        endPanelDrag(false);
+      } else if (e.altKey && (e.key === 'ArrowUp' || e.key === 'ArrowDown')) {
+        // Alt+Up / Alt+Down: one step in the list.
+        e.preventDefault();
+        e.stopPropagation();
+        s.movePanel(layoutId, id, e.key === 'ArrowUp' ? -1 : 1);
+      }
+    },
+  });
   const [infoOpen, setInfoOpen] = useState(false);
   const [dragOver, setDragOver] = useState(false);
   const scrollRef = useRef<HTMLDivElement | null>(null);
@@ -481,7 +576,7 @@ export function NavigatorSidebar() {
     const plot = node.plot;
     const graphActive = plot ? isSel('graphs', plot.id) && isCurPanel(node) : false;
     return (
-      <div key={node.panel.id} role="group">
+      <div key={node.panel.id} role="group" data-panel-row={node.panel.id} className={panelDrag?.id === node.panel.id ? 'pn-panel-dragging' : undefined}>
         {(plot && renameInput('graphs', plot.id, 2, at)) ?? (
           <TreeRow
             depth={2}
@@ -497,8 +592,8 @@ export function NavigatorSidebar() {
             }
             title={
               node.panel.content?.kind === 'image'
-                ? `Panel ${node.label} — click to open the picture to label or crop it`
-                : `Panel ${node.label} — click to open its graph, double-click to rename`
+                ? `Panel ${node.label} — click to open the picture to label or crop it; drag to another place in the list to change its letter`
+                : `Panel ${node.label} — click to open its graph, double-click to rename; drag to another place in the list to change its letter`
             }
             badge={node.table ? TABLE_KIND_LABEL[node.table.kind] : undefined}
             expandable
@@ -506,8 +601,10 @@ export function NavigatorSidebar() {
             inContext={isCurPanel(node)}
             active={isOpenPicture(node)}
             testId={`tree-panel-${node.panel.id}`}
+            dragProps={panelDragProps(node.layoutId, node.panel.id)}
             onToggle={() => toggle(node.panel.id, isCurPanel(node) || totalPanels <= 4)}
             onClick={() => {
+              if (panelDragged.current) return;
               if (plot) selectInPanel(node, 'graphs', plot.id);
               else if (node.table) selectInPanel(node, 'tables', node.table.id);
               else if (node.panel.content?.kind === 'image' && !node.panel.unplaced) showPicture(node);
@@ -633,6 +730,8 @@ export function NavigatorSidebar() {
           {ctxItem('Add image or diagram…', () => ui.addPicture(t.id), { testId: 'nav-ctx-add-image' })}
           {ctxItem('Rename', () => setRenaming({ sec: 'layouts', id: t.id, draft: t.name, at: 'fig' }), { testId: 'nav-ctx-rename' })}
           {ctxItem('Duplicate', () => s.duplicateEntity('layouts', t.id), { testId: 'nav-ctx-duplicate' })}
+          {layout && !layout.template && layout.panels.length > 1 &&
+            ctxItem('Letter panels by place on the page', () => s.letterPanelsByPlace(t.id), { testId: 'nav-ctx-letter-by-place' })}
           <div className="sc-popover-sep" />
           {ctxItem(
             layout && layout.panels.length > 0 ? 'Delete figure (keeps panel data)' : 'Delete figure',
@@ -654,8 +753,8 @@ export function NavigatorSidebar() {
           <div className="sc-popover-sep" />
           {n.plot && ctxItem('Rename panel', () => setRenaming({ sec: 'graphs', id: n.plot!.id, draft: n.plot!.name, at: `panel:${n.panel.id}` }), { testId: 'nav-ctx-rename' })}
           {ctxItem(n.plot ? 'Duplicate graph' : 'Duplicate panel', () => s.duplicatePanel(n.layoutId, n.panel.id), { testId: 'nav-ctx-duplicate-panel' })}
-          {ctxItem('Move up', () => s.movePanel(n.layoutId, n.panel.id, -1), { disabled: n.index === 0 })}
-          {ctxItem('Move down', () => s.movePanel(n.layoutId, n.panel.id, 1), { disabled: n.index >= count - 1 })}
+          {ctxItem('Move up in the list', () => s.movePanel(n.layoutId, n.panel.id, -1), { disabled: n.index === 0, testId: 'nav-ctx-move-up' })}
+          {ctxItem('Move down in the list', () => s.movePanel(n.layoutId, n.panel.id, 1), { disabled: n.index >= count - 1, testId: 'nav-ctx-move-down' })}
           <div className="sc-popover-sep" />
           {ctxItem('Remove from figure (keep data)', () => s.removePanel(n.layoutId, n.panel.id), { testId: 'nav-ctx-remove-panel' })}
           {n.plot && ctxItem('Delete panel and its graph', () => s.deletePlot(n.plot!.id), { danger: true, testId: 'nav-ctx-delete' })}
@@ -850,7 +949,12 @@ export function NavigatorSidebar() {
                       )}
                       {open && (
                         <>
-                          {fig.panels.map(renderPanel)}
+                          <div className="pn-panel-list" role="group" data-panel-list={fig.layout.id}>
+                            {fig.panels.map(renderPanel)}
+                            {panelDrag?.layoutId === fig.layout.id && (
+                              <div className="pn-panel-drop" data-testid="panel-drop-line" style={{ top: panelDrag.lineY }} />
+                            )}
+                          </div>
                           <AddRow depth={2} label="New panel…" onClick={() => ui.newPanel(fig.layout.id)} testId={`nav-new-panel-${fig.layout.id}`} />
                           <AddRow depth={2} label="Add image…" onClick={() => ui.addPicture(fig.layout.id)} testId={`nav-add-image-${fig.layout.id}`} />
                         </>

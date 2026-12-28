@@ -43,7 +43,9 @@ import {
   type TransformStep,
   duplicatePlot,
   linkAnalysisToPlot,
+  orderPanelsByPlace,
   panelsInLetterOrder,
+  placePanelInOrder,
   plotAnalysisIds,
   plotResults,
   maxOfAll,
@@ -556,7 +558,7 @@ export function computeLinkedFamilyIds(
   return family;
 }
 
-/** The letter a panel has once it is added to a figure: in a figure arranged by hand its place decides. */
+/** The letter a panel has once it is added to a figure. */
 function letterWhenAdded(layout: LayoutSpec, panel: LayoutPanel): string {
   return panelLetterIn(addPanelToLayout(layout, panel).layout, panel.id) || panelLetter(layout.panels.length, layout);
 }
@@ -1598,7 +1600,15 @@ export interface StudioContextValue {
   /** Draw an analysis (e.g. a curve fit) on the graph of its data that sits in a figure, or make that graph and place it. */
   showAnalysisInFigure: (analysisId: string) => void;
   removePanel: (layoutId: string, panelId: string) => void;
+  /**
+   * Reorder the panels of a figure, as its list shows them: one step (`movePanel`) or to a place
+   * among the other panels (`placePanel`). The letters follow; in a figure arranged by hand
+   * nothing moves on the page.
+   */
   movePanel: (layoutId: string, panelId: string, delta: -1 | 1) => void;
+  placePanel: (layoutId: string, panelId: string, to: number) => void;
+  /** Letter a hand-arranged figure by where its panels sit: rows from the top, left to right. */
+  letterPanelsByPlace: (layoutId: string) => void;
 
   // Project file (File ▸ Open / Save)
   projectFileName: string | null;
@@ -3706,36 +3716,52 @@ export function StudioProvider({
     [commitWorkspace, notify],
   );
 
+  const placePanel = useCallback(
+    (layoutId: string, panelId: string, to: number) => {
+      const layout = workspaceRef.current.layouts.find((l) => l.id === layoutId);
+      if (!layout) return;
+      const next = placePanelInOrder(layout, panelId, to);
+      if (next === layout) return;
+      commitWorkspace(
+        (prev) => ({ ...prev, layouts: prev.layouts.map((l) => (l.id === layoutId ? placePanelInOrder(l, panelId, to) : l)) }),
+        { action: 'edit_layout', targetId: layoutId, summary: `Reordered panels in "${layout.name}"` },
+      );
+      // Say what the panel is called now; in a figure arranged by hand nothing moved on the page.
+      const letter = panelLetterIn(next, panelId);
+      if (letter) notify(layout.template ? `Moved to the cell of panel ${letter}` : `Now panel ${letter}: the letters follow the order of this list`);
+    },
+    [commitWorkspace, notify],
+  );
+
   const movePanel = useCallback(
     (layoutId: string, panelId: string, delta: -1 | 1) => {
       const layout = workspaceRef.current.layouts.find((l) => l.id === layoutId);
       if (!layout) return;
-      // The neighbour in letter order: in a figure arranged by hand that is the panel read next.
-      const order = panelsInLetterOrder(layout);
-      const at = order.findIndex((p) => p.id === panelId);
-      const neighbour = at < 0 ? undefined : order[at + delta];
-      if (!neighbour) return;
-      commitWorkspace(
-        (prev) => ({
-          ...prev,
-          layouts: prev.layouts.map((l) => {
-            if (l.id !== layoutId) return l;
-            const from = l.panels.findIndex((p) => p.id === panelId);
-            const to = l.panels.findIndex((p) => p.id === neighbour.id);
-            if (from < 0 || to < 0) return l;
-            const panels = [...l.panels];
-            const a = panels[from];
-            const b = panels[to];
-            // Swap order (panel letters follow order) and slots (letters stay in reading order).
-            panels[from] = { ...b, xMm: a.xMm, yMm: a.yMm, widthMm: a.widthMm, heightMm: a.heightMm };
-            panels[to] = { ...a, xMm: b.xMm, yMm: b.yMm, widthMm: b.widthMm, heightMm: b.heightMm };
-            return { ...l, panels };
-          }),
-        }),
-        { action: 'edit_layout', targetId: layoutId, summary: `Reordered panels in "${layout.name}"` },
-      );
+      const at = panelsInLetterOrder(layout).findIndex((p) => p.id === panelId);
+      if (at >= 0) placePanel(layoutId, panelId, at + delta);
     },
-    [commitWorkspace],
+    [placePanel],
+  );
+
+  const letterPanelsByPlace = useCallback(
+    (layoutId: string) => {
+      const layout = workspaceRef.current.layouts.find((l) => l.id === layoutId);
+      if (!layout) return;
+      if (layout.template) {
+        notify('A layout grid letters its cells in order');
+        return;
+      }
+      if (orderPanelsByPlace(layout) === layout) {
+        notify(`The panels of "${layout.name}" are already lettered by their place on the page`);
+        return;
+      }
+      commitWorkspace(
+        (prev) => ({ ...prev, layouts: prev.layouts.map((l) => (l.id === layoutId ? orderPanelsByPlace(l) : l)) }),
+        { action: 'edit_layout', targetId: layoutId, summary: `Lettered the panels of "${layout.name}" by their place on the page` },
+      );
+      notify(`Lettered the panels of "${layout.name}" by their place: rows from the top, left to right`);
+    },
+    [commitWorkspace, notify],
   );
 
   const markProjectSaved = useCallback((fileName: string | null, saved: SigCurveWorkspace) => {
@@ -3892,11 +3918,18 @@ export function StudioProvider({
       if (targetSection === 'layouts') {
         const src = ws.layouts.find((l) => l.id === id);
         if (!src) return;
+        // The copy's panels get ids of their own; its order of letters and its grid name those.
+        const ids = new Map(src.panels.map((p, i) => [p.id, `panel-${suffix}-${i + 1}`] as const));
+        const base = deepCloneJson(src);
         const copy: LayoutSpec = {
-          ...deepCloneJson(src),
+          ...base,
           id: `${src.id}-copy-${suffix}`,
           name: `${src.name} (Copy)`,
-          panels: src.panels.map((p, i) => ({ ...deepCloneJson(p), id: `panel-${suffix}-${i + 1}` })),
+          panels: base.panels.map((p) => ({ ...p, id: ids.get(p.id)! })),
+          ...(base.letterOrder ? { letterOrder: base.letterOrder.flatMap((old) => ids.get(old) ?? []) } : {}),
+          ...(base.template
+            ? { template: { ...base.template, cells: base.template.cells.map((c) => ({ ...c, panelId: (c.panelId && ids.get(c.panelId)) || null })) } }
+            : {}),
         };
         commitWorkspace(
           (prev) => ({ ...prev, layouts: [...prev.layouts, copy] }),
@@ -4528,6 +4561,8 @@ export function StudioProvider({
       showAnalysisInFigure,
       removePanel,
       movePanel,
+      placePanel,
+      letterPanelsByPlace,
       projectFileName,
       outsideOpens,
       isDirty: workspace !== savedWorkspace,
@@ -4649,6 +4684,8 @@ export function StudioProvider({
       showAnalysisInFigure,
       removePanel,
       movePanel,
+      placePanel,
+      letterPanelsByPlace,
       projectFileName,
       outsideOpens,
       savedWorkspace,

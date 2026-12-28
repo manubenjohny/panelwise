@@ -728,6 +728,24 @@
   min-width: 0;
 }
 .pn-search-results .pn-row,
+/* A figure's panels: a row dragged to another place in the list changes its letter. */
+.pn-panel-list {
+  position: relative;
+}
+.pn-panel-drop {
+  position: absolute;
+  left: 30px;
+  right: 6px;
+  height: 2px;
+  margin-top: -1px;
+  border-radius: 1px;
+  background: var(--accent);
+  pointer-events: none;
+}
+.pn-panel-dragging > .pn-row {
+  opacity: 0.55;
+}
+
 .pn-search-results .pn-row-main {
   height: 34px;
 }

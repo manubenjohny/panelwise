@@ -60,11 +60,13 @@ export interface FigureSpacingMenuProps {
   onMargins: (m: Margins) => void;
   onGap: (gapMm: number) => void;
   onReserveLabelSpace: (on: boolean) => void;
+  /** Extra space (mm) under panel letters and titles. */
+  onLabelPadding: (mm: number) => void;
   onGrid: (rows: number, cols: number) => void;
   onKeepBoxy?: (on: boolean) => void;
 }
 
-export function FigureSpacingMenu({ layout, onMargins, onGap, onReserveLabelSpace, onGrid, onKeepBoxy }: FigureSpacingMenuProps) {
+export function FigureSpacingMenu({ layout, onMargins, onGap, onReserveLabelSpace, onLabelPadding, onGrid, onKeepBoxy }: FigureSpacingMenuProps) {
   const m = layout.marginMm;
   const [rows, setRows] = useState(2);
   const [cols, setCols] = useState(2);
@@ -100,6 +102,15 @@ export function FigureSpacingMenu({ layout, onMargins, onGap, onReserveLabelSpac
         />
         <span>Keep space above panels for letters</span>
       </label>
+      <div title="More room between a panel's letter or title and what the panel shows. Applies wherever a panel keeps space for them: pictures and drawings always, graphs with a title or with the box above ticked. The panels stay where they are; their content gives up the space.">
+        <NumberField
+          label="Space below letters and titles"
+          value={layout.labelPaddingMm ?? 0}
+          max={20}
+          onCommit={onLabelPadding}
+          testId="figure-label-padding"
+        />
+      </div>
       {onKeepBoxy && (
         <label className="sc-row" style={{ gap: 6, fontSize: 12, alignItems: 'flex-start' }} title="When a picture is added or labels are put around it, size its panel to fit and even out the rows. Cropping never changes the size of other panels.">
           <input

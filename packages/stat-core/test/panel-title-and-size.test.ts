@@ -127,6 +127,64 @@ describe('panel titles', () => {
   });
 });
 
+describe('space below panel letters and titles', () => {
+  const top = (l: LayoutSpec, id: string) => {
+    const p = l.panels.find((x) => x.id === id)!;
+    const r = figurePanelContentRect(l, p);
+    return Math.round((r.y - p.yMm) * 100) / 100;
+  };
+  const panels = () => [picture('pic', 4, 4, 60, 45), diagram('draw', 70, 4, 60, 45), graph('g', 4, 60, 60, 45), { ...graph('titled', 70, 60, 60, 45), title: { text: 'Affinity' } }];
+
+  it('moves the content of a panel down by that much, wherever the panel keeps room for its letter or title', () => {
+    const plain = figure(panels());
+    const padded = figure(panels(), { labelPaddingMm: 2 });
+    for (const id of ['pic', 'draw', 'titled']) expect(top(padded, id), id).toBeCloseTo(top(plain, id) + 2, 2);
+    // A graph with its letter in its own margin keeps no room above it, so nothing changes there…
+    expect(top(plain, 'g')).toBe(0);
+    expect(top(padded, 'g')).toBe(0);
+    // …until the figure keeps space above panels for letters.
+    expect(top(figure(panels(), { labelPaddingMm: 2, reserveLabelSpace: true }), 'g')).toBeCloseTo(top(figure(panels(), { reserveLabelSpace: true }), 'g') + 2, 2);
+  });
+
+  it('leaves every panel where it is and as large as it was; the content gives up the space', () => {
+    const plain = figure(panels());
+    const padded = figure(panels(), { labelPaddingMm: 3 });
+    for (const p of padded.panels) {
+      const before = figurePanelContentRect(plain, plain.panels.find((x) => x.id === p.id)!);
+      const after = figurePanelContentRect(padded, p);
+      expect(after.y + after.h, p.id).toBeCloseTo(before.y + before.h, 6);
+      expect([after.x, after.w]).toEqual([before.x, before.w]);
+    }
+    // The letter and the title bar stay at the top of the panel.
+    const titled = padded.panels.find((p) => p.id === 'titled')!;
+    expect(panelTitleBox(padded, titled)!.y).toBe(titled.yMm);
+    expect(panelTitleBox(padded, titled)!.h).toBe(panelTitleBox(plain, titled)!.h);
+  });
+
+  it('is drawn: the picture starts lower on the page', () => {
+    const yOf = (l: LayoutSpec) => {
+      const found: number[] = [];
+      const walk = (n: SceneNode, dy: number) => {
+        if (n.kind === 'group') for (const c of n.children) walk(c, dy + (n.translateY ?? 0));
+        else if (n.kind === 'image') found.push(dy + n.y);
+      };
+      for (const layer of buildLayoutScene(l, WS, new Map()).layers) for (const n of layer.nodes) walk(n, 0);
+      return Math.min(...found);
+    };
+    const plain = figure([picture('pic', 4, 4, 60, 45)]);
+    expect(yOf({ ...plain, labelPaddingMm: 2 })).toBeGreaterThan(yOf(plain) + 0.9);
+  });
+
+  it('is kept in a saved project; no value, zero and odd values mean none', () => {
+    const save = (l: LayoutSpec) => parseWorkspace(JSON.parse(JSON.stringify({ ...WS, layouts: [l] }))).layouts[0]!;
+    expect(save(figure(panels(), { labelPaddingMm: 1.5 })).labelPaddingMm).toBe(1.5);
+    expect(save(figure(panels())).labelPaddingMm).toBeUndefined();
+    const odd = figure(panels(), { labelPaddingMm: Number.NaN });
+    expect(top(odd, 'pic')).toBe(top(figure(panels()), 'pic'));
+    expect(() => save(figure(panels(), { labelPaddingMm: 50 }))).toThrow();
+  });
+});
+
 describe('resizing a panel', () => {
   const free = { min: { widthMm: 30, heightMm: 25 }, maxW: 174, maxH: 240 };
   const box = { xMm: 50, yMm: 40, widthMm: 60, heightMm: 50 };

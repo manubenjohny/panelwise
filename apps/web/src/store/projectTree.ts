@@ -97,7 +97,7 @@ export function panelLetterIn(layout: LayoutSpec, panelId: string): string {
 }
 
 /**
- * Navigator label of a panel: the same letter the rendered figure shows (reading order,
+ * Navigator label of a panel: the same letter the rendered figure shows (the order of the list,
  * text and shape panels unlettered), or a short name for unlettered and set-aside panels.
  * `index` is kept for callers; lettering no longer depends on it.
  */
@@ -216,7 +216,7 @@ export function buildProjectTree(ws: SigCurveWorkspace): ProjectTree {
   const usedTransforms = new Set<string>();
 
   const figures: FigureNode[] = ws.layouts.map((layout) => {
-    // In letter order: a figure arranged by hand is read by the place of its panels.
+    // In letter order: the order panels were added, or the one the user gave them in this list.
     const panels = panelsInLetterOrder(layout).map((panel, index) => {
       const node = buildPanelNode(ws, layout, panel, index);
       if (node.table) usedTables.add(node.table.id);

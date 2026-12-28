@@ -2729,6 +2729,7 @@ export const LayoutSpecSchema = z.object({
   gapMm: z.number().min(0).finite().optional(),
   alignAxes: z.boolean().optional(),
   reserveLabelSpace: z.boolean().optional(),
+  labelPaddingMm: z.number().finite().min(0).max(20).optional(),
   template: z
     .object({
       id: z.string().min(1),
@@ -2746,6 +2747,7 @@ export const LayoutSpecSchema = z.object({
     })
     .optional(),
   recentTemplates: z.array(z.string()).optional(),
+  letterOrder: z.array(z.string()).optional(),
   keepBoxy: z.boolean().optional(),
   legend: z.object({ text: z.string(), edited: z.boolean().optional() }).optional(),
 }) satisfies z.ZodType<LayoutSpec>;

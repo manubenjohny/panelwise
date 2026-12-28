@@ -162,7 +162,7 @@ describe('checkFigure', () => {
     expect(issues.find((i) => i.code === 'panel_letters')?.message).toBe('Panel letters are turned off');
   });
 
-  it('a figure arranged by hand is lettered by place, so its letters are never out of reading order', () => {
+  it('notes letters out of reading order, until the panels are reordered in the list', () => {
     const ws = columnWorkspace();
     const layout = figure(ws);
     layout.panels.push(
@@ -170,6 +170,12 @@ describe('checkFigure', () => {
       { id: 'p2', plotId: 'plot', xMm: 4, yMm: 4, widthMm: 50, heightMm: 40 },
       { id: 'p3', plotId: 'plot', xMm: 60, yMm: 4, widthMm: 50, heightMm: 40 },
     );
+    const issue = checkFigure(ws, 'fig').find((i) => i.id === 'panel_letters:order');
+    expect(issue).toMatchObject({ severity: 'note' });
+    expect(issue!.detail).toContain('b, c, a');
+    expect(issue!.detail).toContain('reorder the panels in the list');
+    // The order the user gives the list is the order of the letters.
+    layout.letterOrder = ['p2', 'p3', 'p1'];
     expect(checkFigure(ws, 'fig').find((i) => i.id === 'panel_letters:order')).toBeUndefined();
   });
 
