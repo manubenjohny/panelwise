@@ -150,6 +150,57 @@ test.describe('figures sent from an analysis program', () => {
     expect(await boxOf(page, 3)).toBe(places[1]);
   });
 
+  test('a plot dropped onto an older plot without a link takes its panel; dropped elsewhere it is a new panel', async ({ page }) => {
+    await openSample(page, 'showcase-multipanel', { layout: 'layout-fig1' });
+    await expect(status(page)).toContainText('2 panels');
+    // As a plotting library signs its drawings: the older plot and the new one come from the same one.
+    const made =
+      '<metadata><rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+      '<cc:Work><dc:creator><cc:Agent><dc:title>Matplotlib v3.9.0, https://matplotlib.org/</dc:title></cc:Agent></dc:creator></cc:Work></rdf:RDF></metadata>';
+    const art = (fill: string) => `${made}<rect x="6" y="5" width="48" height="30" fill="${fill}"/>`;
+    const now = (fill: string) => sent({ kind: 'plot', key: 'uid-9/ea', name: 'NT EA', alt: 'Day 1|NT EA' }, art(fill));
+    await drop(page, 'Pasted drawing 1.svg', `<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">${art('#3b5bdb')}</svg>`, 0.3, 0.75);
+    await expect(status(page)).toContainText('3 panels');
+    await expect(filled(page, '#3b5bdb')).toHaveCount(1);
+    const place = await boxOf(page, 2);
+    const centre = await panelBoxes(page)
+      .nth(2)
+      .evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        const b = document.querySelector('[data-testid="composer-artboard"]')!.getBoundingClientRect();
+        return [(r.left + r.width / 2 - b.left) / b.width, (r.top + r.height / 2 - b.top) / b.height] as const;
+      });
+
+    // On an empty place: a new panel, and a word on how the older plot gets its link.
+    await drop(page, 'NT EA.svg', now('#1f6cb8'), 0.85, 0.95);
+    await expect(page.getByText(/Older plots here have no link: a new plot dropped onto one replaces it/)).toBeVisible();
+    await expect(status(page)).toContainText('4 panels');
+    await page.keyboard.press('Control+z');
+    await expect(status(page)).toContainText('3 panels');
+
+    // Onto the older plot: it takes the panel, which stays where and as it was.
+    await drop(page, 'NT EA.svg', now('#1f6cb8'), centre[0], centre[1]);
+    await expect(page.getByText(/Replaced the plot in panel c with "NT EA\.svg" from FlowFRET: sent again, the plot updates it — ⌘Z to undo/)).toBeVisible();
+    await expect(status(page)).toContainText('3 panels');
+    await expect(filled(page, '#1f6cb8')).toHaveCount(1);
+    await expect(filled(page, '#3b5bdb')).toHaveCount(0);
+    expect(await boxOf(page, 2)).toBe(place);
+
+    // Linked from now on: sent again, dropped anywhere, it updates that panel.
+    await drop(page, 'NT EA.svg', now('#c2255c'), 0.1, 0.1);
+    await expect(page.getByText(/Updated panel c from FlowFRET \("NT EA\.svg"\)/)).toBeVisible();
+    await expect(filled(page, '#c2255c')).toHaveCount(1);
+    await expect(status(page)).toContainText('3 panels');
+    expect(await boxOf(page, 2)).toBe(place);
+
+    // Each was one step.
+    await page.keyboard.press('Control+z');
+    await expect(filled(page, '#1f6cb8')).toHaveCount(1);
+    await page.keyboard.press('Control+z');
+    await expect(filled(page, '#3b5bdb')).toHaveCount(1);
+    await expect(filled(page, '#1f6cb8')).toHaveCount(0);
+  });
+
   test('several things sent in one drop are one step to undo', async ({ page }) => {
     await openSample(page, 'showcase-multipanel', { layout: 'layout-fig1' });
     await expect(status(page)).toContainText('2 panels');

@@ -112,28 +112,108 @@ export function isSentSource(source: WorkspaceAsset['source'], link: SentFigureL
 
 const same = (a: string) => a.trim().toLowerCase();
 
-/** Do a table's columns carry exactly the names sent? */
-export function hasSentGroups(columns: readonly { name: string }[], sent: SentValuesTable): boolean {
-  const names = new Set(columns.map((c) => same(c.name)));
+/** Per column id, the name its values were sent under: a column the user renamed still takes them. */
+export function sentColumnNames(table: Pick<ColumnTable, 'metadata'> | undefined): Record<string, string> {
+  const raw = table?.metadata?.sentNames;
+  if (typeof raw !== 'string' || !raw) return {};
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+    const out: Record<string, string> = {};
+    for (const [id, name] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof name === 'string' && name) out[id] = name;
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
+/** Do a table's columns carry exactly the groups sent? By the name each was sent under, where that is known. */
+export function hasSentGroups(
+  columns: readonly { id?: string; name: string }[],
+  sent: SentValuesTable,
+  known: Readonly<Record<string, string>> = {},
+): boolean {
+  const names = new Set(columns.map((c) => same((c.id !== undefined && known[c.id]) || c.name)));
   return names.size === sent.columns.length && sent.columns.every((c) => names.has(same(c.name)));
 }
 
+export interface SentColumnsMerge {
+  columns: NumericDataColumn[];
+  /** Per column id, the name its values were sent under. */
+  sentNames: Record<string, string>;
+  /** Groups that went into a column of another name, found by its place in the table. */
+  paired: Array<{ sent: string; kept: string }>;
+}
+
 /**
- * The columns after new values arrived, in the order sent. A column whose name was there keeps
- * its id, and with it its colour, its hidden state and its place in every graph.
+ * The columns after new values arrived, in the order sent. A group goes into the column that
+ * took it before (`known`), also when the user has renamed that column; else into the column of
+ * its name. The column keeps its id and its name, and so its colour, its hidden state and its
+ * place in every graph.
+ *
+ * A table filled by hand (nothing known) with as many columns, in the same order, of which a few
+ * have other names: those are the user's names for the same groups, and they take the groups
+ * that stand in their places. Two thirds of the names must agree for that.
  */
-export function mergeSentColumns(existing: readonly NumericDataColumn[], sent: SentValuesTable): NumericDataColumn[] {
-  const byName = new Map(existing.map((c) => [same(c.name), c]));
+export function mergeSentColumnsNamed(
+  existing: readonly NumericDataColumn[],
+  sent: SentValuesTable,
+  known: Readonly<Record<string, string>> = {},
+): SentColumnsMerge {
+  const used = new Set<string>();
+  const pick: Array<NumericDataColumn | undefined> = sent.columns.map(() => undefined);
+  const take = (i: number, c: NumericDataColumn | undefined) => {
+    if (!c || pick[i] || used.has(c.id)) return;
+    pick[i] = c;
+    used.add(c.id);
+  };
+  sent.columns.forEach((c, i) => take(i, existing.find((e) => !used.has(e.id) && known[e.id] !== undefined && same(known[e.id]) === same(c.name))));
+  sent.columns.forEach((c, i) => take(i, existing.find((e) => !used.has(e.id) && same(e.name) === same(c.name))));
+
+  const paired: SentColumnsMerge['paired'] = [];
+  const matched = pick.filter(Boolean).length;
+  const inPlace = pick.every((p, i) => !p || p === existing[i]);
+  if (
+    Object.keys(known).length === 0 &&
+    existing.length === sent.columns.length &&
+    matched < existing.length &&
+    matched * 3 >= existing.length * 2 &&
+    inPlace
+  ) {
+    sent.columns.forEach((c, i) => {
+      if (pick[i]) return;
+      paired.push({ sent: c.name, kept: existing[i].name });
+      take(i, existing[i]);
+    });
+  }
+
   const taken = new Set(existing.map((c) => c.id));
   let n = existing.length;
-  return sent.columns.map((c) => {
-    const old = byName.get(same(c.name));
-    if (old) return { ...old, name: c.name, values: [...c.values] };
+  const sentNames: Record<string, string> = {};
+  const columns = sent.columns.map((c, i) => {
+    const old = pick[i];
+    if (old) {
+      sentNames[old.id] = c.name;
+      return { ...old, values: [...c.values] };
+    }
     let id = `col-${(n += 1)}`;
     while (taken.has(id)) id = `col-${(n += 1)}`;
     taken.add(id);
+    sentNames[id] = c.name;
     return { id, name: c.name, values: [...c.values] };
   });
+  return { columns, sentNames, paired };
+}
+
+/** The columns alone, of {@link mergeSentColumnsNamed}. */
+export function mergeSentColumns(
+  existing: readonly NumericDataColumn[],
+  sent: SentValuesTable,
+  known: Readonly<Record<string, string>> = {},
+): NumericDataColumn[] {
+  return mergeSentColumnsNamed(existing, sent, known).columns;
 }
 
 /** Table metadata that says where its values come from. */

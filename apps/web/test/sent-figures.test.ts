@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { addFigurePictures, createDefaultLayoutSpec, createEmptyWorkspace, resolveDiagramDrawing, SigCurveWorkspaceSchema, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { importFigureFile } from '../src/store/figureAssets';
 import { unusedPictures } from '../src/store/fluorescence';
-import { applySentValues, findSamePicturePanels, findSentPanel, replaceSentPanels, sentValuesTable } from '../src/store/sentFigures';
+import { applySentValues, findPlotUnder, findSamePicturePanels, findSentPanel, hasUnlinkedPlots, replaceSentPanels, sentValuesTable } from '../src/store/sentFigures';
 import { bytesToBase64, encodeRgbPng } from '@sigcurve/stat-data';
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
@@ -18,6 +18,13 @@ const plotOf = (key: string, art: string, name = 'NT EA.svg', more: object = {})
 const valuesOf = (columns: Record<string, number[]>, more: object = {}) =>
   tagged({ kind: 'values', key: 'values/ka/x', name: 'Ka values', table: { title: 'Ka values', yTitle: '𝘒_{a} (1/a.u.)', log: true, columns: Object.entries(columns).map(([name, values]) => ({ name, values })), ...more } }, box(5, 5, 50, 30));
 
+/** As a plotting library signs the drawings it writes. */
+const MADE =
+  '<metadata><rdf:RDF xmlns:dc="http://purl.org/dc/elements/1.1/" xmlns:cc="http://creativecommons.org/ns#" xmlns:rdf="http://www.w3.org/1999/02/22-rdf-syntax-ns#">' +
+  '<cc:Work><dc:creator><cc:Agent><dc:title>Matplotlib v3.9.0, https://matplotlib.org/</dc:title></cc:Agent></dc:creator></cc:Work></rdf:RDF></metadata>';
+const plain = (art: string, name: string) =>
+  new File([`<svg xmlns="http://www.w3.org/2000/svg" width="90mm" height="60mm" viewBox="0 0 90 60">${art}</svg>`], name, { type: 'image/svg+xml' });
+
 function emptyFigure(): SigCurveWorkspace {
   const ws = createEmptyWorkspace({ id: 'ws', name: 'Sent', now: '2026-01-01T00:00:00.000Z' });
   return { ...ws, layouts: [createDefaultLayoutSpec({ id: 'fig', name: 'Figure 1', journalPreset: 'double', widthMm: 174, heightMm: 120 })] };
@@ -28,6 +35,32 @@ async function add(ws: SigCurveWorkspace, file: File, id: string): Promise<SigCu
   const assets = [...(ws.assets ?? []), ...imported.assets];
   return { ...ws, assets, layouts: ws.layouts.map((l) => addFigurePictures(l, [{ id, content: imported.content, aspect: imported.aspect }], { assets })) };
 }
+
+describe('a plot dropped onto an older plot', () => {
+  it('takes the panel of a plot without a link that the same library drew, and of nothing else', async () => {
+    let ws = await add(emptyFigure(), plain(MADE + box(10, 10, 60, 40), 'Pasted drawing 1.svg'), 'p1');
+    ws = await add(ws, plain(box(1, 1, 30, 30), 'cartoon.svg'), 'p2');
+    const [p1, p2] = ws.layouts[0].panels;
+    const mid = (p: typeof p1) => ({ x: p.xMm + p.widthMm / 2, y: p.yMm + p.heightMm / 2 });
+    const fresh = await importFigureFile(plotOf('uid-1/ea', MADE + box(12, 14, 50, 30, '#c2255c')));
+    expect(findPlotUnder(ws.layouts[0], ws.assets, mid(p1), fresh)?.id).toBe('p1');
+    // A drawing of another kind, and the empty page.
+    expect(findPlotUnder(ws.layouts[0], ws.assets, mid(p2), fresh)).toBeUndefined();
+    expect(findPlotUnder(ws.layouts[0], ws.assets, { x: 173, y: 119 }, fresh)).toBeUndefined();
+    expect(hasUnlinkedPlots(ws.layouts[0], ws.assets, fresh)).toBe(true);
+    // A plot that does not say who drew it, a drawing without a link, and values replace nothing.
+    expect(findPlotUnder(ws.layouts[0], ws.assets, mid(p1), await importFigureFile(plotOf('uid-2/ea', box(1, 1, 5, 5))))).toBeUndefined();
+    expect(findPlotUnder(ws.layouts[0], ws.assets, mid(p1), await importFigureFile(plain(MADE + box(1, 1, 5, 5), 'saved.svg')))).toBeUndefined();
+    expect(findPlotUnder(ws.layouts[0], ws.assets, mid(p1), await importFigureFile(valuesOf({ NT: [1] })))).toBeUndefined();
+
+    const next = replaceSentPanels(ws, 'fig', new Map([['p1', fresh]]));
+    expect(findSentPanel(next.layouts[0], next.assets, fresh.sent!)?.id).toBe('p1');
+    expect(JSON.stringify(resolveDiagramDrawing(next, next.layouts[0].panels[0].content as never))).toContain('#c2255c');
+    // Linked now: it belongs to its plot, and another plot dropped there is a new panel.
+    expect(findPlotUnder(next.layouts[0], next.assets, mid(p1), await importFigureFile(plotOf('uid-3/ea', MADE + box(1, 1, 5, 5))))).toBeUndefined();
+    expect(hasUnlinkedPlots(next.layouts[0], next.assets, fresh)).toBe(false);
+  });
+});
 
 describe('a plot sent again', () => {
   it('carries its link on the picture, and a pasted one takes the name it was sent with', async () => {
@@ -163,6 +196,44 @@ describe('values sent for a bar graph', () => {
     const table = got.workspace.tables[0];
     expect(table.kind === 'column' && table.columns.map((c) => [c.id, c.name, c.values])).toEqual([['col-1', 'NT', [7e-5]], ['col-3', 'CT', [2e-5, 4e-5]], ['col-4', 'L-3', [4e-6]]]);
     expect(got.message).toBe('Updated "Ka values" from FlowFRET: 4 values in 3 groups (1 new, 1 no longer sent)');
+  });
+
+  it('keep the names and looks the user gave the bars of a graph made by hand, however often the values arrive', async () => {
+    // A graph made by hand from copied values; two groups carry the user's own names, one another spelling.
+    const hand = applySentValues(emptyFigure(), 'fig', { app: 'Hand', kind: 'values', key: 'k', table: { title: 'Data 2', columns: ['L-1', 'L-2', 'A', 'B', 'C', 'EndFull'].map((name) => ({ name, values: [1] })) } }, { stamp: 'h' })!;
+    let ws: SigCurveWorkspace = { ...hand.workspace, tables: hand.workspace.tables.map((t) => ({ ...t, metadata: undefined })) };
+    ws = { ...ws, plots: ws.plots.map((p) => ({ ...p, seriesOrder: ['col-6', 'col-1', 'col-2', 'col-3', 'col-4', 'col-5'], seriesStyles: [{ seriesId: 'col-1', barFillColor: '#fffa70' }, { seriesId: 'col-4', visible: false }] })) };
+    const panel = ws.layouts[0].panels[0];
+    const got = applySentValues(ws, 'fig', await link({ '12': [2, 3], '23': [4], A: [5], B: [6], C: [7], Endfull: [8] }), { stamp: 's1', atMm: { x: panel.xMm + 5, y: panel.yMm + 5 } })!;
+    const table = got.workspace.tables[0];
+    expect(table.kind === 'column' && table.columns.map((c) => [c.id, c.name, c.values])).toEqual([
+      ['col-1', 'L-1', [2, 3]],
+      ['col-2', 'L-2', [4]],
+      ['col-3', 'A', [5]],
+      ['col-4', 'B', [6]],
+      ['col-5', 'C', [7]],
+      ['col-6', 'EndFull', [8]],
+    ]);
+    expect(got.workspace.plots).toEqual(ws.plots);
+    expect(got.workspace.layouts).toEqual(ws.layouts);
+    expect(got.message).toBe('Updated "Data 2" from FlowFRET: 7 values in 6 groups. Your names stay, by their place in the table: "L-1" for 12, "L-2" for 23');
+    // Sent again in another order, with a group more and without dropping them on the graph: the names stay.
+    const again = applySentValues(got.workspace, 'fig', await link({ Endfull: [9], '23': [1], '12': [1], A: [1], B: [1], C: [1], '34': [1] }), { stamp: 's2' })!;
+    expect(again.tableId).toBe(table.id);
+    const next = again.workspace.tables[0];
+    // (An object lists number-like names first: 12, 23, 34, then the others as written.)
+    expect(next.kind === 'column' && next.columns.map((c) => [c.id, c.name])).toEqual([
+      ['col-1', 'L-1'],
+      ['col-2', 'L-2'],
+      ['col-7', '34'],
+      ['col-6', 'EndFull'],
+      ['col-3', 'A'],
+      ['col-4', 'B'],
+      ['col-5', 'C'],
+    ]);
+    expect(again.workspace.plots).toEqual(ws.plots);
+    expect(again.message).toBe('Updated "Data 2" from FlowFRET: 7 values in 7 groups (1 new)');
+    expect(SigCurveWorkspaceSchema.safeParse(again.workspace).success).toBe(true);
   });
 
   it('keep a selection apart from all values: the same groups fill its graph, other groups make a new one', async () => {

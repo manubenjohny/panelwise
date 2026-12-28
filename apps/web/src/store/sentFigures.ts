@@ -9,8 +9,9 @@ import {
   hasSentGroups,
   isSentSource,
   isSentTable,
-  mergeSentColumns,
+  mergeSentColumnsNamed,
   resolveDiagramDrawing,
+  sentColumnNames,
   sentTableMetadata,
   type ColumnTable,
   type LayoutPanel,
@@ -43,6 +44,15 @@ export function findSentPanel(
 function picturesOf(svgText: string): string {
   const found = svgText.match(/href="data:image\/[a-z]+;base64,[^"]{2000,}"/g);
   return found ? found.join('\n') : '';
+}
+
+/** The start of an SVG asset, where a drawing says who made it. */
+function headOf(asset: WorkspaceAsset): string {
+  try {
+    return new TextDecoder('utf-8').decode(base64ToBytes(asset.data.slice(0, 28_000)));
+  } catch {
+    return '';
+  }
 }
 
 function textOf(asset: WorkspaceAsset): string {
@@ -85,6 +95,53 @@ export function findSamePicturePanels<T extends { imported: ImportedFigureAsset 
     if (wanted.size === 0) break;
   }
   return out;
+}
+
+/** Who drew an SVG, as plotting libraries write it into the file (`Matplotlib`), without the version. */
+function makerOf(svgText: string): string {
+  const m = /<dc:creator>[\s\S]{0,300}?<dc:title>\s*([^<]*?)\s*<\/dc:title>/.exec(svgText.slice(0, 20_000));
+  return m ? m[1].replace(/[\s,]+v?\d[\s\S]*$/, '').trim().toLowerCase() : '';
+}
+
+/** The maker of a plot that arrives with a link, or '' when it is no such plot. */
+function sentPlotMaker(imported: ImportedFigureAsset): string {
+  const original = imported.assets[0];
+  if (imported.sent?.kind !== 'plot' || imported.content.kind !== 'diagram' || original?.mimeType !== 'image/svg+xml') return '';
+  return makerOf(headOf(original));
+}
+
+/** Panels with a plot by this maker that has no link yet. */
+function unlinkedPlotPanels(layout: LayoutSpec, assets: readonly WorkspaceAsset[] | undefined, maker: string): LayoutPanel[] {
+  if (!maker) return [];
+  const byId = new Map((assets ?? []).map((a) => [a.id, a]));
+  return layout.panels.filter((p) => {
+    if (p.unplaced || p.content?.kind !== 'diagram') return false;
+    const asset = byId.get(p.content.assetId);
+    return Boolean(asset && !asset.source && asset.mimeType === 'image/svg+xml' && asset.data && makerOf(headOf(asset)) === maker);
+  });
+}
+
+/**
+ * The panel a newly sent plot was dropped onto, when it shows an older plot without a link that
+ * the same plotting library drew. The user points at the panel: it takes the new plot, and is
+ * linked from then on. Anything else under the drop stays as it is.
+ */
+export function findPlotUnder(
+  layout: LayoutSpec,
+  assets: readonly WorkspaceAsset[] | undefined,
+  atMm: { x: number; y: number },
+  imported: ImportedFigureAsset,
+): LayoutPanel | undefined {
+  const under = [...layout.panels]
+    .reverse()
+    .find((p) => !p.unplaced && atMm.x >= p.xMm && atMm.x <= p.xMm + p.widthMm && atMm.y >= p.yMm && atMm.y <= p.yMm + p.heightMm);
+  if (!under) return undefined;
+  return unlinkedPlotPanels(layout, assets, sentPlotMaker(imported)).find((p) => p.id === under.id);
+}
+
+/** Does the figure hold older plots without a link that a plot like this one could replace? */
+export function hasUnlinkedPlots(layout: LayoutSpec, assets: readonly WorkspaceAsset[] | undefined, imported: ImportedFigureAsset): boolean {
+  return unlinkedPlotPanels(layout, assets, sentPlotMaker(imported)).length > 0;
 }
 
 /** The crop for the new drawing: the user's own stays; a panel that showed just the artwork does so again. */
@@ -162,7 +219,7 @@ export function sentValuesTable(
     }
   }
   return ws.tables.find(
-    (t): t is ColumnTable => t.kind === 'column' && isSentTable(t, link) && (!sent.part || hasSentGroups(t.columns, sent)),
+    (t): t is ColumnTable => t.kind === 'column' && isSentTable(t, link) && (!sent.part || hasSentGroups(t.columns, sent, sentColumnNames(t))),
   );
 }
 
@@ -195,31 +252,42 @@ export function applySentValues(
   const table = sentValuesTable(ws, layout, link, options.atMm);
 
   if (table) {
-    const columns = mergeSentColumns(table.columns, sent);
+    // A column keeps its name: the user's own name for a group stays when its values arrive again.
+    const merge = mergeSentColumnsNamed(table.columns, sent, sentColumnNames(table));
+    const columns = merge.columns;
     const was = new Set(table.columns.map((c) => c.id));
     const added = columns.filter((c) => !was.has(c.id)).length;
     const gone = table.columns.length - (columns.length - added);
-    const next: ColumnTable = { ...table, columns, metadata: { ...(table.metadata ?? {}), ...sentTableMetadata(link) } };
+    const next: ColumnTable = {
+      ...table,
+      columns,
+      metadata: { ...(table.metadata ?? {}), ...sentTableMetadata(link), sentNames: JSON.stringify(merge.sentNames) },
+    };
     const change = [added ? `${added} new` : '', gone ? `${gone} no longer sent` : ''].filter(Boolean).join(', ');
+    const shown = merge.paired.slice(0, 4).map((p) => `"${p.kept}" for ${p.sent}`);
+    const byPlace = merge.paired.length
+      ? `. Your names stay, by their place in the table: ${shown.join(', ')}${merge.paired.length > shown.length ? ` and ${merge.paired.length - shown.length} more` : ''}`
+      : '';
     return {
       workspace: { ...ws, tables: ws.tables.map((t) => (t.id === table.id ? next : t)) },
       tableId: table.id,
       summary: `Updated "${table.name}" from ${link.app}`,
-      message: `Updated "${table.name}" from ${link.app}: ${count(values, 'value')} in ${count(columns.length, 'group')}${change ? ` (${change})` : ''}${left}`,
+      message: `Updated "${table.name}" from ${link.app}: ${count(values, 'value')} in ${count(columns.length, 'group')}${change ? ` (${change})` : ''}${left}${byPlace}`,
     };
   }
 
   const names = new Set(ws.tables.map((t) => t.name));
   let name = sent.title;
   for (let n = 2; names.has(name); n += 1) name = `${sent.title} ${n}`;
+  const first = mergeSentColumnsNamed([], sent);
   const made: ColumnTable = {
     id: `tbl-column-${options.stamp}`,
     name,
     kind: 'column',
     exclusions: [],
     ...(sent.yTitle ? { yTitle: sent.yTitle } : {}),
-    columns: mergeSentColumns([], sent),
-    metadata: sentTableMetadata(link),
+    columns: first.columns,
+    metadata: { ...sentTableMetadata(link), sentNames: JSON.stringify(first.sentNames) },
   };
   const starter = createStarterPlotForTable(made, ws.plots.length);
   // A log axis has no place for zero or less.

@@ -75,7 +75,7 @@ import {
 } from '@sigcurve/stat-data';
 import { cropAlike, importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
 import { figurePasteFiles, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
-import { applySentValues, findSamePicturePanels, findSentPanel, replaceSentPanels } from '../store/sentFigures';
+import { applySentValues, findPlotUnder, findSamePicturePanels, findSentPanel, hasUnlinkedPlots, replaceSentPanels } from '../store/sentFigures';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
@@ -753,6 +753,19 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       again.set(id, r);
       rest.splice(rest.indexOf(r), 1);
     }
+    // Dropped alone onto an older plot of the same kind: the user points at the panel it replaces.
+    let onto = false;
+    if (alone && at && rest.length === 1 && again.size === 0) {
+      const under = findPlotUnder(layout, s.workspace.assets, at, rest[0].imported);
+      if (under) {
+        again.set(under.id, rest[0]);
+        rest.splice(0, 1);
+        onto = true;
+      }
+    }
+    // New plots next to older ones that have no link: say how the older ones get one.
+    const fresh = rest.find((r) => r.imported.sent?.kind === 'plot');
+    const hint = fresh && hasUnlinkedPlots(layout, s.workspace.assets, fresh.imported) ? 'Older plots here have no link: a new plot dropped onto one replaces it' : '';
     if (again.size > 0) {
       const linked = again.size - updated;
       const byPanel = new Map([...again].map(([id, r]) => [id, r.imported]));
@@ -760,8 +773,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const from = first.imported.sent?.app ?? 'the other program';
       const panel = layout.panels.find((p) => p.id === firstId);
       const tag = panel ? panelLetters.get(panel.id) || panelDisplayName(panel) : '';
-      const done =
-        linked === 0
+      const done = onto
+        ? `Replaced the plot in panel ${tag} with "${first.name}" from ${from}: sent again, the plot updates it`
+        : linked === 0
           ? again.size === 1
             ? `Updated panel ${tag} from ${from} ("${first.name}")`
             : `Updated ${panelsOf(updated)} from ${from}`
@@ -783,6 +797,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       /** The figure as the pictures of this drop find it. */
       layout: early.layouts.find((l) => l.id === layout.id) ?? layout,
       notes: notes.length ? [`${notes.join('. ')} — ⌘Z to undo`] : [],
+      hint,
       summary: summaries.length === 1 ? summaries[0] : `Took ${summaries.length} things from an analysis program`,
       dirty,
       select,
@@ -878,7 +893,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       if (only.imported.content.kind === 'diagram' && only.imported.content.crop) done += ', cropped to the artwork';
     }
     const notes = noteCount(read.reduce((n, r) => n + r.imported.warnings.length, 0));
-    s.notify([...said, done + notes, target.note, ...problems].filter(Boolean).join('. '));
+    s.notify([...said, done + notes, sentIn.hint, target.note, ...problems].filter(Boolean).join('. '));
   };
 
   /** Fluorescence channels: one multi-channel file, or one file per channel, as one picture. */
