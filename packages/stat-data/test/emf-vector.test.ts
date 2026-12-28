@@ -28,15 +28,27 @@ function record(type: number, ...fields: Field[]): number[] {
 
 const DESCRIPTION = 'Test Drawer\0Secret title\0\0';
 
-/** A 60 × 45 mm metafile recorded on a screen with 0.1 mm pixels. */
-function emf(...records: number[][]): Uint8Array {
+interface Recording {
+  description: string;
+  /** Bounds in pixels and frame in 0.01 mm: right and bottom. */
+  bounds: [number, number];
+  frame: [number, number];
+  /** The device it was recorded on: pixels, and millimetres. */
+  device: [number, number];
+  mm: [number, number];
+}
+
+function emfFrom(r: Recording, ...records: number[][]): Uint8Array {
   const body = [...records, record(14, 0, 16, 20)].flat();
   const header = record(
-    1, 0, 0, 600, 450, 0, 0, 6000, 4500, 0x464d4520, 0x10000, 108 + DESCRIPTION.length * 2 + body.length, records.length + 2,
-    { u16: [10, 0] }, DESCRIPTION.length, 108, 0, 1000, 1000, 100, 100, 0, 0, 0, 100_000, 100_000, { text: DESCRIPTION },
+    1, 0, 0, ...r.bounds, 0, 0, ...r.frame, 0x464d4520, 0x10000, 108 + r.description.length * 2 + body.length, records.length + 2,
+    { u16: [10, 0] }, r.description.length, 108, 0, ...r.device, ...r.mm, 0, 0, 0, r.mm[0] * 1000, r.mm[1] * 1000, { text: r.description },
   );
   return new Uint8Array([...header, ...body]);
 }
+
+/** A 60 × 45 mm metafile recorded on a screen with 0.1 mm pixels. */
+const emf = (...records: number[][]) => emfFrom({ description: DESCRIPTION, bounds: [600, 450], frame: [6000, 4500], device: [1000, 1000], mm: [100, 100] }, ...records);
 
 const rgb = (r: number, g: number, b: number) => r | (g << 8) | (b << 16);
 const NO_BOUNDS = [0, 0, 0, 0];
@@ -72,6 +84,33 @@ describe('metafile basics', () => {
     expect(d.viewBox).toEqual({ x: 0, y: 0, width: 60, height: 45 });
     expect(d.sourceApp).toBe('Test Drawer');
     expect(JSON.stringify(d)).not.toContain('Secret');
+  });
+
+  it('reads a copy from Canvas at its real size, not at the monitor’s pixel size', () => {
+    // Canvas lays the copy out in pixels of 1/96 inch (here 148 × 176 of them, drawn in units of
+    // 1/150 inch), and states its size for the monitor's own pixels: 0.175 mm on this one.
+    const screen = { bounds: [147, 175] as [number, number], frame: [2572, 3062] as [number, number], device: [1920, 1200] as [number, number], mm: [336, 210] as [number, number] };
+    const records = [record(17, 8), record(9, 231, 275), record(11, 148, 176), font(1, -17, 'Arial'), select(1), textOut(30, 60, 'Label'), pen(2, 2, rgb(0, 0, 0)), select(2), record(27, 0, 0), record(54, 150, 0)];
+    const canvas = importEmfAsVectorDrawing(emfFrom({ ...screen, description: 'Canvas 9.0\0Enhanced Metafile\0\0' }, ...records)).drawing;
+    const inch = 25.4;
+    expect(canvas.intrinsicWidthMm).toBeCloseTo((147 / 96) * inch, 1);
+    expect(canvas.intrinsicHeightMm).toBeCloseTo((175 / 96) * inch, 1);
+    expect(canvas.viewBox.width).toBeCloseTo(canvas.intrinsicWidthMm!, 3);
+    // 17 units of 1/150 inch: 8 pt text, as it was drawn.
+    const label = canvas.items.find((i): i is VectorTextItem => i.type === 'text')!;
+    expect((label.fontSize / inch) * 72).toBeCloseTo(8.16, 1);
+    expect(label.x).toBeCloseTo((30 / 150) * inch, 1);
+    // An inch-long line is an inch long.
+    const line = path(canvas.items.find((i) => i.type === 'path'));
+    const xs = line.commands.flatMap((c) => ('x' in c ? [c.x] : []));
+    expect(Math.max(...xs) - Math.min(...xs)).toBeCloseTo(inch, 1);
+
+    // Another program's figures are taken as they are.
+    const other = importEmfAsVectorDrawing(emfFrom({ ...screen, description: 'Another Drawer\0\0' }, ...records)).drawing;
+    expect(other.intrinsicWidthMm).toBeCloseTo(25.72, 2);
+    // And so is a Canvas copy recorded on a screen whose pixels are 1/96 inch.
+    const plain = importEmfAsVectorDrawing(emfFrom({ ...screen, frame: [3889, 4630], device: [1920, 1200], mm: [508, 318], description: 'Canvas 9.0\0\0' }, ...records)).drawing;
+    expect(plain.intrinsicWidthMm).toBeCloseTo(38.89, 2);
   });
 
   it('draws a rectangle with its pen and brush, in millimetres', () => {

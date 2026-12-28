@@ -1373,6 +1373,26 @@ function programName(view: DataView): string | undefined {
   return s.trim() || undefined;
 }
 
+/** A screen pixel as programs count it: 96 to the inch. */
+const SCREEN_PX_MM = 25.4 / 96;
+
+/**
+ * The size of a pixel in a copy that was laid out in screen pixels of 1/96 inch, or null when
+ * the metafile's own figures are right.
+ *
+ * Canvas draws its copies that way whatever the monitor, and then states their size as that
+ * many pixels of the monitor's real size. On a screen with small pixels (a laptop, a 4K
+ * monitor) the drawing and its text come out too small: 8 pt text at about 5 pt.
+ */
+function screenPixelSize(app: string | undefined, device: readonly number[], mmPerPx: readonly [number, number]): [number, number] | null {
+  if (!app || !/^canvas\b/i.test(app)) return null;
+  // Recorded on a screen, not for a printer.
+  const dpi = mmPerPx.map((v) => 25.4 / v);
+  if (!(device[0] <= 16384 && device[1] <= 16384 && dpi.every((v) => v >= 40 && v <= 400))) return null;
+  if (mmPerPx.every((v) => Math.abs(v / SCREEN_PX_MM - 1) < 0.02)) return null;
+  return [SCREEN_PX_MM, SCREEN_PX_MM];
+}
+
 /** Convert an enhanced metafile into a vector drawing, in millimetres. */
 export function importEmfAsVectorDrawing(bytes: Uint8Array): ImportedVector {
   if (!isEmf(bytes)) throw new VectorImportError('not-emf', 'This file is not a Windows metafile (EMF).');
@@ -1383,13 +1403,19 @@ export function importEmfAsVectorDrawing(bytes: Uint8Array): ImportedVector {
   let mm = [i32(80), i32(84)];
   if (headerSize >= 108 && bytes.length >= 108 && i32(100) > 0 && i32(104) > 0) mm = [i32(100) / 1000, i32(104) / 1000];
   if (!device.every((v) => v > 0) || !mm.every((v) => v > 0)) throw new VectorImportError('corrupt', 'The metafile is damaged: it states no page size.');
-  const mmPerPx: [number, number] = [mm[0] / device[0], mm[1] / device[1]];
+  let mmPerPx: [number, number] = [mm[0] / device[0], mm[1] / device[1]];
 
   let frame = { x: i32(24) / 100, y: i32(28) / 100, width: (i32(32) - i32(24)) / 100, height: (i32(36) - i32(28)) / 100 };
   if (!(frame.width > 0 && frame.height > 0)) {
     frame = { x: i32(8) * mmPerPx[0], y: i32(12) * mmPerPx[1], width: (i32(16) - i32(8) + 1) * mmPerPx[0], height: (i32(20) - i32(12) + 1) * mmPerPx[1] };
   }
   if (!(frame.width > 0 && frame.height > 0)) throw new VectorImportError('corrupt', 'The metafile is empty.');
+  const app = programName(view);
+  const real = screenPixelSize(app, device, mmPerPx);
+  if (real) {
+    frame = { x: (frame.x * real[0]) / mmPerPx[0], y: (frame.y * real[1]) / mmPerPx[1], width: (frame.width * real[0]) / mmPerPx[0], height: (frame.height * real[1]) / mmPerPx[1] };
+    mmPerPx = real;
+  }
 
   const player = new EmfPlayer(mmPerPx, frame);
   let plusOnly = false;
@@ -1435,7 +1461,6 @@ export function importEmfAsVectorDrawing(bytes: Uint8Array): ImportedVector {
     items: player.items,
     warnings: player.warnings,
   };
-  const app = programName(view);
   if (app) drawing.sourceApp = app;
   return { drawing, pageCount: 1 };
 }

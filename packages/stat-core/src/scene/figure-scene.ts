@@ -60,7 +60,7 @@ import {
 import { assetDataUri } from './picture-uri.js';
 import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
-import { resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
+import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
 
 export const DEFAULT_PANEL_GAP_MM = 4;
@@ -104,8 +104,19 @@ function base64ToUtf8(b64: string): string {
   return new TextDecoder('utf-8').decode(bytes);
 }
 
-/** The vector drawing of a diagram panel (converted drawing asset, or an SVG original parsed on the fly). */
+/**
+ * The vector drawing of a diagram panel (converted drawing asset, or an SVG original parsed on
+ * the fly), its text at one size when the panel asks for that.
+ */
 export function resolveDiagramDrawing(
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+  content: DiagramPanelContent,
+): VectorDrawing | null {
+  const drawing = loadDiagramDrawing(ws, content);
+  return drawing && content.oneTextSize ? drawingWithOneTextSize(drawing) : drawing;
+}
+
+function loadDiagramDrawing(
   ws: Pick<SigCurveWorkspace, 'assets'>,
   content: DiagramPanelContent,
 ): VectorDrawing | null {
@@ -526,6 +537,7 @@ export function buildDiagramPanelScene(
       fitted.source = { x: 0, y: 0, w: resized.widthMm, h: resized.heightMm };
     }
   }
+  if (content.figureFont) shown = drawingInFont(shown, typo.fontFamily);
   getOrCreateLayer(doc, 'data-points').nodes.push({
     kind: 'vector',
     id: `${panelId}-diagram`,

@@ -5,11 +5,12 @@
  *
  * Pure TypeScript, no DOM.
  */
-import type { DiagramPanelContent, LayoutPanel, LayoutSpec, PanelTitle, SigCurveWorkspace } from '../schema/types.js';
+import type { DiagramPanelContent, LayoutPanel, LayoutSpec, PanelTitle, PlotSpec, SigCurveWorkspace } from '../schema/types.js';
 import { clearLayoutTemplate, isArrangeablePanel } from './figure-layouts.js';
-import { figurePanelContentRect, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
+import { figurePanelContentRect, figureTypography, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
 import { panelPictureShape, resizePanelMovingOthers, type PanelShape } from './figure-squaring.js';
-import { keptTextScale, type DrawingWindow } from './drawing-resize.js';
+import { drawingOtherFonts, drawingTextSizePt, drawingTextSizesPt, keptTextScale, type DrawingWindow } from './drawing-resize.js';
+import { DEFAULT_TYPOGRAPHY } from './layout.js';
 
 type Assets = Pick<SigCurveWorkspace, 'assets'>;
 
@@ -162,6 +163,88 @@ export function drawingKeepScale(layout: LayoutSpec, panel: LayoutPanel, ws: Ass
   return s > 0 && Number.isFinite(s) ? s : null;
 }
 
+/** The size (pt) a panel's drawing has its main text drawn at now, or null when it has no text. */
+export function panelDrawingTextPt(layout: LayoutSpec, panel: LayoutPanel, ws: Assets): number | null {
+  const c = panel.content;
+  if (c?.kind !== 'diagram') return null;
+  const d = resolveDiagramDrawing(ws, c);
+  if (!d) return null;
+  const r = figurePanelContentRect(layout, panel);
+  const win = shownWindow(c, d.viewBox);
+  if (!(win.w > 0 && win.h > 0 && r.w > 0 && r.h > 0)) return null;
+  const scale =
+    c.fit === 'cover' ? Math.max(r.w / win.w, r.h / win.h) : c.keepSizes ? keptTextScale(d, c.keepSizes, win, r.w, r.h) : Math.min(r.w / win.w, r.h / win.h);
+  return drawingTextSizePt(d, scale);
+}
+
+/** What a figure's text is compared with: its drawings and pictures, and its graphs when given. */
+type FigureText = Assets & { plots?: ReadonlyArray<Pick<PlotSpec, 'id' | 'fontSizePt'>> };
+
+/**
+ * The size (pt, to the half point) most of a figure's panels are written in: graphs and text
+ * at their text size, drawings at the size their main text is drawn at now. `exceptPanelId`
+ * is left out (the panel being matched to the others). 8 pt when there is nothing to go by.
+ */
+export function figureTextSizePt(layout: LayoutSpec, ws: FigureText, exceptPanelId?: string): number {
+  const usual = DEFAULT_TYPOGRAPHY.tickLabelSizePt;
+  const votes = new Map<number, number>();
+  const vote = (pt: number | null | undefined) => {
+    if (!pt || !(pt > 0) || !Number.isFinite(pt)) return;
+    const half = Math.round(pt * 2) / 2;
+    votes.set(half, (votes.get(half) ?? 0) + 1);
+  };
+  for (const p of layout.panels) {
+    if (p.id === exceptPanelId || p.unplaced) continue;
+    const c = p.content;
+    if (!c) {
+      const plot = ws.plots?.find((x) => x.id === p.plotId);
+      if (plot) vote(plot.fontSizePt ?? usual);
+    } else if (c.kind === 'diagram') vote(panelDrawingTextPt(layout, p, ws));
+    else if (c.kind === 'text') vote(c.fontSizePt ?? usual);
+  }
+  let best = usual;
+  let most = 0;
+  for (const [pt, n] of votes) {
+    if (n > most || (n === most && Math.abs(pt - usual) < Math.abs(best - usual))) {
+      best = pt;
+      most = n;
+    }
+  }
+  return best;
+}
+
+/** Does the drawing's text already look like the rest of the figure's: its size, one size, its font? */
+export function drawingTextMatchesFigure(layout: LayoutSpec, panel: LayoutPanel, ws: FigureText): boolean {
+  const c = panel.content;
+  if (c?.kind !== 'diagram' || !c.keepSizes || c.fit === 'cover') return false;
+  const base = resolveDiagramDrawing(ws, { ...c, oneTextSize: false });
+  const shown = resolveDiagramDrawing(ws, c);
+  if (!base || !shown) return false;
+  const pt = drawingTextSizePt(shown, c.keepSizes.scale);
+  if (pt === null || Math.abs(pt - figureTextSizePt(layout, ws, panel.id)) > 0.05) return false;
+  if (!c.oneTextSize && drawingTextSizesPt(base, 1).length > 1) return false;
+  return Boolean(c.figureFont) || drawingOtherFonts(base, figureTypography(layout).fontFamily).length === 0;
+}
+
+/**
+ * Draw a drawing's text like the rest of the figure's: at the size most of the other panels
+ * are written in, all of it at that one size (subscripts and superscripts in proportion), in
+ * the figure's font, and kept at that size when the panel is resized. Null when the drawing
+ * has no text or fills its panel.
+ */
+export function matchDrawingTextToFigure(layout: LayoutSpec, panelId: string, ws: FigureText): LayoutSpec | null {
+  const panel = layout.panels.find((p) => p.id === panelId);
+  const c = panel?.content;
+  if (!panel || c?.kind !== 'diagram' || c.fit === 'cover') return null;
+  const base = resolveDiagramDrawing(ws, { ...c, oneTextSize: false });
+  const at1 = base ? drawingTextSizePt(base, 1) : null;
+  if (!base || !at1) return null;
+  const change: DrawingTextChange = { keepSizes: { ...c.keepSizes, scale: figureTextSizePt(layout, ws, panelId) / at1 } };
+  if (drawingTextSizesPt(base, 1).length > 1) change.oneTextSize = true;
+  if (drawingOtherFonts(base, figureTypography(layout).fontFamily).length > 0) change.figureFont = true;
+  return setDrawingText(layout, panelId, change, ws);
+}
+
 /** Share of their kept size at which labels are drawn now: under 1 in a panel too small for them. */
 export function panelKeptTextShare(layout: LayoutSpec, panel: LayoutPanel, ws: Assets): number | null {
   const c = panel.content;
@@ -174,11 +257,32 @@ export function panelKeptTextShare(layout: LayoutSpec, panel: LayoutPanel, ws: A
 
 /** Turn keeping sizes on, off or to another size; the panel keeps its width and fits the drawing. */
 export function setDrawingKeepSizes(layout: LayoutSpec, panelId: string, keepSizes: DiagramPanelContent['keepSizes'], ws: Assets): LayoutSpec {
+  return setDrawingText(layout, panelId, { keepSizes: keepSizes ?? null }, ws);
+}
+
+/** What to change about how a drawing's text is drawn; what is left out stays. */
+export interface DrawingTextChange {
+  /** Null: scale everything together again. */
+  keepSizes?: DiagramPanelContent['keepSizes'] | null;
+  oneTextSize?: boolean;
+  figureFont?: boolean;
+}
+
+/** Change how a drawing's text is drawn; the panel keeps its width and fits the drawing. */
+export function setDrawingText(layout: LayoutSpec, panelId: string, change: DrawingTextChange, ws: Assets): LayoutSpec {
   const panel = layout.panels.find((p) => p.id === panelId);
   if (panel?.content?.kind !== 'diagram') return layout;
-  const { keepSizes: _old, ...content } = panel.content;
-  void _old;
-  const next: LayoutPanel = { ...panel, content: keepSizes ? { ...content, keepSizes } : content };
+  const content: DiagramPanelContent = { ...panel.content };
+  if (change.keepSizes !== undefined) {
+    if (change.keepSizes) content.keepSizes = change.keepSizes;
+    else delete content.keepSizes;
+  }
+  for (const key of ['oneTextSize', 'figureFont'] as const) {
+    if (change[key] === undefined) continue;
+    if (change[key]) content[key] = true;
+    else delete content[key];
+  }
+  const next: LayoutPanel = { ...panel, content };
   const after = { ...layout, panels: layout.panels.map((p) => (p.id === panelId ? next : p)) };
   const shape = panelPictureShape(after, next, ws);
   if (!shape || panel.unplaced || layout.template) return after;

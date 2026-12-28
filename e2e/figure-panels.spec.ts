@@ -13,7 +13,35 @@ ${[20, 40, 60, 80].map((x) => `<path d="M${x} 48V49.5" stroke="#444444" stroke-w
 ${[[20, 40], [40, 25], [60, 16], [80, 12]].map(([x, y]) => `<circle cx="${x}" cy="${y}" r="1" fill="#c2185b"/>`).join('')}
 <text x="50" y="58" font-size="3" text-anchor="middle" font-family="Arial">Time (s)</text></svg>`;
 
+/**
+ * A made-up cartoon, 60 × 40 mm: names at 7 pt with long subscripts at 5 pt, so more of it
+ * is written small than at full size, and a heading at 9 pt in another font.
+ */
+const cartoonSvg = `<svg xmlns="http://www.w3.org/2000/svg" width="60mm" height="40mm" viewBox="0 0 60 40">
+<rect x="4" y="12" width="52" height="24" rx="2" fill="none" stroke="#0b7285" stroke-width="0.3"/>
+<text x="6" y="8" font-size="3.175" font-family="Times New Roman">Gating scheme</text>
+${([['Kd', 'apparent,max', 8, 20], ['Ca', 'free,resting', 8, 28], ['Po', 'maximal,ctrl', 32, 20]] as const)
+  .map(([name, sub, x, y]) => `<text x="${x}" y="${y}" font-size="2.469" font-family="Arial">${name}</text><text x="${x + 3.4}" y="${y + 0.6}" font-size="1.764" font-family="Arial">${sub}</text>`)
+  .join('')}</svg>`;
+
 const status = (page: Page) => page.getByTestId('status-bar');
+
+/** Size (pt, to a tenth) and font of pieces of text drawn on the page. */
+async function written(page: Page, ...texts: string[]) {
+  return page
+    .getByTestId('composer-artboard')
+    .locator('svg.sc-scene-svg')
+    .first()
+    .evaluate((svg, wanted) => {
+      const k = (svg as SVGSVGElement).getScreenCTM()!.a;
+      return wanted.map((text) => {
+        const t = [...svg.querySelectorAll('text')].find((el) => el.textContent === text);
+        if (!t) return null;
+        const mm = (parseFloat(getComputedStyle(t).fontSize) * (t as SVGGraphicsElement).getScreenCTM()!.a) / k;
+        return { pt: Math.round((mm / 25.4) * 720) / 10, font: getComputedStyle(t).fontFamily.split(',')[0].replace(/["']/g, '') };
+      });
+    }, texts);
+}
 
 async function openFigure(page: Page) {
   await openSample(page, 'showcase-multipanel', { layout: 'layout-fig1' });
@@ -249,5 +277,57 @@ test.describe('panels on a figure', () => {
     // Scaled as a whole again: 60 mm of the 71.3 mm drawing.
     await page.getByTestId('diagram-keep-sizes').uncheck();
     expect((await drawn(page)).text[0]).toBeCloseTo((3 * 60) / 71.3, 1);
+  });
+
+  test('a drawing’s text size is that of its main text, and can be matched to the figure’s', async ({ page }) => {
+    await openFigure(page);
+    await drop(page, 'cartoon.svg', { svg: cartoonSvg });
+    await expect(status(page)).toContainText('3 panels');
+    const d = (await panels(page))[2];
+    await page.getByTestId(`composer-panel-${d.id}`).click();
+    await page.getByTestId('composer-panel-properties').click();
+    const labels = () => written(page, 'Kd', 'apparent,max', 'Gating scheme');
+    expect(await labels()).toEqual([{ pt: 7, font: 'Arial' }, { pt: 5, font: 'Arial' }, { pt: 9, font: 'Times New Roman' }]);
+    // The names, not the many subscripts, are what the drawing is written in.
+    await expect(page.getByTestId('diagram-text-drawn')).toHaveText('Most of its text is drawn at 7 pt, some at 9 pt.');
+
+    // One size: the heading comes down to the names; subscripts stay smaller.
+    await page.getByTestId('diagram-one-text-size').check();
+    expect(await labels()).toEqual([{ pt: 7, font: 'Arial' }, { pt: 5, font: 'Arial' }, { pt: 7, font: 'Times New Roman' }]);
+    await expect(page.getByTestId('diagram-text-drawn')).toHaveText('Its text is drawn at 7 pt.');
+    await page.getByTestId('diagram-one-text-size').uncheck();
+    expect((await labels())[2]).toEqual({ pt: 9, font: 'Times New Roman' });
+
+    // Kept sizes: the size shown and typed is the names', and the subscripts follow.
+    await page.getByTestId('diagram-keep-sizes').check();
+    await expect(page.getByTestId('diagram-text-size')).toHaveValue('7');
+    await page.getByTestId('diagram-text-size').fill('10');
+    await page.getByTestId('diagram-text-size').press('Enter');
+    expect(await labels()).toEqual([{ pt: 10, font: 'Arial' }, { pt: 7.1, font: 'Arial' }, { pt: 12.9, font: 'Times New Roman' }]);
+    await page.getByTestId('diagram-keep-sizes').uncheck();
+
+    // Matched to the figure: its size for all the text, its font, kept when the panel is resized.
+    const match = page.getByTestId('diagram-match-text');
+    const figurePt = Number(/\(([\d.]+) pt\)/.exec((await match.textContent()) ?? '')![1]);
+    expect(figurePt).toBeGreaterThanOrEqual(6);
+    await expect(match).toHaveText(`Match the figure’s text (${figurePt} pt)`);
+    await match.click();
+    await expect(match).toBeDisabled();
+    await expect(match).toHaveText(`Text matches the figure (${figurePt} pt)`);
+    await expect(page.getByTestId('diagram-keep-sizes')).toBeChecked();
+    await expect(page.getByTestId('diagram-one-text-size')).toBeChecked();
+    await expect(page.getByTestId('diagram-figure-font')).toBeChecked();
+    await expect(page.getByTestId('diagram-text-size')).toHaveValue(String(figurePt));
+    const sub = Math.round((figurePt * 50) / 7) / 10;
+    expect(await labels()).toEqual([{ pt: figurePt, font: 'Arial' }, { pt: sub, font: 'Arial' }, { pt: figurePt, font: 'Arial' }]);
+    await page.getByLabel('Selected panel W (mm)').fill('45');
+    await page.getByLabel('Selected panel W (mm)').press('Enter');
+    expect(await labels()).toEqual([{ pt: figurePt, font: 'Arial' }, { pt: sub, font: 'Arial' }, { pt: figurePt, font: 'Arial' }]);
+    await shot(page, 'matched-text');
+
+    // Its own font again: no longer a match, and the button says what it would do.
+    await page.getByTestId('diagram-figure-font').uncheck();
+    expect((await labels())[2]).toEqual({ pt: figurePt, font: 'Times New Roman' });
+    await expect(match).toBeEnabled();
   });
 });

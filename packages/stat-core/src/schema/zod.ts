@@ -2643,6 +2643,8 @@ export const LayoutPanelContentSchema = z.discriminatedUnion('kind', [
       .optional(),
     border: z.boolean().optional(),
     keepSizes: z.object({ scale: z.number().positive().finite(), symbols: z.boolean().optional() }).optional(),
+    oneTextSize: z.boolean().optional(),
+    figureFont: z.boolean().optional(),
   }),
   z.object({
     kind: z.literal('shape'),

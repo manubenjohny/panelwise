@@ -2966,6 +2966,13 @@ export interface DiagramPanelContent {
    * scales together. Not used with `fit: 'cover'`.
    */
   keepSizes?: { scale: number; symbols?: boolean };
+  /**
+   * All the drawing's writing at the size of its main text. A line's subscripts and
+   * superscripts keep their proportion to it. Absent: the sizes of the file.
+   */
+  oneTextSize?: boolean;
+  /** The drawing's text in the figure's font. Absent: the fonts of the file. */
+  figureFont?: boolean;
 }
 
 /** A title above a panel, on a coloured bar when `fill` is set. */

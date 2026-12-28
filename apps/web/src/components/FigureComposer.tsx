@@ -2742,6 +2742,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               panel={selectedPanel}
               letter={panelLetters.get(selectedPanel.id) ?? ''}
               assets={s.workspace.assets ?? []}
+              plots={s.workspace.plots}
               onClose={() => setPropertiesOpen(false)}
               onOpenPicture={selectedPanel.content?.kind === 'image' ? (opts) => showPicture(selectedPanel, opts) : undefined}
               onEditStructure={selectedPanel.content?.kind === 'molecule' ? () => setStructureDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}

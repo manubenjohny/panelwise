@@ -18,6 +18,7 @@ import type { PathCommand } from './types.js';
 import {
   IDENTITY_MATRIX,
   applyMatrix2D,
+  invertMatrix2D,
   multiplyMatrix2D,
   type Matrix2D,
   type VectorClip,
@@ -244,6 +245,22 @@ function readText(item: VectorTextItem, m: Matrix2D, parent: number): TextLeaf {
   for (const s of [s0, s0 + width]) for (const t of [-0.75 * size, 0.2 * size]) grow(box, px + ux * s + vx * t, py + uy * s + vy * t);
   const a = px * ux + py * uy;
   return { kind: 'text', item, parent, box, ux, uy, a0: a + s0, a1: a + s0 + width, b: px * vx + py * vy, size, anchor: null };
+}
+
+/** The text of a drawing alone, in the order it is drawn. */
+function readTexts(drawing: VectorDrawing): TextLeaf[] {
+  const texts: TextLeaf[] = [];
+  let groups = 0;
+  const walk = (items: readonly VectorItem[], m: Matrix2D, parent: number) => {
+    for (const item of items) {
+      if (item.type !== 'group' && item.type !== 'text') continue;
+      const t = item.transform ? multiplyMatrix2D(m, item.transform) : m;
+      if (item.type === 'group') walk(item.items, t, ++groups);
+      else texts.push(readText(item, t, parent));
+    }
+  };
+  walk(drawing.items, IDENTITY_MATRIX, 0);
+  return texts;
 }
 
 function readLeaves(drawing: VectorDrawing): Leaf[] {
@@ -796,23 +813,169 @@ export function keptTextScale(drawing: VectorDrawing, keep: KeepDrawingSizes, wi
   return Math.min(keep.scale, boxW / (s.fixedW + MIN_PLOT_SCALE * s.flexW), boxH / (s.fixedH + MIN_PLOT_SCALE * s.flexH));
 }
 
-/** Size (pt) of most of the drawing's text at `scale` mm per unit, or null when it has none. */
-export function drawingTextSizePt(drawing: VectorDrawing, scale: number): number | null {
+// ---------------------------------------------------------------------------
+// Text sizes
+// ---------------------------------------------------------------------------
+
+/** Sizes this close are one size (rounding in the file). */
+const SAME_SIZE = 0.015;
+
+const lineEm = (l: readonly TextLeaf[]) => l.reduce((m, t) => Math.max(m, t.size), 0);
+const lineChars = (l: readonly TextLeaf[]) => l.reduce((n, t) => n + t.item.text.trim().length, 0);
+
+interface TextSizes {
+  texts: TextLeaf[];
+  lines: TextLeaf[][];
+  /** Sizes in drawing units and the characters written at each, most characters first. */
+  sizes: Array<{ size: number; chars: number }>;
+}
+
+const textSizes = new WeakMap<VectorDrawing, TextSizes>();
+
+/**
+ * The sizes a drawing is written in. A line counts at the size of its main text: a subscript,
+ * a superscript or an exponent is part of its line, however many of them there are.
+ */
+function textSizesOf(drawing: VectorDrawing): TextSizes {
+  let out = textSizes.get(drawing);
+  if (out) return out;
+  const texts = readTexts(drawing);
+  const lines = textLines(texts);
   const count = new Map<number, number>();
-  const walk = (items: readonly VectorItem[], m: Matrix2D) => {
-    for (const item of items) {
+  for (const l of lines) {
+    const size = lineEm(l);
+    if (size > 0) count.set(size, (count.get(size) ?? 0) + lineChars(l));
+  }
+  const sizes: Array<{ size: number; chars: number; most: number }> = [];
+  for (const [size, chars] of [...count].sort((p, q) => p[0] - q[0])) {
+    const last = sizes[sizes.length - 1];
+    if (last && size <= last.size * (1 + SAME_SIZE)) {
+      // The size of the group is the one most of it is written in.
+      if (chars > last.most) Object.assign(last, { size, most: chars });
+      last.chars += chars;
+    } else sizes.push({ size, chars, most: chars });
+  }
+  out = { texts, lines, sizes: sizes.map(({ size, chars }) => ({ size, chars })).sort((p, q) => q.chars - p.chars || q.size - p.size) };
+  textSizes.set(drawing, out);
+  return out;
+}
+
+/**
+ * Size (pt) of the drawing's main text at `scale` mm per unit, or null when it has none: the
+ * size most of it is written in, its subscripts and superscripts counted with their lines.
+ */
+export function drawingTextSizePt(drawing: VectorDrawing, scale: number): number | null {
+  const main = textSizesOf(drawing).sizes[0];
+  return main ? (main.size / PT_TO_MM) * scale : null;
+}
+
+/** Every size (pt) the drawing's lines are written in at `scale` mm per unit, the main one first. */
+export function drawingTextSizesPt(drawing: VectorDrawing, scale: number): Array<{ pt: number; chars: number }> {
+  return textSizesOf(drawing).sizes.map(({ size, chars }) => ({ pt: (size / PT_TO_MM) * scale, chars }));
+}
+
+const oneSize = new WeakMap<VectorDrawing, VectorDrawing>();
+
+/**
+ * The drawing with all its writing at one size, that of its main text. A line is resized as a
+ * whole about its middle, so its subscripts and superscripts stay in proportion and stay where
+ * they are in it; lines under one another (a note, a legend) are resized together and stay
+ * lined up. Shapes and lines are not touched. The drawing itself when nothing has to change.
+ */
+export function drawingWithOneTextSize(drawing: VectorDrawing): VectorDrawing {
+  let out = oneSize.get(drawing);
+  if (!out) oneSize.set(drawing, (out = evenText(drawing)));
+  return out;
+}
+
+function evenText(drawing: VectorDrawing): VectorDrawing {
+  const { texts, lines, sizes } = textSizesOf(drawing);
+  const main = sizes[0]?.size;
+  if (!main || sizes.length < 2) return drawing;
+
+  // Lines of one size under one another are one piece of writing.
+  const stacks: Line[][] = [];
+  for (const l of lines.map(textLine).sort((p, q) => p.box.y0 - q.box.y0)) {
+    const above = l.upright
+      ? stacks.find((s) => {
+          const last = s[s.length - 1];
+          const step = l.baseline - last.baseline;
+          const overlap = Math.min(last.box.x1, l.box.x1) - Math.max(last.box.x0, l.box.x0);
+          return last.upright && Math.abs(last.em - l.em) <= SAME_SIZE * l.em && step > 0.5 * l.em && step < 1.8 * l.em && overlap > 0.5 * Math.min(bw(last.box), bw(l.box));
+        })
+      : undefined;
+    if (above) above.push(l);
+    else stacks.push([l]);
+  }
+  const resize = new Map<unknown, Matrix2D>();
+  for (const s of stacks) {
+    const k = main / s[0].em;
+    if (!(s[0].em > 0) || Math.abs(k - 1) <= SAME_SIZE) continue;
+    const box = s.reduce((b, l) => join(b, l.box), emptyBox());
+    const about: Matrix2D = [k, 0, 0, k, cx(box) * (1 - k), cy(box) * (1 - k)];
+    for (const l of s) for (const t of l.parts) resize.set(t, about);
+  }
+  if (resize.size === 0) return drawing;
+
+  let next = 0;
+  const walk = (items: readonly VectorItem[], m: Matrix2D): VectorItem[] =>
+    items.map((item) => {
       const t = item.transform ? multiplyMatrix2D(m, item.transform) : m;
-      if (item.type === 'group') walk(item.items, t);
+      if (item.type === 'group') return { ...item, items: walk(item.items, t) };
+      if (item.type !== 'text') return item;
+      const about = resize.get(texts[next++]);
+      const back = about ? invertMatrix2D(m) : null;
+      // Resized on the page: what is around it (a turned or scaled group) stays as it is.
+      return about && back ? { ...item, transform: multiplyMatrix2D(back, multiplyMatrix2D(about, t)) } : item;
+    });
+  return { ...drawing, items: walk(drawing.items, IDENTITY_MATRIX) };
+}
+
+const inFont = new WeakMap<VectorDrawing, Map<string, VectorDrawing>>();
+
+/** The families of a font list, as written. */
+const families = (list: string | undefined) => (list ?? '').split(',').map((f) => f.trim().replace(/^["']|["']$/g, '')).filter(Boolean);
+
+/**
+ * Fonts the drawing's text is written in that are none of `family`'s (a list such as
+ * "Arial, Helvetica, sans-serif"), by name as in the file.
+ */
+export function drawingOtherFonts(drawing: VectorDrawing, family: string): string[] {
+  const own = new Set(families(family).map((f) => f.toLowerCase()));
+  const found = new Map<string, string>();
+  const walk = (items: readonly VectorItem[]) => {
+    for (const item of items) {
+      if (item.type === 'group') walk(item.items);
       else if (item.type === 'text' && item.text.trim()) {
-        const pt = Math.round(((item.fontSize * Math.hypot(t[2], t[3])) * 1e4) / PT_TO_MM) / 1e4;
-        count.set(pt, (count.get(pt) ?? 0) + item.text.trim().length);
+        const first = families(item.fontFamily)[0];
+        if (first && !own.has(first.toLowerCase())) found.set(first.toLowerCase(), first);
       }
     }
   };
-  walk(drawing.items, IDENTITY_MATRIX);
-  let best: number | null = null;
-  for (const [pt, n] of count) if (pt > 0 && (best === null || n > count.get(best)!)) best = pt;
-  return best === null ? null : best * scale;
+  walk(drawing.items);
+  return [...found.values()];
+}
+
+/** The drawing with all its text in one font. Sizes, weights and places stay. */
+export function drawingInFont(drawing: VectorDrawing, family: string): VectorDrawing {
+  let byFamily = inFont.get(drawing);
+  if (!byFamily) inFont.set(drawing, (byFamily = new Map()));
+  let out = byFamily.get(family);
+  if (!out) {
+    let changed = false;
+    const walk = (items: readonly VectorItem[]): VectorItem[] =>
+      items.map((item) => {
+        if (item.type === 'group') return { ...item, items: walk(item.items) };
+        if (item.type !== 'text' || item.fontFamily === family) return item;
+        changed = true;
+        return { ...item, fontFamily: family };
+      });
+    const items = walk(drawing.items);
+    out = changed ? { ...drawing, items } : drawing;
+    if (byFamily.size > 3) byFamily.clear();
+    byFamily.set(family, out);
+  }
+  return out;
 }
 
 /** Piecewise map of one axis: drawing units → mm from the window's start. */

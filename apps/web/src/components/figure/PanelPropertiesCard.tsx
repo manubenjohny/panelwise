@@ -23,11 +23,19 @@ import {
   drawingArtworkCrop,
   drawingKeepScale,
   drawingOriginalSizeMm,
+  drawingOtherFonts,
+  drawingTextMatchesFigure,
   drawingTextSizePt,
+  drawingTextSizesPt,
+  figureTextSizePt,
+  figureTypography,
+  matchDrawingTextToFigure,
   panelDrawingScale,
+  panelDrawingTextPt,
   panelKeptTextShare,
   resolveDiagramDrawing,
   setDrawingKeepSizes,
+  setDrawingText,
   setPanelToOriginalSize,
   type PictureResolution,
 } from '@sigcurve/stat-core';
@@ -40,6 +48,7 @@ import type {
   LayoutSpec,
   PanelImageCrop,
   PanelImageFit,
+  PlotSpec,
   ShapePanelContent,
   TextPanelContent,
   WorkspaceAsset,
@@ -293,6 +302,8 @@ export interface PanelPropertiesCardProps {
   panel: LayoutPanel;
   letter: string;
   assets: readonly WorkspaceAsset[];
+  /** The project's graphs: what a drawing's text is matched to. */
+  plots?: readonly PlotSpec[];
   onContent: (content: LayoutPanelContent, summary: string) => void;
   onPanel: (patch: Partial<LayoutPanel>, summary: string) => void;
   onSpan?: (colSpan: number, rowSpan: number) => void;
@@ -311,6 +322,7 @@ export function PanelPropertiesCard({
   panel,
   letter,
   assets,
+  plots,
   onContent,
   onPanel,
   onSpan,
@@ -382,6 +394,18 @@ export function PanelPropertiesCard({
     const shown = keep ? panelKeptTextShare(layout, panel, ws) : null;
     const setKeep = (next: DiagramPanelContent['keepSizes'], summary: string) =>
       onLayout?.((l) => setDrawingKeepSizes(l, panel.id, next, { assets: [...assets] }), summary);
+    // The text as the file has it, and as it is drawn now.
+    const asFiled = drawing && c.oneTextSize ? resolveDiagramDrawing(ws, { ...c, oneTextSize: false }) : drawing;
+    const sizes = asFiled ? drawingTextSizesPt(asFiled, 1) : [];
+    const drawnPt = panelDrawingTextPt(layout, panel, ws);
+    const figureWs = { assets: ws.assets, plots };
+    const figurePt = figureTextSizePt(layout, figureWs, panel.id);
+    const figureFonts = figureTypography(layout).fontFamily;
+    const figureFont = figureFonts.split(',')[0].trim();
+    const otherFonts = asFiled ? drawingOtherFonts(asFiled, figureFonts) : [];
+    const matches = drawingTextMatchesFigure(layout, panel, figureWs);
+    const pt = (v: number) => (Math.round(v * 10) / 10).toString();
+    const others = sizes.length > 1 && drawnPt !== null ? sizes.slice(1, 4).map((s) => pt((s.pt / sizes[0].pt) * drawnPt)) : [];
     return (
       <>
         {asset && (
@@ -449,6 +473,52 @@ export function PanelPropertiesCard({
                     Too small for its labels: they are drawn at {textPt !== null ? `${(textPt * shown).toFixed(1)} pt` : `${Math.round(shown * 100)}%`}.
                   </div>
                 )}
+              </div>
+            )}
+            {sizes.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {drawnPt !== null && (!keep || (others.length > 0 && !c.oneTextSize)) && (
+                  <div style={{ fontSize: 11, color: 'var(--mute)' }} data-testid="diagram-text-drawn">
+                    {c.oneTextSize || others.length === 0
+                      ? `Its text is drawn at ${pt(drawnPt)} pt.`
+                      : `Most of its text is drawn at ${pt(drawnPt)} pt, some at ${others.length > 1 ? `${others.slice(0, -1).join(', ')} and ${others[others.length - 1]}` : others[0]} pt.`}
+                  </div>
+                )}
+                {sizes.length > 1 && (
+                  <Check
+                    checked={Boolean(c.oneTextSize)}
+                    testId="diagram-one-text-size"
+                    label="One size for all its text"
+                    onChange={(on) =>
+                      onLayout((l) => setDrawingText(l, panel.id, { oneTextSize: on }, { assets: [...assets] }), on ? 'Drew the drawing’s text at one size' : 'Drew the drawing’s text at its own sizes')
+                    }
+                  />
+                )}
+                {otherFonts.length > 0 && (
+                  <Check
+                    checked={Boolean(c.figureFont)}
+                    testId="diagram-figure-font"
+                    label={`Text in the figure’s font (${figureFont})`}
+                    onChange={(on) =>
+                      onLayout((l) => setDrawingText(l, panel.id, { figureFont: on }, { assets: [...assets] }), on ? 'Drew the drawing’s text in the figure’s font' : 'Drew the drawing’s text in its own fonts')
+                    }
+                  />
+                )}
+                <button
+                  type="button"
+                  className="sc-btn sc-btn-sm"
+                  data-testid="diagram-match-text"
+                  disabled={matches}
+                  style={{ alignSelf: 'flex-start' }}
+                  title={
+                    matches
+                      ? 'This drawing’s text already looks like the rest of the figure’s'
+                      : `Draws all this drawing’s text at ${pt(figurePt)} pt, the size most of the figure’s other panels are written in, and keeps it there when the panel is resized. Subscripts and superscripts stay smaller.`
+                  }
+                  onClick={() => onLayout((l) => matchDrawingTextToFigure(l, panel.id, { assets: [...assets], plots }) ?? l, `Matched the drawing’s text to the figure (${pt(figurePt)} pt)`)}
+                >
+                  {matches ? `Text matches the figure (${pt(figurePt)} pt)` : `Match the figure’s text (${pt(figurePt)} pt)`}
+                </button>
               </div>
             )}
           </>
