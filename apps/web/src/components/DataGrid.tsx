@@ -22,6 +22,23 @@ import {
 import { downloadWorkspaceExport } from '../store/importers';
 import { useStudio } from '../store/workspaceStore';
 import { summaryTableFromReplicates, tableHasValues } from '../store/formatChange';
+import {
+  clipboardText,
+  isStockSubcolumnName,
+  jumpAlong,
+  leadingTitleRows,
+  mergeSpans,
+  rememberTableCopy,
+  renameColumnIn,
+  sharedName,
+  spansCount,
+  spansHave,
+  spansList,
+  spansWithin,
+  spansWithout,
+  titleRowsOfOwnCopy,
+  type Span,
+} from '../store/tableClipboard';
 import { FormatChangeDialog } from './modals/FormatChangeDialog';
 import { RichLabel } from './TextScriptBar';
 import { copyToClipboard, Icon } from './UI';
@@ -516,7 +533,7 @@ function parseFormulaOrNumber(raw: string): { ok: true; value: number | null } |
  * - Preserves quoted numbers like `"1,234.5"` as a single cell
  * - Strips trailing blank clipboard lines so pasting never wipes rows below
  */
-function parseClipboardMatrix(rawText: string): string[][] {
+export function parseClipboardMatrix(rawText: string): string[][] {
   const normalized = rawText.replace(/\r\n/g, '\n').replace(/\r/g, '\n');
   const delimiter = normalized.includes('\t') ? '\t' : ',';
   const rows: string[][] = [];
@@ -677,6 +694,23 @@ function expandTableForPasteCols(table: DataTable, neededTotalCols: number, curr
   return next;
 }
 
+/**
+ * Arrays made while one paste, fill or clear writes many cells. Such an array belongs to the
+ * table being built and to nothing else yet, so the next cell is written into it instead of
+ * into one more copy of the whole column: a large block costs its cells, not cells × rows.
+ */
+let bulkArrays: WeakSet<object> | null = null;
+
+function bulkCellWrites<T>(write: () => T): T {
+  if (bulkArrays) return write();
+  bulkArrays = new WeakSet();
+  try {
+    return write();
+  } finally {
+    bulkArrays = null;
+  }
+}
+
 function setRawCellValue(
   table: DataTable,
   col: GridColumnDescriptor,
@@ -684,7 +718,8 @@ function setRawCellValue(
   rawStr: string,
 ): { table: DataTable; parseError: boolean } {
   const padNull = <T,>(arr: T[], idx: number, fill: T): T[] => {
-    const next = [...arr];
+    const next = bulkArrays?.has(arr) ? arr : [...arr];
+    bulkArrays?.add(next);
     while (next.length <= idx) next.push(fill);
     return next;
   };
@@ -866,6 +901,162 @@ function setRawCellValue(
   }
 }
 
+/** Whether the name of this column's subcolumn can be set (the names of replicates). */
+function canNameSubcolumn(table: DataTable, col: GridColumnDescriptor): boolean {
+  if (col.columnId === '__x__' || col.columnId === '__row_label__') return false;
+  if (table.kind === 'nested') return true;
+  return (table.kind === 'xy' || table.kind === 'grouped') && table.subcolumnFormat === 'replicates';
+}
+
+/** Titles a table shows where none was given: copied along, they must not become a title. */
+function isPlaceholderTitle(col: GridColumnDescriptor, title: string): boolean {
+  if (col.columnId === '__x__') return title === 'X';
+  if (col.columnId === '__row_label__') return title === 'Row Factor' || title === 'Row';
+  return false;
+}
+
+/**
+ * Some rows and columns of the table as rows of text, for the clipboard. With titles, the block
+ * is headed by the titles of its columns: one row, or two (data set, then subcolumn) where a data
+ * set of the table has several subcolumns.
+ */
+export function gridCopyBlock(
+  table: DataTable,
+  columns: readonly GridColumnDescriptor[],
+  rows: readonly number[],
+  cols: readonly number[],
+  withTitles: boolean,
+): { lines: string[][]; titleRows: number } {
+  const picked = cols.map((c) => columns[c]).filter((c): c is GridColumnDescriptor => Boolean(c));
+  const lines: string[][] = [];
+  if (withTitles && picked.length > 0) {
+    const width = new Map<string, number>();
+    for (const c of columns) width.set(c.groupId, (width.get(c.groupId) ?? 0) + 1);
+    const twoRows = picked.some((c) => (width.get(c.groupId) ?? 1) > 1);
+    // A data set's title stands over its first subcolumn, as in a sheet with merged title cells.
+    lines.push(picked.map((c, j) => (twoRows && j > 0 && picked[j - 1]!.groupId === c.groupId ? '' : c.groupTitle)));
+    if (twoRows) lines.push(picked.map((c) => c.subTitle));
+  }
+  const titleRows = lines.length;
+  for (const r of rows) {
+    lines.push(
+      picked.map((c) => {
+        const raw = getRawCellValue(table, c, r);
+        return raw === null || raw === '' ? '' : String(raw);
+      }),
+    );
+  }
+  return { lines, titleRows };
+}
+
+/**
+ * A pasted block written into the table, its top left cell at `at`. Leading rows of column
+ * titles (`titleRows`; told from the values when not given) name the columns instead of filling
+ * cells. Titles head a column: pasted lower down, the columns that are there keep their own, and
+ * only the data sets the paste adds are named. Data sets are added to the right as needed.
+ */
+export function pasteBlockIntoTable(
+  table: DataTable,
+  at: { row: number; col: number },
+  matrix: readonly (readonly string[])[],
+  opts: { titleRows?: number } = {},
+): { table: DataTable; rows: number; cols: number; badCount: number; addedCols: number; titleRows: number; titled: number } {
+  const before = buildGridColumns(table);
+  const width = matrix.length > 0 ? maxOfAll(matrix.map((r) => r.length)) : 0;
+  const holdsNumbers = (offset: number) => {
+    const col = before.columns[at.col + offset];
+    return col ? !col.isText : true;
+  };
+  const twoLevels = table.kind === 'xy' || table.kind === 'grouped' || table.kind === 'nested' || table.kind === 'survival';
+  const titleRows = Math.max(
+    0,
+    Math.min(matrix.length, opts.titleRows ?? leadingTitleRows(matrix, holdsNumbers, twoLevels ? 2 : 1)),
+  );
+  const body = matrix.slice(titleRows);
+
+  let next =
+    at.col + width > before.columns.length
+      ? expandTableForPasteCols(table, at.col + width, Math.max(before.rowCount, at.row + body.length))
+      : table;
+  const target = buildGridColumns(next).columns;
+
+  let titled = 0;
+  if (titleRows > 0) {
+    const known = new Set(before.columns.map((c) => c.groupId));
+    const byGroup = new Map<string, { col: GridColumnDescriptor; top: string; sub: string }[]>();
+    for (let j = 0; j < width; j++) {
+      const col = target[at.col + j];
+      if (!col || (at.row > 0 && known.has(col.groupId))) continue;
+      const cell = {
+        col,
+        top: (matrix[0]![j] ?? '').trim(),
+        sub: titleRows > 1 ? (matrix[1]![j] ?? '').trim() : '',
+      };
+      const cells = byGroup.get(col.groupId);
+      if (cells) cells.push(cell);
+      else byGroup.set(col.groupId, [cell]);
+    }
+    for (const cells of byGroup.values()) {
+      const tops = cells.map((c) => c.top).filter(Boolean);
+      // One title row over a data set with several subcolumns: what the names share names the set.
+      const title = titleRows > 1 ? (tops[0] ?? '') : sharedName(tops);
+      const first = cells[0]!.col;
+      if (title && !isPlaceholderTitle(first, title)) {
+        const renamed = renameColumnIn(next, { columnId: first.columnId, level: 'group' }, title);
+        if (renamed !== next) {
+          next = renamed;
+          titled++;
+        }
+      }
+      for (const cell of cells) {
+        const name = titleRows > 1 ? cell.sub : cell.top === title ? '' : cell.top;
+        if (!name || name === cell.col.subTitle || isStockSubcolumnName(name) || !canNameSubcolumn(next, cell.col)) continue;
+        next = renameColumnIn(next, { columnId: cell.col.columnId, subcolumnIndex: cell.col.subcolumnIndex, level: 'sub' }, name);
+      }
+    }
+  }
+
+  let badCount = 0;
+  next = bulkCellWrites(() => {
+    let filled = next;
+    for (let rOff = 0; rOff < body.length; rOff++) {
+      const row = body[rOff]!;
+      for (let cOff = 0; cOff < row.length; cOff++) {
+        const col = target[at.col + cOff];
+        if (!col) continue;
+        const res = setRawCellValue(filled, col, at.row + rOff, row[cOff]!);
+        if (res.parseError) badCount++;
+        else filled = res.table;
+      }
+    }
+    return filled;
+  });
+  return {
+    table: next,
+    rows: body.length,
+    cols: width,
+    badCount,
+    addedCols: Math.max(0, target.length - before.columns.length),
+    titleRows,
+    titled,
+  };
+}
+
+interface GridPoint {
+  row: number;
+  col: number;
+}
+
+/** Whole rows or columns picked on the row numbers or the column headers (or all, at the corner). */
+interface HeaderPick {
+  mode: 'rows' | 'cols' | 'all';
+  /** Rows or columns picked before, kept while more are added with Ctrl. */
+  kept: Span[];
+  /** The range the pick was made with: it holds only while the selection is still this one. */
+  at: GridPoint;
+  anchor: GridPoint;
+}
+
 function clampPopoverPosition(x: number, y: number, width: number, height: number): { left: number; top: number } {
   if (typeof window === 'undefined') return { left: x, top: y };
   const margin = 12;
@@ -916,6 +1107,13 @@ export function DataGrid({
   const editHandledRef = useRef(false);
   const headerEditHandledRef = useRef(false);
   const isDraggingRangeRef = useRef(false);
+  /** A drag over the column headers or the row numbers: the rows or columns it began on, and those kept from before. */
+  const headerDragRef = useRef<{ axis: 'rows' | 'cols'; from: number; to: number; kept: Span[] } | null>(null);
+  const dragPointRef = useRef<{ x: number; y: number } | null>(null);
+  const dragTimerRef = useRef<number | null>(null);
+  const dragStepRef = useRef<() => void>(() => {});
+  /** The cell a pick on the headers made active: the view is not scrolled to it. */
+  const noRevealRef = useRef<string | null>(null);
   const editFlashTimerRef = useRef<number | null>(null);
 
   const [scrollTop, setScrollTop] = useState(0);
@@ -947,6 +1145,7 @@ export function DataGrid({
 
   const [selected, setSelected] = useState<{ row: number; col: number }>({ row: 0, col: 0 });
   const [selectionAnchor, setSelectionAnchor] = useState<{ row: number; col: number } | null>(null);
+  const [headerPick, setHeaderPick] = useState<HeaderPick | null>(null);
   const [editing, setEditing] = useState<{ row: number; col: number; draft: string } | null>(null);
   const [editingHeader, setEditingHeader] = useState<{
     key: string;
@@ -963,17 +1162,37 @@ export function DataGrid({
 
   useEffect(() => {
     setSelectionAnchor(null);
+    setHeaderPick(null);
     setEditingHeader(null);
   }, [table.id]);
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onMouseUp = () => {
+    const endDrag = () => {
       isDraggingRangeRef.current = false;
+      headerDragRef.current = null;
+      dragPointRef.current = null;
+      if (dragTimerRef.current !== null) {
+        window.clearInterval(dragTimerRef.current);
+        dragTimerRef.current = null;
+      }
     };
-    window.addEventListener('mouseup', onMouseUp);
+    // While a range is dragged, the table scrolls when the pointer reaches an edge of it.
+    const onMouseMove = (e: globalThis.MouseEvent) => {
+      if (!isDraggingRangeRef.current && !headerDragRef.current) return;
+      if (e.buttons === 0) {
+        endDrag();
+        return;
+      }
+      dragPointRef.current = { x: e.clientX, y: e.clientY };
+      if (dragTimerRef.current === null) dragTimerRef.current = window.setInterval(() => dragStepRef.current(), 60);
+    };
+    window.addEventListener('mouseup', endDrag);
+    window.addEventListener('mousemove', onMouseMove);
     return () => {
-      window.removeEventListener('mouseup', onMouseUp);
+      window.removeEventListener('mouseup', endDrag);
+      window.removeEventListener('mousemove', onMouseMove);
+      endDrag();
       if (editFlashTimerRef.current !== null) window.clearTimeout(editFlashTimerRef.current);
     };
   }, []);
@@ -983,6 +1202,8 @@ export function DataGrid({
     y: number;
     row: number;
     col: number;
+    /** Opened on a row number or a column header: the menu is about whole rows or columns. */
+    on?: 'rows' | 'cols';
   } | null>(null);
 
   const [excludePopover, setExcludePopover] = useState<{
@@ -1016,6 +1237,196 @@ export function DataGrid({
     };
   }, [selectionAnchor, safeRow, safeCol, rowCount, columns.length]);
 
+  // Whole rows or columns were picked on the headers, and the selection is still that one.
+  const livePick =
+    headerPick &&
+    selectionAnchor &&
+    headerPick.at.row === selected.row &&
+    headerPick.at.col === selected.col &&
+    headerPick.anchor.row === selectionAnchor.row &&
+    headerPick.anchor.col === selectionAnchor.col
+      ? headerPick
+      : null;
+  /**
+   * What is selected: some rows crossed with some columns. A block of cells; or whole columns
+   * (all the rows of data) or whole rows (all its columns), of which there can be several apart.
+   */
+  /** Rows down to the last one that holds a value: a whole column ends there, not at the table's empty rows. */
+  const usedRowCount = useMemo(() => {
+    for (let r = dataRowCount - 1; r > 0; r--) {
+      for (const c of dataColumns) {
+        const v = getRawCellValue(table, c, r);
+        if (v !== null && v !== '') return r + 1;
+      }
+    }
+    return Math.min(1, dataRowCount);
+  }, [table, dataColumns, dataRowCount]);
+  const sel = useMemo(() => {
+    const allRows: Span[] = [[0, Math.max(0, usedRowCount - 1)]];
+    const allCols: Span[] = [[0, Math.max(0, dataColumns.length - 1)]];
+    const rectRows: Span[] = [[selectionBounds.minRow, selectionBounds.maxRow]];
+    const rectCols: Span[] = [[selectionBounds.minCol, selectionBounds.maxCol]];
+    const mode = livePick?.mode ?? 'cells';
+    const rows =
+      mode === 'cells'
+        ? rectRows
+        : mode === 'rows'
+          ? mergeSpans([...rectRows, ...spansWithin(livePick!.kept, Math.max(0, rowCount - 1))])
+          : allRows;
+    const cols =
+      mode === 'cells'
+        ? rectCols
+        : mode === 'cols'
+          ? mergeSpans([...rectCols, ...spansWithin(livePick!.kept, Math.max(0, columns.length - 1))])
+          : allCols;
+    return {
+      mode,
+      rows,
+      cols,
+      rowCount: spansCount(rows),
+      colCount: spansCount(cols),
+      cellCount: spansCount(rows) * spansCount(cols),
+      top: rows[0]![0],
+      left: cols[0]![0],
+    };
+  }, [livePick, selectionBounds, usedRowCount, dataColumns.length, rowCount, columns.length]);
+  /** The selected rows and columns that hold data, without the spare ones beyond it. */
+  const selData = useMemo(
+    () => ({
+      rows: spansWithin(sel.rows, dataRowCount - 1),
+      cols: spansWithin(sel.cols, dataColumns.length - 1),
+    }),
+    [sel, dataRowCount, dataColumns.length],
+  );
+  /** First and last column of each data set, for a pick on its title. */
+  const groupCols = useMemo(() => {
+    const spans = new Map<string, [number, number]>();
+    columns.forEach((c, i) => {
+      const span = spans.get(c.groupId);
+      if (span) span[1] = i;
+      else spans.set(c.groupId, [i, i]);
+    });
+    return spans;
+  }, [columns]);
+
+  /** Select whole columns (a…b) or whole rows; `kept` are those picked before and still selected. */
+  const setHeaderRange = (axis: 'rows' | 'cols', a: number, b: number, kept: Span[]) => {
+    // The cell that takes typing stays in its row (or column), so nothing has to scroll.
+    const at = axis === 'cols' ? { row: safeRow, col: b } : { row: b, col: safeCol };
+    const anchor = axis === 'cols' ? { row: safeRow, col: a } : { row: a, col: safeCol };
+    noRevealRef.current = `${at.row}:${at.col}`;
+    setSelected(at);
+    setSelectionAnchor(anchor);
+    setHeaderPick({ mode: axis, kept, at, anchor });
+  };
+
+  /** A press on a column header or a row number, over the columns or rows from…to. */
+  const startHeaderPick = (
+    axis: 'rows' | 'cols',
+    from: number,
+    to: number,
+    ev: { button: number; shiftKey: boolean; ctrlKey: boolean; metaKey: boolean },
+  ) => {
+    if (ev.button !== 0 || editingHeader) return;
+    setContextMenu(null);
+    setMoreMenuPos(null);
+    setSubcolMenuPos(null);
+    const live = livePick?.mode === axis ? livePick : null;
+    const current: Span =
+      axis === 'cols'
+        ? [selectionBounds.minCol, selectionBounds.maxCol]
+        : [selectionBounds.minRow, selectionBounds.maxRow];
+    if (ev.shiftKey) {
+      // From where the range began to here.
+      const a = axis === 'cols' ? (selectionAnchor?.col ?? safeCol) : (selectionAnchor?.row ?? safeRow);
+      const kept = live?.kept ?? [];
+      setHeaderRange(axis, a, a <= from ? to : from, kept);
+      headerDragRef.current = { axis, from: a, to: a, kept };
+      return;
+    }
+    if (ev.ctrlKey || ev.metaKey) {
+      const all = live ? mergeSpans([current, ...live.kept]) : [];
+      let inside = live !== null;
+      for (let i = from; inside && i <= to; i++) inside = spansHave(all, i);
+      if (inside) {
+        // Picked already: Ctrl takes it out again.
+        let rest: Span[] = all;
+        for (let i = from; i <= to; i++) rest = spansWithout(rest, i);
+        headerDragRef.current = null;
+        if (rest.length === 0) {
+          setSelectionAnchor(null);
+          setHeaderPick(null);
+          return;
+        }
+        const [first, ...others] = rest;
+        setHeaderRange(axis, first![1], first![0], others);
+        return;
+      }
+      setHeaderRange(axis, to, from, all);
+      headerDragRef.current = { axis, from, to, kept: all };
+      return;
+    }
+    setHeaderRange(axis, to, from, []);
+    headerDragRef.current = { axis, from, to, kept: [] };
+  };
+
+  /** The drag over the headers has reached the columns or rows from…to. */
+  const dragHeaderTo = (from: number, to: number) => {
+    const drag = headerDragRef.current;
+    if (!drag) return;
+    const lo = Math.min(drag.from, from);
+    const hi = Math.max(drag.to, to);
+    if (from < drag.from) setHeaderRange(drag.axis, hi, lo, drag.kept);
+    else setHeaderRange(drag.axis, lo, hi, drag.kept);
+  };
+
+  /** All the data: every row and column that holds some. */
+  const pickAll = () => {
+    const at = { row: safeRow, col: safeCol };
+    const anchor = { row: Math.max(0, dataRowCount - 1), col: Math.max(0, dataColumns.length - 1) };
+    noRevealRef.current = `${at.row}:${at.col}`;
+    setContextMenu(null);
+    setSelected(at);
+    setSelectionAnchor(anchor);
+    setHeaderPick({ mode: 'all', kept: [], at, anchor });
+  };
+
+  // One step of a drag held at an edge of the table: scroll, and take the range to what is there now.
+  dragStepRef.current = () => {
+    const vp = viewportRef.current;
+    const pt = dragPointRef.current;
+    const header = headerDragRef.current;
+    if (!vp || !pt || (!isDraggingRangeRef.current && !header)) return;
+    const box = vp.getBoundingClientRect();
+    const headBottom = vp.querySelector('thead')?.getBoundingClientRect().bottom ?? box.top;
+    const numbersRight = vp.querySelector('.sc-grid-th-corner')?.getBoundingClientRect().right ?? box.left;
+    const right = box.left + vp.clientWidth;
+    const bottom = box.top + vp.clientHeight;
+    const EDGE = 14;
+    const dy = header?.axis === 'cols' ? 0 : pt.y > bottom - EDGE ? ROW_HEIGHT : pt.y < headBottom + 2 ? -ROW_HEIGHT : 0;
+    const dx =
+      header?.axis === 'rows' ? 0 : pt.x > right - EDGE ? DEFAULT_COL_WIDTH / 2 : pt.x < numbersRight + 2 ? -DEFAULT_COL_WIDTH / 2 : 0;
+    if (dx === 0 && dy === 0) return;
+    vp.scrollTop += dy;
+    vp.scrollLeft += dx;
+    const x = Math.max(numbersRight + 4, Math.min(right - EDGE - 2, pt.x));
+    const y = Math.max(headBottom + 4, Math.min(bottom - EDGE - 2, pt.y));
+    if (header?.axis === 'rows') {
+      const r = Number(document.elementFromPoint(box.left + 6, y)?.closest('[data-row]')?.getAttribute('data-row') ?? NaN);
+      if (Number.isInteger(r)) dragHeaderTo(r, r);
+    } else if (header?.axis === 'cols') {
+      const c = Number(document.elementFromPoint(x, headBottom - 6)?.closest('[data-col]')?.getAttribute('data-col') ?? NaN);
+      if (Number.isInteger(c)) dragHeaderTo(c, c);
+    } else {
+      const cell = document.elementFromPoint(x, y)?.closest('td[data-cell]')?.getAttribute('data-cell');
+      const [r, c] = cell ? cell.split(':').map(Number) : [];
+      if (Number.isInteger(r) && Number.isInteger(c)) {
+        setSelectionAnchor((prev) => prev ?? { row: safeRow, col: safeCol });
+        setSelected({ row: r!, col: c! });
+      }
+    }
+  };
+
   const activeColDesc = columns[safeCol];
   const activeRaw = activeColDesc ? getRawCellValue(table, activeColDesc, safeRow) : null;
   const activeCellRef: CellRef | null = activeColDesc?.excludable
@@ -1029,15 +1440,32 @@ export function DataGrid({
     viewportRef.current?.focus({ preventScroll: true });
   }, []);
 
-  // Keep keyboard-selected cell smoothly scrolled into view
-  useEffect(() => {
+  /** Bring a cell on screen. One far from the rows on screen is not drawn: scroll to where it will be. */
+  const revealCell = useCallback((row: number, col: number) => {
     const vp = viewportRef.current;
     if (!vp) return;
-    const cellEl = vp.querySelector<HTMLElement>(`td[data-cell="${safeRow}:${safeCol}"]`);
+    const cellEl = vp.querySelector<HTMLElement>(`td[data-cell="${row}:${col}"]`);
     if (cellEl && typeof cellEl.scrollIntoView === 'function') {
       cellEl.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+      return;
     }
-  }, [safeRow, safeCol]);
+    if (typeof vp.getBoundingClientRect !== 'function') return;
+    const head = vp.querySelector('thead')?.getBoundingClientRect().height ?? 0;
+    const top = row * ROW_HEIGHT;
+    const room = Math.max(ROW_HEIGHT, vp.clientHeight - head);
+    if (top < vp.scrollTop) vp.scrollTop = top;
+    else if (top + ROW_HEIGHT > vp.scrollTop + room) vp.scrollTop = top + ROW_HEIGHT - room;
+    const left = col * DEFAULT_COL_WIDTH;
+    if (left < vp.scrollLeft) vp.scrollLeft = left;
+    else if (left + 2 * DEFAULT_COL_WIDTH > vp.scrollLeft + vp.clientWidth) vp.scrollLeft = left + 2 * DEFAULT_COL_WIDTH - vp.clientWidth;
+  }, []);
+
+  // Keep the cell the keyboard moved to on screen (not one a pick on the headers made active)
+  useEffect(() => {
+    const skip = noRevealRef.current === `${safeRow}:${safeCol}`;
+    noRevealRef.current = null;
+    if (!skip) revealCell(safeRow, safeCol);
+  }, [safeRow, safeCol, revealCell]);
 
   // Row virtualization with 8-row overscan per side
   const visibleRowStart = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - ROW_OVERSCAN);
@@ -1164,60 +1592,85 @@ export function DataGrid({
     [columns, readOnly, table],
   );
 
-  const clearSelectedRange = useCallback(() => {
-    if (readOnly || columns.length === 0 || rowCount === 0) return;
-    if (selectionBounds.cellCount <= 1) {
-      commitCellEdit(safeRow, safeCol, '');
-      return;
-    }
-    let nextTable = table;
-    const lastRow = Math.min(selectionBounds.maxRow, dataRowCount - 1);
-    const lastCol = Math.min(selectionBounds.maxCol, dataColumns.length - 1);
-    for (let r = selectionBounds.minRow; r <= lastRow; r++) {
-      for (let c = selectionBounds.minCol; c <= lastCol; c++) {
-        const col = columns[c];
-        if (!col) continue;
-        const res = setRawCellValue(nextTable, col, r, '');
-        if (!res.parseError) nextTable = res.table;
+  const clearSelectedRange = useCallback(
+    (quiet = false) => {
+      if (readOnly || columns.length === 0 || rowCount === 0) return;
+      if (sel.cellCount <= 1) {
+        commitCellEdit(safeRow, safeCol, '');
+        return;
       }
-    }
-    s.updateTable(
-      table.id,
-      () => nextTable,
-      `Cleared ${selectionBounds.cellCount} selected cells`,
-    );
-    s.notify(`Cleared ${selectionBounds.cellCount} cells`);
-  }, [readOnly, columns, rowCount, dataRowCount, dataColumns.length, selectionBounds, safeRow, safeCol, commitCellEdit, table, s]);
+      let cleared = 0;
+      const nextTable = bulkCellWrites(() => {
+        let next = table;
+        for (const c of spansList(selData.cols)) {
+          const col = columns[c];
+          if (!col) continue;
+          for (const [a, b] of selData.rows) {
+            for (let r = a; r <= b; r++) {
+              const res = setRawCellValue(next, col, r, '');
+              if (res.parseError) continue;
+              next = res.table;
+              cleared++;
+            }
+          }
+        }
+        return next;
+      });
+      if (cleared === 0) return;
+      s.updateTable(table.id, () => nextTable, `Cleared ${cleared} selected cells`);
+      if (!quiet) s.notify(`Cleared ${cleared} cells`);
+    },
+    [readOnly, columns, rowCount, sel.cellCount, selData, safeRow, safeCol, commitCellEdit, table, s],
+  );
 
-  const copySelectedRange = useCallback(() => {
-    if (columns.length === 0 || rowCount === 0) return;
-    const lines: string[] = [];
-    for (let r = selectionBounds.minRow; r <= selectionBounds.maxRow; r++) {
-      const vals: string[] = [];
-      for (let c = selectionBounds.minCol; c <= selectionBounds.maxCol; c++) {
-        const col = columns[c];
-        const raw = col ? getRawCellValue(table, col, r) : null;
-        vals.push(raw === null || raw === '' ? '' : String(raw));
-      }
-      lines.push(vals.join('\t'));
-    }
-    void copyToClipboard(lines.join('\n'));
-    s.notify(
-      selectionBounds.cellCount > 1
-        ? `Copied ${selectionBounds.maxRow - selectionBounds.minRow + 1}×${selectionBounds.maxCol - selectionBounds.minCol + 1} block`
-        : 'Copied cell value',
-    );
-  }, [columns, rowCount, selectionBounds, table, s]);
+  /**
+   * Copy the selection. Whole columns go with their titles; a block of cells does when asked
+   * (`titles`). Returns what was copied, in words, for the note.
+   */
+  const copySelection = useCallback(
+    (titles?: boolean, quiet = false): string | null => {
+      if (columns.length === 0 || rowCount === 0) return null;
+      // The spare rows and columns beyond the data stay out, unless the selection lies in them.
+      const rows = spansList(spansWithin(sel.rows, Math.max(dataRowCount - 1, sel.top)));
+      const cols = spansList(spansWithin(sel.cols, Math.max(dataColumns.length - 1, sel.left)));
+      const withTitles = titles ?? (sel.mode === 'cols' || sel.mode === 'all');
+      const block = gridCopyBlock(table, columns, rows, cols, withTitles);
+      const text = clipboardText(block.lines);
+      rememberTableCopy(text, block.titleRows);
+      void copyToClipboard(text);
+      const size = `${rows.length} row${rows.length === 1 ? '' : 's'} × ${cols.length} column${cols.length === 1 ? '' : 's'}`;
+      const what =
+        block.titleRows > 0
+          ? `${size} with ${cols.length === 1 ? 'its title' : 'their titles'}`
+          : rows.length * cols.length > 1
+            ? size
+            : 'cell value';
+      if (!quiet) s.notify(`Copied ${what}`);
+      return what;
+    },
+    [columns, rowCount, dataRowCount, dataColumns.length, sel, table, s],
+  );
+
+  const cutSelection = useCallback(() => {
+    if (readOnly) return;
+    const what = copySelection(undefined, true);
+    if (what === null) return;
+    clearSelectedRange(true);
+    s.notify(`Cut ${what}`);
+  }, [readOnly, copySelection, clearSelectedRange, s]);
 
   // Prism-style 1-keystroke Cmd/Ctrl+E non-destructive exclude/restore for single or range selection
   const instantToggleExclusionForSelection = useCallback(() => {
     if (readOnly) return;
     const refs: CellRef[] = [];
-    for (let r = selectionBounds.minRow; r <= selectionBounds.maxRow; r++) {
-      for (let c = selectionBounds.minCol; c <= selectionBounds.maxCol; c++) {
-        const col = columns[c];
-        if (!col || !col.excludable) continue;
-        refs.push({ columnId: col.columnId, subcolumnIndex: col.subcolumnIndex, rowIndex: r });
+    const pickedCols = spansList(sel.cols);
+    for (const [a, b] of sel.rows) {
+      for (let r = a; r <= b; r++) {
+        for (const c of pickedCols) {
+          const col = columns[c];
+          if (!col || !col.excludable) continue;
+          refs.push({ columnId: col.columnId, subcolumnIndex: col.subcolumnIndex, rowIndex: r });
+        }
       }
     }
     if (refs.length === 0) return;
@@ -1279,7 +1732,7 @@ export function DataGrid({
         ? `Excluded ${refs.length} cells non-destructively (⌘E to restore)`
         : `Restored ${refs.length} cells`,
     );
-  }, [readOnly, selectionBounds, columns, table, s]);
+  }, [readOnly, sel, columns, table, s]);
 
   const commitHeaderRename = useCallback(() => {
     if (!editingHeader) return;
@@ -1298,7 +1751,85 @@ export function DataGrid({
     setEditingHeader(null);
   }, [editingHeader, s, table.id]);
 
-  // Excel / Google Sheets multi-cell RFC 4180 TSV/CSV paste support with auto-expanding columns
+  /**
+   * Write copied cells into the table. The block goes in at the top left cell of the selection,
+   * wherever the selecting ended; rows of column titles at its head name the columns. One copied
+   * value fills every selected cell. Data sets are added to the right as the block needs them.
+   */
+  const pasteCells = useCallback(
+    (matrix: string[][], text: string) => {
+      if (readOnly || matrix.length === 0) return;
+      const single = matrix.length === 1 && matrix[0]!.length === 1;
+      if (single && sel.cellCount <= 1) {
+        commitCellEdit(safeRow, safeCol, matrix[0]![0]!);
+        return;
+      }
+      if (single) {
+        const value = matrix[0]![0]!;
+        const fillCols = spansList(sel.cols);
+        const lastCol = fillCols[fillCols.length - 1]!;
+        const lastRow = sel.rows[sel.rows.length - 1]![1];
+        let filled = 0;
+        let bad = 0;
+        const nextTable = bulkCellWrites(() => {
+          let next =
+            lastCol >= dataColumns.length
+              ? expandTableForPasteCols(table, lastCol + 1, Math.max(dataRowCount, lastRow + 1))
+              : table;
+          const target = buildGridColumns(next).columns;
+          for (const c of fillCols) {
+            const col = target[c];
+            if (!col) continue;
+            for (const [a, b] of sel.rows) {
+              for (let r = a; r <= b; r++) {
+                const res = setRawCellValue(next, col, r, value);
+                if (res.parseError) bad++;
+                else {
+                  next = res.table;
+                  filled++;
+                }
+              }
+            }
+          }
+          return next;
+        });
+        if (filled === 0) {
+          s.notify(`"${value}" is not a number: nothing was filled`);
+          return;
+        }
+        s.updateTable(table.id, () => nextTable, `Filled ${filled} selected cells with one pasted value`);
+        s.notify(`Filled ${filled} cells${bad > 0 ? ` (${bad} take no such value)` : ''}`);
+        return;
+      }
+
+      const at = { row: sel.top, col: sel.left };
+      const res = pasteBlockIntoTable(table, at, matrix, { titleRows: titleRowsOfOwnCopy(text) ?? undefined });
+      const size = `${res.rows} row${res.rows === 1 ? '' : 's'} × ${res.cols} column${res.cols === 1 ? '' : 's'}`;
+      const notes: string[] = [];
+      if (res.titled > 0) notes.push(res.titled === 1 ? 'with its column title' : 'with the column titles');
+      else if (res.titleRows > 0) notes.push('the columns here keep their titles (paste at row 1 to replace them)');
+      if (res.addedCols > 0) notes.push(`added ${res.addedCols} column${res.addedCols === 1 ? '' : 's'}`);
+      if (res.badCount > 0) {
+        notes.push(`${res.badCount} cell${res.badCount === 1 ? ' was' : 's were'} not numbers and left out`);
+      }
+      s.updateTable(
+        table.id,
+        () => res.table,
+        `Pasted ${res.rows}×${res.cols} block from clipboard${res.titled > 0 ? ' with column titles' : ''}${res.addedCols > 0 ? ` (+${res.addedCols} col)` : ''}`,
+      );
+      s.notify(`Pasted ${size}${notes.length > 0 ? ` · ${notes.join(' · ')}` : ''}`);
+      // Show what was pasted, with the typing cell at its top left.
+      if (res.rows > 0 && res.cols > 0) {
+        setSelected(at);
+        setSelectionAnchor(
+          res.rows * res.cols > 1 ? { row: at.row + res.rows - 1, col: at.col + res.cols - 1 } : null,
+        );
+      }
+    },
+    [readOnly, sel, safeRow, safeCol, table, dataColumns.length, dataRowCount, commitCellEdit, s],
+  );
+
+  // Cells copied in a spreadsheet, or in a data table here, pasted with Ctrl+V
   const handlePaste = useCallback(
     (e: ClipboardEvent<HTMLDivElement>) => {
       if (readOnly || editing || editingHeader || excludePopover) return;
@@ -1306,48 +1837,29 @@ export function DataGrid({
       if (!text) return;
       const matrix = parseClipboardMatrix(text);
       if (matrix.length === 0) return;
-
-      if (matrix.length === 1 && matrix[0].length === 1) {
-        e.preventDefault();
-        commitCellEdit(safeRow, safeCol, matrix[0][0]);
-        return;
-      }
-
       e.preventDefault();
-      const maxPasteCols = maxOfAll(matrix.map((r) => r.length));
-      const neededTotalCols = safeCol + maxPasteCols;
-      let nextTable =
-        neededTotalCols > dataColumns.length
-          ? expandTableForPasteCols(table, neededTotalCols, Math.max(dataRowCount, safeRow + matrix.length))
-          : table;
-      const targetColumns = buildGridColumns(nextTable).columns;
-
-      let badCount = 0;
-      for (let rOff = 0; rOff < matrix.length; rOff++) {
-        for (let cOff = 0; cOff < matrix[rOff].length; cOff++) {
-          const targetCol = targetColumns[safeCol + cOff];
-          if (!targetCol) continue;
-          const res = setRawCellValue(nextTable, targetCol, safeRow + rOff, matrix[rOff][cOff]);
-          if (res.parseError) badCount++;
-          else nextTable = res.table;
-        }
-      }
-      const addedCols = Math.max(0, targetColumns.length - dataColumns.length);
-      s.updateTable(
-        table.id,
-        () => nextTable,
-        `Pasted ${matrix.length}×${maxPasteCols} block from clipboard${addedCols > 0 ? ` (+${addedCols} col)` : ''}`,
-      );
-      s.notify(
-        badCount > 0
-          ? `Pasted block (${badCount} cell(s) could not be parsed)`
-          : addedCols > 0
-            ? `Pasted ${matrix.length}×${maxPasteCols} block (auto-added ${addedCols} column${addedCols === 1 ? '' : 's'})`
-            : `Pasted ${matrix.length} row(s) from clipboard`,
-      );
+      pasteCells(matrix, text);
     },
-    [readOnly, editing, editingHeader, excludePopover, safeRow, safeCol, table, dataColumns.length, dataRowCount, commitCellEdit, s],
+    [readOnly, editing, editingHeader, excludePopover, pasteCells],
   );
+
+  /** Paste from the menu. Where the clipboard may not be read, Ctrl+V still works. */
+  const pasteFromClipboard = useCallback(async () => {
+    if (readOnly) return;
+    let text = '';
+    try {
+      text = await navigator.clipboard.readText();
+    } catch {
+      s.notify('Press Ctrl+V to paste here');
+      return;
+    }
+    const matrix = parseClipboardMatrix(text);
+    if (matrix.length === 0) {
+      s.notify('Nothing to paste: copy some cells first');
+      return;
+    }
+    pasteCells(matrix, text);
+  }, [readOnly, pasteCells, s]);
 
   const handleGridKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
     if (editing || editingHeader || excludePopover) return;
@@ -1362,22 +1874,41 @@ export function DataGrid({
       return;
     }
 
-    // Cmd/Ctrl+A -> select entire grid
+    // Cmd/Ctrl+A -> all the data
     if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'a') {
       if (rowCount > 0 && columns.length > 0) {
         e.preventDefault();
         e.stopPropagation();
-        setSelectionAnchor({ row: 0, col: 0 });
-        setSelected({ row: rowCount - 1, col: columns.length - 1 });
+        pickAll();
       }
       return;
     }
 
-    // Cmd/Ctrl+C -> copy rectangular selection as TSV
-    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'c') {
+    // Cmd/Ctrl+C -> copy the selection; with Shift, a block of cells goes with its column titles
+    if (mod && !e.altKey && e.key.toLowerCase() === 'c') {
       e.preventDefault();
       e.stopPropagation();
-      copySelectedRange();
+      copySelection(e.shiftKey ? true : undefined);
+      return;
+    }
+
+    // Cmd/Ctrl+X -> cut
+    if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'x') {
+      if (!readOnly) {
+        e.preventDefault();
+        e.stopPropagation();
+        cutSelection();
+      }
+      return;
+    }
+
+    // Shift+Space -> the whole rows of the selection; Ctrl+Space -> its whole columns
+    if (e.key === ' ' && (e.shiftKey || mod) && !e.altKey) {
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.shiftKey && mod) pickAll();
+      else if (mod) setHeaderRange('cols', selectionAnchor?.col ?? safeCol, safeCol, []);
+      else setHeaderRange('rows', selectionAnchor?.row ?? safeRow, safeRow, []);
       return;
     }
 
@@ -1390,7 +1921,37 @@ export function DataGrid({
       setSelected({ row: nextRow, col: nextCol });
     };
 
-    if (e.key === 'ArrowDown') {
+    const lastDataRow = Math.max(0, dataRowCount - 1);
+    const lastDataCol = Math.max(0, dataColumns.length - 1);
+    const filledAt = (r: number, c: number) => {
+      const col = columns[c];
+      const raw = col ? getRawCellValue(table, col, r) : null;
+      return raw !== null && raw !== '';
+    };
+
+    if (mod && !e.altKey && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
+      // To the end of the run of values, as in a spreadsheet; with Shift the range goes along.
+      e.preventDefault();
+      e.stopPropagation();
+      const last = safeRow > lastDataRow ? rowCount - 1 : lastDataRow;
+      moveSelection(jumpAlong(safeRow, e.key === 'ArrowDown' ? 1 : -1, last, (r) => filledAt(r, safeCol)), safeCol, e.shiftKey);
+    } else if (mod && !e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+      e.preventDefault();
+      e.stopPropagation();
+      const last = safeCol > lastDataCol ? columns.length - 1 : lastDataCol;
+      moveSelection(safeRow, jumpAlong(safeCol, e.key === 'ArrowRight' ? 1 : -1, last, (c) => filledAt(safeRow, c)), e.shiftKey);
+    } else if (mod && !e.altKey && e.key === 'Home') {
+      e.preventDefault();
+      moveSelection(0, 0, e.shiftKey);
+    } else if (mod && !e.altKey && e.key === 'End') {
+      e.preventDefault();
+      moveSelection(lastDataRow, lastDataCol, e.shiftKey);
+    } else if (e.key === 'PageDown' || e.key === 'PageUp') {
+      e.preventDefault();
+      const page = Math.max(1, Math.floor(viewportSize.height / ROW_HEIGHT) - 3);
+      const to = e.key === 'PageDown' ? Math.min(rowCount - 1, safeRow + page) : Math.max(0, safeRow - page);
+      moveSelection(to, safeCol, e.shiftKey);
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       moveSelection(Math.min(rowCount - 1, safeRow + 1), safeCol, e.shiftKey);
     } else if (e.key === 'ArrowUp') {
@@ -1416,6 +1977,7 @@ export function DataGrid({
       if (!readOnly) {
         e.preventDefault();
         setSelectionAnchor(null);
+        revealCell(safeRow, safeCol);
         beginEdit(safeRow, safeCol, activeRaw === null ? '' : String(activeRaw));
       }
     } else if ((e.key === 'Backspace' || e.key === 'Delete') && !readOnly) {
@@ -1440,6 +2002,7 @@ export function DataGrid({
       if (e.key === '=') {
         setFormulaOpen(true);
       }
+      revealCell(safeRow, safeCol);
       beginEdit(safeRow, safeCol, e.key);
     }
   };
@@ -2030,8 +2593,64 @@ export function DataGrid({
   );
 
   const activeExclusionsCount = countActiveExclusions(table);
+  /** A header cell over the columns from…to: a press selects them, a drag goes on from there. */
+  const columnPickProps = (from: number, to: number) => ({
+    onMouseDown: (ev: MouseEvent<HTMLElement>) => startHeaderPick('cols', from, to, ev),
+    onMouseEnter: () => {
+      if (headerDragRef.current?.axis === 'cols') dragHeaderTo(from, to);
+    },
+    onContextMenu: (ev: MouseEvent<HTMLElement>) => openHeaderMenu(ev, 'cols', from, to),
+  });
+  const groupPickProps = (groupId: string) => {
+    const span = groupCols.get(groupId);
+    return span ? columnPickProps(span[0], span[1]) : {};
+  };
+  const wholeColumns = sel.mode === 'cols' || sel.mode === 'all';
+  const wholeRows = sel.mode === 'rows' || sel.mode === 'all';
+  const columnPicked = (c: number) => wholeColumns && spansHave(sel.cols, c);
+  const groupPicked = (groupId: string) => {
+    const span = groupCols.get(groupId);
+    if (!span || !wholeColumns) return false;
+    for (let c = span[0]; c <= span[1]; c++) if (!spansHave(sel.cols, c)) return false;
+    return true;
+  };
+  /** Right-click on a row number or a column header: the menu for those whole rows or columns. */
+  const openHeaderMenu = (ev: MouseEvent<HTMLElement>, axis: 'rows' | 'cols', from: number, to: number) => {
+    ev.preventDefault();
+    if (editingHeader) return;
+    let inside = axis === 'cols' ? wholeColumns : wholeRows;
+    const picked = axis === 'cols' ? sel.cols : sel.rows;
+    for (let i = from; inside && i <= to; i++) inside = spansHave(picked, i);
+    if (!inside) setHeaderRange(axis, to, from, []);
+    setMoreMenuPos(null);
+    setSubcolMenuPos(null);
+    setExcludePopover(null);
+    setContextMenu({
+      x: ev.clientX,
+      y: ev.clientY,
+      row: axis === 'rows' ? from : safeRow,
+      col: axis === 'cols' ? from : safeCol,
+      on: axis,
+    });
+  };
+  const selectionWords =
+    sel.mode === 'all'
+      ? 'All'
+      : sel.mode === 'cols'
+        ? `${sel.colCount} Column${sel.colCount === 1 ? '' : 's'}`
+        : sel.mode === 'rows'
+          ? `${sel.rowCount} Row${sel.rowCount === 1 ? '' : 's'}`
+          : sel.cellCount > 1
+            ? `${sel.cellCount} Cells`
+            : null;
+  /** The selection in the box left of the formula bar. */
+  const selectionRef =
+    sel.cellCount <= 1
+      ? `R${safeRow + 1} · ${activeColDesc?.subTitle ?? '—'}`
+      : `${sel.rows.length === 1 ? (sel.rowCount === 1 ? `R${sel.top + 1}` : `R${sel.top + 1}–R${sel.rows[0]![1] + 1}`) : `${sel.rowCount} rows`} · ${sel.colCount} col${sel.colCount === 1 ? '' : 's'}`;
+
   const clampedCtxPos = contextMenu
-    ? clampPopoverPosition(contextMenu.x, contextMenu.y, 224, 150)
+    ? clampPopoverPosition(contextMenu.x, contextMenu.y, 236, 300)
     : null;
   const clampedExcludePos = excludePopover
     ? clampPopoverPosition(excludePopover.x, excludePopover.y, 312, 198)
@@ -2101,6 +2720,16 @@ export function DataGrid({
               <span>{compactSplit ? `${activeExclusionsCount} excl.` : `${activeExclusionsCount} excluded`}</span>
               <span style={SR_ONLY_STYLE}> (non-destructive)</span>
             </button>
+          )}
+          {sel.cellCount > 1 && (
+            <span
+              className="sc-badge sc-badge-pill"
+              data-testid="grid-selection-ref"
+              title="Selected. Ctrl+C copies it (whole columns with their titles), Ctrl+V pastes from its top left cell."
+              style={{ flexShrink: 0 }}
+            >
+              {selectionRef}
+            </span>
           )}
         </div>
 
@@ -2303,9 +2932,7 @@ export function DataGrid({
       {/* Collapsible Formula Bar (Hidden by Default so the Grid Breathes) */}
       {formulaOpen && (
         <div className="sc-formula-bar" data-testid="formula-bar">
-          <span className="sc-formula-ref">
-            R{safeRow + 1} · {activeColDesc?.subTitle ?? '—'}
-          </span>
+          <span className="sc-formula-ref">{selectionRef}</span>
           <span
             className="sc-mono"
             style={{ color: 'var(--mute)', fontStyle: 'italic', fontSize: 12, fontWeight: 600 }}
@@ -2433,7 +3060,15 @@ export function DataGrid({
           <thead>
             {hasSetBanner && (
               <tr>
-                <th className="sc-grid-th-corner" rowSpan={3}>
+                <th
+                  className={`sc-grid-th-corner${sel.mode === 'all' ? ' picked' : ''}`}
+                  rowSpan={3}
+                  data-testid="grid-select-all"
+                  title="Select all the data (Ctrl+A)"
+                  onMouseDown={(ev) => {
+                    if (ev.button === 0) pickAll();
+                  }}
+                >
                   #
                 </th>
                 {shouldVirtCols && approxColStart > 0 && (
@@ -2443,15 +3078,20 @@ export function DataGrid({
                   ? groups.map((g) => (
                       <th
                         key={`banner-${g.key}`}
-                        className={setHeaderClass('sc-grid-th-banner', g.setIndex, (g.setIndex ?? -1) >= 0, g.spare)}
+                        className={`${setHeaderClass('sc-grid-th-banner', g.setIndex, (g.setIndex ?? -1) >= 0, g.spare)}${groupPicked(g.groupId) ? ' picked' : ''}`}
                         colSpan={g.span}
                         data-testid={`grid-set-banner-${g.groupId}`}
+                        {...groupPickProps(g.groupId)}
                       >
                         {g.banner}
                       </th>
                     ))
                   : columns.slice(approxColStart, approxColEnd).map((c) => (
-                      <th key={`vb-${c.key}`} className={setHeaderClass('sc-grid-th-banner', c.setIndex, c.setStart, c.spare)}>
+                      <th
+                        key={`vb-${c.key}`}
+                        className={`${setHeaderClass('sc-grid-th-banner', c.setIndex, c.setStart, c.spare)}${groupPicked(c.groupId) ? ' picked' : ''}`}
+                        {...groupPickProps(c.groupId)}
+                      >
                         {c.banner}
                       </th>
                     ))}
@@ -2462,7 +3102,15 @@ export function DataGrid({
             )}
             <tr>
               {!hasSetBanner && (
-                <th className="sc-grid-th-corner" rowSpan={2}>
+                <th
+                  className={`sc-grid-th-corner${sel.mode === 'all' ? ' picked' : ''}`}
+                  rowSpan={2}
+                  data-testid="grid-select-all"
+                  title="Select all the data (Ctrl+A)"
+                  onMouseDown={(ev) => {
+                    if (ev.button === 0) pickAll();
+                  }}
+                >
                   #
                 </th>
               )}
@@ -2476,17 +3124,17 @@ export function DataGrid({
                     return (
                       <th
                         key={g.key}
-                        className={setHeaderClass('sc-grid-th-group', g.setIndex, (g.setIndex ?? -1) >= 0, g.spare)}
+                        className={`${setHeaderClass('sc-grid-th-group', g.setIndex, (g.setIndex ?? -1) >= 0, g.spare)}${groupPicked(g.groupId) ? ' picked' : ''}`}
                         colSpan={g.span}
                         data-testid={`grid-group-header-${g.groupId}`}
                         title={
                           g.spare
                             ? `${g.banner ?? g.title}: type a value below to start this data set`
                             : !readOnly && g.editable
-                              ? `${g.title} — double-click to rename`
-                              : g.title
+                              ? `${g.title} — click to select, double-click to rename`
+                              : `${g.title} — click to select`
                         }
-                        style={!readOnly && g.editable ? { cursor: 'text' } : undefined}
+                        {...groupPickProps(g.groupId)}
                         onDoubleClick={(ev) => {
                           if (readOnly || !g.editable) return;
                           ev.stopPropagation();
@@ -2541,7 +3189,11 @@ export function DataGrid({
                     );
                   })
                 : columns.slice(approxColStart, approxColEnd).map((c) => (
-                    <th key={`vg-${c.key}`} className={setHeaderClass('sc-grid-th-group', c.setIndex, c.setStart, c.spare)}>
+                    <th
+                      key={`vg-${c.key}`}
+                      className={`${setHeaderClass('sc-grid-th-group', c.setIndex, c.setStart, c.spare)}${groupPicked(c.groupId) ? ' picked' : ''}`}
+                      {...groupPickProps(c.groupId)}
+                    >
                       {c.groupTitle && c.groupTitle !== c.banner ? (
                         <RichLabel text={c.groupTitle} />
                       ) : (
@@ -2557,7 +3209,8 @@ export function DataGrid({
               {shouldVirtCols && approxColStart > 0 && <th />}
               {columns.slice(approxColStart, approxColEnd).map((col, idxOffset) => {
                 const colIdx = approxColStart + idxOffset;
-                const isActiveCol = colIdx >= selectionBounds.minCol && colIdx <= selectionBounds.maxCol;
+                const isActiveCol = spansHave(sel.cols, colIdx);
+                const isPickedCol = columnPicked(colIdx);
                 const canRenameSub =
                   !readOnly &&
                   !col.spare &&
@@ -2569,22 +3222,23 @@ export function DataGrid({
                 return (
                   <th
                     key={col.key}
-                    className={setHeaderClass('sc-grid-th-sub', col.setIndex, col.setStart, col.spare)}
+                    className={`${setHeaderClass('sc-grid-th-sub', col.setIndex, col.setStart, col.spare)}${isPickedCol ? ' picked' : ''}`}
                     data-testid={`grid-sub-header-${col.key}`}
+                    data-col={colIdx}
                     title={
                       col.subPrefix
-                        ? `${col.banner}${col.groupTitle ? ` (${col.groupTitle})` : ''}, ${col.subTitle}${canRenameSub ? ' — double-click to rename' : ''}`
+                        ? `${col.banner}${col.groupTitle ? ` (${col.groupTitle})` : ''}, ${col.subTitle} — click to select the column${canRenameSub ? ', double-click to rename' : ''}`
                         : canRenameSub
-                          ? `${col.subTitle} — double-click to rename`
-                          : col.subTitle
+                          ? `${col.subTitle} — click to select the column, double-click to rename`
+                          : `${col.subTitle} — click to select the column`
                     }
                     style={{
                       width: col.width,
                       minWidth: col.width,
-                      color: isActiveCol ? 'var(--accent)' : undefined,
-                      background: isActiveCol ? 'var(--active)' : undefined,
-                      cursor: canRenameSub ? 'text' : undefined,
+                      color: isActiveCol && !isPickedCol ? 'var(--accent)' : undefined,
+                      background: isActiveCol && !isPickedCol ? 'var(--active)' : undefined,
                     }}
+                    {...columnPickProps(colIdx, colIdx)}
                     onDoubleClick={(ev) => {
                       if (!canRenameSub) return;
                       ev.stopPropagation();
@@ -2655,7 +3309,15 @@ export function DataGrid({
               const isActiveRow = r === safeRow;
               return (
                 <tr key={`row-${r}`} className={isActiveRow ? 'sc-grid-row-active' : undefined}>
-                  <td className="sc-grid-row-idx">
+                  <td
+                    className={`sc-grid-row-idx${wholeRows && spansHave(sel.rows, r) ? ' picked' : ''}`}
+                    data-row={r}
+                    onMouseDown={(ev) => startHeaderPick('rows', r, r, ev)}
+                    onMouseEnter={() => {
+                      if (headerDragRef.current?.axis === 'rows') dragHeaderTo(r, r);
+                    }}
+                    onContextMenu={(ev) => openHeaderMenu(ev, 'rows', r, r)}
+                  >
                     {r + 1}
                   </td>
                   {shouldVirtCols && approxColStart > 0 && <td />}
@@ -2667,12 +3329,7 @@ export function DataGrid({
                       : null;
                     const ex = cellRef ? getActiveExclusion(table, cellRef) : undefined;
                     const isSel = safeRow === r && safeCol === c;
-                    const inRange =
-                      selectionBounds.cellCount > 1 &&
-                      r >= selectionBounds.minRow &&
-                      r <= selectionBounds.maxRow &&
-                      c >= selectionBounds.minCol &&
-                      c <= selectionBounds.maxCol;
+                    const inRange = sel.cellCount > 1 && spansHave(sel.rows, r) && spansHave(sel.cols, c);
                     const isEdit = editing && editing.row === r && editing.col === c;
                     const cellKey = `${r}:${c}`;
                     const errVal = parseErrors[cellKey];
@@ -2752,7 +3409,11 @@ export function DataGrid({
                         }}
                         onContextMenu={(ev: MouseEvent<HTMLTableCellElement>) => {
                           ev.preventDefault();
-                          setSelected({ row: r, col: c });
+                          // Inside the selection the menu is about all of it; elsewhere, about this cell.
+                          if (!inRange) {
+                            setSelectionAnchor(null);
+                            setSelected({ row: r, col: c });
+                          }
                           setMoreMenuPos(null);
                           setSubcolMenuPos(null);
                           setExcludePopover(null);
@@ -3099,11 +3760,10 @@ export function DataGrid({
               rowIndex: contextMenu.row,
             };
             const existingEx = col.excludable ? getActiveExclusion(table, ref) : undefined;
-            const rawVal = getRawCellValue(table, col, contextMenu.row);
 
             return (
               <>
-                {!readOnly && col.excludable && !existingEx && (
+                {!readOnly && !contextMenu.on && col.excludable && !existingEx && (
                   <button
                     type="button"
                     className="sc-context-item"
@@ -3116,7 +3776,7 @@ export function DataGrid({
                     <span className="sc-badge sc-badge-warn">⌘E</span>
                   </button>
                 )}
-                {!readOnly && col.excludable && existingEx && (
+                {!readOnly && !contextMenu.on && col.excludable && existingEx && (
                   <button
                     type="button"
                     className="sc-context-item"
@@ -3133,35 +3793,72 @@ export function DataGrid({
                 <button
                   type="button"
                   className="sc-context-item"
+                  data-testid="ctx-copy"
                   onClick={() => {
-                    if (selectionBounds.cellCount > 1) {
-                      copySelectedRange();
-                    } else {
-                      void copyToClipboard(rawVal === null ? '' : String(rawVal));
-                      s.notify('Copied cell value');
-                    }
+                    copySelection();
                     setContextMenu(null);
                   }}
                 >
-                  <span>{selectionBounds.cellCount > 1 ? `Copy ${selectionBounds.cellCount} Cells` : 'Copy Value'}</span>
+                  <span>
+                    {selectionWords ? `Copy ${selectionWords}${wholeColumns ? ' with Titles' : ''}` : 'Copy Value'}
+                  </span>
+                  <span className="sc-context-key">Ctrl+C</span>
                 </button>
+                {!wholeColumns && (
+                  <button
+                    type="button"
+                    className="sc-context-item"
+                    data-testid="ctx-copy-titles"
+                    onClick={() => {
+                      copySelection(true);
+                      setContextMenu(null);
+                    }}
+                  >
+                    <span>Copy with Column Titles</span>
+                    <span className="sc-context-key">Ctrl+Shift+C</span>
+                  </button>
+                )}
                 {!readOnly && (
                   <>
                     <button
                       type="button"
-                      className="sc-context-item danger"
+                      className="sc-context-item"
+                      data-testid="ctx-cut"
                       onClick={() => {
-                        if (selectionBounds.cellCount > 1) {
-                          clearSelectedRange();
-                        } else {
-                          commitCellEdit(contextMenu.row, contextMenu.col, '');
-                        }
+                        cutSelection();
                         setContextMenu(null);
                       }}
                     >
-                      <span>{selectionBounds.cellCount > 1 ? `Clear ${selectionBounds.cellCount} Cells` : 'Clear Cell'}</span>
+                      <span>Cut</span>
+                      <span className="sc-context-key">Ctrl+X</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-context-item"
+                      data-testid="ctx-paste"
+                      title="Copied cells go in from the top left cell of the selection; a row of titles at their head names the columns"
+                      onClick={() => {
+                        setContextMenu(null);
+                        void pasteFromClipboard();
+                      }}
+                    >
+                      <span>Paste</span>
+                      <span className="sc-context-key">Ctrl+V</span>
+                    </button>
+                    <button
+                      type="button"
+                      className="sc-context-item danger"
+                      data-testid="ctx-clear"
+                      onClick={() => {
+                        clearSelectedRange();
+                        setContextMenu(null);
+                      }}
+                    >
+                      <span>{selectionWords ? `Clear ${selectionWords}` : 'Clear Cell'}</span>
+                      <span className="sc-context-key">Del</span>
                     </button>
                     <div className="sc-popover-sep" />
+                    {contextMenu.on !== 'cols' && (
                     <button
                       type="button"
                       className="sc-context-item danger"
@@ -3174,7 +3871,8 @@ export function DataGrid({
                     >
                       <span>Delete Row R{contextMenu.row + 1}</span>
                     </button>
-                    {canDeleteColumnId(col.columnId) && (
+                    )}
+                    {contextMenu.on !== 'rows' && canDeleteColumnId(col.columnId) && (
                       <button
                         type="button"
                         className="sc-context-item danger"

@@ -94,6 +94,7 @@ import {
   type DryRunImportPreview,
 } from './importers';
 import { graphInContext, panelDisplayLabel, panelLetter, panelLetterIn, placeNextPanel, type PanelRef } from './projectTree';
+import { renameColumnIn } from './tableClipboard';
 import { isProjectFileName, setDesktopProjectPath } from './projectFile';
 import { openNonlinearFitDialog } from './fitModels';
 import { applyOutlierOutputs, outlierOutputsMayChange } from './outlierActions';
@@ -2853,101 +2854,7 @@ export function StudioProvider({
       commitWorkspace(
         (prev) => ({
           ...prev,
-          tables: prev.tables.map((t) => {
-            if (t.id !== tableId) return t;
-            switch (t.kind) {
-              case 'xy':
-                if (target.columnId === '__x__') {
-                  return { ...t, xTitle: trimmed };
-                }
-                return {
-                  ...t,
-                  series: t.series.map((ser) => {
-                    if (ser.id !== target.columnId) return ser;
-                    if (target.level === 'sub' && target.subcolumnIndex !== undefined && t.subcolumnFormat === 'replicates') {
-                      const count = Math.max(ser.subcolumns.length, target.subcolumnIndex + 1);
-                      const labels = Array.from(
-                        { length: count },
-                        (_, idx) => ser.subcolumnLabels?.[idx] ?? `Rep ${idx + 1}`,
-                      );
-                      labels[target.subcolumnIndex] = trimmed;
-                      return { ...ser, subcolumnLabels: labels };
-                    }
-                    return { ...ser, name: trimmed };
-                  }),
-                };
-              case 'column':
-                return {
-                  ...t,
-                  columns: t.columns.map((c) => (c.id === target.columnId ? { ...c, name: trimmed } : c)),
-                };
-              case 'grouped':
-                if (target.columnId === '__row_label__') {
-                  return { ...t, rowFactorName: trimmed };
-                }
-                return {
-                  ...t,
-                  groups: t.groups.map((g) => {
-                    if (g.id !== target.columnId) return g;
-                    if (target.level === 'sub' && target.subcolumnIndex !== undefined && t.subcolumnFormat === 'replicates') {
-                      const count = Math.max(g.subcolumns.length, target.subcolumnIndex + 1);
-                      const labels = Array.from(
-                        { length: count },
-                        (_, idx) => g.subcolumnLabels?.[idx] ?? `Rep ${idx + 1}`,
-                      );
-                      labels[target.subcolumnIndex] = trimmed;
-                      return { ...g, subcolumnLabels: labels };
-                    }
-                    return { ...g, name: trimmed };
-                  }),
-                };
-              case 'nested':
-                return {
-                  ...t,
-                  groups: t.groups.map((g) => {
-                    if (g.id !== target.columnId) return g;
-                    if (target.level === 'sub' && target.subcolumnIndex !== undefined) {
-                      return {
-                        ...g,
-                        replicates: g.replicates.map((r, idx) =>
-                          idx === target.subcolumnIndex
-                            ? {
-                                ...r,
-                                name: trimmed,
-                                batchId: r.batchId === r.name || !r.batchId ? trimmed : r.batchId,
-                              }
-                            : r,
-                        ),
-                      };
-                    }
-                    return { ...g, name: trimmed };
-                  }),
-                };
-              case 'contingency':
-                if (target.columnId === '__row_label__') {
-                  return { ...t, rowFactorName: trimmed };
-                }
-                return {
-                  ...t,
-                  columns: t.columns.map((c) => (c.id === target.columnId ? { ...c, name: trimmed } : c)),
-                };
-              case 'survival':
-                return {
-                  ...t,
-                  arms: t.arms.map((a) => (a.id === target.columnId ? { ...a, name: trimmed } : a)),
-                };
-              case 'parts_of_whole':
-                if (target.columnId === 'values') {
-                  return { ...t, valueTitle: trimmed };
-                }
-                return t;
-              case 'multiple_variables':
-                return {
-                  ...t,
-                  columns: t.columns.map((c) => (c.id === target.columnId ? { ...c, name: trimmed } : c)),
-                };
-            }
-          }),
+          tables: prev.tables.map((t) => (t.id === tableId ? renameColumnIn(t, target, trimmed) : t)),
         }),
         {
           action: 'rename_table_column',

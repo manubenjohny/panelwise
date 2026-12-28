@@ -1898,6 +1898,34 @@ button.sc-magic-pill:hover:not(:disabled) {
   transition: background-color 80ms var(--ease-out), color 80ms var(--ease-out);
 }
 
+/* Column headers and row numbers select: a press picks the column or row, a drag goes on. */
+.sc-grid-th-banner,
+.sc-grid-th-group,
+.sc-grid-th-sub,
+.sc-grid-th-corner,
+.sc-grid-row-idx {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sc-grid-table .sc-grid-th-banner.picked,
+.sc-grid-table .sc-grid-th-group.picked,
+.sc-grid-table .sc-grid-th-sub.picked,
+.sc-grid-table .sc-grid-th-corner.picked,
+.sc-grid-table tbody td.sc-grid-row-idx.picked {
+  background: color-mix(in srgb, var(--accent) 16%, var(--panel));
+  color: var(--accent);
+  font-weight: 600;
+}
+
+.sc-context-key {
+  margin-left: auto;
+  padding-left: 16px;
+  font-size: 11px;
+  color: var(--mute);
+  white-space: nowrap;
+}
+
 .sc-grid-table tbody tr.sc-grid-row-active .sc-grid-row-idx {
   color: var(--accent);
   background: var(--active);
