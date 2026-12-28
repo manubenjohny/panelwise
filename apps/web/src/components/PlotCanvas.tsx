@@ -41,6 +41,7 @@ import {
   type SnapTarget,
 } from '../store/geometry';
 import { downloadSceneExport, downloadWorkspaceExport, type SceneExportFormat } from '../store/importers';
+import { openPictureExport } from './PictureExport';
 import { plotOptionProfile, withXyConnect, withXyShow } from '../store/plotOptions';
 import { useStudio, type InspectorSectionId } from '../store/workspaceStore';
 import { tidyTitlePlacement, withAxis } from './inspector/AxisStyleControls';
@@ -122,6 +123,14 @@ const EXPORT_ITEMS: Array<{
     hint: 'Line art, lossless',
     toast: 'Exported 1200 dpi TIFF',
     testId: 'canvas-export-tiff1200',
+  },
+  {
+    format: 'jpeg300',
+    group: 'raster',
+    label: 'JPEG · 300 dpi',
+    hint: 'Slightly lossy',
+    toast: 'Exported 300 dpi JPEG',
+    testId: 'canvas-export-jpeg300',
   },
 ];
 
@@ -1825,9 +1834,14 @@ export function PlotCanvas({
         ? { ...plot, cvdSimulation: 'none' }
         : plot;
     const exportDoc = buildPlotScene(exportSpec, sourceTable, linkedResults);
-    downloadSceneExport(exportDoc, plot.name, item.format);
-    s.notify(item.toast);
     setExportMenuOpen(false);
+    try {
+      downloadSceneExport(exportDoc, plot.name, item.format);
+    } catch (err) {
+      s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    s.notify(item.toast);
   };
 
   const stageCursor = isPanning ? 'grabbing' : spaceHeld ? 'grab' : undefined;
@@ -1966,6 +1980,22 @@ export function PlotCanvas({
                       </span>
                     </button>
                   ))}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-popover-item"
+                    data-testid="canvas-export-picture"
+                    title="PNG, TIFF or JPEG at any resolution"
+                    onClick={() => {
+                      setExportMenuOpen(false);
+                      openPictureExport('graph');
+                    }}
+                  >
+                    <span>Other resolution…</span>
+                    <span className="sc-section-muted" style={{ fontSize: 11 }}>
+                      PNG · TIFF · JPEG
+                    </span>
+                  </button>
                   <div className="sc-popover-sep" />
                   <div className="sc-popover-label">Prism Table Export</div>
                   <button

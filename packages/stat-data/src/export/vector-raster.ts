@@ -16,13 +16,17 @@
  *   (the usual horizontal / vertical gradient, after all transforms) are drawn as up to 64
  *   colour bands, each the same path clipped to a strip; spread pad / reflect / repeat are
  *   honoured. Radial gradients and oblique linear gradients use the mean stop colour.
- * - Even-odd fill rule: dropped (the rasterizer fills each subpath on its own).
+ * - A shape's outlines are filled together, so holes stay holes (the counter of an outlined
+ *   "4" or "o", a ring): by winding, as SVG does, or even-odd where the drawing says so
+ *   (`fillRule` on the flattened node).
  * - Gradient strokes use the mean stop colour; dash offset is not supported by the rasterizer.
  * - Group opacity is multiplied into the children.
  * - Text becomes `text` nodes (font size in pt from the transformed em height, `rotateDeg` from
  *   the transform's x axis), wrapped in a group carrying the clip.
- * - Pictures become `image` nodes; rotated, skewed or mirrored pictures are approximated by
- *   their axis-aligned bounding box (unrotated). Empty placeholders (`href: ''`) are dropped.
+ * - Pictures become `image` nodes. A picture that is mirrored, turned or slanted (Matplotlib
+ *   stores every picture of an SVG upside down and mirrors it back) also carries `placement`,
+ *   the map from the picture onto the page, which the rasterizer draws it through; its
+ *   `x, y, width, height` are then the bounding box. Empty placeholders (`href: ''`) are dropped.
  *
  * Pure TypeScript, no DOM, no Node builtins.
  */
@@ -299,6 +303,7 @@ function emitLinearGradientBands(
   local: Matrix2D,
   fillAlpha: number,
   opacity: number,
+  evenOdd = false,
 ): boolean {
   const g = paint.source;
   if (g.type !== 'linear') return false;
@@ -326,7 +331,7 @@ function emitLinearGradientBands(
     const c = sampleGradientStops(paint.stops, applySpread(t, g.spread));
     const a = fillAlpha * c.alpha;
     if (a <= 0) return;
-    const node: ScenePathNode = {
+    const node: FilledPathNode = {
       kind: 'path',
       commands,
       fill: rgbUnitToHex(c.rgb),
@@ -335,6 +340,7 @@ function emitLinearGradientBands(
       opacity,
       clipId: clipIdFor(ctx, band),
     };
+    if (evenOdd) node.fillRule = 'evenodd';
     ctx.nodes.push(node);
   };
   const cxm = (region.x0 + region.x1) / 2;
@@ -381,7 +387,7 @@ function flattenPath(ctx: FlatCtx, item: VectorPathItem, m: Matrix2D, clip: Box,
     fillHex = rgbUnitToHex(fill.rgb);
     fillOpacity = fillAlphaBase * fill.alpha;
   } else if (fill.kind === 'gradient' && fillAlphaBase > 0) {
-    const banded = emitLinearGradientBands(ctx, commands, bounds, clip, fill, m, fillAlphaBase, opacity);
+    const banded = emitLinearGradientBands(ctx, commands, bounds, clip, fill, m, fillAlphaBase, opacity, item.fillRule === 'evenodd');
     if (!banded) {
       fillHex = rgbUnitToHex(fill.mean.rgb);
       fillOpacity = fillAlphaBase * fill.mean.alpha;
@@ -390,13 +396,14 @@ function flattenPath(ctx: FlatCtx, item: VectorPathItem, m: Matrix2D, clip: Box,
   const hasFill = fillHex !== 'none' && fillOpacity > 0;
   if (!hasFill && !hasStroke) return;
 
-  const node: ScenePathNode = {
+  const node: FilledPathNode = {
     kind: 'path',
     commands,
     fill: hasFill ? fillHex : 'none',
     opacity,
     clipId: clipIdFor(ctx, clip),
   };
+  if (item.fillRule === 'evenodd') node.fillRule = 'evenodd';
   if (hasFill) node.fillOpacity = fillOpacity;
   if (hasStroke && stroke && strokeFlat) {
     node.stroke = rgbUnitToHex(strokeFlat.rgb);
@@ -451,6 +458,26 @@ function flattenText(ctx: FlatCtx, item: VectorTextItem, m: Matrix2D, clip: Box,
   ctx.nodes.push(group);
 }
 
+/** A shape as the rasterizer fills it: by winding unless the drawing asks for even-odd. */
+export interface FilledPathNode extends ScenePathNode {
+  fillRule?: 'evenodd';
+}
+
+/**
+ * A picture as the rasterizer draws it. `placement`, when set, maps the picture's unit square
+ * (u to the right, v down, both 0 to 1 across the picture) onto the page in mm: the picture is
+ * mirrored, turned or slanted, and `x, y, width, height` are only its bounding box.
+ */
+export interface PlacedImageNode extends SceneImageNode {
+  placement?: Matrix2D;
+}
+
+/** Does the map draw the picture upright in its box: no mirroring, no turn, no slant? */
+function isUprightPlacement(p: Matrix2D): boolean {
+  const size = Math.max(Math.abs(p[0]), Math.abs(p[1]), Math.abs(p[2]), Math.abs(p[3]));
+  return p[0] > 0 && p[3] > 0 && Math.abs(p[1]) <= size * 1e-9 && Math.abs(p[2]) <= size * 1e-9;
+}
+
 function flattenImage(ctx: FlatCtx, item: VectorImageItem, m: Matrix2D, clip: Box, opacity: number): void {
   if (!item.href) return;
   if (![item.x, item.y, item.width, item.height].every(Number.isFinite)) return;
@@ -462,7 +489,7 @@ function flattenImage(ctx: FlatCtx, item: VectorImageItem, m: Matrix2D, clip: Bo
     applyMatrix2D(m, item.x + item.width, item.y + item.height),
   ]);
   if (!(box.x1 > box.x0) || !(box.y1 > box.y0) || !boxesOverlap(box, clip)) return;
-  const node: SceneImageNode = {
+  const node: PlacedImageNode = {
     kind: 'image',
     x: box.x0,
     y: box.y0,
@@ -475,6 +502,8 @@ function flattenImage(ctx: FlatCtx, item: VectorImageItem, m: Matrix2D, clip: Bo
     opacity,
     clipId: clipIdFor(ctx, clip),
   };
+  const placement = multiplyMatrix2D(m, [item.width, 0, 0, item.height, item.x, item.y]);
+  if (!isUprightPlacement(placement)) node.placement = placement;
   ctx.nodes.push(node);
 }
 

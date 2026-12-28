@@ -16,7 +16,8 @@
  * - Standards-compliant Baseline TIFF encoder (uncompressed or zlib-deflate) with exact DPI tags
  * - Raster pictures (`image` nodes): decoded once per `href` and render (PNG / JPEG / TIFF via the
  *   built-in codecs), premultiplied bilinear sampling (box-averaged up to 4×4 taps when minifying)
- *   of `sourceRect` into the node rectangle with opacity, clip and anti-aliased edges
+ *   of `sourceRect` into the node rectangle with opacity, clip and anti-aliased edges; a picture
+ *   of a pasted drawing that is mirrored, turned or slanted is drawn through its `placement`
  * - Imported vector diagrams (`vector` nodes) via `flattenVectorNode` (`vector-raster.ts`), whose
  *   clip rectangles are registered for the render; the node's clip and any inherited clip are
  *   intersected into its outer clip
@@ -40,8 +41,9 @@ import {
 import { hexToRgb } from '../catalogs/palettes.js';
 import { bytesToBase64, decodeImage, parseDataUri, type DecodedImage } from '../image/index.js';
 import { sceneImagePlacement } from './pdf.js';
+import { encodeRgbaToJpeg } from './jpeg-encode.js';
 import { withoutAccent } from './text-runs.js';
-import { flattenVectorNode } from './vector-raster.js';
+import { flattenVectorNode, type FilledPathNode, type PlacedImageNode } from './vector-raster.js';
 
 export interface RasterizeOptions {
   /** Physical resolution in dots per inch. Default: 150 (300 or 600 for publication export). */
@@ -1002,6 +1004,118 @@ class SoftwareCanvas {
     }
   }
 
+  /**
+   * Fill a shape made of several outlines together, so an outline inside another cuts a hole
+   * (the counter of an outlined letter, a ring) where the fill rule says so: by winding
+   * (SVG's default: an outline running the other way round cuts a hole) or even-odd (every
+   * outline inside another does). One sample per row, exact cover along the row, as
+   * `fillPolygon`. Edges are kept sorted by their top, so a shape of thousands of small
+   * outlines costs each row only the edges that cross it.
+   */
+  fillPolygons(
+    outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+    rgb: [number, number, number],
+    alpha: number,
+    clip?: ClipBoxPx,
+    evenOdd = false,
+  ): void {
+    let most = 0;
+    for (const pts of outlines) if (pts.length >= 3) most += pts.length;
+    if (most === 0) return;
+    // Every edge, top end first; `turn` is +1 for an edge drawn downwards, -1 upwards.
+    const topX = new Float64Array(most);
+    const topY = new Float64Array(most);
+    const endX = new Float64Array(most);
+    const endY = new Float64Array(most);
+    const turn = new Int8Array(most);
+    let n = 0;
+    let minY = Infinity;
+    let maxY = -Infinity;
+    for (const pts of outlines) {
+      const len = pts.length;
+      if (len < 3) continue;
+      for (let i = 0, j = len - 1; i < len; j = i++) {
+        const xa = pts[j][0];
+        const ya = pts[j][1];
+        const xb = pts[i][0];
+        const yb = pts[i][1];
+        if (ya === yb || !Number.isFinite(xa + ya + xb + yb)) continue; // level edges cross no row
+        if (ya < yb) {
+          topX[n] = xa;
+          topY[n] = ya;
+          endX[n] = xb;
+          endY[n] = yb;
+          turn[n] = 1;
+        } else {
+          topX[n] = xb;
+          topY[n] = yb;
+          endX[n] = xa;
+          endY[n] = ya;
+          turn[n] = -1;
+        }
+        if (topY[n] < minY) minY = topY[n];
+        if (endY[n] > maxY) maxY = endY[n];
+        n += 1;
+      }
+    }
+    if (n < 2) return;
+    const order = new Uint32Array(n);
+    for (let i = 0; i < n; i++) order[i] = i;
+    order.sort((p, q) => topY[p] - topY[q]);
+
+    let yStart = Math.max(0, Math.floor(minY));
+    let yEnd = Math.min(this.height - 1, Math.ceil(maxY));
+    if (clip) {
+      yStart = Math.max(yStart, Math.floor(clip.y0));
+      yEnd = Math.min(yEnd, Math.ceil(clip.y1));
+    }
+    const live: number[] = []; // edges crossing the row
+    const hitX: number[] = [];
+    const hitTurn: number[] = [];
+    const rank: number[] = [];
+    let next = 0;
+    for (let py = yStart; py <= yEnd; py++) {
+      const scanY = py + 0.5;
+      while (next < n && topY[order[next]] <= scanY) live.push(order[next++]);
+      let kept = 0;
+      for (let k = 0; k < live.length; k++) {
+        const e = live[k];
+        if (endY[e] > scanY) live[kept++] = e;
+      }
+      live.length = kept;
+      if (kept < 2) continue;
+      hitX.length = kept;
+      hitTurn.length = kept;
+      rank.length = kept;
+      for (let k = 0; k < kept; k++) {
+        const e = live[k];
+        hitX[k] = topX[e] + ((scanY - topY[e]) * (endX[e] - topX[e])) / (endY[e] - topY[e]);
+        hitTurn[k] = turn[e];
+        rank[k] = k;
+      }
+      rank.sort((p, q) => hitX[p] - hitX[q]);
+      let winding = 0;
+      let from = 0;
+      for (let k = 0; k < kept; k++) {
+        const h = rank[k];
+        const was = evenOdd ? (winding & 1) !== 0 : winding !== 0;
+        winding += evenOdd ? 1 : hitTurn[h];
+        const now = evenOdd ? (winding & 1) !== 0 : winding !== 0;
+        if (!was && now) {
+          from = hitX[h];
+        } else if (was && !now) {
+          const to = hitX[h];
+          const x0 = Math.max(0, Math.floor(from));
+          const x1 = Math.min(this.width - 1, Math.ceil(to));
+          for (let px = x0; px <= x1; px++) {
+            const cov = Math.min(px + 1, to) - Math.max(px, from);
+            if (cov > 0) this.blendPixel(px, py, rgb[0], rgb[1], rgb[2], alpha * Math.min(1, cov), clip);
+          }
+        }
+      }
+    }
+  }
+
   /** Scanline polygon fill (even-odd rule). */
   fillPolygon(
     pts: ReadonlyArray<readonly [number, number]>,
@@ -1066,8 +1180,11 @@ class SoftwareCanvas {
     dh: number,
     opacity: number,
     clip?: ClipBoxPx,
+    mirror?: { x?: boolean; y?: boolean },
   ): void {
     if (!(dw > 0 && dh > 0 && sw > 0 && sh > 0) || !(opacity > 0)) return;
+    const mirrorX = mirror?.x === true;
+    const mirrorY = mirror?.y === true;
     const iw = img.width;
     const ih = img.height;
     const src = img.rgba;
@@ -1111,12 +1228,14 @@ class SoftwareCanvas {
         let aa = 0;
         for (let ty = 0; ty < tapsY; ty++) {
           // Source coordinate of the tap, relative to pixel centres.
-          const v = Math.max(vLo, Math.min(vHi, sy + (py + (ty + 0.5) / tapsY - dy) * uy - 0.5));
+          const down = (py + (ty + 0.5) / tapsY - dy) * uy;
+          const v = Math.max(vLo, Math.min(vHi, sy + (mirrorY ? sh - down : down) - 0.5));
           const yi = Math.floor(v);
           const yj = yi < maxY ? yi + 1 : yi;
           const fy = v - yi;
           for (let tx = 0; tx < tapsX; tx++) {
-            const u = Math.max(uLo, Math.min(uHi, sx + (px + (tx + 0.5) / tapsX - dx) * ux - 0.5));
+            const along = (px + (tx + 0.5) / tapsX - dx) * ux;
+            const u = Math.max(uLo, Math.min(uHi, sx + (mirrorX ? sw - along : along) - 0.5));
             const xi = Math.floor(u);
             const xj = xi < maxX ? xi + 1 : xi;
             const fx = u - xi;
@@ -1137,6 +1256,108 @@ class SoftwareCanvas {
         if (aa <= 0) continue;
         const alpha = (aa / taps / 255) * opacity * covX * covY;
         this.blendPixel(px, py, Math.round(ar / aa), Math.round(ag / aa), Math.round(ab / aa), alpha, clip);
+      }
+    }
+  }
+
+  /**
+   * Draw the source pixel rectangle (sx, sy, sw, sh) of `img` through `m`, which maps the
+   * rectangle's unit square (u to the right, v down) onto canvas pixels: the picture may be
+   * mirrored, turned or slanted. A picture that is only mirrored is drawn exactly as an upright
+   * one, read backwards. Any other is sampled back through the map, at least 3×3 taps per
+   * pixel, so its slanted edges are smooth.
+   */
+  drawImageThrough(
+    img: DecodedImage,
+    sx: number,
+    sy: number,
+    sw: number,
+    sh: number,
+    m: readonly [number, number, number, number, number, number],
+    opacity: number,
+    clip?: ClipBoxPx,
+  ): void {
+    if (!(sw > 0 && sh > 0) || !(opacity > 0) || !m.every(Number.isFinite)) return;
+    const [a, b, c, d, e, f] = m;
+    const size = Math.max(Math.abs(a), Math.abs(b), Math.abs(c), Math.abs(d));
+    if (Math.abs(b) <= size * 1e-9 && Math.abs(c) <= size * 1e-9) {
+      this.drawImage(img, sx, sy, sw, sh, Math.min(e, e + a), Math.min(f, f + d), Math.abs(a), Math.abs(d), opacity, clip, {
+        x: a < 0,
+        y: d < 0,
+      });
+      return;
+    }
+    const det = a * d - b * c;
+    if (!(Math.abs(det) > 1e-12)) return;
+    const iw = img.width;
+    const ih = img.height;
+    const src = img.rgba;
+    if (!(iw > 0 && ih > 0) || src.length < iw * ih * 4) return;
+    const xs = [e, e + a, e + c, e + a + c];
+    const ys = [f, f + b, f + d, f + b + d];
+    let x0 = Math.max(0, Math.floor(Math.min(...xs)));
+    let x1 = Math.min(this.width, Math.ceil(Math.max(...xs)));
+    let y0 = Math.max(0, Math.floor(Math.min(...ys)));
+    let y1 = Math.min(this.height, Math.ceil(Math.max(...ys)));
+    if (clip) {
+      x0 = Math.max(x0, Math.floor(clip.x0));
+      x1 = Math.min(x1, Math.ceil(clip.x1));
+      y0 = Math.max(y0, Math.floor(clip.y0));
+      y1 = Math.min(y1, Math.ceil(clip.y1));
+    }
+    if (x1 <= x0 || y1 <= y0) return;
+    // Canvas pixel → place in the unit square.
+    const ua = d / det;
+    const uc = -c / det;
+    const vb = -b / det;
+    const vd = a / det;
+    // Source pixels passed per canvas pixel, along the picture's width and height.
+    const perPixel = Math.max(sw * Math.hypot(ua, uc), sh * Math.hypot(vb, vd));
+    const n = Math.min(4, Math.max(3, Math.ceil(perPixel - 1e-9)));
+    const taps = n * n;
+    const maxX = iw - 1;
+    const maxY = ih - 1;
+    const uLo = Math.max(0, Math.min(maxX, sx));
+    const uHi = Math.max(uLo, Math.min(maxX, sx + sw - 1));
+    const vLo = Math.max(0, Math.min(maxY, sy));
+    const vHi = Math.max(vLo, Math.min(maxY, sy + sh - 1));
+    for (let py = y0; py < y1; py++) {
+      for (let px = x0; px < x1; px++) {
+        let ar = 0;
+        let ag = 0;
+        let ab = 0;
+        let aa = 0;
+        for (let ty = 0; ty < n; ty++) {
+          const y = py + (ty + 0.5) / n - f;
+          for (let tx = 0; tx < n; tx++) {
+            const x = px + (tx + 0.5) / n - e;
+            const u = ua * x + uc * y;
+            const v = vb * x + vd * y;
+            if (u < 0 || u > 1 || v < 0 || v > 1) continue; // outside the picture: no cover
+            const su = Math.max(uLo, Math.min(uHi, sx + u * sw - 0.5));
+            const sv = Math.max(vLo, Math.min(vHi, sy + v * sh - 0.5));
+            const xi = Math.floor(su);
+            const xj = xi < maxX ? xi + 1 : xi;
+            const fx = su - xi;
+            const yi = Math.floor(sv);
+            const yj = yi < maxY ? yi + 1 : yi;
+            const fy = sv - yi;
+            const o00 = (yi * iw + xi) * 4;
+            const o10 = (yi * iw + xj) * 4;
+            const o01 = (yj * iw + xi) * 4;
+            const o11 = (yj * iw + xj) * 4;
+            const w00 = (1 - fx) * (1 - fy) * src[o00 + 3];
+            const w10 = fx * (1 - fy) * src[o10 + 3];
+            const w01 = (1 - fx) * fy * src[o01 + 3];
+            const w11 = fx * fy * src[o11 + 3];
+            ar += w00 * src[o00] + w10 * src[o10] + w01 * src[o01] + w11 * src[o11];
+            ag += w00 * src[o00 + 1] + w10 * src[o10 + 1] + w01 * src[o01 + 1] + w11 * src[o11 + 1];
+            ab += w00 * src[o00 + 2] + w10 * src[o10 + 2] + w01 * src[o01 + 2] + w11 * src[o11 + 2];
+            aa += w00 + w10 + w01 + w11;
+          }
+        }
+        if (aa <= 0) continue;
+        this.blendPixel(px, py, Math.round(ar / aa), Math.round(ag / aa), Math.round(ab / aa), (aa / taps / 255) * opacity, clip);
       }
     }
   }
@@ -1472,10 +1693,17 @@ export function rasterizeScene(
       case 'path': {
         const st = resolveStyle(node, undefined, parentOp);
         const subpaths = flattenPathCommands(node.commands, ox, oy, pxPerMm);
+        if (st.fillRgb && st.fillAlpha > 0) {
+          // All outlines together, so the hole of a ring or of an outlined letter stays a hole.
+          canvas.fillPolygons(
+            subpaths.map((sp) => sp.points),
+            st.fillRgb,
+            st.fillAlpha,
+            clip,
+            (node as FilledPathNode).fillRule === 'evenodd',
+          );
+        }
         for (const sp of subpaths) {
-          if (st.fillRgb && st.fillAlpha > 0 && sp.points.length >= 3) {
-            canvas.fillPolygon(sp.points, st.fillRgb, st.fillAlpha, clip);
-          }
           if (st.strokeRgb && st.strokeAlpha > 0 && sp.points.length >= 2) {
             canvas.drawPolyline(sp.points, st.strokeW, st.strokeRgb, st.strokeAlpha, st.dashPx, node.strokeLinecap ?? 'round', clip);
           }
@@ -1546,6 +1774,28 @@ export function rasterizeScene(
         const kx = img.width / node.pixelWidth;
         const ky = img.height / node.pixelHeight;
         const src = node.sourceRect ?? { x: 0, y: 0, width: node.pixelWidth, height: node.pixelHeight };
+        const through = (node as PlacedImageNode).placement;
+        if (through) {
+          // Mirrored, turned or slanted (a picture of a pasted drawing): drawn through its map.
+          canvas.drawImageThrough(
+            img,
+            src.x * kx,
+            src.y * ky,
+            src.width * kx,
+            src.height * ky,
+            [
+              through[0] * pxPerMm,
+              through[1] * pxPerMm,
+              through[2] * pxPerMm,
+              through[3] * pxPerMm,
+              (through[4] + ox) * pxPerMm,
+              (through[5] + oy) * pxPerMm,
+            ],
+            alpha,
+            clip,
+          );
+          break;
+        }
         canvas.drawImage(
           img,
           src.x * kx,
@@ -1903,6 +2153,18 @@ export function exportSceneToTiff(
     dpi: img.dpi,
     compression: options.compression ?? 'lzw',
   });
+}
+
+/**
+ * High-level helper: render a `SceneDocument` directly to JPEG bytes (zero DOM/native deps).
+ * Lossy; `quality` 1–100, default 95. The dpi asked for is kept exactly, as for PNG and TIFF.
+ */
+export function exportSceneToJpeg(
+  doc: SceneDocument,
+  options: RasterizeOptions & { quality?: number } = {},
+): Uint8Array {
+  const img = rasterizeScene(doc, { maxDimensionPx: Infinity, ...options });
+  return encodeRgbaToJpeg(img.width, img.height, img.rgba, { dpi: img.dpi, quality: options.quality });
 }
 
 // ---------------------------------------------------------------------------

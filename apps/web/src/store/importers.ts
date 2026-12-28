@@ -30,6 +30,7 @@ import {
   detectInstrumentFormat,
   exportSceneToEps,
   exportSceneToPdf,
+  exportSceneToJpeg,
   exportSceneToPng,
   exportSceneToSvg,
   exportSceneToTiff,
@@ -55,6 +56,15 @@ import {
   type SuiteHandoffPayload,
 } from '@sigcurve/stat-data';
 import { isDesktopRuntime, saveFileWithDesktopDialog } from './desktopBridge';
+import {
+  PICTURE_FILE_EXT,
+  PICTURE_MIME,
+  pictureExportPrefs,
+  pictureFormatLabel,
+  pictureFormatParts,
+  pictureSupersample,
+  type PictureExportFormat,
+} from './pictureExport';
 
 export type DetectedImportKind =
   | 'sigcurve'
@@ -488,6 +498,7 @@ function buildSaveFilePickerTypes(
     '.png': 'PNG Image',
     '.tiff': 'TIFF Image',
     '.tif': 'TIFF Image',
+    '.jpg': 'JPEG Image',
     '.json': 'Panelwise / JSON File',
     '.pzfx': 'GraphPad Prism XML (.pzfx)',
     '.prism': 'GraphPad Prism 10 Archive (.prism)',
@@ -589,22 +600,21 @@ export function slugFilename(name: string, ext: string): string {
   return `${base}.${ext.replace(/^\./, '')}`;
 }
 
-/** Formats a graph or figure can be saved in. TIFFs are LZW-compressed (lossless) RGB. */
-export type SceneExportFormat = 'svg' | 'pdf' | 'eps' | 'png300' | 'png600' | 'tiff300' | 'tiff600' | 'tiff1200';
+/**
+ * Formats a graph or figure can be saved in: the vector ones, or a picture (PNG, TIFF or JPEG) at
+ * any resolution, named by type and dpi ("png300", "tiff1200", "jpeg450"). TIFFs are
+ * LZW-compressed (lossless) RGB; JPEGs are lossy, at the quality last chosen.
+ */
+export type SceneExportFormat = 'svg' | 'pdf' | 'eps' | PictureExportFormat;
 
-export const SCENE_EXPORT_LABEL: Record<SceneExportFormat, string> = {
-  svg: 'SVG',
-  pdf: 'PDF',
-  eps: 'EPS',
-  png300: 'PNG (300 dpi)',
-  png600: 'PNG (600 dpi)',
-  tiff300: 'TIFF (300 dpi)',
-  tiff600: 'TIFF (600 dpi)',
-  tiff1200: 'TIFF (1200 dpi)',
-};
+/** "SVG", "PNG (300 dpi)"… */
+export function sceneExportLabel(format: SceneExportFormat): string {
+  const picture = pictureFormatParts(format);
+  return picture ? pictureFormatLabel(picture.type, picture.dpi) : format.toUpperCase();
+}
 
 /**
- * Save a scene as a file. PNG and TIFF keep exactly the dpi asked for (never lowered to fit);
+ * Save a scene as a file. Pictures keep exactly the dpi asked for (never lowered to fit);
  * throws if the image would be too large to make, e.g. a very large figure at 1200 dpi.
  */
 export function downloadSceneExport(scene: SceneDocument, baseName: string, format: SceneExportFormat): void {
@@ -624,23 +634,19 @@ export function downloadSceneExport(scene: SceneDocument, baseName: string, form
       triggerFileDownload(slugFilename(baseName, 'eps'), eps, 'application/postscript');
       break;
     }
-    case 'png300': {
-      const png = exportSceneToPng(scene, { dpi: 300, supersample: 2 });
-      triggerFileDownload(slugFilename(baseName, 'png'), png, 'image/png');
-      break;
-    }
-    case 'png600': {
-      const png = exportSceneToPng(scene, { dpi: 600, supersample: 1 });
-      triggerFileDownload(slugFilename(baseName, 'png'), png, 'image/png');
-      break;
-    }
-    case 'tiff300':
-    case 'tiff600':
-    case 'tiff1200': {
-      const dpi = format === 'tiff300' ? 300 : format === 'tiff600' ? 600 : 1200;
-      // 300 dpi is drawn at 600 and averaged down, so text and lines stay smooth.
-      const tiff = exportSceneToTiff(scene, { dpi, supersample: dpi === 300 ? 2 : 1, compression: 'lzw' });
-      triggerFileDownload(slugFilename(baseName, 'tif'), tiff, 'image/tiff');
+    default: {
+      const picture = pictureFormatParts(format);
+      if (!picture) throw new Error(`Unknown export format: ${format}`);
+      const { type, dpi } = picture;
+      // Below 600 dpi the picture is drawn at twice the size and averaged down, so text and lines stay smooth.
+      const options = { dpi, supersample: pictureSupersample(scene.widthMm, scene.heightMm, dpi) };
+      const bytes =
+        type === 'png'
+          ? exportSceneToPng(scene, options)
+          : type === 'tiff'
+            ? exportSceneToTiff(scene, { ...options, compression: 'lzw' })
+            : exportSceneToJpeg(scene, { ...options, quality: pictureExportPrefs().jpegQuality });
+      triggerFileDownload(slugFilename(baseName, PICTURE_FILE_EXT[type]), bytes, PICTURE_MIME[type]);
       break;
     }
   }

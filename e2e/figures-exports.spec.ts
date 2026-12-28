@@ -146,6 +146,57 @@ function readTiff(bytes: Buffer) {
   };
 }
 
+/** Walks a JPEG's segments up to its picture data and returns its size, resolution and number of colour components. */
+function readJpeg(bytes: Buffer) {
+  expect(bytes.readUInt16BE(0), 'JPEG starts with SOI').toBe(0xffd8);
+  expect(bytes.readUInt16BE(bytes.length - 2), 'JPEG ends with EOI').toBe(0xffd9);
+  let off = 2;
+  let width = 0;
+  let height = 0;
+  let dpi = 0;
+  let components = 0;
+  let baseline = false;
+  while (off + 4 <= bytes.length) {
+    expect(bytes[off], 'a JPEG segment starts with 0xFF').toBe(0xff);
+    const marker = bytes[off + 1];
+    const len = bytes.readUInt16BE(off + 2);
+    if (marker === 0xe0) {
+      expect(bytes.toString('latin1', off + 4, off + 8), 'JFIF header').toBe('JFIF');
+      expect(bytes[off + 11], 'density is in dots per inch').toBe(1);
+      dpi = bytes.readUInt16BE(off + 12);
+      expect(bytes.readUInt16BE(off + 14), 'same resolution both ways').toBe(dpi);
+    }
+    if (marker === 0xc0) {
+      baseline = true;
+      height = bytes.readUInt16BE(off + 5);
+      width = bytes.readUInt16BE(off + 7);
+      components = bytes[off + 9];
+    }
+    if (marker === 0xda) break;
+    off += 2 + len;
+  }
+  expect(baseline, 'a baseline JPEG').toBe(true);
+  return { width, height, dpi, components };
+}
+
+/** Has the browser itself decode a picture file, and returns its size, a corner pixel and how much of it is dark. */
+async function browserDecode(page: Page, bytes: Buffer, mime: string) {
+  return page.evaluate(
+    async ([b64, type]) => {
+      const bin = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+      const bmp = await createImageBitmap(new Blob([bin], { type }));
+      const canvas = new OffscreenCanvas(bmp.width, bmp.height);
+      const g = canvas.getContext('2d')!;
+      g.drawImage(bmp, 0, 0);
+      const d = g.getImageData(0, 0, bmp.width, bmp.height).data;
+      let dark = 0;
+      for (let i = 0; i < d.length; i += 4) if (d[i] + d[i + 1] + d[i + 2] < 300) dark += 1;
+      return { width: bmp.width, height: bmp.height, corner: [d[0], d[1], d[2]], darkFraction: dark / (d.length / 4) };
+    },
+    [bytes.toString('base64'), mime] as const,
+  );
+}
+
 /** Checks a PDF's header, trailer and cross-reference table and returns its page size in points. */
 function readPdf(bytes: Buffer) {
   const text = bytes.toString('latin1');
@@ -450,9 +501,8 @@ test.describe('Graph and figure exports', () => {
 
     // PNG 300 dpi from the inspector's Export tab
     await page.getByTestId('inspector-tab-export').click();
-    const pngFile = await downloadFrom(page, () =>
-      page.getByTestId('context-inspector').getByRole('button', { name: 'PNG 300 DPI' }).click(),
-    );
+    await expect(page.getByTestId('graph-picture-export-dpi')).toHaveValue('300');
+    const pngFile = await downloadFrom(page, () => page.getByTestId('graph-picture-export-png').click(), 'Exported PNG (300 dpi)');
     expect(pngFile.name).toMatch(/\.png$/);
     expect(pngFile.bytes.length).toBeGreaterThan(10_000);
     const png = readPng(pngFile.bytes);
@@ -472,6 +522,79 @@ test.describe('Graph and figure exports', () => {
     expect(tiff.resolutionUnit, 'ResolutionUnit = inch').toBe(2);
     expect(tiff.compression, 'LZW compression').toBe(5);
     expect(tiff.samplesPerPixel).toBe(3);
+  });
+
+  test('exports a graph as PNG, TIFF or JPEG at whatever resolution is chosen', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
+    await expect(page.getByTestId('status-bar')).toContainText('89 × 65 mm');
+    const W = 89;
+    const H = 65;
+    await page.getByTestId('inspector-tab-export').click();
+    const control = page.getByTestId('graph-picture-export');
+    await expect(control).toBeVisible();
+    await expect(page.getByTestId('graph-picture-export-size')).toContainText(`${pxAt(W, 300).toLocaleString('en-US')} × ${pxAt(H, 300).toLocaleString('en-US')} px`);
+
+    // A resolution that is not on any button: typed.
+    const dpiBox = page.getByTestId('graph-picture-export-dpi');
+    await dpiBox.fill('450');
+    await dpiBox.press('Enter');
+    await expect(page.getByTestId('graph-picture-export-size')).toContainText(`${pxAt(W, 450).toLocaleString('en-US')} × ${pxAt(H, 450).toLocaleString('en-US')} px`);
+    const jpegFile = await downloadFrom(page, () => page.getByTestId('graph-picture-export-jpeg').click(), 'Exported JPEG (450 dpi)');
+    expect(jpegFile.name).toMatch(/\.jpg$/);
+    expect(readJpeg(jpegFile.bytes)).toEqual({ width: pxAt(W, 450), height: pxAt(H, 450), dpi: 450, components: 3 });
+    // The browser's own decoder reads it: white paper with a graph drawn on it.
+    const seen = await browserDecode(page, jpegFile.bytes, 'image/jpeg');
+    expect([seen.width, seen.height]).toEqual([pxAt(W, 450), pxAt(H, 450)]);
+    expect(Math.min(...seen.corner), 'the corner is white paper').toBeGreaterThan(250);
+    expect(seen.darkFraction, 'axes, text and the curve are on it').toBeGreaterThan(0.005);
+
+    // The same picture as a PNG, to compare with: the JPEG shows the same drawing.
+    const png450 = await downloadFrom(page, () => page.getByTestId('graph-picture-export-png').click(), 'Exported PNG (450 dpi)');
+    const exact = readPng(png450.bytes);
+    expect([exact.width, exact.height]).toEqual([pxAt(W, 450), pxAt(H, 450)]);
+    expect(exact.dpi).toBeCloseTo(450, 0);
+    const exactSeen = await browserDecode(page, png450.bytes, 'image/png');
+    expect(Math.abs(seen.darkFraction - exactSeen.darkFraction)).toBeLessThan(0.002);
+
+    // A usual resolution with one click, as a TIFF.
+    await page.getByTestId('graph-picture-export-dpi-150').click();
+    await expect(dpiBox).toHaveValue('150');
+    const tiffFile = await downloadFrom(page, () => page.getByTestId('graph-picture-export-tiff').click(), 'Exported TIFF (150 dpi)');
+    const tiff = readTiff(tiffFile.bytes);
+    expect([tiff.width, tiff.height, tiff.xDpi, tiff.yDpi]).toEqual([pxAt(W, 150), pxAt(H, 150), 150, 150]);
+
+    // Out of range is brought back in range, and nonsense is not taken.
+    await dpiBox.fill('5000');
+    await dpiBox.press('Enter');
+    await expect(dpiBox).toHaveValue('1200');
+    await dpiBox.fill('');
+    await dpiBox.press('Enter');
+    await expect(dpiBox).toHaveValue('1200');
+    await page.getByTestId('graph-picture-export-dpi-150').click();
+
+    // A lower quality gives a smaller JPEG.
+    const fine = await downloadFrom(page, () => page.getByTestId('graph-picture-export-jpeg').click(), 'Exported JPEG (150 dpi)');
+    const quality = page.getByTestId('graph-picture-export-quality');
+    await expect(quality).toHaveValue('95');
+    await quality.fill('40');
+    await quality.press('Enter');
+    const coarse = await downloadFrom(page, () => page.getByTestId('graph-picture-export-jpeg').click(), 'Exported JPEG (150 dpi)');
+    expect(coarse.bytes.length).toBeLessThan(fine.bytes.length * 0.8);
+    expect(readJpeg(coarse.bytes)).toEqual({ width: pxAt(W, 150), height: pxAt(H, 150), dpi: 150, components: 3 });
+
+    // The menus open the same choice as a dialog, with the resolution last used.
+    await clickMenu(page, 'File', 'Export Graph', 'Picture at Another Resolution…');
+    const dialog = page.getByTestId('picture-export-dialog');
+    await expect(dialog).toBeVisible();
+    const dialogDpi = page.getByTestId('picture-export-dialog-control-dpi');
+    await expect(dialogDpi).toHaveValue('150');
+    await dialogDpi.fill('72');
+    await dialogDpi.press('Enter');
+    const small = await downloadFrom(page, () => page.getByTestId('picture-export-dialog-control-png').click(), 'as PNG (72 dpi)');
+    expect(readPng(small.bytes).width).toBe(pxAt(W, 72));
+    await expect(dialog).toHaveCount(0);
+    // …and the side panel follows.
+    await expect(dpiBox).toHaveValue('72');
   });
 
   test('exports the two-panel figure as valid SVG, vector PDF, PNG 300 dpi and TIFF 300 dpi files with its panel letters', async ({
@@ -521,6 +644,13 @@ test.describe('Graph and figure exports', () => {
     expect(tiff.height).toBe(pxAt(H, 300));
     expect(tiff.xDpi).toBe(300);
     expect(tiff.compression, 'LZW compression').toBe(5);
+
+    // JPEG 300 dpi from the composer
+    await page.getByTestId('composer-export-trigger').click();
+    const jpegFile = await downloadFrom(page, () => page.getByTestId('composer-export-jpeg').click(), 'Exported figure as JPEG (300 dpi)');
+    expect(jpegFile.name).toMatch(/\.jpg$/);
+    const jpeg = readJpeg(jpegFile.bytes);
+    expect(jpeg).toEqual({ width: pxAt(W, 300), height: pxAt(H, 300), dpi: 300, components: 3 });
 
     // The colour-blind preview never leaks into an export.
     await page.getByTestId('composer-cvd-deuteranopia').click();

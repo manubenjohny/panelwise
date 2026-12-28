@@ -1,7 +1,7 @@
 import { exportReady } from './exportReady';
-import { buildLayoutScene, buildPlotScene, buildTracePlotScene, plotResults, type LayoutSpec, type PlotSpec } from '@sigcurve/stat-core';
+import { buildLayoutScene, buildPlotScene, buildTracePlotScene, plotResults, type LayoutSpec, type PlotSpec, type SceneDocument } from '@sigcurve/stat-core';
 import { buildCytometryPlotScene } from '@sigcurve/stat-core';
-import { downloadSceneExport, downloadWorkspaceExport, SCENE_EXPORT_LABEL, type SceneExportFormat } from './importers';
+import { downloadSceneExport, downloadWorkspaceExport, sceneExportLabel, type SceneExportFormat } from './importers';
 import { lowResolutionWarning } from './pictureResolution';
 import { useProjectUi } from './projectUi';
 import { useStudio } from './workspaceStore';
@@ -9,7 +9,6 @@ import { useStudio } from './workspaceStore';
 export type FigureFormat = SceneExportFormat;
 export type TableFormat = 'pzfx' | 'prism' | 'xlsx';
 
-const FORMAT_LABEL = SCENE_EXPORT_LABEL;
 
 export function useExportActions() {
   const s = useStudio();
@@ -17,6 +16,17 @@ export function useExportActions() {
 
   const graph: PlotSpec | undefined = s.activePlot ?? ui.currentPanel?.plot;
   const figure: LayoutSpec | undefined = s.activeLayout ?? ui.currentFigure?.layout;
+
+  /** Saves the graph; false (and a message) when the picture cannot be made, e.g. too large. */
+  const saveGraph = (scene: SceneDocument, name: string, format: FigureFormat): boolean => {
+    try {
+      downloadSceneExport(scene, name, format);
+      return true;
+    } catch (err) {
+      s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
+      return false;
+    }
+  };
 
   const exportGraph = (format: FigureFormat) => {
     if (!exportReady(s)) return;
@@ -31,8 +41,8 @@ export function useExportActions() {
         s.notify('This graph has no recording to export');
         return;
       }
-      downloadSceneExport(buildTracePlotScene({ set: traceSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
-      s.notify(`Exported graph "${plot.name}" as ${FORMAT_LABEL[format]}`);
+      if (!saveGraph(buildTracePlotScene({ set: traceSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format)) return;
+      s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
       return;
     }
     if (plot.kind === 'cytometry') {
@@ -41,8 +51,8 @@ export function useExportActions() {
         s.notify('This graph has no flow cytometry events to export');
         return;
       }
-      downloadSceneExport(buildCytometryPlotScene({ set: cytoSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
-      s.notify(`Exported graph "${plot.name}" as ${FORMAT_LABEL[format]}`);
+      if (!saveGraph(buildCytometryPlotScene({ set: cytoSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format)) return;
+      s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
       return;
     }
     const table = s.resolvedTables[plot.sourceId] ?? s.workspace.tables.find((t) => t.id === plot.sourceId);
@@ -51,8 +61,8 @@ export function useExportActions() {
       return;
     }
     const linked = plotResults(plot, s.workspace.analyses, s.snapshot.results);
-    downloadSceneExport(buildPlotScene({ ...plot, cvdSimulation: 'none' }, table, linked), plot.name, format);
-    s.notify(`Exported graph "${plot.name}" as ${FORMAT_LABEL[format]}`);
+    if (!saveGraph(buildPlotScene({ ...plot, cvdSimulation: 'none' }, table, linked), plot.name, format)) return;
+    s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
   };
 
   const exportFigure = (format: FigureFormat) => {
@@ -87,7 +97,7 @@ export function useExportActions() {
       ? `${emptyPanels.length === 1 ? 'One panel was' : `${emptyPanels.length} panels were`} left empty because the data is missing (${emptyPanels.map((n) => `"${n}"`).join(', ')})`
       : '';
     const notes = [low, missing].filter(Boolean).map((n) => `. ${n}`).join('');
-    s.notify(`Exported figure "${layout.name}" as ${FORMAT_LABEL[format]}${notes}`);
+    s.notify(`Exported figure "${layout.name}" as ${sceneExportLabel(format)}${notes}`);
   };
 
   const exportTables = (format: TableFormat) => {

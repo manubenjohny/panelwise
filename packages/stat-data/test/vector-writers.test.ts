@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   MM_TO_PT,
+  type PathCommand,
   type SceneDocument,
   type SceneImageNode,
   type ScenePathNode,
@@ -19,7 +20,7 @@ import {
   type PdfShading,
 } from '../src/export/vector-pdf.js';
 import { encodePsLatin1, vectorNodeToPostScript } from '../src/export/vector-ps.js';
-import { flattenVectorNode } from '../src/export/vector-raster.js';
+import { flattenVectorNode, type PlacedImageNode } from '../src/export/vector-raster.js';
 
 function tinyPngDataUri(): string {
   const rgba = new Uint8Array([255, 0, 0, 255, 0, 255, 0, 255, 0, 0, 255, 255, 255, 255, 255, 255]);
@@ -617,5 +618,279 @@ describe('vector diagram → rasterizer scene nodes', () => {
     expect(near(dark, [131, 131, 131], 8)).toBe(true);
     expect(light[0]).toBeGreaterThan(240);
     expect(px(5, 5)).toEqual([255, 255, 255]); // outside the node
+  });
+});
+
+describe('a shape with a hole', () => {
+  const WHITE = [255, 255, 255];
+  const RED = [255, 0, 0];
+  /** A square outline, corner to corner, drawn clockwise on the page or the other way round. */
+  const square = (x0: number, y0: number, x1: number, y1: number, clockwise = true) =>
+    (clockwise
+      ? [
+          { op: 'M', x: x0, y: y0 },
+          { op: 'L', x: x1, y: y0 },
+          { op: 'L', x: x1, y: y1 },
+          { op: 'L', x: x0, y: y1 },
+          { op: 'Z' },
+        ]
+      : [
+          { op: 'M', x: x0, y: y0 },
+          { op: 'L', x: x0, y: y1 },
+          { op: 'L', x: x1, y: y1 },
+          { op: 'L', x: x1, y: y0 },
+          { op: 'Z' },
+        ]) as PathCommand[];
+  const probe = (doc: SceneDocument) => {
+    const img = rasterizeScene(doc, { dpi: 254, supersample: 1 }); // 10 px / mm
+    return (xMm: number, yMm: number) => {
+      const i = (Math.round(yMm * 10) * img.width + Math.round(xMm * 10)) * 4;
+      return [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]];
+    };
+  };
+  const drawn = (item: VectorDrawing['items'][number]) =>
+    probe({
+      widthMm: 60,
+      heightMm: 60,
+      backgroundColor: '#ffffff',
+      layers: [
+        {
+          id: 'annotations',
+          nodes: [{ kind: 'vector', x: 0, y: 0, width: 60, height: 60, drawing: { viewBox: { x: 0, y: 0, width: 60, height: 60 }, warnings: [], items: [item] } }],
+        },
+      ],
+    });
+
+  it('an outline running the other way round inside another cuts a hole, as in an outlined "4" or "o"', () => {
+    const px = drawn({
+      type: 'path',
+      commands: [...square(10, 10, 50, 50), ...square(20, 20, 40, 40, false)],
+      fill: { type: 'solid', color: '#ff0000' },
+      stroke: null,
+    });
+    expect(px(15, 30)).toEqual(RED); // the ring
+    expect(px(45, 30)).toEqual(RED);
+    expect(px(30, 15)).toEqual(RED);
+    expect(px(30, 45)).toEqual(RED);
+    expect(px(30, 30)).toEqual(WHITE); // the hole
+    expect(px(21, 21)).toEqual(WHITE);
+    expect(px(5, 5)).toEqual(WHITE);
+  });
+
+  it('an outline running the same way round is filled, unless the drawing asks for even-odd', () => {
+    const commands = [...square(10, 10, 50, 50), ...square(20, 20, 40, 40)];
+    const winding = drawn({ type: 'path', commands, fill: { type: 'solid', color: '#ff0000' }, stroke: null });
+    expect(winding(30, 30)).toEqual(RED);
+    const evenOdd = drawn({ type: 'path', commands, fill: { type: 'solid', color: '#ff0000' }, stroke: null, fillRule: 'evenodd' });
+    expect(evenOdd(30, 30)).toEqual(WHITE);
+    expect(evenOdd(15, 30)).toEqual(RED);
+  });
+
+  it('a hole within a hole is filled again', () => {
+    const commands = [...square(5, 5, 55, 55), ...square(15, 15, 45, 45, false), ...square(25, 25, 35, 35)];
+    const px = drawn({ type: 'path', commands, fill: { type: 'solid', color: '#ff0000' }, stroke: null });
+    expect(px(10, 30)).toEqual(RED);
+    expect(px(20, 30)).toEqual(WHITE);
+    expect(px(30, 30)).toEqual(RED);
+  });
+
+  it('a hole keeps its shape under a gradient, and through a turned drawing', () => {
+    const ring = [...square(10, 10, 50, 50), ...square(20, 20, 40, 40, false)];
+    const gradient = drawn({
+      type: 'path',
+      commands: ring,
+      fill: {
+        type: 'linear',
+        x1: 10,
+        y1: 0,
+        x2: 50,
+        y2: 0,
+        stops: [
+          { offset: 0, color: '#ff0000' },
+          { offset: 1, color: '#0000ff' },
+        ],
+      },
+      stroke: null,
+    });
+    expect(gradient(30, 30)).toEqual(WHITE);
+    expect(gradient(12, 30)[0]).toBeGreaterThan(200);
+    expect(gradient(48, 30)[2]).toBeGreaterThan(200);
+    // Mirrored: the outlines now run the other way on the page, but still opposite to each other.
+    const mirrored = drawn({ type: 'path', commands: ring, transform: [-1, 0, 0, 1, 60, 0], fill: { type: 'solid', color: '#ff0000' }, stroke: null });
+    expect(mirrored(30, 30)).toEqual(WHITE);
+    expect(mirrored(15, 30)).toEqual(RED);
+  });
+
+  it('overlapping outlines of one half-transparent shape are painted once, not twice', () => {
+    const px = drawn({
+      type: 'path',
+      commands: [...square(10, 10, 35, 50), ...square(25, 10, 50, 50)],
+      fill: { type: 'solid', color: '#ff0000' },
+      fillOpacity: 0.5,
+      stroke: null,
+    });
+    const once = px(15, 30);
+    expect(once[0]).toBe(255);
+    expect(Math.abs(once[1] - 128)).toBeLessThanOrEqual(1);
+    expect(px(30, 30)).toEqual(once); // where the two overlap
+  });
+
+  it('a graph\'s own path with a hole is filled the way the screen shows it', () => {
+    const px = probe({
+      widthMm: 60,
+      heightMm: 60,
+      backgroundColor: '#ffffff',
+      layers: [
+        {
+          id: 'data',
+          nodes: [{ kind: 'path', commands: [...square(10, 10, 50, 50), ...square(20, 20, 40, 40, false)], fill: '#ff0000', stroke: 'none' }],
+        },
+      ],
+    });
+    expect(px(15, 30)).toEqual(RED);
+    expect(px(30, 30)).toEqual(WHITE);
+  });
+
+  it('a plain shape is filled exactly as before, edge pixels included', () => {
+    const corners: Array<[number, number]> = [
+      [10.37, 12.21],
+      [48.62, 17.9],
+      [41.05, 49.33],
+      [14.8, 40.14],
+    ];
+    const render = (node: SceneDocument['layers'][number]['nodes'][number]) =>
+      rasterizeScene({ widthMm: 60, heightMm: 60, backgroundColor: '#ffffff', layers: [{ id: 'data', nodes: [node] }] }, { dpi: 254, supersample: 1 }).rgba;
+    const asPolygon = render({ kind: 'polygon', points: corners, fill: '#1d4ed8', stroke: 'none' });
+    const asPath = render({
+      kind: 'path',
+      commands: [{ op: 'M', x: corners[0][0], y: corners[0][1] }, ...corners.slice(1).map(([x, y]) => ({ op: 'L' as const, x, y })), { op: 'Z' }],
+      fill: '#1d4ed8',
+      stroke: 'none',
+    });
+    expect(Buffer.from(asPath).equals(Buffer.from(asPolygon))).toBe(true);
+  });
+
+  it('a shape of thousands of small outlines is still filled quickly', () => {
+    const commands: PathCommand[] = [];
+    for (let i = 0; i < 6000; i++) {
+      const x = 2 + (i % 100) * 0.56;
+      const y = 2 + Math.floor(i / 100) * 0.93;
+      commands.push(...square(x, y, x + 0.3, y + 0.3));
+    }
+    const t0 = performance.now();
+    const px = drawn({ type: 'path', commands, fill: { type: 'solid', color: '#ff0000' }, stroke: null });
+    expect(performance.now() - t0).toBeLessThan(4000);
+    expect(px(2.15, 2.15)).toEqual(RED);
+    expect(px(2.4, 2.15)).toEqual(WHITE); // between two of them
+    expect(px(2.15, 2.6)).toEqual(WHITE);
+  });
+});
+
+describe('a picture of a drawing that is mirrored or turned', () => {
+  // A 2 × 2 picture: red and green on top, blue and yellow below.
+  const RED = [255, 0, 0];
+  const GREEN = [0, 255, 0];
+  const BLUE = [0, 0, 255];
+  const YELLOW = [255, 255, 0];
+  const quad = (() => {
+    const rgba = new Uint8Array([...RED, 255, ...GREEN, 255, ...BLUE, 255, ...YELLOW, 255]);
+    return `data:image/png;base64,${Buffer.from(encodeRgbaToPng(2, 2, rgba, 72)).toString('base64')}`;
+  })();
+  /** The picture, 20 × 20 units at (0, 0), under `transform`, exported at 10 px per mm. */
+  const exported = (transform?: [number, number, number, number, number, number]) => {
+    const drawing: VectorDrawing = {
+      viewBox: { x: 0, y: 0, width: 60, height: 60 },
+      warnings: [],
+      items: [{ type: 'image', x: 0, y: 0, width: 20, height: 20, href: quad, mimeType: 'image/png', pixelWidth: 2, pixelHeight: 2, transform }],
+    };
+    const node: SceneVectorNode = { kind: 'vector', x: 0, y: 0, width: 60, height: 60, drawing };
+    const doc: SceneDocument = { widthMm: 60, heightMm: 60, backgroundColor: '#ffffff', layers: [{ id: 'annotations', nodes: [node] }] };
+    const img = rasterizeScene(doc, { dpi: 254, supersample: 1 });
+    return (xMm: number, yMm: number) => {
+      const i = (Math.round(yMm * 10) * img.width + Math.round(xMm * 10)) * 4;
+      return [img.rgba[i], img.rgba[i + 1], img.rgba[i + 2]];
+    };
+  };
+
+  it('an upright picture is drawn as it is stored', () => {
+    const px = exported([1, 0, 0, 1, 20, 20]);
+    expect(px(22, 22)).toEqual(RED);
+    expect(px(38, 22)).toEqual(GREEN);
+    expect(px(22, 38)).toEqual(BLUE);
+    expect(px(38, 38)).toEqual(YELLOW);
+    expect(px(10, 10)).toEqual([255, 255, 255]);
+  });
+
+  it('a picture mirrored top to bottom, as Matplotlib writes every picture of an SVG, is exported mirrored', () => {
+    // scale(1 -1) translate(0 -60): the picture's top row lands at the bottom.
+    const px = exported([1, 0, 0, -1, 20, 40]);
+    expect(px(22, 22)).toEqual(BLUE);
+    expect(px(38, 22)).toEqual(YELLOW);
+    expect(px(22, 38)).toEqual(RED);
+    expect(px(38, 38)).toEqual(GREEN);
+    expect(px(30, 45)).toEqual([255, 255, 255]); // nothing below its box
+  });
+
+  it('a picture mirrored left to right, and one turned half round, are exported that way', () => {
+    const mirrored = exported([-1, 0, 0, 1, 40, 20]);
+    expect(mirrored(22, 22)).toEqual(GREEN);
+    expect(mirrored(38, 22)).toEqual(RED);
+    expect(mirrored(22, 38)).toEqual(YELLOW);
+    expect(mirrored(38, 38)).toEqual(BLUE);
+    const half = exported([-1, 0, 0, -1, 40, 40]);
+    expect(half(22, 22)).toEqual(YELLOW);
+    expect(half(38, 22)).toEqual(BLUE);
+    expect(half(22, 38)).toEqual(GREEN);
+    expect(half(38, 38)).toEqual(RED);
+  });
+
+  it('a mirrored picture is the upright one read backwards, pixel for pixel', () => {
+    const up = exported([1, 0, 0, 1, 20, 20]);
+    const down = exported([1, 0, 0, -1, 20, 40]);
+    for (let y = 20.3; y < 40; y += 1.7) {
+      for (let x = 20.3; x < 40; x += 1.7) expect(down(x, 60 - y - 0.1)).toEqual(up(x, y));
+    }
+  });
+
+  it('a picture turned a quarter is exported turned, inside its own outline', () => {
+    // A quarter turn clockwise about the page's middle: top left goes to the top right.
+    const px = exported([0, 1, -1, 0, 40, 20]);
+    expect(px(38, 22)).toEqual(RED);
+    expect(px(38, 38)).toEqual(GREEN);
+    expect(px(22, 22)).toEqual(BLUE);
+    expect(px(22, 38)).toEqual(YELLOW);
+    expect(px(45, 30)).toEqual([255, 255, 255]);
+  });
+
+  it('a picture turned by 45° covers its diamond, not the box around it', () => {
+    const k = Math.SQRT1_2;
+    // Turned about its own middle (10, 10), then moved to the page's middle (30, 30).
+    const px = exported([k, k, -k, k, 30, 30 - 20 * k]);
+    expect(px(30, 22)).toEqual(RED); // the top corner of the diamond
+    expect(px(38, 30)).toEqual(GREEN);
+    expect(px(22, 30)).toEqual(BLUE);
+    expect(px(30, 38)).toEqual(YELLOW);
+    expect(px(18, 18)).toEqual([255, 255, 255]); // a corner of the box around it: empty
+    expect(px(42, 42)).toEqual([255, 255, 255]);
+  });
+
+  it('only a picture that is not upright carries its placement', () => {
+    const flat = (transform: [number, number, number, number, number, number]) =>
+      flattenVectorNode({
+        kind: 'vector',
+        x: 0,
+        y: 0,
+        width: 60,
+        height: 60,
+        drawing: {
+          viewBox: { x: 0, y: 0, width: 60, height: 60 },
+          warnings: [],
+          items: [{ type: 'image', x: 0, y: 0, width: 20, height: 20, href: quad, mimeType: 'image/png', pixelWidth: 2, pixelHeight: 2, transform }],
+        },
+      }).nodes[0] as PlacedImageNode;
+    expect(flat([2, 0, 0, 0.5, 5, 5]).placement).toBeUndefined();
+    const mirrored = flat([1, 0, 0, -1, 20, 40]);
+    expect(mirrored).toMatchObject({ x: 20, y: 20, width: 20, height: 20 });
+    expect(mirrored.placement).toEqual([20, 0, 0, -20, 20, 40]);
   });
 });

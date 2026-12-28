@@ -91,7 +91,8 @@ import {
   resolveMagneticSnap,
   type SnapTarget,
 } from '../store/geometry';
-import { downloadSceneExport, triggerFileDownload, SCENE_EXPORT_LABEL, type SceneExportFormat } from '../store/importers';
+import { downloadSceneExport, triggerFileDownload, sceneExportLabel, type SceneExportFormat } from '../store/importers';
+import { openPictureExport } from './PictureExport';
 import { lowResolutionPanels, lowResolutionWarning } from '../store/pictureResolution';
 import { applyPlotStylePatch, extractPlotStyle, useStudio } from '../store/workspaceStore';
 import { Icon } from './UI';
@@ -480,7 +481,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       return;
     }
     const low = lowResolutionWarning(layout, scene);
-    s.notify(`Exported figure as ${SCENE_EXPORT_LABEL[format]}${low ? `. ${low}` : ''}`);
+    s.notify(`Exported figure as ${sceneExportLabel(format)}${low ? `. ${low}` : ''}`);
   };
 
   const svgMarkup = useMemo(
@@ -3040,6 +3041,35 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                 <span>PNG</span>
                 <span className="sc-mono" style={{ fontSize: 10.5, color: 'var(--mute)' }}>
                   300 dpi
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sc-popover-item"
+                data-testid="composer-export-jpeg"
+                title="JPEG at 300 dpi: slightly lossy; for where a JPEG is asked for"
+                onClick={() => exportFigureAs('jpeg300')}
+              >
+                <span>JPEG</span>
+                <span className="sc-mono" style={{ fontSize: 10.5, color: 'var(--mute)' }}>
+                  300 dpi
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sc-popover-item"
+                data-testid="composer-export-picture"
+                title="PNG, TIFF or JPEG at any resolution"
+                onClick={() => {
+                  setExportMenuOpen(false);
+                  openPictureExport('figure');
+                }}
+              >
+                <span>Other resolution…</span>
+                <span className="sc-mono" style={{ fontSize: 10.5, color: 'var(--mute)' }}>
+                  PNG · TIFF · JPEG
                 </span>
               </button>
               <button

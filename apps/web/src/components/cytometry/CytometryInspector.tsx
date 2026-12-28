@@ -26,7 +26,8 @@ import {
   type HeatmapColourMap,
   type PlotSpec,
 } from '@sigcurve/stat-core';
-import { downloadSceneExport, type SceneExportFormat } from '../../store/importers';
+import { downloadSceneExport, sceneExportLabel, type SceneExportFormat } from '../../store/importers';
+import { PictureExport } from '../PictureExport';
 import { useStudio } from '../../store/workspaceStore';
 import { CollapsibleSection } from '../UI';
 import { Choice, Field, NumField, formatValue } from '../traces/traceControls';
@@ -139,8 +140,13 @@ export function CytometryPlotInspector({ plot }: { plot: PlotSpec }) {
 
   const exportAs = (format: SceneExportFormat) => {
     if (!set) return;
-    downloadSceneExport(buildCytometryPlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
-    s.notify(`Exported "${plot.name}"`);
+    try {
+      downloadSceneExport(buildCytometryPlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
+    } catch (err) {
+      s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    s.notify(`Exported "${plot.name}" as ${sceneExportLabel(format)}`);
   };
 
   const axisControls = (which: 'x' | 'y') => {
@@ -482,12 +488,13 @@ export function CytometryPlotInspector({ plot }: { plot: PlotSpec }) {
           </Field>
         )}
         <div className="sc-row" style={{ gap: 4, flexWrap: 'wrap', margin: '6px 0' }}>
-          {(['svg', 'pdf', 'png300', 'tiff600'] as const).map((f) => (
+          {(['svg', 'pdf'] as const).map((f) => (
             <button key={f} type="button" className="sc-btn sc-btn-sm" disabled={!set} data-testid={`cytometry-export-${f}`} onClick={() => exportAs(f)}>
-              {f === 'svg' ? 'SVG' : f === 'pdf' ? 'PDF' : f === 'png300' ? 'PNG 300 dpi' : 'TIFF 600 dpi'}
+              {f === 'svg' ? 'SVG' : 'PDF'}
             </button>
           ))}
         </div>
+        <PictureExport widthMm={plot.widthMm} heightMm={plot.heightMm} onExport={exportAs} disabled={!set} testId="cytometry-picture-export" />
         {s.workspace.layouts.length > 0 && (
           <div className="tr-item">
             <Choice ariaLabel="Figure" value={layoutId || s.workspace.layouts[0]!.id} options={s.workspace.layouts.map((l) => ({ value: l.id, label: l.name }))} onChange={setLayoutId} />

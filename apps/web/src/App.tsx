@@ -50,6 +50,7 @@ import { TraceImportModalHost } from './components/traces/TraceImportModal';
 import { CytometryPlotCanvas } from './components/cytometry/CytometryPlotCanvas';
 import { CytometryImportHost } from './components/cytometry/CytometryImportHost';
 import { EarlierVersionsHost } from './components/modals/EarlierVersionsDialog';
+import { PictureExportHost } from './components/modals/PictureExportHost';
 import { BackupNotice } from './components/BackupNotice';
 import { FrameStripDialogHost } from './components/figure/FrameStripDialog';
 import { ProjectUiProvider, useProjectUi } from './store/projectUi';
@@ -980,6 +981,7 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
       <TraceImportModalHost />
       <CytometryImportHost />
       <EarlierVersionsHost />
+      <PictureExportHost />
       <FrameStripDialogHost />
       {ui.welcome && <WelcomeDialog state={ui.welcome} />}
       {s.excelImport && <ExcelImportDialog key={s.excelImport.fileName} session={s.excelImport} />}

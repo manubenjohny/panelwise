@@ -35,7 +35,8 @@ import {
   JOURNAL_PRESETS,
   SCIENTIFIC_PALETTES,
 } from '@sigcurve/stat-data';
-import { downloadSceneExport, downloadWorkspaceExport, SCENE_EXPORT_LABEL, type SceneExportFormat } from '../store/importers';
+import { downloadSceneExport, downloadWorkspaceExport, sceneExportLabel, type SceneExportFormat } from '../store/importers';
+import { PictureExport } from './PictureExport';
 import { lowResolutionWarning } from '../store/pictureResolution';
 import { findFitModel, openNonlinearFitDialog, toSchemaEquationId } from '../store/fitModels';
 import { plotOptionProfile, withXyConnect, withXyShow } from '../store/plotOptions';
@@ -899,7 +900,7 @@ function PlotInspector({
       s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
       return;
     }
-    s.notify(`Exported ${SCENE_EXPORT_LABEL[fmt]} (${plot.widthMm}×${plot.heightMm} mm)`);
+    s.notify(`Exported ${sceneExportLabel(fmt)} (${plot.widthMm}×${plot.heightMm} mm)`);
   };
 
   const activePaletteId = plot.palette === 'custom' ? 'okabe_ito' : plot.palette;
@@ -2735,39 +2736,8 @@ function PlotInspector({
                 >
                   Export EPS
                 </button>
-                <button
-                  type="button"
-                  className="sc-btn sc-btn-sm"
-                  title="Download 300 DPI PNG raster image for manuscripts and slides"
-                  onClick={() => handleExport('png300')}
-                >
-                  PNG 300 DPI
-                </button>
-                <button
-                  type="button"
-                  className="sc-btn sc-btn-sm"
-                  title="Download ultra-crisp 600 DPI PNG for print submission"
-                  onClick={() => handleExport('png600')}
-                >
-                  PNG 600 DPI
-                </button>
-                <button
-                  type="button"
-                  className="sc-btn sc-btn-sm"
-                  title="Lossless LZW TIFF at 600 dpi"
-                  onClick={() => handleExport('tiff600')}
-                >
-                  TIFF 600 dpi
-                </button>
-                <button
-                  type="button"
-                  className="sc-btn sc-btn-sm"
-                  title="Lossless LZW TIFF at 1200 dpi: what journals ask for line art such as graphs"
-                  onClick={() => handleExport('tiff1200')}
-                >
-                  TIFF 1200 dpi
-                </button>
               </div>
+              <PictureExport widthMm={plot.widthMm} heightMm={plot.heightMm} onExport={handleExport} testId="graph-picture-export" />
             </div>
 
             <div
@@ -2825,7 +2795,7 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
       return;
     }
     const low = lowResolutionWarning(layout, doc);
-    s.notify(`Exported figure as ${SCENE_EXPORT_LABEL[fmt]}${low ? `. ${low}` : ''}`);
+    s.notify(`Exported figure as ${sceneExportLabel(fmt)}${low ? `. ${low}` : ''}`);
   };
 
   return (
@@ -2991,38 +2961,8 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
           <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportLayout('eps')}>
             EPS
           </button>
-          <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportLayout('png300')}>
-            PNG 300
-          </button>
-          <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportLayout('png600')}>
-            PNG 600
-          </button>
-          <button
-            type="button"
-            className="sc-btn sc-btn-sm"
-            title="Lossless LZW TIFF at 300 dpi: for figures that are only photographs or micrographs"
-            onClick={() => exportLayout('tiff300')}
-          >
-            TIFF 300
-          </button>
-          <button
-            type="button"
-            className="sc-btn sc-btn-sm"
-            title="Lossless LZW TIFF at 600 dpi: what most journals ask for in figures that mix pictures, graphs and text"
-            onClick={() => exportLayout('tiff600')}
-          >
-            TIFF 600
-          </button>
-          <button
-            type="button"
-            className="sc-btn sc-btn-sm"
-            style={{ gridColumn: '1 / -1' }}
-            title="Lossless LZW TIFF at 1200 dpi: for line art (graphs and diagrams only); large files"
-            onClick={() => exportLayout('tiff1200')}
-          >
-            TIFF 1200 (line art)
-          </button>
         </div>
+        <PictureExport widthMm={layout.widthMm} heightMm={layout.heightMm} onExport={exportLayout} testId="figure-picture-export" />
       </CollapsibleSection>
     </div>
   );

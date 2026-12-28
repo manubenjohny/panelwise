@@ -473,6 +473,8 @@ fn export_dialog_filters(filename: &str, mime_type: &str) -> Vec<(&'static str, 
         vec![("PNG Image", vec!["png"])]
     } else if lower.ends_with(".tif") || lower.ends_with(".tiff") || mime.contains("tiff") {
         vec![("TIFF Image", vec!["tiff", "tif"])]
+    } else if lower.ends_with(".jpg") || lower.ends_with(".jpeg") || mime.contains("jpeg") {
+        vec![("JPEG Image", vec!["jpg", "jpeg"])]
     } else if lower.ends_with(".pzfx") {
         vec![("GraphPad Prism XML", vec!["pzfx"])]
     } else if lower.ends_with(".prism") {
@@ -1779,6 +1781,8 @@ mod tests {
         assert_eq!(export_dialog_filters("panelwise-export", mime)[0].0, "Panelwise project");
         assert_eq!(export_dialog_filters("p.panelwise.json", "application/json")[0].0, "Panelwise project");
         assert_eq!(export_dialog_filters("figures.zip", "application/zip")[0].0, "ZIP Archive");
+        assert_eq!(export_dialog_filters("figure-1.jpg", "image/jpeg")[0], ("JPEG Image", vec!["jpg", "jpeg"]));
+        assert_eq!(export_dialog_filters("figure-1.tif", "image/tiff")[0].0, "TIFF Image");
 
         // A project saved as .zip by 1.1.0 can be opened, but is not saved over in place.
         let zip = at("panelwise-export.zip");

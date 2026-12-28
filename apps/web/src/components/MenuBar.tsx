@@ -5,6 +5,7 @@ import { useStudio, type FontPreset } from '../store/workspaceStore';
 import { openTraceImport } from '../store/traceUi';
 import { pickCytometryFiles } from '../store/cytometryUi';
 import { openEarlierVersions } from './modals/EarlierVersionsDialog';
+import { openPictureExport } from './PictureExport';
 import { openFrameStripDialog } from '../store/frameStrip';
 import { AppLogoMark } from './UI';
 import { DepositionDialog } from './modals/DepositionDialog';
@@ -200,6 +201,8 @@ export function MenuBar({ right }: { right?: ReactNode }) {
             { label: 'PNG (300 dpi)', onSelect: () => ex.exportGraph('png300') },
             { label: 'TIFF (600 dpi)', onSelect: () => ex.exportGraph('tiff600') },
             { label: 'TIFF (1200 dpi, line art)', onSelect: () => ex.exportGraph('tiff1200') },
+            { label: 'JPEG (300 dpi)', onSelect: () => ex.exportGraph('jpeg300') },
+            { label: 'Picture at Another Resolution…', onSelect: () => openPictureExport('graph'), testId: 'menu-export-graph-picture' },
           ],
         },
         {
@@ -212,6 +215,8 @@ export function MenuBar({ right }: { right?: ReactNode }) {
             { label: 'TIFF (300 dpi)', onSelect: () => ex.exportFigure('tiff300') },
             { label: 'TIFF (600 dpi)', onSelect: () => ex.exportFigure('tiff600') },
             { label: 'TIFF (1200 dpi, line art)', onSelect: () => ex.exportFigure('tiff1200') },
+            { label: 'JPEG (300 dpi)', onSelect: () => ex.exportFigure('jpeg300') },
+            { label: 'Picture at Another Resolution…', onSelect: () => openPictureExport('figure'), testId: 'menu-export-figure-picture' },
           ],
         },
         {

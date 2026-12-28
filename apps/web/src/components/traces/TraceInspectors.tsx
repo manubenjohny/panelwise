@@ -19,7 +19,8 @@ import {
   type TracePlotOptions,
   type TraceSet,
 } from '@sigcurve/stat-core';
-import { downloadSceneExport } from '../../store/importers';
+import { downloadSceneExport, sceneExportLabel, type SceneExportFormat } from '../../store/importers';
+import { PictureExport } from '../PictureExport';
 import { useTraceActions } from '../../store/traceActions';
 import { useStudio } from '../../store/workspaceStore';
 import { CollapsibleSection } from '../UI';
@@ -121,10 +122,15 @@ export function TracePlotInspector({ plot }: { plot: PlotSpec }) {
   const protoSourceId = opts.protocolSource ?? protocolSources[0]?.value;
   const protoUnit = protoSourceId === 'epochs' ? set?.protocol?.unit ?? '' : set?.channels.find((c) => c.id === protoSourceId)?.unit ?? '';
 
-  const exportAs = (format: 'svg' | 'pdf' | 'png300' | 'tiff600') => {
+  const exportAs = (format: SceneExportFormat) => {
     if (!set) return;
-    downloadSceneExport(buildTracePlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
-    s.notify(`Exported "${plot.name}"`);
+    try {
+      downloadSceneExport(buildTracePlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
+    } catch (err) {
+      s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
+      return;
+    }
+    s.notify(`Exported "${plot.name}" as ${sceneExportLabel(format)}`);
   };
 
   return (
@@ -666,13 +672,8 @@ export function TracePlotInspector({ plot }: { plot: PlotSpec }) {
           <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportAs('pdf')} disabled={!set}>
             PDF
           </button>
-          <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportAs('png300')} disabled={!set}>
-            PNG 300 dpi
-          </button>
-          <button type="button" className="sc-btn sc-btn-sm" onClick={() => exportAs('tiff600')} disabled={!set}>
-            TIFF 600 dpi
-          </button>
         </div>
+        <PictureExport widthMm={plot.widthMm} heightMm={plot.heightMm} onExport={exportAs} disabled={!set} testId="trace-picture-export" />
       </CollapsibleSection>
     </div>
   );

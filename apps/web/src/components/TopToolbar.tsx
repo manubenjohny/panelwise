@@ -4,6 +4,7 @@ import { useProjectUi } from '../store/projectUi';
 import type { SheetKind } from '../store/projectTree';
 import { useStudio } from '../store/workspaceStore';
 import { MenuBar } from './MenuBar';
+import { openPictureExport } from './PictureExport';
 import { Icon, type IconName } from './UI';
 
 export interface TopToolbarProps {
@@ -306,7 +307,7 @@ export function TopToolbar({ onOpenCommandPalette }: TopToolbarProps = {}) {
             <RibbonButton
               icon="download"
               label="Export"
-              title="Export graph or figure (SVG, PDF, PNG, TIFF) or data tables"
+              title="Export graph or figure (SVG, PDF, PNG, TIFF, JPEG) or data tables"
               ariaLabel="Export figure or workspace"
               dropdown
               active={openMenu === 'export'}
@@ -332,6 +333,20 @@ export function TopToolbar({ onOpenCommandPalette }: TopToolbarProps = {}) {
                     <span>{f === 'svg' ? 'SVG vector' : f === 'pdf' ? 'PDF vector' : f === 'png300' ? 'PNG 300 DPI' : 'TIFF 600 DPI'}</span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-popover-item"
+                  data-testid="export-menu-graph-picture"
+                  title="PNG, TIFF or JPEG at any resolution"
+                  disabled={s.workspace.plots.length === 0}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    openPictureExport('graph');
+                  }}
+                >
+                  <span>PNG, TIFF or JPEG at any resolution…</span>
+                </button>
                 <div className="sc-popover-sep" />
                 <div className="sc-popover-label">{ex.figure ? `Figure — ${ex.figure.name}` : 'Figure'}</div>
                 {(['svg', 'pdf', 'png300', 'tiff600'] as const).map((f) => (
@@ -349,6 +364,20 @@ export function TopToolbar({ onOpenCommandPalette }: TopToolbarProps = {}) {
                     <span>{f === 'svg' ? 'SVG vector' : f === 'pdf' ? 'PDF vector' : f === 'png300' ? 'PNG 300 DPI' : 'TIFF 600 DPI'}</span>
                   </button>
                 ))}
+                <button
+                  type="button"
+                  role="menuitem"
+                  className="sc-popover-item"
+                  data-testid="export-menu-figure-picture"
+                  title="PNG, TIFF or JPEG at any resolution"
+                  disabled={s.workspace.layouts.length === 0}
+                  onClick={() => {
+                    setOpenMenu(null);
+                    openPictureExport('figure');
+                  }}
+                >
+                  <span>PNG, TIFF or JPEG at any resolution…</span>
+                </button>
                 <div className="sc-popover-sep" />
                 <div className="sc-popover-label">Data tables</div>
                 <button type="button" role="menuitem" className="sc-popover-item" data-testid="export-menu-pzfx" onClick={() => { setOpenMenu(null); ex.exportTables('pzfx'); }}>
