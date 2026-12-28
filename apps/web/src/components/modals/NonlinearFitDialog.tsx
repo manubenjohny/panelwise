@@ -319,7 +319,7 @@ export function NonlinearFitDialog({ close }: { close: () => void }) {
       const node = s.addAnalysis(sourceId, name, spec);
       // Draw the new curve on graphs of this table that list their curves explicitly.
       for (const p of s.workspace.plots) {
-        if (p.sourceId === sourceId && p.kind === 'xy' && p.analysisIds.length > 0 && !p.analysisIds.includes(node.id)) {
+        if (p.sourceId === sourceId && p.kind === 'xy' && !p.ownAnalyses && p.analysisIds.length > 0 && !p.analysisIds.includes(node.id)) {
           s.updatePlot(p.id, (pl) => ({ ...pl, analysisIds: [...pl.analysisIds, node.id] }));
         }
       }

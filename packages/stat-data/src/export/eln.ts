@@ -419,7 +419,7 @@ function resolvePrimaryScene(
     const tbl = summary.resolvedTables[plot.sourceId] ?? ws.tables.find((t) => t.id === plot.sourceId);
     if (tbl) {
       const linkedResults: AnalysisResult[] = (
-        plot.analysisIds.length > 0
+        plot.analysisIds.length > 0 || plot.ownAnalyses
           ? plot.analysisIds
           : ws.analyses.filter((a) => a.sourceId === tbl.id || a.sourceId === plot.sourceId).map((a) => a.id)
       )

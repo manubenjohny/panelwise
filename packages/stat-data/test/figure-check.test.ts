@@ -162,7 +162,7 @@ describe('checkFigure', () => {
     expect(issues.find((i) => i.code === 'panel_letters')?.message).toBe('Panel letters are turned off');
   });
 
-  it('notes letters out of reading order', () => {
+  it('a figure arranged by hand is lettered by place, so its letters are never out of reading order', () => {
     const ws = columnWorkspace();
     const layout = figure(ws);
     layout.panels.push(
@@ -170,6 +170,28 @@ describe('checkFigure', () => {
       { id: 'p2', plotId: 'plot', xMm: 4, yMm: 4, widthMm: 50, heightMm: 40 },
       { id: 'p3', plotId: 'plot', xMm: 60, yMm: 4, widthMm: 50, heightMm: 40 },
     );
+    expect(checkFigure(ws, 'fig').find((i) => i.id === 'panel_letters:order')).toBeUndefined();
+  });
+
+  it('notes letters out of reading order in a layout grid whose cells are filled in another order', () => {
+    const ws = columnWorkspace();
+    const layout = figure(ws);
+    layout.panels.push(
+      { id: 'p1', plotId: 'plot', xMm: 116, yMm: 4, widthMm: 50, heightMm: 40 },
+      { id: 'p2', plotId: 'plot', xMm: 4, yMm: 4, widthMm: 50, heightMm: 40 },
+      { id: 'p3', plotId: 'plot', xMm: 60, yMm: 4, widthMm: 50, heightMm: 40 },
+    );
+    // A grid keeps the letters of its cells: here the cells were listed right, left, middle.
+    layout.template = {
+      id: 'custom',
+      cols: [1, 1, 1],
+      rows: [1],
+      cells: [
+        { col: 2, row: 0, colSpan: 1, rowSpan: 1, panelId: 'p1' },
+        { col: 0, row: 0, colSpan: 1, rowSpan: 1, panelId: 'p2' },
+        { col: 1, row: 0, colSpan: 1, rowSpan: 1, panelId: 'p3' },
+      ],
+    };
     const issue = checkFigure(ws, 'fig').find((i) => i.id === 'panel_letters:order');
     expect(issue).toMatchObject({ severity: 'note' });
     expect(issue!.detail).toContain('b, c, a');

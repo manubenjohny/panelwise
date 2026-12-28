@@ -2460,6 +2460,12 @@ export interface PlotSpec {
   sourceId: string;
   /** Linked AnalysisNode IDs (curve fits, post-hoc brackets, survival, ROC, PCA). */
   analysisIds: string[];
+  /**
+   * The graph draws only the analyses in `analysisIds`, also when that is none. Set on a graph
+   * and its duplicate, so two graphs of one table (each showing some of its groups) keep their
+   * own statistics. Absent: a graph without links draws every analysis of its data.
+   */
+  ownAnalyses?: boolean;
   /** Column / Grouped visual representation; defaults to `'points_mean_sd'`. */
   representation: ColumnRepresentation;
   errorBar: ErrorBarStyle;

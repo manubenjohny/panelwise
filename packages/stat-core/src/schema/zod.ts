@@ -2230,6 +2230,7 @@ export const PlotSpecSchema = z.object({
   kind: PlotKindSchema,
   sourceId: z.string().min(1),
   analysisIds: z.array(z.string()),
+  ownAnalyses: z.boolean().optional(),
   representation: ColumnRepresentationSchema,
   errorBar: ErrorBarStyleSchema,
   palette: PaletteIdSchema,

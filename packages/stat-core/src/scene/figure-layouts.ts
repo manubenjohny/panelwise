@@ -12,6 +12,7 @@
 
 import type { LayoutPanel, LayoutSpec, LayoutTemplateCell, LayoutTemplateState } from '../schema/types.js';
 import { maxOfAll } from '../math/spread-safe.js';
+import { panelsInLetterOrder } from './multi-panel.js';
 
 export interface FigureLayoutTemplateCell {
   col: number;
@@ -387,10 +388,9 @@ export function applyLayoutTemplate(
   template: FigureLayoutTemplate,
   options: ApplyLayoutTemplateOptions = {},
 ): LayoutSpec {
-  const candidates = [
-    ...layout.panels.filter((p) => isArrangeablePanel(p) && !p.unplaced),
-    ...layout.panels.filter((p) => isArrangeablePanel(p) && p.unplaced),
-  ];
+  // In letter order, so a figure arranged by hand keeps its letters when it takes a grid.
+  const inOrder = panelsInLetterOrder(layout).filter(isArrangeablePanel);
+  const candidates = [...inOrder.filter((p) => !p.unplaced), ...inOrder.filter((p) => p.unplaced)];
   const cells: LayoutTemplateCell[] = template.cells.map((c, i) => ({
     col: c.col,
     row: c.row,

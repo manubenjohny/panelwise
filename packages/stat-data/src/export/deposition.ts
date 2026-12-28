@@ -23,6 +23,7 @@ import {
   generateWorkspaceMethodsSection,
   isLetteredPanel,
   layoutPanelLetters,
+  panelsInLetterOrder,
   TRACE_TIME_UNIT_LABEL,
   maxOfAll,
   plainText,
@@ -589,7 +590,7 @@ function rootTableId(ws: SigCurveWorkspace, sourceId: string): string | undefine
 function panelRows(ws: SigCurveWorkspace, layout: LayoutSpec, maps: FileMaps): FigureEntry['panels'] {
   const letters = layoutPanelLetters(layout, { forNavigation: true });
   const rows: FigureEntry['panels'] = [];
-  for (const panel of layout.panels) {
+  for (const panel of panelsInLetterOrder(layout)) {
     if (panel.unplaced || !isLetteredPanel(panel)) continue;
     const letter = letters.get(panel.id) ?? '';
     const { content, data } = panelContent(ws, panel, maps);

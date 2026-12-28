@@ -5,8 +5,8 @@
  * behind each panel. `buildFigureSourceData` writes:
  *
  * - a `Figure` overview sheet listing every lettered panel (letter, content, graph / file, table);
- * - one sheet per lettered panel, named by its letter, in panel-letter order (array order of
- *   `layout.panels`, exactly as `layoutPanelLetters` assigns letters — not z-order).
+ * - one sheet per lettered panel, named by its letter, in panel-letter order (`panelsInLetterOrder`,
+ *   exactly as `layoutPanelLetters` assigns letters — not z-order).
  *
  * A graph sheet holds a short header block (figure, panel, graph, data table, transform chain,
  * error bars, n per group, how excluded values are reported), a blank row, the plotted values laid
@@ -30,6 +30,7 @@ import {
   pictureLevelsLinear,
   isLetteredPanel,
   layoutPanelLetters,
+  panelsInLetterOrder,
   plotAnalysisIds,
   tQuantile,
   graphSeries,
@@ -126,7 +127,7 @@ export function buildFigureSourceData(
   const panelSheets: XlsxSheet[] = [];
   const overviewRows: Row[] = [];
   let panelIndex = 0;
-  for (const panel of layout.panels) {
+  for (const panel of panelsInLetterOrder(layout)) {
     const letter = (letters.get(panel.id) ?? '').trim();
     if (!letter || !isLetteredPanel(panel)) continue;
     panelIndex += 1;

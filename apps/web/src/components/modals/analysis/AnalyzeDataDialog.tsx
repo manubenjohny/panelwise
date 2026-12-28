@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
+import { hiddenSeriesIds } from '@sigcurve/stat-core';
 import { openNonlinearFitDialog } from '../../../store/fitModels';
+import { graphInContext } from '../../../store/projectTree';
 import { useStudio, type NewTransformStep } from '../../../store/workspaceStore';
 import { Modal } from '../../UI';
 import { ANALYSIS_CATALOG, availability, findEntry } from './catalog';
@@ -41,21 +43,41 @@ export function AnalyzeDataDialog({ close }: { close: () => void }) {
     ],
     [s.workspace.tables, s.workspace.transforms, s.workspace.traceMeasurements],
   );
+  // The graph being worked on: Analyze starts from its data and from the groups it shows.
+  const graph = useMemo(
+    () =>
+      graphInContext(s.workspace, {
+        section: s.section,
+        activeId: s.activeId,
+        panelContext: s.panelContext,
+        selectedPanelId: s.selectedElement?.kind === 'panel' ? s.selectedElement.id : undefined,
+      }),
+    [s.workspace, s.section, s.activeId, s.panelContext, s.selectedElement],
+  );
   const [sourceId, setSourceId] = useState(
     () =>
       (s.section === 'traces' && s.workspace.traceMeasurements?.some((m) => m.id === s.activeId) ? s.activeId : undefined) ??
       s.activeTransform?.id ??
       s.activeTable?.id ??
+      (graph && sources.some((src) => src.id === graph.sourceId) ? graph.sourceId : undefined) ??
       s.workspace.tables[0]?.id ??
       '',
   );
   const table = s.resolvedTables[sourceId] ?? s.workspace.tables.find((t) => t.id === sourceId);
   const kind = table?.kind;
   const dataSets = useMemo(() => dataSetsOf(table), [table]);
-  const [checked, setChecked] = useState<Set<string>>(() => new Set(dataSets.map((d) => d.id)));
+  // A graph that shows only some groups of this table: those are ticked, the hidden ones are not.
+  const shownOnGraph = useMemo(() => {
+    if (!graph || graph.sourceId !== sourceId) return null;
+    const hidden = hiddenSeriesIds(graph, dataSets);
+    return hidden.size > 0 ? new Set(dataSets.filter((d) => !hidden.has(d.id)).map((d) => d.id)) : null;
+  }, [graph, sourceId, dataSets]);
+  const startTicks = () => shownOnGraph ?? new Set(dataSets.map((d) => d.id));
+  const [checked, setChecked] = useState<Set<string>>(startTicks);
   useEffect(() => {
-    setChecked(new Set(dataSets.map((d) => d.id)));
+    setChecked(startTicks());
   }, [sourceId]); // eslint-disable-line react-hooks/exhaustive-deps -- reset only when the table changes
+  const ticksFromGraph = Boolean(shownOnGraph && shownOnGraph.size === checked.size && [...checked].every((id) => shownOnGraph.has(id)));
 
   const recent = useMemo(() => recentEntryIds().map(findEntry).filter((e): e is CatalogEntry => Boolean(e)), []);
   const firstFit = (k: typeof kind) =>
@@ -262,6 +284,11 @@ export function AnalyzeDataDialog({ close }: { close: () => void }) {
               Deselect All
             </button>
           </div>
+          {ticksFromGraph && graph && (
+            <span className="sc-ap-hint" data-testid="ad-from-graph">
+              Ticked: the {checked.size} shown on graph “{graph.name}”. Its hidden data sets are left out.
+            </span>
+          )}
           {entry && (
             <div className={`sc-ad-about ${avail.ok ? '' : 'unavailable'}`} data-testid="ad-about">
               <strong>{entry.label}</strong>

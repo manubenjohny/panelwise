@@ -24,6 +24,8 @@ import {
   isLetteredPanel,
   layoutPanelLetters,
   maxWidthMmAt,
+  panelsInLetterOrder,
+  panelsInReadingOrder,
   pictureResolutionsByPanel,
   PRINT_MIN_PPI,
   plainTextDeep,
@@ -115,7 +117,7 @@ export function checkFigure(workspace: SigCurveWorkspace, layoutId: string, opti
     ...checkOutside(layout, scene, name),
   ];
 
-  const order = new Map(layout.panels.map((p, i) => [p.id, i]));
+  const order = new Map(panelsInLetterOrder(layout).map((p, i) => [p.id, i]));
   return plainTextDeep(issues).sort(
     (a, b) =>
       SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity] ||
@@ -527,10 +529,13 @@ function checkLetters(layout: LayoutSpec): FigureIssue[] {
       });
     }
   }
-  // Letters out of reading order (rows top to bottom, left to right in each row).
+  // Letters out of reading order (rows top to bottom, left to right in each row). A figure
+  // arranged by hand is lettered by place; a layout grid letters its cells in their own order.
   if (lettered.length > 2) {
-    const reading = readingOrder(lettered);
-    const order = lettered.map((p) => p.id);
+    const reading = panelsInReadingOrder(lettered).map((p) => p.id);
+    const order = panelsInLetterOrder(layout)
+      .filter((p) => !p.unplaced && isLetteredPanel(p))
+      .map((p) => p.id);
     if (reading.some((id, i) => id !== order[i])) {
       const seq = reading.map((id) => letters.get(id) ?? '?').join(', ');
       out.push({
@@ -543,19 +548,6 @@ function checkLetters(layout: LayoutSpec): FigureIssue[] {
     }
   }
   return out;
-}
-
-/** Panels row by row (rows grouped by overlapping top edges), left to right in each row. */
-function readingOrder(panels: readonly LayoutPanel[]): string[] {
-  const sorted = [...panels].sort((a, b) => a.yMm - b.yMm || a.xMm - b.xMm);
-  const rows: LayoutPanel[][] = [];
-  for (const p of sorted) {
-    const row = rows[rows.length - 1];
-    const tol = Math.max(3, Math.min(p.heightMm, row?.[0]?.heightMm ?? p.heightMm) * 0.25);
-    if (row && Math.abs(p.yMm - row[0]!.yMm) <= tol) row.push(p);
-    else rows.push([p]);
-  }
-  return rows.flatMap((r) => r.sort((a, b) => a.xMm - b.xMm).map((p) => p.id));
 }
 
 // ============================================================================

@@ -18,6 +18,7 @@ import {
   computePanelGrid,
   findFreePanelRect,
   layoutPanelLetters,
+  panelsInLetterOrder,
   type AnalysisNode,
   type DataTable,
   type LayoutPanel,
@@ -72,6 +73,27 @@ export function panelLetter(index: number, layout?: Pick<LayoutSpec, 'panelLabel
   const raw = ch + suffix;
   const style = layout?.panelLabelStyle;
   return style === 'lowercase-bold' || style === 'lowercase-regular' ? raw.toLowerCase() : raw;
+}
+
+/**
+ * The graph the user is working on: the open graph, the panel picked on the figure page, else
+ * the panel last worked on (its data table or results may be what is open now).
+ */
+export function graphInContext(
+  ws: SigCurveWorkspace,
+  at: { section: string; activeId: string; panelContext?: PanelRef | null; selectedPanelId?: string },
+): PlotSpec | undefined {
+  if (at.section === 'graphs') return ws.plots.find((p) => p.id === at.activeId);
+  const panelOf = (layoutId: string, panelId: string) => ws.layouts.find((l) => l.id === layoutId)?.panels.find((p) => p.id === panelId);
+  const panel =
+    (at.section === 'layouts' && at.selectedPanelId ? panelOf(at.activeId, at.selectedPanelId) : undefined) ??
+    (at.panelContext ? panelOf(at.panelContext.layoutId, at.panelContext.panelId) : undefined);
+  return panel?.plotId ? ws.plots.find((p) => p.id === panel.plotId) : undefined;
+}
+
+/** The letter a panel has in the figure, as the figure shows it ('' for a panel without one). */
+export function panelLetterIn(layout: LayoutSpec, panelId: string): string {
+  return layoutPanelLetters(layout, { forNavigation: true }).get(panelId) ?? '';
 }
 
 /**
@@ -166,7 +188,8 @@ export function buildPanelNode(
 
   const analysisIds = new Set<string>(plot?.analysisIds ?? []);
   const fedBy = table ? sourceIdsForTable(ws, table.id) : new Set<string>();
-  const analyses = ws.analyses.filter((a) => analysisIds.has(a.id) || fedBy.has(a.sourceId));
+  // A graph that keeps its own analyses lists those; any other lists every analysis of its data.
+  const analyses = ws.analyses.filter((a) => analysisIds.has(a.id) || (!plot?.ownAnalyses && fedBy.has(a.sourceId)));
 
   // Include every transform of the table (not only the graph's chain) so the
   // panel's Results folder mirrors Prism's "results of this data table".
@@ -193,7 +216,8 @@ export function buildProjectTree(ws: SigCurveWorkspace): ProjectTree {
   const usedTransforms = new Set<string>();
 
   const figures: FigureNode[] = ws.layouts.map((layout) => {
-    const panels = layout.panels.map((panel, index) => {
+    // In letter order: a figure arranged by hand is read by the place of its panels.
+    const panels = panelsInLetterOrder(layout).map((panel, index) => {
       const node = buildPanelNode(ws, layout, panel, index);
       if (node.table) usedTables.add(node.table.id);
       if (node.plot) usedPlots.add(node.plot.id);

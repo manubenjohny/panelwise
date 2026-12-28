@@ -241,19 +241,51 @@ export function isLetteredPanel(panel: Pick<LayoutPanel, 'content' | 'showLabel'
 }
 
 /**
- * Panel letters in reading order of `layout.panels` (array order, not z-order), shared by the
- * rendered figure and the project navigator so the two always agree. Panels without a letter
+ * Panels in the order a reader meets them: in rows by their top edges, left to right in a row.
+ * A panel is in a row when its top is within a quarter of the shorter panel's height (at least
+ * 3 mm) of the top of the row's first panel, so panels a little out of line still read as one
+ * row. Panels at the same place keep their order.
+ */
+export function panelsInReadingOrder<T extends Pick<LayoutPanel, 'xMm' | 'yMm' | 'heightMm'>>(panels: readonly T[]): T[] {
+  const byTop = panels.map((p, i) => ({ p, i })).sort((a, b) => a.p.yMm - b.p.yMm || a.p.xMm - b.p.xMm || a.i - b.i);
+  const rows: Array<Array<{ p: T; i: number }>> = [];
+  for (const e of byTop) {
+    const row = rows[rows.length - 1];
+    const first = row?.[0]?.p;
+    if (row && first && e.p.yMm - first.yMm <= Math.max(3, Math.min(e.p.heightMm, first.heightMm) * 0.25)) row.push(e);
+    else rows.push([e]);
+  }
+  return rows.flatMap((r) => r.sort((a, b) => a.p.xMm - b.p.xMm || a.i - b.i).map((e) => e.p));
+}
+
+/**
+ * The panels of a figure in the order of their letters. A layout grid keeps `layout.panels` in
+ * the order of its cells. A free arrangement is read by place (`panelsInReadingOrder`), so a
+ * panel added or moved later takes the letter of where it sits; panels set aside come last.
+ * The order of `layout.panels` itself stays the order panels are drawn in.
+ */
+export function panelsInLetterOrder<P extends Pick<LayoutPanel, 'xMm' | 'yMm' | 'heightMm' | 'unplaced'>>(layout: {
+  panels: readonly P[];
+  template?: unknown;
+}): P[] {
+  if (layout.template) return [...layout.panels];
+  return [...panelsInReadingOrder(layout.panels.filter((p) => !p.unplaced)), ...layout.panels.filter((p) => p.unplaced)];
+}
+
+/**
+ * Panel letters in reading order (`panelsInLetterOrder`, not z-order), shared by the rendered
+ * figure and the project navigator so the two always agree. Panels without a letter
  * map to `''`. With `forNavigation`, letters are produced even when the style is `'none'`.
  */
 export function layoutPanelLetters(
-  layout: Pick<LayoutSpec, 'panels' | 'panelLabelStyle'>,
+  layout: Pick<LayoutSpec, 'panels' | 'panelLabelStyle' | 'template'>,
   options: { forNavigation?: boolean } = {},
 ): Map<string, string> {
   const out = new Map<string, string>();
   const style: PanelLabelStyle =
     options.forNavigation && layout.panelLabelStyle === 'none' ? 'uppercase-bold' : layout.panelLabelStyle;
   let index = 0;
-  for (const panel of layout.panels) {
+  for (const panel of panelsInLetterOrder(layout)) {
     if (panel.unplaced) {
       out.set(panel.id, '');
       continue;

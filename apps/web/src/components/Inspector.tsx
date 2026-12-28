@@ -47,6 +47,7 @@ import {
 import { CollapsibleSection, Icon } from './UI';
 import { HeatmapControls } from './inspector/HeatmapControls';
 import { formatPanelTag } from './FigureComposer';
+import { panelLetterIn } from '../store/projectTree';
 import { TracePlotInspector, TraceSetInspector } from './traces/TraceInspectors';
 import { CytometryPlotInspector } from './cytometry/CytometryInspector';
 import { PictureInspector } from './figure/PictureInspector';
@@ -844,7 +845,7 @@ function PlotInspector({
   const linkedNlAnalysis = s.workspace.analyses.find(
     (a) =>
       a.spec.kind === 'nonlinear_regression' &&
-      (plot.analysisIds.includes(a.id) || a.sourceId === plot.sourceId),
+      (plot.analysisIds.includes(a.id) || (!plot.ownAnalyses && a.sourceId === plot.sourceId)),
   );
 
   const sourceTable =
@@ -1161,7 +1162,7 @@ function PlotInspector({
             <HeatmapControls
               plot={plot}
               table={sourceTable}
-              correlationLinked={s.workspace.analyses.some((a) => a.spec.kind === 'correlation' && (plot.analysisIds.includes(a.id) || a.sourceId === plot.sourceId))}
+              correlationLinked={s.workspace.analyses.some((a) => a.spec.kind === 'correlation' && (plot.analysisIds.includes(a.id) || (!plot.ownAnalyses && a.sourceId === plot.sourceId)))}
               onPlot={(fn, summary) => s.updatePlot(plot.id, fn, summary)}
             />
 
@@ -2907,7 +2908,7 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
           >
             <div className="sc-spread">
               <strong style={{ fontSize: 12, color: 'var(--ink)' }}>
-                Panel {selPanel.label ?? formatPanelTag(layout.panels.indexOf(selPanel), layout.panelLabelStyle)}
+                Panel {panelLetterIn(layout, selPanel.id) || formatPanelTag(layout.panels.indexOf(selPanel), layout.panelLabelStyle)}
               </strong>
               <button
                 type="button"

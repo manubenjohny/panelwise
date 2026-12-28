@@ -24,6 +24,7 @@ import {
   isSplicedPicture,
   isStepEnabled,
   layoutPanelLetters,
+  panelsInLetterOrder,
   pictureLevelsLinear,
   plotAnalysisIds,
   primaryTraceChannel,
@@ -106,7 +107,7 @@ export function draftFigureLegend(
   const navLetters = layoutPanelLetters(layout, { forNavigation: true });
 
   const panels: FigureLegendPanel[] = [];
-  for (const panel of layout.panels) {
+  for (const panel of panelsInLetterOrder(layout)) {
     if (panel.unplaced || !isLetteredPanel(panel)) continue;
     const letter = (letters.get(panel.id) || navLetters.get(panel.id) || '').trim();
     panels.push(describePanel(ctx, panel, letter));

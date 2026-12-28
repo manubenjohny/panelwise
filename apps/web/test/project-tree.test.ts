@@ -4,7 +4,9 @@ import { buildStudioFixture } from '../src/store/fixtures';
 import {
   buildProjectTree,
   findSelectionContext,
+  graphInContext,
   panelLetter,
+  panelLetterIn,
   placeNextPanel,
 } from '../src/store/projectTree';
 
@@ -83,5 +85,49 @@ describe('Project › Figures › Panels tree', () => {
     expect(panelLetter(2)).toBe('C');
     expect(panelLetter(1, { panelLabelStyle: 'lowercase-bold' })).toBe('b');
     expect(panelLetter(26)).toBe('A1');
+  });
+});
+
+describe('a figure arranged by hand: the list follows the place of the panels', () => {
+  const panel = (id: string, xMm: number, yMm: number) => ({ id, plotId: '', xMm, yMm, widthMm: 40, heightMm: 30 });
+
+  it('lists and letters panels by where they sit, not by when they were added', () => {
+    const ws = buildStudioFixture('showcase-multipanel');
+    const layout = { ...createDefaultLayoutSpec({ id: 'L', name: 'By hand', journalPreset: 'nature-2col' }), panels: [panel('right', 90, 5), panel('below', 5, 40), panel('left', 5, 5)] };
+    const fig = buildProjectTree({ ...ws, layouts: [layout] }).figures[0]!;
+    expect(fig.panels.map((n) => `${n.label}:${n.panel.id}`)).toEqual(['a:left', 'b:right', 'c:below']);
+    expect(panelLetterIn(layout, 'below')).toBe('c');
+  });
+});
+
+describe('the graph the user is working on', () => {
+  const ws = buildStudioFixture('showcase-multipanel');
+  const layout = ws.layouts[0]!;
+  const [first, second] = layout.panels.filter((p) => p.plotId);
+
+  it('is the open graph', () => {
+    expect(graphInContext(ws, { section: 'graphs', activeId: second!.plotId })?.id).toBe(second!.plotId);
+  });
+
+  it('is the panel picked on the figure page, before the panel last worked on', () => {
+    const at = { section: 'layouts', activeId: layout.id, panelContext: { layoutId: layout.id, panelId: first!.id } };
+    expect(graphInContext(ws, { ...at, selectedPanelId: second!.id })?.id).toBe(second!.plotId);
+    expect(graphInContext(ws, at)?.id).toBe(first!.plotId);
+  });
+
+  it('is the graph of the panel whose data table or results are open', () => {
+    expect(graphInContext(ws, { section: 'tables', activeId: 'any', panelContext: { layoutId: layout.id, panelId: first!.id } })?.id).toBe(first!.plotId);
+    expect(graphInContext(ws, { section: 'tables', activeId: 'any', panelContext: null })).toBeUndefined();
+  });
+
+  it('a graph that keeps its own analyses lists only those under its panel', () => {
+    const plot = ws.plots.find((p) => p.id === first!.plotId)!;
+    const table = buildProjectTree(ws).figures[0]!.panels.find((n) => n.panel.id === first!.id)!.table!;
+    const extra = { id: 'an-extra', name: 'Extra', sourceId: table.id, enabled: true, spec: { kind: 'descriptive' } as never };
+    const own = { ...ws, analyses: [...ws.analyses, extra], plots: ws.plots.map((p) => (p.id === plot.id ? { ...p, analysisIds: [], ownAnalyses: true } : p)) };
+    const node = buildProjectTree(own).figures[0]!.panels.find((n) => n.panel.id === first!.id)!;
+    expect(node.analyses).toEqual([]);
+    const open = buildProjectTree({ ...own, plots: ws.plots.map((p) => (p.id === plot.id ? { ...p, analysisIds: [] } : p)) });
+    expect(open.figures[0]!.panels.find((n) => n.panel.id === first!.id)!.analyses.map((a) => a.id)).toContain('an-extra');
   });
 });

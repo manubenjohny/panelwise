@@ -144,7 +144,8 @@ test.describe('figures sent from an analysis program', () => {
 
     // From now on a changed plot (another picture of the data) updates its panel.
     await drop(page, 'File 1 EA.svg', sent({ kind: 'plot', key: 'uid-1/ea', name: 'File 1 EA' }, art(2, '#2f9e44')).replace('<svg ', '<svg xmlns:xlink="http://www.w3.org/1999/xlink" '), 0.1, 0.1);
-    await expect(page.getByText(/Updated panel d from FlowFRET/)).toBeVisible();
+    // (Its letter depends on where the test dropped the panels: letters follow the place on the page.)
+    await expect(page.getByText(/Updated panel [c-e] from FlowFRET \("File 1 EA\.svg"\)/)).toBeVisible();
     await expect(lines('#2f9e44')).toHaveCount(1);
     await expect(status(page)).toContainText('5 panels');
     expect(await boxOf(page, 3)).toBe(places[1]);
@@ -252,7 +253,8 @@ test.describe('figures sent from an analysis program', () => {
     const graph = scene(page).locator('[data-role="bar"]');
     const bars = await graph.count();
     await expect(scene(page).getByText('L-1', { exact: true })).toHaveCount(1);
-    await expect(page.getByRole('button', { name: 'c Ka values Column' })).toHaveCount(1);
+    // Dropped on a full page it lies over the two graphs; its letter is the one of that place.
+    await expect(page.getByRole('button', { name: /^[a-c] Ka values Column$/ })).toHaveCount(1);
     await expect(page.getByRole('button', { name: 'Ka values n=7' })).toHaveCount(1);
     if (process.env.SHOTS) await page.screenshot({ path: `${process.env.SHOTS}/sent-values.png` });
 

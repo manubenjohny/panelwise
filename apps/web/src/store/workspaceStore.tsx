@@ -41,7 +41,9 @@ import {
   type TableKind,
   type TransformNode,
   type TransformStep,
+  duplicatePlot,
   linkAnalysisToPlot,
+  panelsInLetterOrder,
   plotAnalysisIds,
   plotResults,
   maxOfAll,
@@ -89,7 +91,7 @@ import {
   tryParseSuiteHandoffJson,
   type DryRunImportPreview,
 } from './importers';
-import { panelDisplayLabel, panelLetter, placeNextPanel, type PanelRef } from './projectTree';
+import { graphInContext, panelDisplayLabel, panelLetter, panelLetterIn, placeNextPanel, type PanelRef } from './projectTree';
 import { isProjectFileName, setDesktopProjectPath } from './projectFile';
 import { openNonlinearFitDialog } from './fitModels';
 import { applyOutlierOutputs, outlierOutputsMayChange } from './outlierActions';
@@ -552,6 +554,11 @@ export function computeLinkedFamilyIds(
   }
 
   return family;
+}
+
+/** The letter a panel has once it is added to a figure: in a figure arranged by hand its place decides. */
+function letterWhenAdded(layout: LayoutSpec, panel: LayoutPanel): string {
+  return panelLetterIn(addPanelToLayout(layout, panel).layout, panel.id) || panelLetter(layout.panels.length, layout);
 }
 
 function deepCloneJson<T>(obj: T): T {
@@ -1565,6 +1572,8 @@ export interface StudioContextValue {
   deleteLayout: (layoutId: string) => void;
   renameEntity: (section: StudioSection, id: string, newName: string) => void;
   duplicateEntity: (section: StudioSection, id: string) => void;
+  /** Copy a panel into its figure. A graph is copied with it: same data and look, its own shown groups and analyses. */
+  duplicatePanel: (layoutId: string, panelId: string, options?: { open?: 'graph' | 'figure' }) => void;
   applyGuardrailFix: (diag: GuardrailDiagnostic) => void;
   runAutoAnalyze: (tableId?: string) => void;
   critiqueAndFixActivePlot: () => void;
@@ -3179,9 +3188,29 @@ export function StudioProvider({
         spec,
         enabled: true,
       };
+      // A graph that keeps its own analyses (a duplicate, or the graph it was copied from) draws
+      // this one only when it was started from that graph.
+      const from = graphInContext(workspaceRef.current, {
+        section,
+        activeId,
+        panelContext,
+        selectedPanelId: selectedElement?.kind === 'panel' ? selectedElement.id : undefined,
+      });
+      const ownGraphId = from?.ownAnalyses && from.sourceId === sourceId ? from.id : undefined;
       commitWorkspace(
         // Identify Outliers' Output options (auto-exclude, cleaned-data table) apply in the same commit.
-        (prev) => applyOutlierOutputs({ ...prev, analyses: [...prev.analyses, node] }, undefined, node),
+        (prev) =>
+          applyOutlierOutputs(
+            {
+              ...prev,
+              analyses: [...prev.analyses, node],
+              plots: ownGraphId
+                ? prev.plots.map((p) => (p.id === ownGraphId ? { ...p, analysisIds: [...p.analysisIds, node.id] } : p))
+                : prev.plots,
+            },
+            undefined,
+            node,
+          ),
         { action: 'create_analysis', targetId: node.id, summary: `Added analysis "${name}" (${spec.kind})` },
         outlierOutputsMayChange(undefined, node) ? undefined : [node.id],
       );
@@ -3189,7 +3218,7 @@ export function StudioProvider({
       notify(`Ran "${name}"`);
       return node;
     },
-    [commitWorkspace, setSelection, notify],
+    [commitWorkspace, setSelection, notify, section, activeId, panelContext, selectedElement],
   );
 
   const updateAnalysis = useCallback(
@@ -3495,7 +3524,7 @@ export function StudioProvider({
       const plot: PlotSpec = { ...createStarterPlotForTable(tbl, ws.plots.length), name: tbl.name };
       const placed = placeNextPanel(layout);
       const panel: LayoutPanel = { id: `panel-${stamp}`, plotId: plot.id, ...placed.rect };
-      const letter = panelLetter(layout.panels.length, layout);
+      const letter = letterWhenAdded(layout, panel);
       commitWorkspace(
         (prev) => ({
           ...prev,
@@ -3535,7 +3564,7 @@ export function StudioProvider({
         plotId,
         ...placed.rect,
       };
-      const letter = panelLetter(layout.panels.length, layout);
+      const letter = letterWhenAdded(layout, panel);
       commitWorkspace(
         (prev) => ({
           ...prev,
@@ -3612,7 +3641,7 @@ export function StudioProvider({
           notify(`"${analysis.name}" is drawn on panel ${where.letter} of "${where.layout.name}"`);
         } else if (layout && newPanel) {
           setPanelContext({ layoutId: layout.id, panelId: newPanel.id });
-          notify(`Placed "${target.name}" as panel ${panelLetter(layout.panels.length, layout)} of "${layout.name}"`);
+          notify(`Placed "${target.name}" as panel ${letterWhenAdded(layout, newPanel)} of "${layout.name}"`);
         } else {
           notify(`"${analysis.name}" is drawn on graph "${target.name}"`);
         }
@@ -3646,7 +3675,7 @@ export function StudioProvider({
       setSelection('graphs', plot.id);
       if (layout && panel) {
         setPanelContext({ layoutId: layout.id, panelId: panel.id });
-        notify(`Placed "${plot.name}" as panel ${panelLetter(layout.panels.length, layout)} of "${layout.name}"`);
+        notify(`Placed "${plot.name}" as panel ${letterWhenAdded(layout, panel)} of "${layout.name}"`);
       } else {
         notify(`Created graph "${plot.name}"`);
       }
@@ -3681,14 +3710,19 @@ export function StudioProvider({
     (layoutId: string, panelId: string, delta: -1 | 1) => {
       const layout = workspaceRef.current.layouts.find((l) => l.id === layoutId);
       if (!layout) return;
-      const from = layout.panels.findIndex((p) => p.id === panelId);
-      const to = from + delta;
-      if (from < 0 || to < 0 || to >= layout.panels.length) return;
+      // The neighbour in letter order: in a figure arranged by hand that is the panel read next.
+      const order = panelsInLetterOrder(layout);
+      const at = order.findIndex((p) => p.id === panelId);
+      const neighbour = at < 0 ? undefined : order[at + delta];
+      if (!neighbour) return;
       commitWorkspace(
         (prev) => ({
           ...prev,
           layouts: prev.layouts.map((l) => {
             if (l.id !== layoutId) return l;
+            const from = l.panels.findIndex((p) => p.id === panelId);
+            const to = l.panels.findIndex((p) => p.id === neighbour.id);
+            if (from < 0 || to < 0) return l;
             const panels = [...l.panels];
             const a = panels[from];
             const b = panels[to];
@@ -3744,6 +3778,40 @@ export function StudioProvider({
       );
     },
     [commitWorkspace],
+  );
+
+  const duplicatePanel = useCallback(
+    (layoutId: string, panelId: string, options: { open?: 'graph' | 'figure' } = {}) => {
+      const ws = workspaceRef.current;
+      const layout = ws.layouts.find((l) => l.id === layoutId);
+      const from = layout?.panels.find((p) => p.id === panelId);
+      if (!layout || !from) return;
+      const suffix = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 4)}`;
+      const src = from.plotId ? ws.plots.find((p) => p.id === from.plotId) : undefined;
+      const made = src ? duplicatePlot(src, ws.analyses, { id: `${src.id}-copy-${suffix}`, name: `${src.name} (Copy)` }) : undefined;
+      // The copy takes the next free place; a letter typed by hand and "set aside" stay with the original.
+      const { label: _label, unplaced: _unplaced, ...rest } = deepCloneJson(from);
+      const panel: LayoutPanel = { ...rest, id: `panel-${suffix}`, plotId: made ? made.copy.id : from.plotId };
+      const letter = letterWhenAdded(layout, panel);
+      const what = src ? `graph "${src.name}"` : `panel ${panelLetterIn(layout, from.id) || ''}`.trim();
+      commitWorkspace(
+        (prev) => ({
+          ...prev,
+          plots: made && src ? [...prev.plots.map((p) => (p.id === src.id ? made.original : p)), made.copy] : prev.plots,
+          layouts: prev.layouts.map((l) => (l.id === layoutId ? addPanelToLayout(l, panel).layout : l)),
+        }),
+        { action: src ? 'duplicate_plot' : 'edit_layout', targetId: made?.copy.id ?? layoutId, summary: `Duplicated ${what} as panel ${letter} of "${layout.name}"` },
+      );
+      setPanelContext({ layoutId, panelId: panel.id });
+      if (options.open === 'graph' && made) setSelection('graphs', made.copy.id);
+      else setSelection('layouts', layoutId);
+      notify(
+        src
+          ? `Duplicated "${src.name}" as panel ${letter} of "${layout.name}": choose the groups it shows under Data Sets`
+          : `Duplicated the panel as panel ${letter} of "${layout.name}"`,
+      );
+    },
+    [commitWorkspace, setSelection, notify],
   );
 
   const duplicateEntity = useCallback(
@@ -3804,16 +3872,20 @@ export function StudioProvider({
       if (targetSection === 'graphs') {
         const src = ws.plots.find((p) => p.id === id);
         if (!src) return;
-        const copy: PlotSpec = {
-          ...deepCloneJson(src),
-          id: `${src.id}-copy-${suffix}`,
-          name: `${src.name} (Copy)`,
-        };
+        // A graph in a figure: the copy goes into that figure, as a panel of its own.
+        const inFigure = (l: LayoutSpec) => l.panels.some((p) => p.plotId === id);
+        const home = ws.layouts.find((l) => l.id === panelContext?.layoutId && inFigure(l)) ?? ws.layouts.find(inFigure);
+        const panel = home?.panels.find((p) => p.id === panelContext?.panelId && p.plotId === id) ?? home?.panels.find((p) => p.plotId === id);
+        if (home && panel) {
+          duplicatePanel(home.id, panel.id, { open: 'graph' });
+          return;
+        }
+        const made = duplicatePlot(src, ws.analyses, { id: `${src.id}-copy-${suffix}`, name: `${src.name} (Copy)` });
         commitWorkspace(
-          (prev) => ({ ...prev, plots: [...prev.plots, copy] }),
-          { action: 'duplicate_plot', targetId: copy.id, summary: `Duplicated graph "${src.name}"` },
+          (prev) => ({ ...prev, plots: [...prev.plots.map((p) => (p.id === src.id ? made.original : p)), made.copy] }),
+          { action: 'duplicate_plot', targetId: made.copy.id, summary: `Duplicated graph "${src.name}"` },
         );
-        setSelection('graphs', copy.id);
+        setSelection('graphs', made.copy.id);
         notify(`Duplicated "${src.name}"`);
         return;
       }
@@ -3834,7 +3906,7 @@ export function StudioProvider({
         notify(`Duplicated "${src.name}"`);
       }
     },
-    [commitWorkspace, setSelection, notify],
+    [commitWorkspace, setSelection, notify, panelContext, duplicatePanel],
   );
 
   const applyGuardrailFix = useCallback(
@@ -4435,6 +4507,7 @@ export function StudioProvider({
       deleteLayout,
       renameEntity,
       duplicateEntity,
+      duplicatePanel,
       applyGuardrailFix,
       runAutoAnalyze,
       critiqueAndFixActivePlot,
@@ -4557,6 +4630,7 @@ export function StudioProvider({
       deleteLayout,
       renameEntity,
       duplicateEntity,
+      duplicatePanel,
       applyGuardrailFix,
       runAutoAnalyze,
       critiqueAndFixActivePlot,

@@ -6,6 +6,7 @@ import {
   gridLayoutTemplate,
   LayoutSpecSchema,
   applyLayoutTemplate,
+  clearLayoutTemplate,
   computeTemplateCellRects,
   createDefaultLayoutSpec,
   findLayoutTemplate,
@@ -13,6 +14,8 @@ import {
   layoutTemplateCells,
   layoutTemplatesForCount,
   movePanelToCell,
+  panelsInLetterOrder,
+  panelsInReadingOrder,
   placePanelInNextEmptyCell,
   reflowLayoutTemplate,
   resizeLayoutWidth,
@@ -230,5 +233,75 @@ describe('changing the page width of a figure whose panels already spill over', 
     spilled.panels = spilled.panels.map((p, i) => ({ ...p, xMm: 4 + i * 89.5, yMm: 4, widthMm: 85.5, heightMm: 60 }));
     const fixed = resizeLayoutWidth(spilled, 174);
     for (const p of fixed.panels) expect(p.xMm + p.widthMm).toBeLessThanOrEqual(174 - fixed.marginMm.right + 0.05);
+  });
+});
+
+describe('panel letters follow the place on the page', () => {
+  const at = (id: string, xMm: number, yMm: number, heightMm = 30, more: Partial<LayoutPanel> = {}): LayoutPanel => ({
+    id,
+    plotId: id,
+    xMm,
+    yMm,
+    widthMm: 40,
+    heightMm,
+    ...more,
+  });
+  const lettersOf = (l: LayoutSpec) => panelsInLetterOrder(l).map((p) => `${layoutPanelLetters(l).get(p.id)}:${p.id}`);
+
+  it('a figure arranged by hand: a panel added later takes the letter of where it sits', () => {
+    // Added in this order: top left, top right, then a row below filled from the right.
+    const l = figure(0, { panels: [at('tl', 5, 5), at('tr', 95, 5), at('br', 50, 40.1), at('bl', 5, 40), at('tm', 50, 5)] });
+    expect(lettersOf(l)).toEqual(['a:tl', 'b:tm', 'c:tr', 'd:bl', 'e:br']);
+    // The list itself keeps the order the panels are drawn in.
+    expect(l.panels.map((p) => p.id)).toEqual(['tl', 'tr', 'br', 'bl', 'tm']);
+  });
+
+  it('a tall panel beside two rows reads first, then each row', () => {
+    const l = figure(0, { panels: [at('r2b', 95, 40), at('r1a', 50, 5), at('tall', 5, 5, 65), at('r2a', 50, 40), at('r1b', 95, 5)] });
+    expect(lettersOf(l).join(' ')).toBe('a:tall b:r1a c:r1b d:r2a e:r2b');
+  });
+
+  it('panels a little out of line are one row; a panel a good way down starts the next row', () => {
+    expect(panelsInReadingOrder([at('b', 50, 6.5), at('a', 5, 5), at('c', 95, 5.2)]).map((p) => p.id)).toEqual(['a', 'b', 'c']);
+    // 12 mm down with 30 mm panels: no longer the same row, although it is further left.
+    expect(panelsInReadingOrder([at('a', 50, 5), at('b', 5, 17)]).map((p) => p.id)).toEqual(['a', 'b']);
+    // Panels at the same place keep their order.
+    expect(panelsInReadingOrder([at('x', 5, 5), at('y', 5, 5), at('z', 5, 5)]).map((p) => p.id)).toEqual(['x', 'y', 'z']);
+  });
+
+  it('text, shapes and set-aside panels take no letter and do not shift the others', () => {
+    const l = figure(0, {
+      panels: [
+        at('aside', 5, 5, 30, { unplaced: true }),
+        at('note', 0, 0, 5, { content: { kind: 'text', text: 'n = 4' } }),
+        at('right', 95, 5),
+        at('left', 5, 5),
+      ],
+    });
+    const letters = layoutPanelLetters(l);
+    expect([letters.get('left'), letters.get('right'), letters.get('note'), letters.get('aside')]).toEqual(['a', 'b', '', '']);
+    expect(panelsInLetterOrder(l).at(-1)?.id).toBe('aside');
+  });
+
+  it('a layout grid letters its cells in their own order, also after a swap', () => {
+    const grid = applyLayoutTemplate(figure(4), findLayoutTemplate('grid-2x2')!);
+    const swapped = swapLayoutPanels(grid, 'p0', 'p3');
+    expect(panelsInLetterOrder(swapped).map((p) => p.id)).toEqual(swapped.panels.map((p) => p.id));
+    expect(layoutPanelLetters(swapped).get('p3')).toBe('a');
+  });
+
+  it('every layout reads in the order of its cells, so letters stay when the grid is dropped', () => {
+    for (const t of FIGURE_LAYOUT_TEMPLATES) {
+      const grid = applyLayoutTemplate(figure(t.cells.length), t);
+      const free = clearLayoutTemplate(grid);
+      expect(panelsInLetterOrder(free).map((p) => p.id), t.id).toEqual(grid.panels.map((p) => p.id));
+    }
+  });
+
+  it('a figure arranged by hand keeps its letters when it takes a layout', () => {
+    const byHand = figure(0, { panels: [at('second', 95, 5), at('third', 5, 40), at('first', 5, 5), at('fourth', 95, 40)] });
+    const grid = applyLayoutTemplate(byHand, findLayoutTemplate('grid-2x2')!);
+    expect(grid.panels.map((p) => p.id)).toEqual(['first', 'second', 'third', 'fourth']);
+    expect(layoutPanelLetters(grid).get('first')).toBe('a');
   });
 });

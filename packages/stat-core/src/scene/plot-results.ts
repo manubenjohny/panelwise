@@ -4,19 +4,19 @@ import type { AnalysisNode, AnalysisResult, PlotSpec } from '../schema/types.js'
  * Which analyses a graph draws (fitted curves, significance brackets, ...). One rule for the
  * graph view, figure panels, previews and every export, so a fit never shows in one and not the
  * other: the analyses linked to the graph, or, when none are linked, every enabled analysis of
- * the graph's data.
+ * the graph's data. A graph that keeps its own analyses (`ownAnalyses`) draws only its links.
  */
 export function plotAnalysisIds(
-  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId'>,
+  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId' | 'ownAnalyses'>,
   analyses: readonly Pick<AnalysisNode, 'id' | 'sourceId' | 'enabled'>[],
 ): string[] {
-  if (plot.analysisIds.length > 0) return [...plot.analysisIds];
+  if (plot.analysisIds.length > 0 || plot.ownAnalyses) return [...plot.analysisIds];
   return analyses.filter((a) => a.sourceId === plot.sourceId && a.enabled !== false).map((a) => a.id);
 }
 
 /** The computed results of {@link plotAnalysisIds}, in order, skipping any not computed yet. */
 export function plotResults(
-  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId'>,
+  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId' | 'ownAnalyses'>,
   analyses: readonly Pick<AnalysisNode, 'id' | 'sourceId' | 'enabled'>[],
   results: Readonly<Record<string, AnalysisResult | undefined>> | undefined,
 ): AnalysisResult[] {
@@ -34,10 +34,24 @@ export function plotResults(
  * are written in first and the graph keeps showing what it showed before, plus the new one.
  */
 export function linkAnalysisToPlot(
-  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId'>,
+  plot: Pick<PlotSpec, 'analysisIds' | 'sourceId' | 'ownAnalyses'>,
   analyses: readonly Pick<AnalysisNode, 'id' | 'sourceId' | 'enabled'>[],
   analysisId: string,
 ): string[] {
   const current = plotAnalysisIds(plot, analyses);
   return current.includes(analysisId) ? current : [...current, analysisId];
+}
+
+/**
+ * A graph and its duplicate. Both draw what the graph drew until now, and from here on each
+ * keeps its own analyses: a test run for the groups one of them shows is not drawn on the other.
+ */
+export function duplicatePlot<P extends PlotSpec>(
+  plot: P,
+  analyses: readonly Pick<AnalysisNode, 'id' | 'sourceId' | 'enabled'>[],
+  copy: { id: string; name: string },
+): { original: P; copy: P } {
+  const analysisIds = plotAnalysisIds(plot, analyses);
+  const original: P = { ...plot, analysisIds, ownAnalyses: true };
+  return { original, copy: { ...(JSON.parse(JSON.stringify(original)) as P), id: copy.id, name: copy.name } };
 }

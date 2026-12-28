@@ -141,6 +141,21 @@ describe('Reproducible .zip Code Bundle Exporter (fflate pure-TS)', () => {
 });
 
 describe('Tidy Long-Format (R / pandas) CSV Auto-Detection & Prism Table Pivoting', () => {
+  it('the figure of a graph that keeps its own analyses draws only those', () => {
+    const ws = createDoseResponseWorkspace();
+    const figure = (change: { analysisIds: string[]; ownAnalyses?: boolean }) =>
+      strFromU8(
+        unzipSync(exportReproducibleCodeBundle({ ...ws, plots: ws.plots.map((p, i) => (i === 0 ? { ...p, ...change } : p)) }).bytes)['figure.svg']!,
+      );
+    // Not linked: every analysis of its data is drawn (here the fitted curve).
+    const everything = figure({ analysisIds: [] });
+    // Its own analyses, and none linked: the data alone, as on the screen.
+    const alone = figure({ analysisIds: [], ownAnalyses: true });
+    expect(alone).not.toBe(everything);
+    expect(alone.length).toBeLessThan(everything.length);
+    expect(figure({ analysisIds: ws.plots[0]!.analysisIds.length ? ws.plots[0]!.analysisIds : ws.analyses.map((x) => x.id), ownAnalyses: true })).toBe(everything);
+  });
+
   it('auto-detects and pivots tidy SuperPlot CSV -> NestedTable with batchId color matching', () => {
     const detected = autoDetectTidyMapping(SAMPLE_TIDY_CSV_SUPERPLOT);
     expect(detected.isTidyLongFormat).toBe(true);

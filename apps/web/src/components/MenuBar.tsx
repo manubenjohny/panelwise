@@ -122,6 +122,9 @@ export function MenuBar({ right }: { right?: ReactNode }) {
   // Other graph types the current table can be drawn as.
   const graphAsTypes = graphTypesForTable(panel?.table ?? s.activeTable ?? undefined).filter((t) => t !== 'graph');
 
+  // The panel picked on a figure page, for Edit ▸ Duplicate Selected Panel.
+  const pickedPanelId = s.section === 'layouts' && s.selectedElement?.kind === 'panel' ? s.selectedElement.id : undefined;
+
   // Current "sheet" for Edit ▸ Rename / Duplicate / Delete.
   const sheetLabel =
     s.section === 'tables'
@@ -239,6 +242,17 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           disabled: !hasSheet,
           onSelect: () => s.duplicateEntity(s.section, s.activeId),
         },
+        // On a figure: the picked panel, copied into the figure (a graph with its own groups and analyses).
+        ...(s.section === 'layouts'
+          ? [
+              {
+                label: 'Duplicate Selected Panel',
+                disabled: !pickedPanelId,
+                onSelect: () => pickedPanelId && s.duplicatePanel(s.activeId, pickedPanelId),
+                testId: 'menu-edit-duplicate-panel',
+              },
+            ]
+          : []),
         { label: `Delete ${sheetLabel}`, disabled: !hasSheet, onSelect: deleteSheet },
         { separator: true },
         { label: 'Copy Graph Style', disabled: !s.activePlot, onSelect: () => s.copyPlotStyle() },

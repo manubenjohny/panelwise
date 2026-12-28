@@ -653,6 +653,7 @@ export function NavigatorSidebar() {
           {n.table && ctxItem('Analyze data…', () => { selectInPanel(n, 'tables', n.table!.id); s.setActiveModal('analyze'); })}
           <div className="sc-popover-sep" />
           {n.plot && ctxItem('Rename panel', () => setRenaming({ sec: 'graphs', id: n.plot!.id, draft: n.plot!.name, at: `panel:${n.panel.id}` }), { testId: 'nav-ctx-rename' })}
+          {ctxItem(n.plot ? 'Duplicate graph' : 'Duplicate panel', () => s.duplicatePanel(n.layoutId, n.panel.id), { testId: 'nav-ctx-duplicate-panel' })}
           {ctxItem('Move up', () => s.movePanel(n.layoutId, n.panel.id, -1), { disabled: n.index === 0 })}
           {ctxItem('Move down', () => s.movePanel(n.layoutId, n.panel.id, 1), { disabled: n.index >= count - 1 })}
           <div className="sc-popover-sep" />

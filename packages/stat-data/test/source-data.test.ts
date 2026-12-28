@@ -105,7 +105,7 @@ function buildWorkspace(): SigCurveWorkspace {
   );
 
   const layout = createDefaultLayoutSpec({ id: 'layout-1', name: 'Figure 1', journalPreset: 'nature-2col' });
-  // Array order sets the letters; zIndex order deliberately differs.
+  // The place on the page sets the letters (here also the order of the list); zIndex order deliberately differs.
   layout.panels.push(
     { id: 'p-col', plotId: 'plot-col', xMm: 0, yMm: 0, widthMm: 60, heightMm: 50, zIndex: 5 },
     {
@@ -354,7 +354,8 @@ describe('buildFigureSourceData', () => {
     };
     ws.tables.push(nested);
     ws.plots.push(createDefaultPlotSpec({ id: 'plot-sp', name: 'SuperPlot', sourceId: 'tbl-nested', kind: 'superplot' }));
-    ws.layouts[0]!.panels.push({ id: 'p-sp', plotId: 'plot-sp', xMm: 0, yMm: 0, widthMm: 40, heightMm: 40 });
+    // Below the other panels, so it is read last and takes the last letter.
+    ws.layouts[0]!.panels.push({ id: 'p-sp', plotId: 'plot-sp', xMm: 0, yMm: 130, widthMm: 40, heightMm: 40 });
     const res = buildFigureSourceData(ws, 'layout-1');
     expect(res.sheetNames.at(-1)).toBe('e');
     const e = readBack(res.bytes).get('e')!;
