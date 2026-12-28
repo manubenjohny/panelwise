@@ -3,4 +3,4 @@
  * packages, certificates, PZFX files, the CLI and the MCP server all report it.
  * Keep it equal to `version` in package.json: a test checks they match.
  */
-export const PANELWISE_VERSION = '1.1.1';
+export const PANELWISE_VERSION = '1.2.0';
