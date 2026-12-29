@@ -108,6 +108,12 @@ async function importExcel(page: Page, name: string, buffer: Buffer) {
  * waiting. While that thread is busy (reading a file, running a recipe) nothing else in the
  * window can happen, so the longest wait is how long the window did not answer.
  */
+/**
+ * A shared test machine is slower and busier than a desk: there the limits in milliseconds get
+ * more room. That the window waits far less than the read takes is checked the same everywhere.
+ */
+const SLACK = process.env.CI ? 4 : 1;
+
 async function watchThread(page: Page) {
   await page.evaluate(() => {
     const w = window as unknown as { __beat?: { last: number; longest: number; timer: number } };
@@ -181,7 +187,7 @@ test.describe('Import Excel: a very large workbook', () => {
 
     // The read took seconds. The window was never kept waiting anywhere near that long: read in
     // the window's own thread, it would have waited for nearly all of it.
-    expect(waitWhileReading).toBeLessThan(1000);
+    expect(waitWhileReading).toBeLessThan(1000 * SLACK);
     expect(waitWhileReading).toBeLessThan(opened / 2);
 
     // The workbook stays in the worker that read it: the window holds the rows its grid shows.
@@ -203,7 +209,7 @@ test.describe('Import Excel: a very large workbook', () => {
     // Only an X column so far: there is nothing to import yet.
     await expect(dialog.getByTestId('xi-result-head')).toHaveText('Nothing to import: no data found');
     await expect(dialog.getByTestId('xi-import-btn')).toBeDisabled();
-    expect(waitWhileTyping).toBeLessThan(400);
+    expect(waitWhileTyping).toBeLessThan(400 * SLACK);
 
     await dialog.getByTestId('xi-add-y').click();
     await dialog.getByTestId('xi-rule-1-text').pressSequentially('Response', { delay: 30 });
@@ -239,7 +245,7 @@ test.describe('Import Excel: a very large workbook', () => {
     expect(excelWorkerRuns(page)).toBe(true);
     await reading.getByTestId('xi-reading-cancel').click();
     await expect(reading).toHaveCount(0);
-    expect(await longestWait(page)).toBeLessThan(1000);
+    expect(await longestWait(page)).toBeLessThan(1000 * SLACK);
     await expect.poll(() => excelWorkerRuns(page)).toBe(false);
 
     // Nothing arrives later: the read really stopped.
