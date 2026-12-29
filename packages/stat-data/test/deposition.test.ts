@@ -133,7 +133,7 @@ describe('buildDepositionPackage', () => {
     expect(readme).toMatch(/\| a \| Graph .* \| `data\/tables\/.*\.csv` \|/);
     expect(readme).toMatch(/\| [a-z] \| Chemical structure Ethanol \| `data\/structures\/ethanol\.mol` \|/);
     expect(readme).toContain('## Methods');
-    expect(readme).toContain('Panelwise 1.2.0');
+    expect(readme).toContain('Panelwise 1.3.0');
 
     const meta = JSON.parse(strFromU8(zip['metadata.json']!));
     expect(meta.types.resourceTypeGeneral).toBe('Dataset');
