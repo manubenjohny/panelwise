@@ -1,8 +1,8 @@
-# Switching to Panelwise — Zero-Friction Lab Migration Guide
+# Bringing Your Lab's Files into Panelwise
 
-Labs rarely stay locked into expensive seat-licensed statistics and graphing software because of the interface—they stay because of **years of archived GraphPad Prism `.pzfx` (v5–9) and `.prism` (v10) table files, raw bench instrument exports (TapeStation, Qubit, NanoDrop, QuantStudio, Bio-Rad CFX, Seahorse XF, Incucyte, plate readers), SigmaPlot/OriginPro workbooks, and FlowCyto population exports**.
+Much of a lab's work lives in **years of archived GraphPad Prism `.pzfx` (v5–9) and `.prism` (v10) table files, raw bench instrument exports (TapeStation, Qubit, NanoDrop, QuantStudio, Bio-Rad CFX, Seahorse XF, Incucyte, plate readers), SigmaPlot/OriginPro workbooks, and FlowCyto population exports**.
 
-Panelwise migrates **all of it** cleanly—locally on your own computer, with zero cloud uploads—either through **Drop Raw Lab File → Instant Publication Plot** (drag-and-drop onto the studio or the 3-Step Import Wizard) or via **`sigcurve convert` / `sigcurve auto` / `sigcurve batch`**.
+Panelwise reads the tables in these files locally on your own computer, with no cloud uploads, either through **Drop Raw Lab File → Instant Publication Plot** (drag-and-drop onto the studio or the 3-Step Import Wizard) or via **`sigcurve convert` / `sigcurve auto` / `sigcurve batch`**.
 
 ---
 
@@ -25,7 +25,7 @@ Panelwise migrates **all of it** cleanly—locally on your own computer, with ze
 
 ## 2. Option A — 3-Step GUI Migration & Plate Import Wizards
 
-Open the migration or instrument importer directly in Panelwise Desktop or Web Studio via **File → Import / Migrate Prism…** (or drag-and-drop files onto the studio window):
+Open the importer in Panelwise Desktop or Web Studio via **File → Import Data…** (or drag-and-drop files onto the studio window):
 
 1. **Step 1 — Drop Files or Folders (Instant Auto-Detection in `< 5 ms`):**
    - Drop Prism `.pzfx` (v5–9) / `.prism` (v10) tables, `.xlsx`, `.csv`, `.tsv`, or raw exports from any of the **11 supported bench instruments** (TapeStation, Qubit, NanoDrop, Bio-Rad CFX, QuantStudio, Seahorse XF, Incucyte, BMG LABTECH, BioTek Gen5, SoftMax Pro, Tecan Magellan).
@@ -66,10 +66,10 @@ sigcurve batch templates/ic50_nature.sigcurve.json ./raw_plates/*.txt --out ./re
 
 ## 4. Source-Specific Migration Playbooks
 
-### 4.1 Migrating from GraphPad Prism 5–10 — Prism `.pzfx` (v5–9) & `.prism` (v10) Table Import/Export
+### 4.1 GraphPad Prism 5–10 Tables — `.pzfx` (v5–9) & `.prism` (v10) Import/Export
 
-- **No Prism license needed to migrate tables:** Panelwise performs clean-room **Prism `.pzfx` (v5–9) & `.prism` (v10) table import/export** directly (XML for `.pzfx`; ZIP/JSON/CSV for `.prism`)—preserving all 8 table archetypes, replicate and `Mean/SD/N` / `Mean/SEM/N` subcolumns, row titles, notes, and `Excluded="1"` cells. *(Closed binary Prism graph-style blobs are not parsed; Panelwise generates clean publication-ready `Points + Mean ± SD` plots immediately and lets you unify styling across graphs in one click with **Style Copy**.)*
-- **Exact exclusion fidelity:** Every Prism excluded value (`Excluded="1"`) is preserved non-destructively in `table.exclusions` with full audit metadata, rendered struck-through in the spreadsheet, and excluded from statistical calculations without losing the raw measurement.
+- **Tables, read and written by Panelwise's own code:** Panelwise does **Prism `.pzfx` (v5–9) & `.prism` (v10) table import/export** itself (XML for `.pzfx`; ZIP/JSON/CSV for `.prism`)—preserving all 8 table archetypes, replicate and `Mean/SD/N` / `Mean/SEM/N` subcolumns, row titles, notes, and `Excluded="1"` cells. *(Graph styles stored in these files are not read; Panelwise generates clean publication-ready `Points + Mean ± SD` plots immediately and lets you unify styling across graphs in one click with **Style Copy**.)*
+- **Exclusions are kept:** Every excluded value (`Excluded="1"`) is preserved non-destructively in `table.exclusions` with full audit metadata, rendered struck-through in the spreadsheet, and excluded from statistical calculations without losing the raw measurement.
 - **Modern statistical upgrades available immediately:**
   - **2-way ANOVA with missing repeated-measures cells:** Run Panelwise's exact **REML Mixed-Effects** model (`Satterthwaite` df + marginal means) matching R's `nlme`/`lme4` + `emmeans`.
   - **Asymmetric 95% CIs on `IC50`/`EC50`:** Switch from symmetric Wald approximations to exact **profile-likelihood CIs**, which flag flat/unbounded plateaus cleanly instead of reporting impossible negative concentrations.

@@ -63,10 +63,9 @@ Panelwise/
 ├── README.md                         # Brand header, SVG CTA buttons, 5-act launch reel, light/dark screenshots
 ├── assets/                           # panelwise-icon.svg, btn-download/cli/web.svg, screenshots, launch-reel.webp
 ├── docs/
-│   ├── COMPETITIVE_RESEARCH.md       # Phase 0 competitive & user-pain audit
 │   ├── ARCHITECTURE_PLAN.md          # Phase 0 technical architecture & phased plan
 │   ├── FORMAT_SPEC.md                # Canonical .sigcurve.json + .pzfx/.prism interop spec
-│   ├── MIGRATION_GUIDE.md            # Zero-friction migration guide from GraphPad Prism 5–10
+│   ├── MIGRATION_GUIDE.md            # Bringing existing lab files into Panelwise (tables, instruments)
 │   └── AGENT_INTEGRATION.md          # CLI + MCP + Live Canvas Sync guide for 11 AI clients
 ├── packages/
 │   ├── stat-core/                    # Pure TS engine (zero DOM, zero Node builtins)

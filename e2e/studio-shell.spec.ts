@@ -1578,9 +1578,15 @@ test('Help shows the Panelwise license and the notices of the open-source parts 
   const text = page.getByTestId('licenses-text');
   await expect(text).toContainText('MIT License');
   await expect(text).toContainText('Permission is hereby granted, free of charge');
+  // Whose program this is not, said under both texts.
+  const independent = page.getByTestId('licenses-independent');
+  await expect(independent).toContainText('independent open-source project');
+  await expect(independent).toContainText('not affiliated with, endorsed by or sponsored by');
+  await expect(independent).toContainText('trademarks of their owners');
   await page.getByTestId('licenses-part-parts').click();
   await expect(text).toContainText('Third-Party Notices');
   await expect(text).toContainText('SIL Open Font License');
+  await expect(independent).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(page.locator('#licenses-modal')).toHaveCount(0);
 });

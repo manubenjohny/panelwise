@@ -7,7 +7,11 @@ import { Modal, SegmentedControl } from '../UI';
 
 type Part = 'panelwise' | 'parts';
 
-/** Help ▸ Licenses: the Panelwise license and the notices of the open-source parts it contains. */
+/**
+ * Help ▸ Licenses: the Panelwise license and the notices of the open-source parts it contains,
+ * and, under both, the plain statement that Panelwise is nobody else's product: other programs
+ * are named in it only to say which files it reads and writes.
+ */
 export function LicensesDialog({ close }: { close: () => void }) {
   const [part, setPart] = useState<Part>('panelwise');
   return (
@@ -37,6 +41,12 @@ export function LicensesDialog({ close }: { close: () => void }) {
       <pre className="sc-license-text" data-testid="licenses-text" tabIndex={0}>
         {part === 'panelwise' ? licenseText : noticesText}
       </pre>
+      <p className="sc-license-note" data-testid="licenses-independent">
+        Panelwise is an independent open-source project. It is not affiliated with, endorsed by or sponsored by the
+        maker of any other program. GraphPad Prism, Adobe Illustrator, Inkscape, BioRender, MATLAB, Microsoft Excel
+        and other product names are trademarks of their owners, and appear only to say which files Panelwise can
+        read or write.
+      </p>
     </Modal>
   );
 }

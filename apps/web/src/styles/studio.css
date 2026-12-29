@@ -4046,6 +4046,15 @@ button.sc-magic-pill:hover:not(:disabled) {
   user-select: text;
 }
 
+/* Under the license text: whose product this is, and whose it is not. */
+.sc-license-note {
+  margin: 10px 0 0;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--mute);
+  user-select: text;
+}
+
 .sc-cmdk-kbd {
   display: inline-flex;
   align-items: center;
