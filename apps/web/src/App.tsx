@@ -295,7 +295,14 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     tab: 'plot',
     icon: 'grid',
     title: 'Resize Panels, Add Shaded Titles and Crop',
-    description: 'Select a panel and drag any edge or corner. Properties adds a title with its own shading colour and text, and keeps the text, line and symbol sizes of a drawing while you resize it. Cropping leaves every other panel at its size.',
+    description: 'Select a panel and drag any edge or corner. Properties adds a title with its own shading colour and text, and keeps the text, line and symbol sizes of a drawing while you resize it. Cropping leaves every other panel at its size. Sizes and positions are kept and shown to three decimals.',
+  },
+  {
+    id: 'help-drawing-edits',
+    tab: 'plot',
+    icon: 'layout',
+    title: 'Change a Pasted Drawing on the Figure Page',
+    description: 'Double-click a drawing, then click a text, line or shape in it (Shift-click adds one, a dragged box picks several). Reword a text and set its size, weight and color; give a line another color, thickness or dashes and a shape another fill; drag a piece or nudge it with the arrow keys; Delete takes it out, and Reset gives it back as the file has it. Dragging a side of the drawing’s panel stretches it one way while its text, lines and symbols keep their size; a corner scales it.',
   },
   // 4. R/Python, ELN & AI
   {
@@ -733,7 +740,8 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
       }
     };
     const onOpenEvent = () => setCommandPaletteOpen(true);
-    const onOpenQuickStart = () => ui.openWelcome('startup');
+    // The welcome window shows for a new project (or when none is open), never over one unasked.
+    const onOpenQuickStart = () => ui.newProject();
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('sigcurve:open-command-palette', onOpenEvent);
     window.addEventListener('sigcurve:open-quick-start', onOpenQuickStart);

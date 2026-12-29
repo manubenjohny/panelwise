@@ -11,6 +11,7 @@ export * from './marker-style.js';
 export * from './bar-style.js';
 export * from './vector.js';
 export * from './drawing-resize.js';
+export * from './drawing-edits.js';
 export * from './drawing-artwork.js';
 export * from './layout.js';
 export * from './superplot.js';

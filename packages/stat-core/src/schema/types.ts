@@ -2950,6 +2950,34 @@ export interface TextPanelContent {
   italic?: boolean;
 }
 
+/**
+ * A change made on the figure page to one piece of an imported drawing. The drawing itself is
+ * untouched: the panel's edits are worked in each time it is drawn or exported.
+ */
+export interface DrawingPieceEdit {
+  /** The piece: its place in the drawing, counted from 0 at each level of its groups ("4.0.12"). */
+  piece: string;
+  /** What the piece was when it was changed; an edit is left out when the drawing has something else there. */
+  was?: string;
+  /** Taken out of the drawing. */
+  hidden?: boolean;
+  /** Moved by this much. One unit is the drawing's own unit at the size its text is drawn. */
+  dx?: number;
+  dy?: number;
+  /** A text's wording, and its size in the piece's own units. */
+  text?: string;
+  fontSize?: number;
+  fontFamily?: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** A text's color or a shape's fill (`#rrggbb`; `'none'` for a shape without fill). */
+  fill?: string;
+  /** A line's or outline's color (`#rrggbb`; `'none'` for no line) and thickness in the piece's own units. */
+  stroke?: string;
+  strokeWidth?: number;
+  dash?: 'solid' | 'dashed' | 'dotted';
+}
+
 export interface DiagramPanelContent {
   kind: 'diagram';
   /** Asset holding the original file (SVG, PDF or EPS) exactly as imported. */
@@ -2976,6 +3004,8 @@ export interface DiagramPanelContent {
   oneTextSize?: boolean;
   /** The drawing's text in the figure's font. Absent: the fonts of the file. */
   figureFont?: boolean;
+  /** Changes to single pieces of the drawing, made on the figure page. Absent: as the file has it. */
+  edits?: DrawingPieceEdit[];
 }
 
 /** A title above a panel, on a coloured bar when `fill` is set. */

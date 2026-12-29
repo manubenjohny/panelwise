@@ -29,7 +29,7 @@ function NumberField({
     if (draft === null) return;
     const v = Number(draft);
     setDraft(null);
-    if (Number.isFinite(v)) onCommit(Math.max(min, Math.min(max, Math.round(v * 10) / 10)));
+    if (Number.isFinite(v)) onCommit(Math.max(min, Math.min(max, Math.round(v * 1000) / 1000)));
   };
   return (
     <label className="sc-field-row" style={{ gridTemplateColumns: 'minmax(0, 1fr) 64px 24px' }}>

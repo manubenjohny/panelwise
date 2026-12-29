@@ -2646,6 +2646,27 @@ export const LayoutPanelContentSchema = z.discriminatedUnion('kind', [
     keepSizes: z.object({ scale: z.number().positive().finite(), symbols: z.boolean().optional() }).optional(),
     oneTextSize: z.boolean().optional(),
     figureFont: z.boolean().optional(),
+    edits: z
+      .array(
+        z.object({
+          piece: z.string().regex(/^\d+(\.\d+)*$/).max(400),
+          was: z.string().max(4000).optional(),
+          hidden: z.boolean().optional(),
+          dx: z.number().finite().optional(),
+          dy: z.number().finite().optional(),
+          text: z.string().max(4000).optional(),
+          fontSize: z.number().positive().finite().optional(),
+          fontFamily: z.string().max(200).optional(),
+          bold: z.boolean().optional(),
+          italic: z.boolean().optional(),
+          fill: z.string().max(20).optional(),
+          stroke: z.string().max(20).optional(),
+          strokeWidth: z.number().positive().finite().optional(),
+          dash: z.enum(['solid', 'dashed', 'dotted']).optional(),
+        }),
+      )
+      .max(20000)
+      .optional(),
   }),
   z.object({
     kind: z.literal('shape'),

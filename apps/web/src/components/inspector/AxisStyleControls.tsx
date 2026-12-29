@@ -401,7 +401,7 @@ export function AxisDisplayControls({
                 max={MAX_AXIS_OFFSET_MM}
                 allowEmpty={false}
                 onCommit={(v) => {
-                  const mm = v === null ? DEFAULT_AXIS_OFFSET_MM : Math.round(v * 10) / 10;
+                  const mm = v === null ? DEFAULT_AXIS_OFFSET_MM : Math.round(v * 1000) / 1000;
                   update(
                     (a) => ({ ...a, offsetMm: mm > 0 ? mm : undefined }),
                     mm > 0 ? `Offset the ${name} axis by ${mm} mm` : `Removed the ${name} axis offset`,

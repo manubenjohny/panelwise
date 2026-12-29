@@ -225,7 +225,7 @@ export function PictureExportDialog({
     <Modal
       id="picture-export-dialog"
       title={target === 'figure' ? 'Export the figure as a picture' : 'Export the graph as a picture'}
-      subtitle={`${name} · ${Math.round(widthMm * 10) / 10} × ${Math.round(heightMm * 10) / 10} mm`}
+      subtitle={`${name} · ${Math.round(widthMm * 1000) / 1000} × ${Math.round(heightMm * 1000) / 1000} mm`}
       close={close}
       footer={
         <button type="button" className="sc-btn" onClick={close} data-testid="picture-export-close">

@@ -3,7 +3,7 @@
  * warnings, text, shapes, plot-size matching for graphs, and the cell span in a layout grid.
  */
 import { useEffect, useMemo, useState } from 'react';
-import { Check, NumberInput, Row, Segmented, TextInput } from './panelFields';
+import { Check, NumberInput, Row, Segmented, TextInput, upTo3 } from './panelFields';
 import { ImageAnnotationsEditor } from './ImageAnnotationsEditor';
 import { PictureLevelsEditor } from './PictureLevelsEditor';
 import { PictureSpliceEditor } from './PictureSplice';
@@ -35,6 +35,10 @@ import {
   panelKeptTextShare,
   resolveDiagramDrawing,
   setDrawingKeepSizes,
+  isStretchedDrawing,
+  unstretchDrawing,
+  drawingEditCounts,
+  setDrawingEdits,
   setDrawingText,
   setPanelToOriginalSize,
   type PictureResolution,
@@ -62,7 +66,7 @@ const PICTURE_FIT_OPTIONS: Array<{ id: PanelImageFit; label: string; title: stri
 
 const FIT_OPTIONS: Array<{ id: PanelImageFit; label: string; title: string }> = [
   ...PICTURE_FIT_OPTIONS,
-  { id: 'stretch', label: 'Stretch', title: 'Fill the panel exactly (distorts)' },
+  { id: 'stretch', label: 'Stretch', title: 'Fill the panel exactly; with sizes kept, only the plot stretches' },
 ];
 
 const SAME_SIZE_GROUP = 'same-size';
@@ -313,6 +317,8 @@ export interface PanelPropertiesCardProps {
   onOpenPicture?: (options?: { crop?: boolean }) => void;
   /** Chemical structures: open the structure dialog. */
   onEditStructure?: () => void;
+  /** Drawings: pick and change single texts, lines and shapes on the figure page. */
+  onEditPieces?: () => void;
   /** Change the whole figure (e.g. size every structure to one scale). */
   onLayout?: (fn: (l: LayoutSpec) => LayoutSpec, summary?: string) => void;
 }
@@ -330,6 +336,7 @@ export function PanelPropertiesCard({
   onClose,
   onOpenPicture,
   onEditStructure,
+  onEditPieces,
   onLayout,
 }: PanelPropertiesCardProps) {
   const content = panel.content;
@@ -386,8 +393,9 @@ export function PanelPropertiesCard({
     const scale = panelDrawingScale(layout, panel, ws);
     const scalePct = scale === null ? null : Math.abs(scale - 1) < 0.005 ? 100 : Math.round(scale * 1000) / 10;
     const atOriginal = originalSize ? setPanelToOriginalSize(layout, panel.id, ws) : null;
-    const mm = (v: number) => (Math.round(v * 10) / 10).toString();
+    const mm = (v: number) => upTo3(v).toString();
     const keep = c.keepSizes;
+    const pieceEdits = drawingEditCounts(panel, ws);
     const drawing = resolveDiagramDrawing(ws, c);
     const artwork = drawing ? drawingArtworkCrop(drawing) : null;
     const textPt = keep && drawing ? drawingTextSizePt(drawing, keep.scale) : null;
@@ -404,7 +412,8 @@ export function PanelPropertiesCard({
     const figureFont = figureFonts.split(',')[0].trim();
     const otherFonts = asFiled ? drawingOtherFonts(asFiled, figureFonts) : [];
     const matches = drawingTextMatchesFigure(layout, panel, figureWs);
-    const pt = (v: number) => (Math.round(v * 10) / 10).toString();
+    // A summary of the sizes in the file, not a field: two decimals say it without the noise of unit conversions.
+    const pt = (v: number) => (Math.round(v * 100) / 100).toString();
     const others = sizes.length > 1 && drawnPt !== null ? sizes.slice(1, 4).map((s) => pt((s.pt / sizes[0].pt) * drawnPt)) : [];
     return (
       <>
@@ -436,6 +445,58 @@ export function PanelPropertiesCard({
         <Row label="Fit">
           <Segmented label="Diagram fit" value={c.fit ?? 'contain'} options={FIT_OPTIONS} onChange={(fit) => onContent({ ...c, fit }, 'Changed diagram fit')} />
         </Row>
+        {onEditPieces && (
+          <div className="sc-spread" style={{ gap: 8 }}>
+            <button
+              type="button"
+              className="sc-btn sc-btn-sm"
+              data-testid="diagram-edit-pieces"
+              title="Pick a text, line or shape of the drawing to reword, restyle, move or delete it (or double-click the drawing)"
+              onClick={onEditPieces}
+            >
+              Edit text and lines…
+            </button>
+            {pieceEdits.changed + pieceEdits.stale > 0 && onLayout && (
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="diagram-reset-pieces"
+                title="Drop every change made to the drawing's pieces: it is as its file has it again"
+                onClick={() => onLayout((l) => setDrawingEdits(l, panel.id, undefined), 'Reset the drawing to its file')}
+              >
+                Reset drawing
+              </button>
+            )}
+          </div>
+        )}
+        {pieceEdits.changed + pieceEdits.stale > 0 && (
+          <span style={{ fontSize: 11, color: 'var(--mute)' }} data-testid="diagram-pieces-note">
+            {pieceEdits.changed === 1 ? '1 piece changed here.' : `${pieceEdits.changed} pieces changed here.`}
+            {pieceEdits.stale > 0
+              ? ` ${pieceEdits.stale === 1 ? '1 change is' : `${pieceEdits.stale} changes are`} left out: the drawing was sent again with other pieces there.`
+              : ''}
+          </span>
+        )}
+        {onLayout && c.fit !== 'cover' && (
+          <div className="sc-spread" style={{ gap: 8 }}>
+            <span style={{ fontSize: 11, color: 'var(--mute)' }} data-testid="diagram-stretch-note">
+              {isStretchedDrawing(layout, panel, ws)
+                ? 'Stretched one way. Text, lines and symbols keep their size.'
+                : 'Drag a side to stretch one way, a corner to scale.'}
+            </span>
+            {isStretchedDrawing(layout, panel, ws) && (
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="diagram-unstretch"
+                title="Give the drawing its own proportions back at this width"
+                onClick={() => onLayout((l) => unstretchDrawing(l, panel.id, { assets: [...assets] }), 'Gave the drawing its own proportions back')}
+              >
+                Original proportions
+              </button>
+            )}
+          </div>
+        )}
         {onLayout && c.fit !== 'cover' && (
           <>
             <Check
@@ -458,7 +519,7 @@ export function PanelPropertiesCard({
                 {textPt !== null && (
                   <Row label="Text (pt)">
                     <NumberInput
-                      value={Math.round(textPt * 10) / 10}
+                      value={upTo3(textPt)}
                       min={3}
                       max={36}
                       step={0.5}

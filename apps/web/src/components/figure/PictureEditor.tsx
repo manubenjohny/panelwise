@@ -937,7 +937,7 @@ export function PictureEditor({ layout, panel }: { layout: LayoutSpec; panel: La
             </span>
             <span style={{ flex: 1 }} />
             <span className="sc-mono" style={{ fontSize: 10.5, whiteSpace: 'nowrap' }} title={`Size of this panel in the figure (${name})`}>
-              {Math.round(panel.widthMm * 10) / 10} × {Math.round(panel.heightMm * 10) / 10} mm
+              {Math.round(panel.widthMm * 1000) / 1000} × {Math.round(panel.heightMm * 1000) / 1000} mm
             </span>
             <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm" aria-label="Zoom out" onClick={() => setZoom((z) => Math.max(0.25, Math.round((z - 0.25) * 4) / 4))}>
               −

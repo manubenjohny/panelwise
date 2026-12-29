@@ -61,6 +61,7 @@ import { assetDataUri } from './picture-uri.js';
 import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
 import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
+import { drawingWithEdits, drawingWithMoves, fittingDrawingEdits, tagDrawingPieces } from './drawing-edits.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
 
 export const DEFAULT_PANEL_GAP_MM = 4;
@@ -106,9 +107,20 @@ function base64ToUtf8(b64: string): string {
 
 /**
  * The vector drawing of a diagram panel (converted drawing asset, or an SVG original parsed on
- * the fly), its text at one size when the panel asks for that.
+ * the fly), its text at one size when the panel asks for that, and with what was changed on
+ * its single pieces: their wording, look, and whether they are there. Where pieces were moved
+ * to is worked in when the drawing is drawn (see `buildDiagramPanelScene`).
  */
 export function resolveDiagramDrawing(
+  ws: Pick<SigCurveWorkspace, 'assets'>,
+  content: DiagramPanelContent,
+): VectorDrawing | null {
+  const drawing = diagramBeforeEdits(ws, content);
+  return drawing && content.edits?.length ? drawingWithEdits(drawing, content.edits) : drawing;
+}
+
+/** A panel's drawing as its file has it (its text at one size when the panel asks for that). */
+export function diagramBeforeEdits(
   ws: Pick<SigCurveWorkspace, 'assets'>,
   content: DiagramPanelContent,
 ): VectorDrawing | null {
@@ -136,6 +148,8 @@ function loadDiagramDrawing(
       drawing = parseSvgDiagram(text).drawing;
     }
     if (!drawing || !drawing.viewBox || !Array.isArray(drawing.items)) drawing = null;
+    // Each piece is told its place, so one of them can be picked and changed on the figure page.
+    if (drawing) tagDrawingPieces(drawing);
   } catch {
     drawing = null;
   }
@@ -529,15 +543,22 @@ export function buildDiagramPanelScene(
   const fitted = fitPicture(vb.width, vb.height, box, content.fit ?? 'contain', content.crop, { x: vb.x, y: vb.y });
   if (!fitted) return doc;
   let shown = drawing;
+  // One unit of a moved piece's edit, in the drawing as it is drawn.
+  let moveUnit = 1;
   if (content.keepSizes && content.fit !== 'cover') {
     const resized = resizedDrawing(drawing, content.keepSizes, fitted.source, widthMm, heightMm, content.fit === 'stretch');
     if (resized) {
       shown = resized.drawing;
+      moveUnit = resized.textScale;
       fitted.dest = { x: 0, y: 0, w: resized.widthMm, h: resized.heightMm };
       fitted.source = { x: 0, y: 0, w: resized.widthMm, h: resized.heightMm };
     }
   }
   if (content.figureFont) shown = drawingInFont(shown, typo.fontFamily);
+  if (content.edits?.length) {
+    const before = diagramBeforeEdits(ws, content);
+    if (before) shown = drawingWithMoves(shown, fittingDrawingEdits(before, content.edits), moveUnit);
+  }
   getOrCreateLayer(doc, 'data-points').nodes.push({
     kind: 'vector',
     id: `${panelId}-diagram`,

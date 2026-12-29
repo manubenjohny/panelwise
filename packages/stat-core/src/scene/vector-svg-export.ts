@@ -24,6 +24,8 @@ export interface VectorSvgExportOptions {
   indent?: string;
   /** On screen only: a short address in place of a picture's own `data:` text. */
   resolveImageHref?: (picture: { href: string }) => string | undefined;
+  /** On screen only: each path, text and picture says which piece of the drawing it is (`data-piece`). */
+  pieceIds?: boolean;
 }
 
 function fmt(n: number): string {
@@ -129,6 +131,7 @@ class Writer {
     private readonly prefix: string,
     private readonly defsIndent: string,
     private readonly resolveImageHref?: VectorSvgExportOptions['resolveImageHref'],
+    private readonly pieceIds = false,
   ) {}
 
   nextId(kind: string): string {
@@ -182,7 +185,8 @@ class Writer {
   }
 
   item(it: VectorItem, indent: string, out: string[], depth: number): void {
-    const common = `${transformAttr(it.transform)}${opacityAttr('opacity', it.opacity)}`;
+    const piece = this.pieceIds && it.piece !== undefined && it.type !== 'group' ? ` data-piece="${escAttr(it.piece)}"` : '';
+    const common = `${transformAttr(it.transform)}${opacityAttr('opacity', it.opacity)}${piece}`;
     switch (it.type) {
       case 'path': {
         if (!it.commands.length) return;
@@ -262,7 +266,7 @@ export function vectorNodeToSvg(node: SceneVectorNode, options: VectorSvgExportO
   const sx = node.width / src.width;
   const sy = node.height / src.height;
   const map: Matrix2D = [sx, 0, 0, sy, node.x - src.x * sx, node.y - src.y * sy];
-  const w = new Writer(prefix, i2, options.resolveImageHref);
+  const w = new Writer(prefix, i2, options.resolveImageHref, options.pieceIds === true);
   const body: string[] = [];
   w.items(node.drawing.items, i3, body, 0);
   const clipId = `${prefix}-clip`;

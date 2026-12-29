@@ -320,9 +320,8 @@ for (const [width, height] of [
     test.use({ viewport: { width, height } });
 
     test('boots in the light theme with bundled fonts, no CDN requests and a clean layout', async ({ page }) => {
-      // The default project (no ?fixture) is the two-panel showcase, opened on its first graph.
-      await page.goto('/');
-      await waitForDagSettled(page);
+      // The two-panel showcase example, opened on its first graph.
+      await openSample(page, 'showcase-multipanel');
       await expect(page).toHaveTitle('Panelwise Publication Showcase (2-Panel Figure) — Panelwise');
 
       const studio = page.locator(STUDIO);
@@ -508,8 +507,7 @@ for (const [width, height] of [
     test.use({ viewport: { width, height } });
 
     test('switches to the dark theme, keeps the paper white, and keeps a clean layout', async ({ page }) => {
-      await page.goto('/');
-      await waitForDagSettled(page);
+      await openSample(page, 'showcase-multipanel');
 
       const studio = page.locator(STUDIO);
       await expect(studio).toHaveAttribute('data-theme', 'light');
@@ -906,6 +904,166 @@ test.describe('Example projects, Quick Guide and tooltips', () => {
 });
 
 // ============================================================================
+// 7b. The welcome window: when it shows, and the empty project it makes
+// ============================================================================
+
+test.describe('Welcome window', () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  const welcomeWindow = (page: Page) => page.getByTestId('welcome-dialog');
+  /** The project list: how many figures, data tables and graphs it shows. */
+  const listed = async (page: Page) => {
+    const nav = page.getByTestId('navigator-sidebar');
+    return {
+      figures: await nav.locator('[data-testid^="nav-layouts-"]').count(),
+      tables: await nav.locator('[data-testid^="nav-tables-"]').count(),
+      graphs: await nav.locator('[data-testid^="nav-graphs-"]').count(),
+    };
+  };
+
+  test('a first start shows the small window over an empty project; Escape leaves the empty project', async ({ page }) => {
+    // `welcome=1`: the start-up window shows in an automated browser too.
+    await page.goto('/?welcome=1');
+    await waitForDagSettled(page);
+    const welcome = welcomeWindow(page);
+    await expect(welcome).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Welcome to Panelwise' })).toBeVisible();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
+
+    // A small window: a name ready to be typed over, one main button, and four lines under it.
+    const box = (await welcome.locator('.pw-window').boundingBox())!;
+    expect(box.width).toBeGreaterThanOrEqual(480);
+    expect(box.width).toBeLessThanOrEqual(560);
+    expect(box.height).toBeLessThan(460);
+    const name = welcome.getByTestId('welcome-project-name');
+    await expect(name).toBeFocused();
+    await expect(name).toHaveValue('Untitled project');
+    await expect(welcome.getByTestId('welcome-create')).toHaveText('Create project');
+    await expect(welcome.locator('.pw-start-row .pw-start-row-name')).toHaveText(['Open…', 'Import from Excel…', 'Examples', 'Quick guide']);
+    // No grid of data types, no start-up check box.
+    await expect(welcome.locator('[data-testid^="welcome-kind-"]')).toHaveCount(0);
+    await expect(welcome.getByRole('checkbox')).toHaveCount(0);
+    await expect(welcome.getByRole('radio')).toHaveCount(0);
+
+    await page.keyboard.press('Escape');
+    await expect(welcome).toBeHidden();
+    await expect(page.getByTestId('figure-composer')).toBeVisible();
+    await expect(page.getByTestId('composer-artboard')).toBeVisible();
+    expect(await listed(page)).toEqual({ figures: 1, tables: 0, graphs: 0 });
+    await expect(page.getByTestId('undo-btn')).toBeDisabled();
+    await expectCleanChrome(page, 'Empty project');
+  });
+
+  test('a project that came back from the last session opens with no window over it', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    const title = await page.title();
+    const projectName = title.replace(' — Panelwise', '');
+    // The open project is kept for the next start.
+    await expect.poll(() => page.evaluate(() => localStorage.getItem('sigcurve:workspace:v1') ?? '')).toContain(projectName);
+
+    await page.goto('/?welcome=1');
+    await waitForDagSettled(page);
+    await expect(page).toHaveTitle(title);
+    await expect(welcomeWindow(page)).toHaveCount(0);
+    expect((await listed(page)).tables).toBeGreaterThan(0);
+  });
+
+  test('File ▸ New Project… names a project and makes it empty, with one figure; its first panel comes from New panel', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    await clickMenu(page, 'File', 'New Project…');
+    const welcome = welcomeWindow(page);
+    await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible();
+    await expect(welcome.locator('.pw-titlebar')).toContainText('New project');
+
+    // The name is selected: typing replaces it. Enter creates the project.
+    await expect(welcome.getByTestId('welcome-project-name')).toBeFocused();
+    await page.keyboard.type('Channel gating figures');
+    await page.keyboard.press('Enter');
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    await expect(page).toHaveTitle('Channel gating figures — Panelwise');
+    await expect(page.getByTestId('nav-project-root')).toContainText('Channel gating figures');
+    await expect(page.getByTestId('studio-toast').filter({ hasText: 'New project "Channel gating figures"' })).toBeVisible();
+
+    // One empty figure, on screen; nothing else in the project.
+    await expect(page.getByTestId('figure-composer')).toBeVisible();
+    await expect(page.locator(STUDIO)).toHaveAttribute('data-sheet', 'layouts');
+    expect(await listed(page)).toEqual({ figures: 1, tables: 0, graphs: 0 });
+    await expect(page.getByTestId('navigator-sidebar').locator('[data-testid^="nav-layouts-"]')).toContainText('Figure 1');
+    await expect(page.getByTestId('composer-artboard').locator('[data-role="panel-label"]')).toHaveCount(0);
+    await expect(page.getByTestId('status-not-saved')).toHaveCount(0);
+
+    // The first panel: the New panel window still asks what it holds.
+    await page.getByTestId('navigator-sidebar').locator('[data-testid^="nav-new-panel-"]').click();
+    await expect(page.getByRole('dialog', { name: 'New panel' })).toBeVisible();
+    await expect(welcome.locator('.pw-titlebar')).toContainText('New panel — Figure 1');
+    await welcome.getByTestId('welcome-kind-column').click();
+    await welcome.getByTestId('welcome-table-name').fill('Amplitudes');
+    await welcome.getByTestId('welcome-create').click();
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    await expect(page.getByTestId('data-grid')).toBeVisible();
+    expect(await listed(page)).toEqual({ figures: 1, tables: 1, graphs: 1 });
+    await expect(page).toHaveTitle('• Channel gating figures — Panelwise');
+  });
+
+  test('File ▸ Close Project asks about unsaved changes, leaves no project open and shows the window with its examples', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl', { plot: 'plot-ic50' });
+    await page.getByTestId('series-color-0').fill('#112233');
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(page.getByTestId('save-changes-dialog')).toBeVisible();
+    await page.getByTestId('save-changes-discard').click();
+
+    const welcome = welcomeWindow(page);
+    await expect(welcome).toBeVisible();
+    await expect(page.getByRole('dialog', { name: 'Welcome to Panelwise' })).toBeVisible();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
+    expect(await listed(page)).toEqual({ figures: 1, tables: 0, graphs: 0 });
+
+    // The examples open in the same window, and Back returns to the name.
+    await welcome.getByTestId('welcome-samples').click();
+    const examples = welcome.getByRole('listbox', { name: 'Examples' });
+    await expect(examples.getByRole('option')).toHaveCount(15);
+    await expect(welcome.getByTestId('welcome-project-name')).toHaveCount(0);
+    await welcome.getByTestId('welcome-back').click();
+    await expect(welcome.getByTestId('welcome-project-name')).toBeVisible();
+
+    // An example, chosen and confirmed, takes the empty project's place.
+    await welcome.getByTestId('welcome-samples').click();
+    await welcome.getByTestId('welcome-sample-roc-diagnostic').click();
+    await expect(welcome.getByTestId('welcome-sample-roc-diagnostic')).toHaveAttribute('aria-selected', 'true');
+    await expect(welcome.locator('.pw-sample-desc')).not.toBeEmpty();
+    await welcome.getByTestId('welcome-create').click();
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    expect((await listed(page)).tables).toBeGreaterThan(0);
+
+    // Closed again with nothing unsaved: no question. By keyboard: the first example has the
+    // keyboard, the arrows move down the list, and Enter opens the chosen one.
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(page.getByTestId('save-changes-dialog')).toHaveCount(0);
+    await expect(welcome).toBeVisible();
+    await welcome.getByTestId('welcome-samples').click();
+    await expect(examples.getByRole('option').first()).toBeFocused();
+    await page.keyboard.press('ArrowDown');
+    await expect(welcome.getByTestId('welcome-sample-pharma-michaelis-menten')).toHaveAttribute('aria-selected', 'true');
+    await expect(examples.locator('[aria-selected="true"]')).toHaveCount(1);
+    await page.keyboard.press('Enter');
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    await expect(page).toHaveTitle('Michaelis–Menten Enzyme Kinetics (Km / Vmax) — Panelwise');
+
+    // And the close button leaves the empty project on screen.
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(welcome).toBeVisible();
+    await welcome.getByTestId('welcome-close').click();
+    await expect(welcome).toBeHidden();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
+    await expect(page.getByTestId('figure-composer')).toBeVisible();
+  });
+});
+
+// ============================================================================
 // 8. 1024x700: clean chrome, corrupt import rejected, no live-bridge WebSocket
 // ============================================================================
 
@@ -913,8 +1071,7 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
   test.use({ viewport: { width: 1024, height: 700 } });
 
   test('keeps a clean layout at 1024x700 with the inspector as a drawer', async ({ page }) => {
-    await page.goto('/');
-    await waitForDagSettled(page);
+    await openSample(page, 'showcase-multipanel');
     await expectCleanChrome(page, '1024x700');
 
     // The inspector slides in from the toolbar's Inspector button and Escape puts it away.
@@ -946,22 +1103,27 @@ test.describe('1024x700 chrome, corrupt import guard and standalone web preview'
     await expect(page.getByTestId('status-not-saved')).toHaveCount(0);
   });
 
-  test('the desktop app shows a project file opened from Explorer, not the New project window over it', async ({ page }) => {
+  test('the desktop app shows a project file opened from Explorer, not the welcome window over it', async ({ page }) => {
     await openSample(page, 'dose-response-4pl');
     const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
     const bytes = [...fs.readFileSync((await saved.path())!)];
-    // The desktop app started by a person: files that came with the start are listed here.
+    // The desktop app started by a person, with nothing left from an earlier session: files that
+    // came with the start are listed here.
     await page.addInitScript((content) => {
+      localStorage.clear();
       Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
       const files = () => (sessionStorage.getItem('opened') ? [{ path: 'C:\\Data\\My cells.panelwise', name: 'My cells.panelwise' }] : []);
       const invoke = async (command: string) =>
         command === 'get_opened_files' ? files() : command === 'read_opened_file' ? new Uint8Array(content).buffer : null;
       (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
     }, bytes);
+    // No project is open: the welcome window shows.
     const welcome = page.getByTestId('welcome-dialog');
     await page.goto('/');
     await expect(welcome).toBeVisible();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
 
+    // The same start, with a file from Explorer: the file, and no window.
     await page.evaluate(() => sessionStorage.setItem('opened', 'yes'));
     await page.goto('/');
     await expect(page).toHaveTitle('My cells — Panelwise');

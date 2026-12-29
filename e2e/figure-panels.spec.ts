@@ -160,17 +160,34 @@ test.describe('panels on a figure', () => {
     expect(now.h).toBeCloseTo(25, 1);
     await shot(page, 'small');
 
-    // An exact size.
-    await page.getByLabel('Selected panel W (mm)').fill('42.5');
+    // An exact size, to a thousandth of a millimetre: kept and shown as typed.
+    await page.getByLabel('Selected panel W (mm)').fill('42.125');
     await page.getByLabel('Selected panel W (mm)').press('Enter');
-    await page.getByLabel('Selected panel H (mm)').fill('31');
+    await page.getByLabel('Selected panel H (mm)').fill('31.005');
     await page.getByLabel('Selected panel H (mm)').press('Enter');
     now = (await panels(page))[1];
-    expect([now.w, now.h]).toEqual([42.5, 31]);
+    expect([now.w, now.h]).toEqual([42.125, 31.005]);
+    await expect(page.getByLabel('Selected panel W (mm)')).toHaveValue('42.125');
+    await expect(page.getByLabel('Selected panel H (mm)')).toHaveValue('31.005');
+    await expect(page.getByTestId('composer-artboard')).toContainText('42.125×31.005mm');
 
     await page.getByTestId('composer-panel-properties').focus();
     for (let i = 0; i < 5; i++) await page.keyboard.press('Control+Z');
     expect(await panels(page)).toEqual(before);
+  });
+
+  test('a position typed to three decimals is kept and shown; a finer one is rounded to the third', async ({ page }) => {
+    await openFigure(page);
+    const b = (await panels(page))[1];
+    await page.getByTestId(`composer-panel-${b.id}`).click();
+    await page.getByLabel('Selected panel X (mm)').fill('90.375');
+    await page.getByLabel('Selected panel X (mm)').press('Enter');
+    await page.getByLabel('Selected panel Y (mm)').fill('6.12345');
+    await page.getByLabel('Selected panel Y (mm)').press('Enter');
+    const now = (await panels(page))[1];
+    expect([now.x, now.y]).toEqual([90.375, 6.123]);
+    await expect(page.getByLabel('Selected panel X (mm)')).toHaveValue('90.375');
+    await expect(page.getByLabel('Selected panel Y (mm)')).toHaveValue('6.123');
   });
 
   test('a picture keeps its shape while resized, and cropping it changes no other panel', async ({ page }) => {
@@ -245,7 +262,7 @@ test.describe('panels on a figure', () => {
     const d = (await panels(page))[2];
     await page.getByTestId(`composer-panel-${d.id}`).click();
     await page.getByTestId('composer-panel-properties').click();
-    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (71.3 × 55 mm)');
+    await expect(page.getByTestId('diagram-size')).toHaveText('At original size (71.307 × 54.996 mm)');
     const original = await drawn(page);
     expect(original.text[0]).toBeCloseTo(3, 2);
     expect(original.axes[0].line).toBeCloseTo(0.3, 2);
@@ -300,7 +317,8 @@ test.describe('panels on a figure', () => {
 
     // Kept sizes: the size shown and typed is the names', and the subscripts follow.
     await page.getByTestId('diagram-keep-sizes').check();
-    await expect(page.getByTestId('diagram-text-size')).toHaveValue('7');
+    // 2.469 mm in the file: the field says it to three decimals.
+    await expect(page.getByTestId('diagram-text-size')).toHaveValue('6.999');
     await page.getByTestId('diagram-text-size').fill('10');
     await page.getByTestId('diagram-text-size').press('Enter');
     expect(await labels()).toEqual([{ pt: 10, font: 'Arial' }, { pt: 7.1, font: 'Arial' }, { pt: 12.9, font: 'Times New Roman' }]);

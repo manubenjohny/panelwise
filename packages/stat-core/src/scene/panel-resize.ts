@@ -5,11 +5,13 @@
  *
  * Pure TypeScript, no DOM.
  */
-import type { DiagramPanelContent, LayoutPanel, LayoutSpec, PanelTitle, PlotSpec, SigCurveWorkspace } from '../schema/types.js';
+import type { DiagramPanelContent, DrawingPieceEdit, LayoutPanel, LayoutSpec, PanelTitle, PlotSpec, SigCurveWorkspace } from '../schema/types.js';
 import { clearLayoutTemplate, isArrangeablePanel } from './figure-layouts.js';
-import { figurePanelContentRect, figureTypography, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
+import { diagramBeforeEdits, figurePanelContentRect, figureTypography, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
+import { dashKind, findDrawingPiece, fittingDrawingEdits, pieceFingerprint, staleDrawingEdits } from './drawing-edits.js';
+import { multiplyMatrix2D } from './vector.js';
 import { panelPictureShape, resizePanelMovingOthers, type PanelShape } from './figure-squaring.js';
-import { drawingOtherFonts, drawingTextSizePt, drawingTextSizesPt, keptTextScale, type DrawingWindow } from './drawing-resize.js';
+import { drawingOtherFonts, drawingTextSizePt, drawingTextSizesPt, keptDrawingFit, keptTextScale, type DrawingWindow } from './drawing-resize.js';
 import { DEFAULT_TYPOGRAPHY } from './layout.js';
 
 type Assets = Pick<SigCurveWorkspace, 'assets'>;
@@ -20,7 +22,8 @@ export const PANEL_RESIZE_HANDLES: readonly PanelResizeHandle[] = ['nw', 'n', 'n
 /** The tallest page a panel can be dragged to make. */
 export const MAX_FIGURE_HEIGHT_MM = 240;
 
-const round = (v: number) => Math.round(v * 100) / 100;
+/** Sizes and positions are kept to a thousandth of a millimetre. */
+const round = (v: number) => Math.round(v * 1000) / 1000;
 
 /** Smallest useful size of a panel (mm): a graph needs room for its axes and their text. */
 export function minPanelSizeMm(panel: LayoutPanel): { widthMm: number; heightMm: number } {
@@ -253,6 +256,208 @@ export function panelKeptTextShare(layout: LayoutSpec, panel: LayoutPanel, ws: A
   if (!d) return null;
   const r = figurePanelContentRect(layout, panel);
   return keptTextScale(d, c.keepSizes, shownWindow(c, d.viewBox), r.w, r.h) / c.keepSizes.scale;
+}
+
+// ---------------------------------------------------------------------------
+// Single pieces of a drawing (see drawing-edits.ts)
+// ---------------------------------------------------------------------------
+
+const PT_PER_MM = 72 / 25.4;
+
+/**
+ * How large the drawing's own units are on the page (mm per unit): `sizes` for a piece's text
+ * size and line thickness, `x` and `y` for a move (one unit of an edit's `dx` / `dy`).
+ */
+export function drawingPieceScale(layout: LayoutSpec, panel: LayoutPanel, ws: Assets): { sizes: number; x: number; y: number } | null {
+  const c = panel.content;
+  if (c?.kind !== 'diagram') return null;
+  const d = resolveDiagramDrawing(ws, c);
+  if (!d) return null;
+  const r = figurePanelContentRect(layout, panel);
+  const win = shownWindow(c, d.viewBox);
+  if (!(win.w > 0 && win.h > 0 && r.w > 0 && r.h > 0)) return null;
+  if (c.fit === 'cover') {
+    const s = Math.max(r.w / win.w, r.h / win.h);
+    return { sizes: s, x: s, y: s };
+  }
+  if (c.keepSizes) {
+    const text = keptTextScale(d, c.keepSizes, win, r.w, r.h);
+    return { sizes: text, x: text, y: text };
+  }
+  if (c.fit === 'stretch') {
+    const x = r.w / win.w;
+    const y = r.h / win.h;
+    return { sizes: Math.sqrt(x * y), x, y };
+  }
+  const s = Math.min(r.w / win.w, r.h / win.h);
+  return { sizes: s, x: s, y: s };
+}
+
+/** One piece of a panel's drawing as it is now, with its sizes in points on the page. */
+export interface DrawingPieceInfo {
+  piece: string;
+  /** What the piece is in the file (goes into an edit, see `DrawingPieceEdit.was`). */
+  was: string;
+  type: 'path' | 'text' | 'image';
+  /** Points on the page per unit of the piece's own sizes (its font size, its line thickness). */
+  ptPerUnit: number;
+  text?: string;
+  fontSizePt?: number;
+  fontFamily?: string;
+  bold?: boolean;
+  italic?: boolean;
+  /** `#rrggbb`, `'none'`, or `'gradient'`. For a text: its color. */
+  fill?: string;
+  stroke?: string;
+  strokeWidthPt?: number;
+  dash?: 'solid' | 'dashed' | 'dotted' | 'other';
+  /** Has the figure page changed this piece? */
+  changed: boolean;
+}
+
+const paintName = (p: { type: string; color?: string } | null | undefined, none: string): string =>
+  !p ? none : p.type === 'solid' && p.color ? p.color.toLowerCase() : 'gradient';
+
+/** Pieces of a panel's drawing as they are now. Pieces that are not there (or were taken out) are left out. */
+export function describeDrawingPieces(layout: LayoutSpec, panel: LayoutPanel, ws: Assets, pieces: readonly string[]): DrawingPieceInfo[] {
+  const c = panel.content;
+  if (c?.kind !== 'diagram') return [];
+  const before = diagramBeforeEdits(ws, c);
+  const now = resolveDiagramDrawing(ws, c);
+  const scale = drawingPieceScale(layout, panel, ws);
+  if (!before || !now || !scale) return [];
+  const edited = new Set(fittingDrawingEdits(before, c.edits).map((e) => e.piece));
+  const out: DrawingPieceInfo[] = [];
+  for (const piece of pieces) {
+    const orig = findDrawingPiece(before, piece);
+    const found = findDrawingPiece(now, piece);
+    if (!orig || !found || found.item.type === 'group') continue;
+    const item = found.item;
+    const m = item.transform ? multiplyMatrix2D(found.within, item.transform) : found.within;
+    const ptPerUnit = Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) * scale.sizes * PT_PER_MM;
+    const info: DrawingPieceInfo = { piece, was: pieceFingerprint(orig.item), type: item.type, ptPerUnit, changed: edited.has(piece) };
+    if (item.type === 'text') {
+      info.text = item.text;
+      info.fontSizePt = item.fontSize * ptPerUnit;
+      info.fontFamily = item.fontFamily;
+      info.bold = item.fontWeight === 'bold';
+      info.italic = item.fontStyle === 'italic';
+      info.fill = item.fill === null ? 'none' : paintName(item.fill, '#000000');
+    } else if (item.type === 'path') {
+      info.fill = paintName(item.fill, 'none');
+      info.stroke = item.stroke && item.stroke.width > 0 ? paintName(item.stroke.paint, 'none') : 'none';
+      if (item.stroke && item.stroke.width > 0) {
+        info.strokeWidthPt = item.stroke.width * ptPerUnit;
+        info.dash = dashKind(item.stroke.dash, item.stroke.width);
+      }
+    }
+    out.push(info);
+  }
+  return out;
+}
+
+/** How many pieces of a panel's drawing were changed, and how many changes no longer fit it. */
+export function drawingEditCounts(panel: LayoutPanel, ws: Assets): { changed: number; stale: number } {
+  const c = panel.content;
+  if (c?.kind !== 'diagram' || !c.edits?.length) return { changed: 0, stale: 0 };
+  const before = diagramBeforeEdits(ws, c);
+  if (!before) return { changed: 0, stale: c.edits.length };
+  const stale = staleDrawingEdits(before, c.edits);
+  return { changed: c.edits.length - stale, stale };
+}
+
+/** A panel's drawing with other edits (the panel and everything else as they are). */
+export function setDrawingEdits(layout: LayoutSpec, panelId: string, edits: readonly DrawingPieceEdit[] | undefined): LayoutSpec {
+  const panel = layout.panels.find((p) => p.id === panelId);
+  if (panel?.content?.kind !== 'diagram') return layout;
+  const { edits: _old, ...rest } = panel.content;
+  void _old;
+  const content: DiagramPanelContent = edits?.length ? { ...rest, edits: [...edits] } : rest;
+  return { ...layout, panels: layout.panels.map((p) => (p.id === panelId ? { ...p, content } : p)) };
+}
+
+// ---------------------------------------------------------------------------
+// Stretching a drawing one way
+// ---------------------------------------------------------------------------
+
+/**
+ * What a side handle of a drawing's panel starts from: the panel's box drawn tight around the
+ * drawing as it is shown now, the drawing set to fill its panel with its text, lines and
+ * symbols kept at the size they are drawn at now, and the smallest box in which they still are.
+ * Dragging the handle then stretches the plot one way and nothing else. Null for a panel that
+ * is not a drawing, or a drawing that fills its panel cropped.
+ */
+export function drawingStretchStart(
+  layout: LayoutSpec,
+  panel: LayoutPanel,
+  ws: Assets,
+): { box: PanelBox; content: DiagramPanelContent; min: { widthMm: number; heightMm: number } } | null {
+  const c = panel.content;
+  if (c?.kind !== 'diagram' || c.fit === 'cover' || panel.unplaced) return null;
+  const d = resolveDiagramDrawing(ws, c);
+  if (!d) return null;
+  const r = figurePanelContentRect(layout, panel);
+  const win = shownWindow(c, d.viewBox);
+  if (!(win.w > 0 && win.h > 0 && r.w > 0 && r.h > 0)) return null;
+  const stretched = c.fit === 'stretch';
+  // Not kept so far: the size the drawing is at now is the one to keep.
+  const keep = c.keepSizes ?? { scale: Math.min(r.w / win.w, r.h / win.h) };
+  const fit = keptDrawingFit(d, keep, win, r.w, r.h, stretched);
+  if (!fit) return null;
+  const strip = panel.heightMm - r.h;
+  const w = stretched ? panel.widthMm : Math.min(panel.widthMm, fit.widthMm);
+  const h = stretched ? panel.heightMm : Math.min(panel.heightMm, strip + fit.heightMm);
+  const least = minPanelSizeMm(panel);
+  return {
+    box: { xMm: panel.xMm, yMm: panel.yMm, widthMm: round(w), heightMm: round(h) },
+    content: { ...c, fit: 'stretch', keepSizes: keep },
+    min: { widthMm: Math.min(w, Math.max(least.widthMm, fit.minW)), heightMm: Math.min(h, Math.max(least.heightMm, strip + fit.minH)) },
+  };
+}
+
+/**
+ * The shape a stretched drawing's panel keeps while a corner is dragged: its plot grows the same
+ * share both ways from where it is now, so the stretch stays. Null for any other panel.
+ */
+export function stretchedDrawingShape(layout: LayoutSpec, panel: LayoutPanel, ws: Assets): ShapeAt | null {
+  const c = panel.content;
+  if (c?.kind !== 'diagram' || c.fit !== 'stretch') return null;
+  const r = figurePanelContentRect(layout, panel);
+  if (!(r.w > 0 && r.h > 0)) return null;
+  const strip = panel.heightMm - r.h;
+  const d = c.keepSizes ? resolveDiagramDrawing(ws, c) : null;
+  const fit = d && c.keepSizes ? keptDrawingFit(d, c.keepSizes, shownWindow(c, d.viewBox), r.w, r.h, true) : null;
+  const plotW = fit ? r.w - fit.fixedW : 0;
+  const plotH = fit ? r.h - fit.fixedH : 0;
+  const shape: PanelShape =
+    fit && plotW > 0.5 && plotH > 0.5
+      ? { k: plotH / plotW, c: strip + fit.fixedH - (plotH / plotW) * fit.fixedW }
+      : { k: r.h / r.w, c: strip };
+  return () => shape;
+}
+
+/** Is this panel's drawing stretched one way (it fills a panel of another shape than its own)? */
+export function isStretchedDrawing(layout: LayoutSpec, panel: LayoutPanel, ws: Assets): boolean {
+  const c = panel.content;
+  if (c?.kind !== 'diagram' || c.fit !== 'stretch') return false;
+  const whole = panelPictureShape(layout, { ...panel, content: { ...c, fit: 'contain' } }, ws);
+  return whole ? Math.abs(whole.k * panel.widthMm + whole.c - panel.heightMm) > 0.1 : false;
+}
+
+/**
+ * Give a stretched drawing its own proportions back: it keeps its width, its panel takes the
+ * height that fits it and what is below moves. Text, lines and symbols stay as they are.
+ */
+export function unstretchDrawing(layout: LayoutSpec, panelId: string, ws: Assets): LayoutSpec {
+  const panel = layout.panels.find((p) => p.id === panelId);
+  if (panel?.content?.kind !== 'diagram' || panel.content.fit !== 'stretch') return layout;
+  const next: LayoutPanel = { ...panel, content: { ...panel.content, fit: 'contain' } };
+  const after = { ...layout, panels: layout.panels.map((p) => (p.id === panelId ? next : p)) };
+  const shape = panelPictureShape(after, next, ws);
+  if (!shape || panel.unplaced || layout.template) return after;
+  const h = shape.k * panel.widthMm + shape.c;
+  if (!(h > 4) || Math.abs(h - panel.heightMm) < 0.05) return after;
+  return resizePanelMovingOthers(after, panelId, panel.widthMm, h);
 }
 
 /** Turn keeping sizes on, off or to another size; the panel keeps its width and fits the drawing. */

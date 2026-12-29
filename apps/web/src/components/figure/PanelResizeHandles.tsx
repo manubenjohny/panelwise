@@ -21,10 +21,13 @@ export function PanelResizeHandles({
   box,
   panelId,
   onStart,
+  stretchSides = false,
 }: {
   box: { xMm: number; yMm: number; widthMm: number; heightMm: number };
   panelId: string;
   onStart: (ev: PointerEvent<SVGElement>, handle: PanelResizeHandle) => void;
+  /** A drawing: its sides stretch it one way, its corners keep its shape. */
+  stretchSides?: boolean;
 }) {
   const { xMm: x, yMm: y, widthMm: w, heightMm: h } = box;
   // A small panel keeps room in its middle for moving it.
@@ -47,7 +50,9 @@ export function PanelResizeHandles({
         };
         if (handle.length === 2) {
           return (
-            <rect key={handle} {...common} x={cx - corner / 2} y={cy - corner / 2} width={corner} height={corner} rx={0.4} fill="#ffffff" stroke="var(--accent)" strokeWidth={0.45} />
+            <rect key={handle} {...common} x={cx - corner / 2} y={cy - corner / 2} width={corner} height={corner} rx={0.4} fill="#ffffff" stroke="var(--accent)" strokeWidth={0.45}>
+              {stretchSides && <title>Drag to make the drawing larger or smaller in its shape</title>}
+            </rect>
           );
         }
         const along = handle === 'n' || handle === 's';
@@ -63,7 +68,9 @@ export function PanelResizeHandles({
               height={along ? thick : h}
               fill="transparent"
               stroke="none"
-            />
+            >
+              {stretchSides && <title>{along ? 'Drag to stretch the drawing up or down; text, lines and symbols keep their size' : 'Drag to stretch the drawing sideways; text, lines and symbols keep their size'}</title>}
+            </rect>
             <rect
               x={cx - (along ? pill : 1) / 2}
               y={cy - (along ? 1 : pill) / 2}

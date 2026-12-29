@@ -17,7 +17,7 @@ import {
   type LayoutSpec,
   type MoleculePanelContent,
 } from '@sigcurve/stat-core';
-import { Check, NumberInput, Row, TextInput } from './panelFields';
+import { Check, NumberInput, Row, TextInput, upTo3 } from './panelFields';
 import { FormulaText } from './StructureDialog';
 
 export interface MoleculeFieldsProps {
@@ -59,7 +59,7 @@ export function MoleculeFields({ layout, panel, content: c, onContent, onEdit, o
     if (inset) {
       const { bondLengthMm: _old, ...rest } = c;
       void _old;
-      onContent(Math.abs(mm - standard) < 0.005 ? rest : { ...rest, bondLengthMm: Math.round(mm * 100) / 100 }, summary);
+      onContent(Math.abs(mm - standard) < 0.005 ? rest : { ...rest, bondLengthMm: upTo3(mm) }, summary);
       return;
     }
     onLayout?.((l) => sizeMoleculePanelsToBondLength(l, ids, mm), summary);
@@ -122,7 +122,7 @@ export function MoleculeFields({ layout, panel, content: c, onContent, onEdit, o
       />
       <Row label="Bonds (mm)">
         <NumberInput
-          value={Math.round(target * 100) / 100}
+          value={upTo3(target)}
           min={1.5}
           max={20}
           step={0.1}

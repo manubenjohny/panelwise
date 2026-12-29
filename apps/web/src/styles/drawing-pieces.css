@@ -1,0 +1,201 @@
+/* Picking and changing single pieces of a drawing on the figure page (DrawingPieceEditor). */
+
+.dp-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  cursor: default;
+  touch-action: none;
+}
+
+.dp-veil {
+  position: absolute;
+  background: rgba(255, 255, 255, 0.62);
+  pointer-events: none;
+}
+
+.dp-frame {
+  position: absolute;
+  border: 1px solid var(--accent);
+  pointer-events: none;
+}
+
+.dp-box {
+  position: absolute;
+  border: 1px solid var(--accent);
+  border-radius: 1px;
+  pointer-events: none;
+}
+
+.dp-box.hover {
+  border-style: dashed;
+  opacity: 0.75;
+}
+
+.dp-marquee {
+  position: absolute;
+  border: 1px dashed var(--accent);
+  background: rgba(29, 78, 216, 0.06);
+  pointer-events: none;
+}
+
+.dp-bar {
+  position: absolute;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  max-width: min(640px, 96vw);
+  min-height: 34px;
+  padding: 5px 8px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md, 6px);
+  background: var(--elev, #ffffff);
+  color: var(--ink, #111114);
+  box-shadow: 0 4px 16px rgba(17, 17, 20, 0.14);
+  font-family: var(--font-ui, system-ui, sans-serif);
+  font-size: 12px;
+  line-height: 1.2;
+  user-select: none;
+  white-space: nowrap;
+}
+
+.dp-hint,
+.dp-count {
+  color: var(--mute);
+}
+
+.dp-count {
+  font-variant-numeric: tabular-nums;
+}
+
+.dp-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.dp-field .sc-input {
+  width: 58px;
+  height: 24px;
+}
+
+.dp-field.wide .sc-input {
+  width: 190px;
+}
+
+.dp-toggle {
+  width: 24px;
+  height: 24px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dp-toggle.on {
+  border-color: var(--accent);
+  background: rgba(29, 78, 216, 0.1);
+}
+
+.dp-color {
+  position: relative;
+  display: inline-flex;
+}
+
+.dp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 24px;
+  padding: 0 7px 0 5px;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dp-chip-color {
+  width: 13px;
+  height: 13px;
+  border: 1px solid rgba(17, 17, 20, 0.25);
+  border-radius: 2px;
+}
+
+.dp-chip-color.none {
+  background: linear-gradient(to top right, transparent 44%, #c92a2a 46%, #c92a2a 54%, transparent 56%);
+}
+
+.dp-swatches {
+  position: absolute;
+  top: calc(100% + 5px);
+  left: 0;
+  z-index: 2;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  border: 1px solid var(--edge);
+  border-radius: var(--radius-md, 6px);
+  background: var(--elev, #ffffff);
+  box-shadow: 0 4px 16px rgba(17, 17, 20, 0.14);
+}
+
+.dp-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(17, 17, 20, 0.25);
+  border-radius: 3px;
+  cursor: pointer;
+}
+
+.dp-swatch.on {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+.dp-custom {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid var(--edge);
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.dp-seg {
+  display: inline-flex;
+  border: 1px solid var(--edge);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.dp-seg button {
+  height: 22px;
+  padding: 0 7px;
+  border: 0;
+  border-left: 1px solid var(--edge);
+  background: transparent;
+  color: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.dp-seg button:first-child {
+  border-left: 0;
+}
+
+.dp-seg button.on {
+  background: rgba(29, 78, 216, 0.1);
+}
+
+.dp-done {
+  margin-left: auto;
+}

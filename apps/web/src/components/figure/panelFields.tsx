@@ -41,6 +41,9 @@ export function Row({ label, children }: { label: string; children: React.ReactN
   );
 }
 
+/** A size or position as it is kept and shown: to three decimals, without zeros at its end. */
+export const upTo3 = (v: number): number => Math.round(v * 1000) / 1000;
+
 export function NumberInput({
   value,
   onCommit,

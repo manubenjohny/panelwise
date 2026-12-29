@@ -39,10 +39,15 @@ export interface SvgRenderOptions {
    * `blob:` URL for a large picture). Return undefined to keep the embedded data URI.
    */
   resolveImageHref?: (picture: Pick<SceneImageNode, 'href'>) => string | undefined;
+  /**
+   * Interactive previews only: for the drawings this says yes to, every path, text and picture
+   * of the drawing says which piece it is (`data-piece`), so it can be picked on screen.
+   */
+  pieceIds?: (drawing: { id?: string }) => boolean;
 }
 
-type ResolvedSvgOptions = Required<Omit<SvgRenderOptions, 'resolveImageHref'>> &
-  Pick<SvgRenderOptions, 'resolveImageHref'>;
+type ResolvedSvgOptions = Required<Omit<SvgRenderOptions, 'resolveImageHref' | 'pieceIds'>> &
+  Pick<SvgRenderOptions, 'resolveImageHref' | 'pieceIds'>;
 
 interface SvgRenderContext {
   imageSeq: number;
@@ -316,7 +321,7 @@ function renderNode(
     case 'vector': {
       ctx.imageSeq += 1;
       const prefix = `${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'vec'}-v${ctx.imageSeq}`;
-      return vectorNodeToSvg(node, { idPrefix: prefix, indent, resolveImageHref: opts.resolveImageHref });
+      return vectorNodeToSvg(node, { idPrefix: prefix, indent, resolveImageHref: opts.resolveImageHref, pieceIds: opts.pieceIds?.(node) === true });
     }
     case 'group': {
       const attrs: string[] = [];
@@ -357,6 +362,7 @@ export function renderSceneToSvg(doc: SceneDocument, options: SvgRenderOptions =
     svgClassName: options.svgClassName ?? '',
     includeEmptyLayers: options.includeEmptyLayers ?? false,
     resolveImageHref: options.resolveImageHref,
+    pieceIds: options.pieceIds,
   };
   const ctx: SvgRenderContext = { imageSeq: 0 };
   const xlinkNs = sceneHasImages(doc) ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : '';

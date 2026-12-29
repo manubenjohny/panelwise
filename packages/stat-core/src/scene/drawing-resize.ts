@@ -807,6 +807,43 @@ export function drawingStretch(drawing: VectorDrawing, keep: KeepDrawingSizes, w
   return { flexW, flexH, fixedW: win.w - flexW, fixedH: win.h - flexH };
 }
 
+/**
+ * How a drawing that keeps its sizes fills a box: `text` is the size of its text, lines and
+ * symbols (mm per unit), `plotX` and `plotY` that of its plot each way (the same unless
+ * `stretch`). `minW` and `minH` are the smallest box in which its text is still at `text`.
+ */
+export interface KeptDrawingFit {
+  text: number;
+  plotX: number;
+  plotY: number;
+  widthMm: number;
+  heightMm: number;
+  fixedW: number;
+  fixedH: number;
+  minW: number;
+  minH: number;
+}
+
+export function keptDrawingFit(drawing: VectorDrawing, keep: KeepDrawingSizes, win: DrawingWindow, boxW: number, boxH: number, stretch = false): KeptDrawingFit | null {
+  if (!(win.w > 0 && win.h > 0 && boxW > 0 && boxH > 0 && keep.scale > 0)) return null;
+  const s = drawingStretch(drawing, keep, win);
+  const text = keptTextScale(drawing, keep, win, boxW, boxH);
+  let plotX = (boxW - text * s.fixedW) / s.flexW;
+  let plotY = (boxH - text * s.fixedH) / s.flexH;
+  if (!stretch) plotX = plotY = Math.min(plotX, plotY);
+  return {
+    text,
+    plotX,
+    plotY,
+    widthMm: text * s.fixedW + plotX * s.flexW,
+    heightMm: text * s.fixedH + plotY * s.flexH,
+    fixedW: text * s.fixedW,
+    fixedH: text * s.fixedH,
+    minW: text * (s.fixedW + MIN_PLOT_SCALE * s.flexW),
+    minH: text * (s.fixedH + MIN_PLOT_SCALE * s.flexH),
+  };
+}
+
 /** Millimetres per unit at which text is drawn in a box: the kept size, or less when it is too small. */
 export function keptTextScale(drawing: VectorDrawing, keep: KeepDrawingSizes, win: DrawingWindow, boxW: number, boxH: number): number {
   const s = drawingStretch(drawing, keep, win);
@@ -1018,17 +1055,12 @@ export function resizeDrawingKeepingSizes(
   boxH: number,
   stretch = false,
 ): { drawing: VectorDrawing; widthMm: number; heightMm: number; plotScale: number; textScale: number } | null {
-  if (!(win.w > 0 && win.h > 0 && boxW > 0 && boxH > 0 && keep.scale > 0)) return null;
+  const fit = keptDrawingFit(drawing, keep, win, boxW, boxH, stretch);
+  if (!fit) return null;
   const a = analysisOf(drawing, keep);
-  const s = drawingStretch(drawing, keep, win);
-  const own = keptTextScale(drawing, keep, win, boxW, boxH);
-  let gx = (boxW - own * s.fixedW) / s.flexW;
-  let gy = (boxH - own * s.fixedH) / s.flexH;
-  if (!stretch) gx = gy = Math.min(gx, gy);
+  const { text: own, plotX: gx, plotY: gy, widthMm, heightMm } = fit;
   const fx = axisMap(a.bandsX, win.x, win.w, gx, own);
   const fy = axisMap(a.bandsY, win.y, win.h, gy, own);
-  const widthMm = own * s.fixedW + gx * s.flexW;
-  const heightMm = own * s.fixedH + gy * s.flexH;
 
   const placed = new Map<Anchor, [number, number]>();
   /** Where the centre of a block goes along one axis. */

@@ -1,4 +1,7 @@
-/* Welcome / new manuscript dialog: "What did you measure?" cards, then values and names. */
+/*
+ * The welcome window (a name, one button, a short list) and the New panel window
+ * ("What did you measure?" cards, then values and names).
+ */
 
 .pw-window.pw-window-v2 {
   width: min(980px, 96vw);
@@ -139,4 +142,279 @@
 [data-theme='dark'] .pw-kind.active,
 .dark .pw-kind.active {
   box-shadow: inset 0 0 0 1px var(--accent);
+}
+
+/* ------------------------------------------------------------------ Welcome window --
+ * Small and plain: ink and grey, with the accent on the one main button and on the chosen
+ * example. Unlike the white windows above it follows the light and the dark theme. */
+
+.pw-window.pw-start {
+  width: min(520px, 94vw);
+  height: auto;
+  max-height: 92vh;
+  background: var(--elev);
+  color: var(--text);
+  border-color: var(--soft);
+}
+/* The list of examples: one height, whatever the length of the description under it. */
+.pw-window.pw-start[data-view='examples'] {
+  height: min(620px, 92vh);
+}
+.pw-start .pw-titlebar {
+  color: var(--text);
+  border-bottom-color: var(--line);
+}
+.pw-start .pw-close {
+  color: var(--mute);
+}
+.pw-start .pw-close:hover {
+  color: #fff;
+}
+
+.pw-start-body {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  min-height: 0;
+  padding: 22px 24px 16px;
+  overflow-y: auto;
+}
+
+.pw-start .pw-brand {
+  padding: 0;
+}
+.pw-start .pw-brand-name {
+  font-size: 22px;
+  line-height: 24px;
+  color: var(--ink);
+}
+.pw-start .pw-brand-version {
+  margin-top: 2px;
+  font-size: 12px;
+  color: var(--mute);
+  opacity: 1;
+}
+
+.pw-start-new {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.pw-start-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pw-start-name-row {
+  display: flex;
+  gap: 8px;
+}
+.pw-start .pw-input {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border-color: var(--soft);
+  background: var(--elev);
+  color: var(--ink);
+}
+.pw-start .pw-input:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
+.pw-start .pw-hint {
+  margin: 0;
+  color: var(--mute);
+}
+
+.pw-start .pw-btn {
+  border-color: var(--soft);
+  background: var(--elev);
+  color: var(--text);
+  white-space: nowrap;
+  cursor: pointer;
+}
+.pw-start .pw-btn:hover {
+  background: var(--hover-bg);
+}
+.pw-start .pw-btn-primary {
+  border: 1px solid var(--accent);
+  background: var(--accent);
+  color: var(--inverse);
+  font-weight: 600;
+}
+.pw-start .pw-btn-primary:hover {
+  background: color-mix(in srgb, var(--accent) 88%, #000000);
+  border-color: color-mix(in srgb, var(--accent) 88%, #000000);
+}
+.pw-start :is(.pw-btn, .pw-start-row, .pw-sample, .pw-close):focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+/* Open…, Import from Excel…, Examples, Quick guide: a name and a few words each. */
+.pw-start-list {
+  display: flex;
+  flex-direction: column;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+.pw-start-row {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: calc(100% + 16px);
+  min-height: 32px;
+  margin: 0 -8px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pw-start-row:hover {
+  background: var(--hover-bg);
+}
+.pw-start-row-name {
+  flex: 0 0 150px;
+  font-weight: 500;
+}
+.pw-start-row-hint {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--mute);
+}
+.pw-start-row-more {
+  color: var(--mute);
+}
+
+/* The examples, in the same window. */
+.pw-start-examples {
+  flex: 1;
+  gap: 10px;
+  padding-top: 16px;
+  overflow: hidden;
+}
+.pw-start .pw-lede {
+  margin: 0;
+  color: var(--mute);
+}
+.pw-start .pw-sample-list {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  overflow-y: auto;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+}
+.pw-start .pw-sample-cat {
+  padding-left: 2px;
+  color: var(--mute);
+}
+.pw-start .pw-sample {
+  max-width: none;
+  color: var(--ink);
+  cursor: pointer;
+}
+.pw-start .pw-sample:hover {
+  background: var(--hover-bg);
+}
+.pw-start .pw-sample.active {
+  background: var(--active);
+  color: var(--ink);
+  box-shadow: inset 3px 0 0 var(--accent);
+}
+.pw-start .pw-sample-desc {
+  min-height: 52px;
+  margin: 0;
+  border-left-color: var(--soft);
+  background: var(--subtle-bg);
+  color: var(--text);
+}
+.pw-start .pw-footer {
+  background: var(--panel);
+  border-top-color: var(--line);
+}
+.pw-start .pw-start-back {
+  min-width: 0;
+}
+
+@media (max-width: 480px) {
+  .pw-start-name-row {
+    flex-direction: column;
+  }
+  .pw-start-row-name {
+    flex-basis: 128px;
+  }
+}
+
+/* ----------------------------------------------------- The first panel of a figure --
+ * EmptyFigureHint, over the empty page of a figure. Mount it in the figure page as the last
+ * child of .sc-composer-board-wrap (after the page, which the rulers offset by 20 px), while
+ * the figure has no panel. Only its buttons take the pointer, so the page under it still takes
+ * a dropped file. */
+
+.pw-first-panel {
+  position: absolute;
+  inset: 20px 0 0 20px;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  pointer-events: none;
+}
+.pw-first-panel-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  flex: 0 0 auto;
+  width: 470px;
+  max-width: 92vw;
+  padding: 14px 16px;
+  border: 1px solid var(--edge);
+  border-radius: 6px;
+  background: var(--elev);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+  font-size: 12px;
+  line-height: 17px;
+  text-align: left;
+}
+.pw-first-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+}
+.pw-first-panel-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.pw-first-panel :is(.sc-btn, .pw-first-panel-link) {
+  pointer-events: auto;
+}
+.pw-first-panel-note {
+  margin: 0;
+  color: var(--mute);
+}
+.pw-first-panel-link {
+  appearance: none;
+  margin-right: 10px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  font: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pw-first-panel-link:hover {
+  color: var(--accent);
 }

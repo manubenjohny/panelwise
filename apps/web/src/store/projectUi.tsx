@@ -1,6 +1,6 @@
 /**
  * Project-level UI state shared by the menu bar, ribbon, navigator and sheet tabs:
- * the Prism-style Welcome / New Panel dialog, File ▸ New / Open / Save actions with a
+ * the welcome window and the New panel window, File ▸ New / Open / Save / Close actions with a
  * "Save changes?" guard, and Ctrl+N / Ctrl+O / Ctrl+S shortcuts.
  */
 import {
@@ -31,9 +31,15 @@ import {
   type SheetKind,
 } from './projectTree';
 import { pictureSize, unusedPictures } from './fluorescence';
+import { latestChangesKeptAtStart } from './backupStore';
+import { projectIsOpen, shouldShowWelcomeAtStartup } from './projectStart';
 import { useStudio } from './workspaceStore';
 import { requestFigurePicture, type FigurePictureKind } from './figurePicture';
 
+/**
+ * 'startup' and 'project' are the welcome window (no project is open, or File ▸ New Project…);
+ * 'panel' is the window that asks what a new panel holds.
+ */
 export type WelcomeMode = 'startup' | 'project' | 'panel';
 export type WelcomeTab = 'create' | 'samples';
 
@@ -41,36 +47,10 @@ export interface WelcomeState {
   mode: WelcomeMode;
   /** Target figure when mode === 'panel' (null = new figure). */
   layoutId: string | null;
+  /** 'samples' opens the welcome window on its list of examples. */
   tab: WelcomeTab;
   /** True when the user already answered "Save changes?" before this dialog opened. */
   guarded?: boolean;
-}
-
-const STORAGE_WELCOME_KEY = 'sigcurve:welcome-at-startup:v1';
-
-export function getWelcomeAtStartup(): boolean {
-  try {
-    return window.localStorage.getItem(STORAGE_WELCOME_KEY) !== 'false';
-  } catch {
-    return true;
-  }
-}
-
-export function setWelcomeAtStartup(on: boolean): void {
-  try {
-    window.localStorage.setItem(STORAGE_WELCOME_KEY, on ? 'true' : 'false');
-  } catch {
-    // ignore
-  }
-}
-
-function shouldShowWelcomeOnLaunch(): boolean {
-  if (typeof window === 'undefined') return false;
-  if (typeof navigator !== 'undefined' && navigator.webdriver) return false;
-  const params = new URLSearchParams(window.location.search);
-  if (['fixture', 'embed', 'plot', 'layout', 'handoff'].some((k) => params.has(k))) return false;
-  if (window.location.hash.includes('handoff=')) return false;
-  return getWelcomeAtStartup();
 }
 
 type GuardChoice = 'save' | 'discard' | 'cancel';
@@ -100,7 +80,7 @@ export interface ProjectUiValue {
   addPicture: (layoutId?: string | null, kind?: FigurePictureKind) => void;
   /** Run `action` after offering to save unsaved changes. */
   guardUnsaved: (action: () => void) => void;
-  /** Jump to a linked sheet of the current panel (Prism's "go to linked sheet"). */
+  /** Jump to a linked sheet of the current panel. */
   goToSheet: (sheet: SheetKind) => void;
   activeSheet: SheetKind;
 
@@ -136,12 +116,23 @@ export function ProjectUiProvider({
 
   const projectTitle = projectDisplayName(s.projectFileName, s.workspace);
 
+  // At start-up the welcome window shows only when no project is open. The last project comes
+  // back with the first render (it is read from storage as the store is made), so what is open
+  // is known here.
   useEffect(() => {
-    if (disableStartupWelcome) return;
-    if (shouldShowWelcomeOnLaunch()) setWelcome({ mode: 'startup', layoutId: null, tab: 'create' });
+    if (disableStartupWelcome || typeof window === 'undefined') return;
+    const cur = sRef.current;
+    const show = shouldShowWelcomeAtStartup({
+      hasOpenProject: projectIsOpen(cur.workspace, cur.projectFileName),
+      search: window.location.search,
+      hash: window.location.hash,
+      webdriver: typeof navigator !== 'undefined' && Boolean(navigator.webdriver),
+      latestChangesKept: latestChangesKeptAtStart(),
+    });
+    if (show) setWelcome({ mode: 'startup', layoutId: null, tab: 'create' });
   }, [disableStartupWelcome]);
 
-  // A project file double-clicked in Explorer shows itself, not the New project window over it.
+  // A project file double-clicked in Explorer shows itself, not the welcome window over it.
   useEffect(() => {
     if (s.outsideOpens > 0) setWelcome(null);
   }, [s.outsideOpens]);
@@ -258,8 +249,13 @@ export function ProjectUiProvider({
     })().catch((err) => sRef.current.notify(`Could not open the file: ${err instanceof Error ? err.message : String(err)}`));
   }, []);
 
+  // Closing leaves no project open: an empty one on screen, and the welcome window over it.
   const closeProject = useCallback(() => {
-    guardUnsaved(() => setWelcome({ mode: 'startup', layoutId: null, tab: 'create', guarded: true }));
+    guardUnsaved(() => {
+      const cur = sRef.current;
+      if (projectIsOpen(cur.workspace, cur.projectFileName)) cur.closeProject();
+      setWelcome({ mode: 'startup', layoutId: null, tab: 'create', guarded: true });
+    });
   }, [guardUnsaved]);
 
   const openSample = useCallback(

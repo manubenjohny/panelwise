@@ -395,6 +395,14 @@ function parseFlag(v: string | null): number | null {
 /** The flag as it was when Panelwise started (read before this session's first autosave). */
 const FLAG_AT_START = parseFlag(readFlag());
 
+/**
+ * At this start, the last session's newest changes were in Earlier versions and not in the quick
+ * autosave: the note on the page offers them, so nothing may cover it.
+ */
+export function latestChangesKeptAtStart(): boolean {
+  return FLAG_AT_START !== null && !isEmbed();
+}
+
 let rescue: Promise<BackupMeta | null> | null = null;
 
 /**

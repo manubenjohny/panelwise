@@ -15,7 +15,6 @@ import {
   buildPlotScene,
   createDefaultLayoutSpec,
   createDefaultPlotSpec,
-  createEmptyWorkspace,
   evaluateWorkspace,
   proposeFigureCritique,
   type AnalysisNode,
@@ -99,7 +98,8 @@ import {
 } from './importers';
 import { graphInContext, panelDisplayLabel, panelLetter, panelLetterIn, placeNextPanel, type PanelRef } from './projectTree';
 import { renameColumnIn } from './tableClipboard';
-import { askBeforeReplacing, isProjectFileName, setProjectOrigin, type ProjectOrigin } from './projectFile';
+import { askBeforeReplacing, isProjectFileName, projectDisplayName, setProjectOrigin, type ProjectOrigin } from './projectFile';
+import { buildEmptyProject, projectIsOpen, UNTITLED_PROJECT } from './projectStart';
 import { openNonlinearFitDialog } from './fitModels';
 import { applyOutlierOutputs, outlierOutputsMayChange } from './outlierActions';
 import { isTraceImportFile, openTraceImport } from './traceUi';
@@ -171,12 +171,15 @@ export interface CreateTableOptions {
   subcolumnFormat?: Exclude<SubcolumnFormat, 'mean_ci_n'>;
 }
 
-/** A new Prism-style panel: one data table + its linked graph, placed in a figure. */
+/** A new panel: one data table and its linked graph, placed in a figure. */
 export interface NewPanelSpec {
   kind: TableKind;
   tableName?: string;
   tableOptions?: CreateTableOptions;
 }
+
+/** A new project. Without a `kind` it is empty: one figure, no panel, no data table. */
+export type NewProjectSpec = Partial<NewPanelSpec> & { projectName?: string };
 
 /** A spreadsheet waiting in the Import Excel dialog. */
 export interface ExcelImportSession {
@@ -1635,7 +1638,9 @@ export interface StudioContextValue {
   // Project → Figures → Panels → Source data
   panelContext: PanelRef | null;
   setPanelContext: (ref: PanelRef | null) => void;
-  newProject: (spec: NewPanelSpec & { projectName?: string }) => void;
+  newProject: (spec?: NewProjectSpec) => void;
+  /** File ▸ Close Project: an empty project takes the open one's place (Undo brings it back). */
+  closeProject: () => void;
   addFigure: (name?: string) => LayoutSpec;
   addPanel: (layoutId: string | null, spec: NewPanelSpec) => void;
   addPlotToFigure: (layoutId: string, plotId: string) => void;
@@ -1747,18 +1752,13 @@ interface InitialWorkspaceLoad {
   };
   /** Said once at start-up when the saved project could not be opened exactly as saved. */
   notice?: string;
+  /** The last session's project came back (and with it the name of its file). */
+  restored?: boolean;
 }
 
-/** Anything worth reopening: data, recordings, graphs, figure panels or pictures. */
-function workspaceHasContent(ws: SigCurveWorkspace): boolean {
-  return (
-    ws.tables.length > 0 ||
-    ws.plots.length > 0 ||
-    (ws.traceSets?.length ?? 0) > 0 ||
-    (ws.cytometrySets?.length ?? 0) > 0 ||
-    (ws.assets?.length ?? 0) > 0 ||
-    ws.layouts.some((l) => l.panels.length > 0)
-  );
+/** A start with no project to reopen: an empty one, and the welcome window over it (see projectUi). */
+function startWithNoProject(name?: string): InitialWorkspaceLoad {
+  return { workspace: buildEmptyProject(name), fixtureId: 'custom' };
 }
 
 function loadInitialWorkspace(): InitialWorkspaceLoad {
@@ -1814,13 +1814,14 @@ function loadInitialWorkspaceWithoutHandoff(
       // Never swap the person's project for the example because one setting fails a check:
       // reset only what cannot be read, keep the project as saved, and say what changed.
       const parsed = safeDeserializeWorkspaceWithRepair(saved);
-      if (parsed.success && workspaceHasContent(parsed.data)) {
-        if (parsed.repairs.length === 0) return { workspace: parsed.data, fixtureId: 'custom' };
+      if (parsed.success && projectIsOpen(parsed.data, readStorage(STORAGE_PROJECT_FILE_KEY))) {
+        if (parsed.repairs.length === 0) return { workspace: parsed.data, fixtureId: 'custom', restored: true };
         writeStorage(STORAGE_WS_BEFORE_REPAIR_KEY, saved);
         void saveRawBackup(saved, 'Before: start-up repair');
         return {
           workspace: parsed.data,
           fixtureId: 'custom',
+          restored: true,
           notice: `Your project reopened, but ${describeWorkspaceRepairs(parsed.repairs).replace(/^./, (c) => c.toLowerCase())} A copy of the project as saved was kept.`,
         };
       }
@@ -1828,14 +1829,17 @@ function loadInitialWorkspaceWithoutHandoff(
         writeStorage(STORAGE_WS_BEFORE_REPAIR_KEY, saved);
         void saveRawBackup(saved, 'Before: start-up (the project could not be read)');
         return {
-          workspace: buildStudioFixture('showcase-multipanel'),
-          fixtureId: 'showcase-multipanel',
-          notice: 'Your saved project could not be read, so the example project is open. A copy of it as saved was kept.',
+          ...startWithNoProject(),
+          notice: 'Your saved project could not be read, so an empty project is open. A copy of it as saved was kept.',
         };
       }
+      // Nothing in it and no file: no project is open. An empty project keeps the name it was given.
+      if (parsed.repairs.length === 0 && parsed.data.layouts.length > 0) return { workspace: parsed.data, fixtureId: 'custom' };
+      return startWithNoProject(parsed.data.name);
     }
   }
-  return { workspace: buildStudioFixture('showcase-multipanel'), fixtureId: 'showcase-multipanel' };
+  // A first run, or a start in an embedded view with no example asked for.
+  return isEmbed ? { workspace: buildStudioFixture('showcase-multipanel'), fixtureId: 'showcase-multipanel' } : startWithNoProject();
 }
 
 export function StudioProvider({
@@ -1875,8 +1879,9 @@ export function StudioProvider({
   const [panelContext, setPanelContext] = useState<PanelRef | null>(null);
   const [outsideOpens, setOutsideOpens] = useState(0);
   const [projectFileName, setProjectFileName] = useState<string | null>(() =>
-    // Stored as '' while the project has no file yet.
-    !initialWorkspace && initial.fixtureId === 'custom' ? readStorage(STORAGE_PROJECT_FILE_KEY) || null : null,
+    // Stored as '' while the project has no file yet. The name belongs to the project that came
+    // back (or, as before, to what a handoff link opened in its place), never to an empty start.
+    !initialWorkspace && (initial.restored || initial.bootHandoff) ? readStorage(STORAGE_PROJECT_FILE_KEY) || null : null,
   );
   const [savedWorkspace, setSavedWorkspace] = useState<SigCurveWorkspace>(initial.workspace);
   const [focusedInspectorSection, setFocusedInspectorSection] = useState<InspectorSectionId | null>(null);
@@ -3453,21 +3458,21 @@ export function StudioProvider({
   );
 
   // --------------------------------------------------------------------------
-  // Project → Figures → Panels (Prism-style document hierarchy)
+  // Project → Figures → Panels
   // --------------------------------------------------------------------------
 
   const newProject = useCallback(
-    (spec: NewPanelSpec & { projectName?: string }) => {
+    (spec: NewProjectSpec = {}) => {
       const stamp = Date.now().toString(36);
-      const projectName = spec.projectName?.trim() || 'Untitled project';
-      const ws = createEmptyWorkspace({ id: `ws-${stamp}`, name: projectName });
-      const layout = createDefaultLayoutSpec({
-        id: `layout-${stamp}`,
-        name: 'Figure 1',
-        journalPreset: 'double',
-        widthMm: 174,
-        heightMm: 72,
-      });
+      const projectName = spec.projectName?.trim() || UNTITLED_PROJECT;
+      const ws = buildEmptyProject(projectName, stamp);
+      const layout = ws.layouts[0];
+      if (!spec.kind) {
+        // An empty project: its one figure is on screen, ready for the first panel.
+        replaceWorkspace(ws, `New project "${projectName}"`, { focusSection: 'layouts', focusId: layout.id });
+        setSavedWorkspace(ws);
+        return;
+      }
       const tbl = createBlankTable(spec.kind, spec.tableName?.trim() || 'Data 1', spec.tableOptions);
       const plot: PlotSpec = { ...createStarterPlotForTable(tbl, 0), name: tbl.name };
       const placed = placeNextPanel(layout);
@@ -3484,6 +3489,13 @@ export function StudioProvider({
     },
     [replaceWorkspace],
   );
+
+  const closeProject = useCallback(() => {
+    const ws = buildEmptyProject();
+    const closed = projectDisplayName(projectFileName, workspaceRef.current);
+    replaceWorkspace(ws, `Closed "${closed}"`, { focusSection: 'layouts', focusId: ws.layouts[0].id });
+    setSavedWorkspace(ws);
+  }, [replaceWorkspace, projectFileName]);
 
   const addFigure = useCallback(
     (name?: string): LayoutSpec => {
@@ -4582,6 +4594,7 @@ export function StudioProvider({
       panelContext,
       setPanelContext,
       newProject,
+      closeProject,
       addFigure,
       addPanel,
       addPlotToFigure,
@@ -4707,6 +4720,7 @@ export function StudioProvider({
       applyAiPatchText,
       panelContext,
       newProject,
+      closeProject,
       addFigure,
       addPanel,
       addPlotToFigure,

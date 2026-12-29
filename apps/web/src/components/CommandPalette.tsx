@@ -706,10 +706,10 @@ export function CommandPalette({
       {
         id: 'tool-quick-start',
         group: 'Tools & Export',
-        label: 'Quick Start',
-        subtitle: 'Show calm 3-choice launcher: New Data Table, Import File, or Use With Your AI',
+        label: 'New Project…',
+        subtitle: 'Name an empty project, or open a file, an Excel workbook or an example',
         icon: 'sparkle',
-        keywords: 'quick start welcome launcher onboarding strip fresh start',
+        keywords: 'new project quick start welcome fresh start examples open',
         run: () => {
           if (typeof window !== 'undefined') {
             window.dispatchEvent(new CustomEvent('sigcurve:open-quick-start'));

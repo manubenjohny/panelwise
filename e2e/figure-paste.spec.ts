@@ -90,7 +90,7 @@ async function drawnMm(page: Page, color: string) {
 
 test.describe('pasting and dropping onto a figure', () => {
   /** What the plots above measure without the white space around them. */
-  const ARTWORK = '41.2 × 38.9 mm';
+  const ARTWORK = '41.208 × 38.948 mm';
 
   test('Ctrl+V adds a copied plot as vector at its original size, off the other panels, in one undo step', async ({ page }) => {
     await openFigure(page);
@@ -149,12 +149,12 @@ test.describe('pasting and dropping onto a figure', () => {
     await copyDrawing(page, null);
     await asDesktopApp(page, { pdf: plotPdf('#0b7285'), emf: plotEmf('#c2185b') });
     await page.keyboard.press('Control+V');
-    await expect(page.getByText(/Added "Pasted drawing\.pdf" at its original size \(4\d(\.\d)? × 3\d(\.\d)? mm\), cropped to the artwork/)).toBeVisible();
+    await expect(page.getByText(/Added "Pasted drawing\.pdf" at its original size \(4\d(\.\d{1,3})? × 3\d(\.\d{1,3})? mm\), cropped to the artwork/)).toBeVisible();
     await expect(status(page)).toContainText('3 panels');
 
     await asDesktopApp(page, { emf: plotEmf('#c2185b') });
     await page.keyboard.press('Control+V');
-    await expect(page.getByText(/Added "Pasted drawing\.emf" at its original size \(4\d(\.\d)? × 3\d(\.\d)? mm\), cropped to the artwork/)).toBeVisible();
+    await expect(page.getByText(/Added "Pasted drawing\.emf" at its original size \(4\d(\.\d{1,3})? × 3\d(\.\d{1,3})? mm\), cropped to the artwork/)).toBeVisible();
     await expect(status(page)).toContainText('4 panels');
 
     for (const color of ['#0b7285', '#c2185b']) {
@@ -173,7 +173,7 @@ test.describe('pasting and dropping onto a figure', () => {
     const art = '<rect width="216" height="279" fill="#ffffff"/><rect x="20" y="25" width="50" height="40" fill="none" stroke="#0b7285" stroke-width="0.4"/><text x="30" y="50" font-size="3" font-family="Arial">Channel</text>';
     await copyDrawing(page, `<svg xmlns="http://www.w3.org/2000/svg" width="216mm" height="279mm" viewBox="0 0 216 279">${art}</svg>`);
     await page.keyboard.press('Control+V');
-    await expect(page.getByText('at its original size (51.4 × 41.4 mm), cropped to the artwork')).toBeVisible();
+    await expect(page.getByText('at its original size (51.43 × 41.432 mm), cropped to the artwork')).toBeVisible();
     const added = (await panels(page))[2];
     expect(added.w).toBeLessThan(52);
     expect(added.h).toBeLessThan(48);

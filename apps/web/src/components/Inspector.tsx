@@ -1,5 +1,5 @@
 import { exportReady } from '../store/exportReady';
-import { NumberInput } from './figure/panelFields';
+import { NumberInput, upTo3 } from './figure/panelFields';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   analysisBracketComparisons,
@@ -2932,7 +2932,7 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
                 >
                   <span style={{ fontSize: 10, color: 'var(--mute)' }}>{label}</span>
                   <NumberInput
-                    value={Math.round(selPanel[field] * 10) / 10}
+                    value={upTo3(selPanel[field])}
                     min={0}
                     step={0.5}
                     ariaLabel={`Selected panel ${label}`}
@@ -2944,7 +2944,7 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
                           field === 'widthMm' || field === 'heightMm'
                             ? // Pictures and drawings keep their shape: the other side follows.
                               setPanelSize(l, selPanel.id, { [field]: v }, s.workspace)
-                            : { ...l, panels: l.panels.map((p) => (p.id === selPanel.id ? { ...p, [field]: v } : p)) },
+                            : { ...l, panels: l.panels.map((p) => (p.id === selPanel.id ? { ...p, [field]: upTo3(v) } : p)) },
                         field === 'widthMm' || field === 'heightMm' ? 'Resized panel' : 'Moved panel',
                       );
                     }}

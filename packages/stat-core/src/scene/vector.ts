@@ -112,6 +112,11 @@ interface VectorItemBase {
   opacity?: number;
   /** Original element id, kept for debugging. */
   sourceId?: string;
+  /**
+   * The piece's place in its drawing ("4.0.12"), written on it when the drawing is read (see
+   * `drawing-edits.ts`). Not part of a stored drawing.
+   */
+  piece?: string;
 }
 
 export interface VectorPathItem extends VectorItemBase {

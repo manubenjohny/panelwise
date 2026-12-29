@@ -35,6 +35,9 @@ import {
   MAX_FIGURE_HEIGHT_MM,
   minPanelSizeMm,
   panelShapeAt,
+  drawingStretchStart,
+  stretchedDrawingShape,
+  setDrawingEdits,
   resizedPanelBox,
   setPanelBox,
   layoutPanelLetters,
@@ -84,6 +87,8 @@ import { FigureLegendCard } from './figure/FigureLegendCard';
 import { LayoutGallery } from './figure/LayoutGallery';
 import { PanelPropertiesCard } from './figure/PanelPropertiesCard';
 import { PanelResizeHandles } from './figure/PanelResizeHandles';
+import { DrawingPieceEditor } from './figure/DrawingPieceEditor';
+import { EmptyFigureHint } from './figure/EmptyFigureHint';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { isStructureFileName } from '../store/chemistry';
@@ -113,6 +118,10 @@ interface PanelDragState {
   handle?: PanelResizeHandle;
   /** Pictures and drawings shown whole keep their shape. */
   shape?: ShapeAt | null;
+  /** A side handle of a drawing: what the panel holds while and after it is stretched one way. */
+  content?: LayoutPanel['content'];
+  /** The smallest box of this drag, when it is not the usual one. */
+  min?: { widthMm: number; heightMm: number };
   startClientX: number;
   startClientY: number;
   orig: { xMm: number; yMm: number; widthMm: number; heightMm: number };
@@ -153,7 +162,13 @@ function noteCount(n: number): string {
   return n > 0 ? ` (${n} note${n > 1 ? 's' : ''} in the properties)` : '';
 }
 
+/** A size or position in millimetres, to three decimals, without zeros at its end. */
 function formatMm(value: number): string {
+  return String(Math.round(value * 1000) / 1000);
+}
+
+/** The same while it is being dragged: a tenth is as fine as the pointer goes, and it stays readable. */
+function formatMmLive(value: number): string {
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
@@ -227,6 +242,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const [spacingOpen, setSpacingOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<FigureLayoutTemplate | null>(null);
   const [propertiesOpen, setPropertiesOpen] = useState(false);
+  /** The drawing whose single pieces are being picked and changed (its panel), if any. */
+  const [editingDrawing, setEditingDrawing] = useState<string | null>(null);
   /** Chemical structure dialog: adding one (where it goes, a file to start from) or changing a panel's. */
   const [structureDialog, setStructureDialog] = useState<
     | {
@@ -344,12 +361,17 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
     s.setSelectedElement({ kind: 'panel', id: p.id });
     setSelectedInset(null);
-    const box = { xMm: p.xMm, yMm: p.yMm, widthMm: p.widthMm, heightMm: p.heightMm };
+    // A side of a drawing stretches it that way, its text, lines and symbols as they are; a
+    // corner makes it larger or smaller in the shape it has.
+    const stretch = handle.length === 1 ? drawingStretchStart(layout, p, s.workspace) : null;
+    const box = stretch?.box ?? { xMm: p.xMm, yMm: p.yMm, widthMm: p.widthMm, heightMm: p.heightMm };
     startPanelDrag({
       panelId: p.id,
       mode: 'resize',
       handle,
-      shape: panelShapeAt(layout, p, s.workspace),
+      shape: stretch ? null : (panelShapeAt(layout, p, s.workspace) ?? stretchedDrawingShape(layout, p, s.workspace)),
+      content: stretch?.content,
+      min: stretch?.min,
       startClientX: ev.clientX,
       startClientY: ev.clientY,
       orig: box,
@@ -474,7 +496,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const activeLayout: LayoutSpec = sceneDrag
       ? {
           ...base,
-          panels: base.panels.map((p) => (p.id === sceneDrag.panelId ? { ...p, ...sceneDrag.cur } : p)),
+          panels: base.panels.map((p) =>
+            p.id === sceneDrag.panelId ? { ...p, ...sceneDrag.cur, ...(sceneDrag.content ? { content: sceneDrag.content } : {}) } : p,
+          ),
         }
       : base;
     return buildLayoutSceneWithCvd(activeLayout, true);
@@ -511,8 +535,10 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         pretty: false,
         svgClassName: 'sc-scene-svg',
         resolveImageHref: screenPicture,
+        // The drawing being edited tells its pieces apart, so one can be picked.
+        pieceIds: editingDrawing ? (d) => d.id?.endsWith(`${editingDrawing}-diagram`) === true : undefined,
       }),
-    [layoutScene],
+    [layoutScene, editingDrawing],
   );
 
   // The on-screen shift of a panel being moved (see `shiftsOnScreen`): every part of the drawing
@@ -1323,7 +1349,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const resized = layout.panels.find((p) => p.id === curDrag.panelId);
       const options = {
         shape: curDrag.shape,
-        min: resized ? minPanelSizeMm(resized) : { widthMm: 5, heightMm: 4 },
+        min: curDrag.min ?? (resized ? minPanelSizeMm(resized) : { widthMm: 5, heightMm: 4 }),
         maxW: layout.widthMm,
         // The page grows with a panel dragged past its bottom.
         maxH: Math.max(MAX_FIGURE_HEIGHT_MM, layout.heightMm),
@@ -1401,7 +1427,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     setGuides({ xMm: null, yMm: null });
     if (!finished || !finished.moved) return;
 
-    const actionWord = finished.mode === 'resize' ? 'Resized' : 'Positioned';
+    const actionWord = finished.mode === 'resize' ? (finished.content ? 'Stretched' : 'Resized') : 'Positioned';
     const detail =
       finished.mode === 'resize'
         ? `${formatMm(finished.cur.widthMm)} × ${formatMm(finished.cur.heightMm)} mm`
@@ -1431,14 +1457,19 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     s.updateLayout(
       layout.id,
       (l) => {
-        if (finished.mode === 'resize') return setPanelBox(l, finished.panelId, finished.cur);
+        if (finished.mode === 'resize') {
+          const held = finished.content
+            ? { ...l, panels: l.panels.map((p) => (p.id === finished.panelId ? { ...p, content: finished.content } : p)) }
+            : l;
+          return setPanelBox(held, finished.panelId, finished.cur);
+        }
         const moved = {
           ...l,
           panels: l.panels.map((p) => (p.id === finished.panelId ? { ...p, ...finished.cur } : p)),
         };
         return l.template && dragged && isArrangeablePanel(dragged) ? clearLayoutTemplate(moved) : moved;
       },
-      `${actionWord} panel to ${detail}`,
+      `${actionWord} ${finished.content ? 'drawing' : 'panel'} to ${detail}`,
     );
   };
 
@@ -1482,8 +1513,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const topPx = rawTopPx < 6 ? drag.cur.yMm * pxPerMm + 8 : rawTopPx;
     return {
       tag,
-      w: formatMm(drag.cur.widthMm),
-      h: formatMm(drag.cur.heightMm),
+      w: formatMmLive(drag.cur.widthMm),
+      h: formatMmLive(drag.cur.heightMm),
       snapped,
       leftPx,
       topPx,
@@ -1511,6 +1542,13 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   }, [drag, previewTemplate, s.selectedElement, layout.panels, panelLetters, boardW, pxPerMm]);
 
   const selectedPanel = selectedPanelMeta?.panel ?? null;
+  const editingPanel = editingDrawing
+    ? (layout.panels.find((p) => p.id === editingDrawing && p.content?.kind === 'diagram' && !p.unplaced) ?? null)
+    : null;
+  // The drawing went away (deleted, undone, another figure): its pieces are no longer being edited.
+  useEffect(() => {
+    if (editingDrawing && (!editingPanel || previewTemplate)) setEditingDrawing(null);
+  }, [editingDrawing, editingPanel, previewTemplate]);
   // Insert ▸ Chemical Structure puts it on the selected graph or picture by default.
   structureHostRef.current = selectedPanel && canHoldStructure(selectedPanel) ? selectedPanel.id : null;
   // A structure stays selected only while its panel is.
@@ -2379,6 +2417,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                       onDoubleClick={(ev) => {
                         ev.stopPropagation();
                         if (p.content?.kind === 'image') showPicture(p);
+                        else if (p.content?.kind === 'diagram') setEditingDrawing(p.id);
                         else if (p.content?.kind === 'molecule') setStructureDialog({ mode: 'edit', panelId: p.id });
                         else if (p.content || !p.plotId) setPropertiesOpen(true);
                         else s.setSelection('graphs', p.plotId);
@@ -2464,11 +2503,12 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               })}
 
               {/* Resize handles of the selected panel, above every other panel */}
-              {selectedPanel && !selectedPanel.unplaced && !previewTemplate && (
+              {selectedPanel && !selectedPanel.unplaced && !previewTemplate && !editingPanel && (
                 <PanelResizeHandles
                   box={drag?.panelId === selectedPanel.id ? drag.cur : selectedPanel}
                   panelId={selectedPanel.id}
                   onStart={(ev, handle) => startPanelResize(ev, selectedPanel, handle)}
+                  stretchSides={selectedPanel.content?.kind === 'diagram' && selectedPanel.content.fit !== 'cover'}
                 />
               )}
 
@@ -2567,6 +2607,19 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               )}
             </svg>
 
+            {/* One drawing's single pieces: picked, reworded, restyled, moved, taken out */}
+            {editingPanel && (
+              <DrawingPieceEditor
+                host={artboardRef.current}
+                layout={layout}
+                panel={editingPanel}
+                assets={s.workspace.assets ?? []}
+                markup={svgMarkup}
+                onEdits={(edits, summary) => s.updateLayout(layout.id, (l) => setDrawingEdits(l, editingPanel.id, edits), summary)}
+                onClose={() => setEditingDrawing(null)}
+              />
+            )}
+
             {/* Tactile Floating Live Dimension Pill during Drag / Resize */}
             {activeDragMeta && (
               <div
@@ -2586,7 +2639,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
             )}
 
             {/* Quiet Selected Panel Frame Action Pill (Edit / Remove) */}
-            {selectedPanelMeta && (
+            {selectedPanelMeta && !editingPanel && (
               <div
                 style={{
                   position: 'absolute',
@@ -2716,6 +2769,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               </div>
             )}
           </div>
+
+          {/* A figure with no panel yet says how the first one gets there */}
+          {viewLayout.panels.length === 0 && !previewTemplate && <EmptyFigureHint layoutId={layout.id} onAddText={addTextPanel} />}
         </div>
 
         {/* Panels set aside by a layout (kept, not deleted) */}
@@ -2805,6 +2861,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               plots={s.workspace.plots}
               onClose={() => setPropertiesOpen(false)}
               onOpenPicture={selectedPanel.content?.kind === 'image' ? (opts) => showPicture(selectedPanel, opts) : undefined}
+              onEditPieces={selectedPanel.content?.kind === 'diagram' ? () => setEditingDrawing(selectedPanel.id) : undefined}
               onEditStructure={selectedPanel.content?.kind === 'molecule' ? () => setStructureDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
               onLayout={(fn, summary) => s.updateLayout(layout.id, fn, summary)}
               onContent={(content, summary) =>
