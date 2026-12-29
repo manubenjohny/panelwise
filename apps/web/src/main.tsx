@@ -20,7 +20,7 @@ import '@fontsource/source-code-pro/600.css';
 import '@fontsource/source-code-pro/700.css';
 
 import './styles/studio.css';
-import './styles/prism-shell.css';
+import './styles/app-shell.css';
 import './styles/excel-import.css';
 import './styles/nonlinear-fit.css';
 import './styles/analysis-dialogs.css';

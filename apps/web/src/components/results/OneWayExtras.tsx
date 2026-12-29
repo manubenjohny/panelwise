@@ -1,6 +1,6 @@
 import type { OneWayAnovaResult, OneWayAnovaSpec } from '@sigcurve/stat-core';
 import { Card, KeyValues } from './AnovaResults';
-import { makeFormat, pEquals } from './prismFormat';
+import { makeFormat, pEquals } from './resultFormat';
 
 /* One-way ANOVA results that Prism adds on request: the test for linear trend, the second unequal-SD
  * ANOVA (Welch's and Brown-Forsythe are reported together), and the equal-SD tests. Shown after the

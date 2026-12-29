@@ -1,6 +1,6 @@
 import type { ContingencyAnalysisResult, ContingencyAnalysisSpec, IntervalEstimate } from '@sigcurve/stat-core';
 import { Card, KeyValues } from './AnovaResults';
-import { makeFormat, type ResultFormat } from './prismFormat';
+import { makeFormat, type ResultFormat } from './resultFormat';
 import {
   adjustedHeading,
   ciPercent,

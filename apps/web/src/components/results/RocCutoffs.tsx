@@ -1,5 +1,5 @@
 import type { RocAnalysisResult } from '@sigcurve/stat-core';
-import { makeFormat } from './prismFormat';
+import { makeFormat } from './resultFormat';
 
 /* Prism's "Sensitivity & Specificity" results of a ROC curve: every cutoff, with the sensitivity and
  * specificity (%), their confidence intervals (Wilson or Clopper-Pearson, as chosen) and the

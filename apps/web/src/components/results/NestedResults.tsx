@@ -1,6 +1,6 @@
 import type { NestedModelResult, NestedModelSpec, RemlMixedResult, RemlMixedSpec } from '@sigcurve/stat-core';
 import { Card, KeyValues, ResidualDiagnosticsCard } from './AnovaResults';
-import { makeFormat } from './prismFormat';
+import { makeFormat } from './resultFormat';
 import { CiPlot } from './resultPlots';
 
 /* Nested t test / nested one-way ANOVA: the test with its denominator df method, the variance

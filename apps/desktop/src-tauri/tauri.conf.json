@@ -65,15 +65,15 @@
       },
       {
         "ext": ["pzfx"],
-        "name": "GraphPad Prism XML Project",
-        "description": "GraphPad Prism 5-9 XML biostatistics project file",
+        "name": "PZFX data file",
+        "description": "Data file in the .pzfx format; Panelwise imports its tables and graphs",
         "mimeType": "application/xml",
         "role": "Editor"
       },
       {
         "ext": ["prism"],
-        "name": "GraphPad Prism 10 Project",
-        "description": "GraphPad Prism 10+ archive project file",
+        "name": "PRISM data archive",
+        "description": "Data archive in the .prism format; Panelwise imports its tables",
         "mimeType": "application/zip",
         "role": "Editor"
       },

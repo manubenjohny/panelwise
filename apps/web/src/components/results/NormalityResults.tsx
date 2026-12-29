@@ -1,7 +1,7 @@
 import type { AssumptionTestKind, AssumptionsAnalysisResult, GroupAssumptionsResult, NormalityTestSet } from '@sigcurve/stat-core';
 import { Card, KeyValues } from './AnovaResults';
 import { ColumnSheet, type SheetRow } from './ColumnSheet';
-import { makeFormat, type ResultFormat } from './prismFormat';
+import { makeFormat, type ResultFormat } from './resultFormat';
 import { maxOfAll, minOfAll, pushAll } from '@sigcurve/stat-core';
 
 /* Results sheet of Normality and Lognormality Tests, laid out as Prism's: tests for a normal and for a

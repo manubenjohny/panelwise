@@ -1,5 +1,5 @@
 import type { AnalysisResult, AnalysisSpec, ReportOptions } from '@sigcurve/stat-core';
-import { makeFormat, pEquals, type ResultFormat } from './prismFormat';
+import { makeFormat, pEquals, type ResultFormat } from './resultFormat';
 
 /* The answer first: one to three plain sentences that open every results sheet, so the
  * reader knows what was found before reading the tables. Wording is deliberately plain;

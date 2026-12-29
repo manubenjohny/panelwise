@@ -16,7 +16,7 @@ import {
   maxOfAll,
   minOfAll,
 } from '@sigcurve/stat-core';
-import { fStat, makeFormat, pEquals, type ResultFormat } from './prismFormat';
+import { fStat, makeFormat, pEquals, type ResultFormat } from './resultFormat';
 
 /* Prism-style results sheets for one-way and two-way ANOVA: the summary and ANOVA tables laid out as
  * Prism's, plus the extras chosen on the Options and Residuals tabs. */

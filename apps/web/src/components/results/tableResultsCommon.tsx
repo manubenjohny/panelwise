@@ -1,5 +1,5 @@
 import type { FamilyCorrection } from '@sigcurve/stat-core';
-import type { ResultFormat } from './prismFormat';
+import type { ResultFormat } from './resultFormat';
 
 /* Small pieces shared by the Contingency, Survival, Correlation and PCA results sheets. */
 

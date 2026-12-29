@@ -6,7 +6,7 @@ import {
   type TwoSampleTestSpec,
 } from '@sigcurve/stat-core';
 import { Card, KeyValues } from './AnovaResults';
-import { makeFormat, type ResultFormat } from './prismFormat';
+import { makeFormat, type ResultFormat } from './resultFormat';
 import { ColumnPlot, XYPlot } from './resultPlots';
 
 /* Prism-style results sheet for t tests and their nonparametric counterparts: the test, how big

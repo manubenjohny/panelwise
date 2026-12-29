@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { PcaAnalysisResult, PcaAnalysisSpec } from '@sigcurve/stat-core';
 import { Card, KeyValues } from './AnovaResults';
-import { makeFormat, type ResultFormat } from './prismFormat';
+import { makeFormat, type ResultFormat } from './resultFormat';
 import { niceTicks, rangeText, SheetWarnings, sequentialColor, tickText, type Row } from './tableResultsCommon';
 import { maxOfAll, minOfAll } from '@sigcurve/stat-core';
 

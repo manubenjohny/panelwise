@@ -1,6 +1,6 @@
 import { tQuantile, type OneSampleGroupResult, type OneSampleTestResult, type OneSampleTestSpec, pushAll } from '@sigcurve/stat-core';
 import { ColumnSheet, type SheetRow } from './ColumnSheet';
-import { makeFormat, type ResultFormat } from './prismFormat';
+import { makeFormat, type ResultFormat } from './resultFormat';
 
 /* Results sheet of the one sample t, ratio t and Wilcoxon signed rank tests, laid out as Prism's
  * (one column per data set), with the Options-tab output choices: significant digits, P value style,
