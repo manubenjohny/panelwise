@@ -9,6 +9,11 @@ const dist = process.env.E2E_DIST ? ` --outDir "${process.env.E2E_DIST}"` : '';
 
 export default defineConfig({
   testDir: './e2e',
+  // On a shared test machine a step now and then misses its moment (a key press that lands before
+  // the field is ready, a progress window that is gone before it is looked at). There a failed
+  // test is tried again, up to twice, and reported as flaky if it then passes; a real fault fails
+  // every time. On a desk nothing is tried again.
+  retries: process.env.CI ? 2 : 0,
   use: {
     baseURL,
     browserName: 'chromium',
