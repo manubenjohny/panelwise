@@ -136,7 +136,7 @@ jobs:
           npx vitest run packages/stat-data/test/eject-numerical-parity.test.ts
 
       - name: Run Live CLI Parity & GxP Certificate Gate
-        run: node packages/cli/dist/index.js verify --parity --certificate /tmp/sigcurve-ci-cert.json
+        run: node packages/cli/dist/index.js verify --parity-strict --certificate /tmp/sigcurve-ci-cert.json
 
       - name: Run Expanded Python + R Differential Math Oracle Gate
         run: python3 scripts/r_scipy_diff_fuzz.py --seed 42 --cases 400

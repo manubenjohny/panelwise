@@ -200,6 +200,37 @@ describe('F3: 1/SD² weighting on a Mean / SD / N table needs an SD in every use
     );
   });
 
+  it('refuses a blank, zero, single, fractional or excluded N instead of counting it as 1', () => {
+    const withN = (row: number, v: number | null): XYTable => {
+      const t = summaryTable(sds);
+      return { ...t, series: [{ ...t.series[0]!, subcolumns: [means, sds, ns.map((n, r) => (r === row ? v : n))] }] };
+    };
+    const refuse = (table: XYTable, what: RegExp) => expect(() => fit(table, { weighting: '1/SD2' })).toThrow(what);
+    refuse(withN(7, null), /needs a whole N of 2 or more at every X\. "Set B", row 8 has no N/);
+    refuse(withN(7, 0), /"Set B", row 8 has an N of 0/);
+    refuse(withN(7, 1), /"Set B", row 8 has an N of 1/);
+    refuse(withN(2, 1.5), /"Set B", row 3 has an N of 1\.5/);
+    refuse(withN(2, -3), /"Set B", row 3 has an N of -3/);
+    refuse(summaryTable(sds, [exclude('s', 2, 0)]), /"Set B", row 1 has no N/);
+    refuse(withN(7, null), /Enter it, exclude that row, or choose another weighting/);
+    // The same holds where N turns an SEM or a 95% CI into an SD.
+    for (const subcolumnFormat of ['mean_sem_n', 'mean_ci_n'] as const) {
+      refuse({ ...withN(7, null), subcolumnFormat }, /row 8 has no N/);
+      refuse({ ...withN(7, 2.5), subcolumnFormat }, /row 8 has an N of 2\.5/);
+    }
+  });
+
+  it('does not ask for N in a row that is excluded, or under another weighting', () => {
+    const blankN: XYTable = (() => {
+      const t = summaryTable(sds);
+      return { ...t, series: [{ ...t.series[0]!, subcolumns: [means, sds, ns.map((n, r) => (r === 7 ? null : n))] }] };
+    })();
+    expect(() => fit({ ...blankN, exclusions: [exclude('s', 0, 7)] }, { weighting: '1/SD2' })).not.toThrow();
+    for (const weighting of ['none', '1/Y2'] as const) {
+      expect(fit(blankN, { weighting }).slope).toBe(fit(summaryTable(sds), { weighting }).slope);
+    }
+  });
+
   it('does not mind a missing SD in a row that is excluded, or under another weighting', () => {
     expect(() => fit(summaryTable(withSd(3, null), [exclude('s', 0, 3)]), { weighting: '1/SD2' })).not.toThrow();
     const a = fit(summaryTable(withSd(3, null)), { weighting: 'none' });

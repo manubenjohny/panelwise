@@ -31,6 +31,12 @@ import { getPalette } from '../catalogs/palettes.js';
 import { resolveExportTarget } from './export-target.js';
 import { chooseNonlinearRoute, planNonlinearExport } from './eject-models.js';
 import { buildGenericNonlinearPython, buildUnsupportedNonlinearPython } from './eject-nlreg-scripts.js';
+import {
+  hiddenSeriesNames,
+  hideSeriesInPythonPlot,
+  renamedSeriesNotes,
+  withUniqueSeriesNames,
+} from './eject-series.js';
 
 export interface EjectPythonOptions {
   tableId?: string;
@@ -146,6 +152,8 @@ function buildInlineDataPython(table: DataTable): string[] {
           table.subcolumnFormat === 'mean_ci_n' &&
           table.series.some((s) => s.subcolumns.length >= 4);
         const records: string[] = [];
+        const used = (columnId: string, subcolumnIndex: number, rowIndex: number): boolean =>
+          !isCellExcluded(table, { columnId, subcolumnIndex, rowIndex });
         for (const s of table.series) {
           for (let r = 0; r < table.xValues.length; r++) {
             const x = table.xValues[r];
@@ -156,18 +164,19 @@ function buildInlineDataPython(table: DataTable): string[] {
               isCellExcluded(table, { columnId: s.id, subcolumnIndex: 0, rowIndex: r });
             if (isAsymCi) {
               records.push(
-                `    {"x": ${pyNum(x)}, "y": ${pyNum(mean)}, "ci_lower": ${pyNum(s.subcolumns[1]?.[r])}, "ci_upper": ${pyNum(s.subcolumns[2]?.[r])}, "n": ${pyNum(s.subcolumns[3]?.[r])}, "series": ${pyStr(s.name)}, "excluded": ${ex ? 'True' : 'False'}},`,
+                `    {"x": ${pyNum(x)}, "y": ${pyNum(mean)}, "ci_lower": ${pyNum(s.subcolumns[1]?.[r])}, "ci_upper": ${pyNum(s.subcolumns[2]?.[r])}, "n": ${pyNum(s.subcolumns[3]?.[r])}, "series": ${pyStr(s.name)}, "row": ${r + 1}, "excluded": ${ex ? 'True' : 'False'}},`,
               );
             } else {
               records.push(
-                `    {"x": ${pyNum(x)}, "y": ${pyNum(mean)}, "err": ${pyNum(s.subcolumns[1]?.[r])}, "n": ${pyNum(s.subcolumns[2]?.[r])}, "series": ${pyStr(s.name)}, "excluded": ${ex ? 'True' : 'False'}},`,
+                // An excluded error value or N is never used: it is written as missing.
+                `    {"x": ${pyNum(x)}, "y": ${pyNum(mean)}, "err": ${pyNum(used(s.id, 1, r) ? s.subcolumns[1]?.[r] : null)}, "n": ${pyNum(used(s.id, 2, r) ? s.subcolumns[2]?.[r] : null)}, "series": ${pyStr(s.name)}, "row": ${r + 1}, "excluded": ${ex ? 'True' : 'False'}},`,
               );
             }
           }
         }
         const cols = isAsymCi
-          ? '["x", "y", "ci_lower", "ci_upper", "n", "series", "excluded"]'
-          : '["x", "y", "err", "n", "series", "excluded"]';
+          ? '["x", "y", "ci_lower", "ci_upper", "n", "series", "row", "excluded"]'
+          : '["x", "y", "err", "n", "series", "row", "excluded"]';
         pushAll(lines, [`# Pre-summarized XY table (${table.subcolumnFormat})`], ['df_raw = pd.DataFrame(['], records, [`], columns=${cols})`], (records.length === 0 ? ['df_raw["excluded"] = df_raw["excluded"].astype(bool)'] : []), ['df = df_raw[~df_raw["excluded"]].copy()'], [`series_order = [${uniqueStrings(table.series.map((s) => s.name)).map(pyStr).join(', ')}]`]);
         break;
       }
@@ -184,12 +193,12 @@ function buildInlineDataPython(table: DataTable): string[] {
               isCellExcluded(table, { columnId: '__x__', subcolumnIndex: 0, rowIndex: r }) ||
               isCellExcluded(table, { columnId: s.id, subcolumnIndex: sc, rowIndex: r });
             records.push(
-              `    {"x": ${pyNum(x)}, "y": ${pyNum(y)}, "series": ${pyStr(s.name)}, "replicate": ${sc + 1}, "excluded": ${ex ? 'True' : 'False'}},`,
+              `    {"x": ${pyNum(x)}, "y": ${pyNum(y)}, "series": ${pyStr(s.name)}, "replicate": ${sc + 1}, "row": ${r + 1}, "excluded": ${ex ? 'True' : 'False'}},`,
             );
           }
         }
       }
-      pushAll(lines, ['df_raw = pd.DataFrame(['], records, ['], columns=["x", "y", "series", "replicate", "excluded"])'], (records.length === 0 ? ['df_raw["excluded"] = df_raw["excluded"].astype(bool)'] : []), ['df = df_raw[~df_raw["excluded"]].copy()'], [`series_order = [${uniqueStrings(table.series.map((s) => s.name)).map(pyStr).join(', ')}]`]);
+      pushAll(lines, ['df_raw = pd.DataFrame(['], records, ['], columns=["x", "y", "series", "replicate", "row", "excluded"])'], (records.length === 0 ? ['df_raw["excluded"] = df_raw["excluded"].astype(bool)'] : []), ['df = df_raw[~df_raw["excluded"]].copy()'], [`series_order = [${uniqueStrings(table.series.map((s) => s.name)).map(pyStr).join(', ')}]`]);
       break;
     }
 
@@ -2293,11 +2302,14 @@ export function ejectToPythonScript(
   options: EjectPythonOptions = {},
 ): string {
   // The graph's own data (or its transform's result), never another table's; names in plain characters.
-  const { plot, table, analysis } = plainTextDeep(resolveExportTarget(workspace, options));
+  const target = plainTextDeep(resolveExportTarget(workspace, options));
+  const { plot, analysis } = target;
 
-  if (!table) {
+  if (!target.table) {
     throw new Error('Cannot eject Python script: workspace contains no data tables');
   }
+  // The script keys data sets on their names: two that share one are told apart, not pooled.
+  const { table, renamed } = withUniqueSeriesNames(target.table);
 
   const pal = getPalette(plot?.palette ?? 'okabe_ito');
   const activeExclusions = table.exclusions.filter((e) => e.active);
@@ -2328,6 +2340,7 @@ export function ejectToPythonScript(
     ...(activeExclusions.length > 0
       ? [`# Non-destructive exclusions (${activeExclusions.length}) documented and filtered cleanly.`]
       : ['# Active exclusions: none']),
+    ...renamedSeriesNotes(renamed).map((n) => `# ${pyComment(n)}`),
     '# =============================================================================',
     ...buildMethodProvenanceHeaderPython(workspace, relevantAnalyses),
     '',
@@ -2355,5 +2368,8 @@ export function ejectToPythonScript(
     analysis ? workspace.computedSnapshot?.results[analysis.id] : undefined,
   );
 
-  return [...header, ...dataBlock, ...analysisPlotBlock, ''].join('\n');
+  // A data set hidden on the graph is fitted and reported like the others, and not drawn.
+  const drawn = hideSeriesInPythonPlot(analysisPlotBlock, hiddenSeriesNames(table, plot).map(pyStr));
+
+  return [...header, ...dataBlock, ...drawn, ''].join('\n');
 }

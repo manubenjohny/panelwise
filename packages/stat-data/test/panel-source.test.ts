@@ -37,6 +37,57 @@ describe('the source of a graph panel', () => {
     expect(a.rows[at + 2]!.slice(0, 2)).toEqual(['Drug', 4]);
   });
 
+  it('does not count the values of an XY row that has no X: the graph and the fit leave them out', () => {
+    const xyTable = (ws: SigCurveWorkspace) => ws.tables.find((t) => t.id === 'tbl-xy')!;
+    const notes = (ws: SigCurveWorkspace) => lineOf(ws, 'p-xy', 'Note').map((l) => l.text);
+    const fitPoints = (ws: SigCurveWorkspace) => describePanelSource(ws, 'fig-1', 'p-xy')!.analyses[0]!.fits![0]!.points;
+
+    // Every row has its X: all 24 readings are shown.
+    const all = project();
+    expect(describePanelSource(all, 'fig-1', 'p-xy')!.shown).toBe(24);
+    expect(notes(all).some((n) => n.includes('not drawn or fitted'))).toBe(false);
+
+    // The last X is blank: 21 readings are drawn and fitted, and a note names the row left out.
+    const blank = project();
+    const tb = xyTable(blank);
+    if (tb.kind !== 'xy') throw new Error('not an XY table');
+    tb.xValues = tb.xValues.map((x, r) => (r === 7 ? null : x));
+    const srcBlank = describePanelSource(blank, 'fig-1', 'p-xy')!;
+    expect(srcBlank.shown).toBe(21);
+    expect(srcBlank.excluded).toBe(0);
+    expect(fitPoints(blank)).toBe(21);
+    expect(lineOf(blank, 'p-xy', 'Values')[0]!.text).toBe('21 shown, none excluded');
+    expect(lineOf(blank, 'p-xy', 'n')[0]!.text).toMatch(/n = 3 per X value/);
+    expect(notes(blank)).toContain('3 values in row 8 are not drawn or fitted: the row has no X value.');
+
+    // The last X is excluded: the same 21, one excluded cell (the X), and the note says why.
+    const masked = project();
+    xyTable(masked).exclusions.push({
+      id: 'ex-x',
+      cellRef: { columnId: '__x__', subcolumnIndex: 0, rowIndex: 7 },
+      active: true,
+      source: 'manual',
+      reason: 'test',
+      timestamp: '2020-01-01T00:00:00.000Z',
+    });
+    const srcMasked = describePanelSource(masked, 'fig-1', 'p-xy')!;
+    expect(srcMasked.shown).toBe(21);
+    expect(srcMasked.excluded).toBe(1);
+    expect(fitPoints(masked)).toBe(21);
+    expect(lineOf(masked, 'p-xy', 'Values')[0]!.text).toBe('21 shown, 1 excluded');
+    expect(notes(masked)).toContain("3 values in row 8 are not drawn or fitted: the row's X value is excluded.");
+
+    // Two blank rows are named together; the workbook carries the same note and keeps the values.
+    const two = project();
+    const t2 = xyTable(two);
+    if (t2.kind !== 'xy') throw new Error('not an XY table');
+    t2.xValues = t2.xValues.map((x, r) => (r === 2 || r === 7 ? null : x));
+    expect(describePanelSource(two, 'fig-1', 'p-xy')!.shown).toBe(18);
+    expect(notes(two)).toContain('6 values in rows 3 and 8 are not drawn or fitted: the rows have no X value.');
+    const sheet = [...sheets(two).values()].find((s) => s.rows.some((r) => r[0] === 'Graph' && r[1] === 'Dose graph'))!;
+    expect(sheet.rows.some((r) => r[0] === 'Note' && String(r[1]).startsWith('6 values in rows 3 and 8 are not drawn or fitted'))).toBe(true);
+  });
+
   it('says how each fit ended, how many points it used and how it weighted them', () => {
     const ws = project();
     const src = describePanelSource(ws, 'fig-1', 'p-xy')!;

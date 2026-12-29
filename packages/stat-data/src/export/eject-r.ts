@@ -30,6 +30,7 @@ import { getPalette } from '../catalogs/palettes.js';
 import { resolveExportTarget } from './export-target.js';
 import { chooseNonlinearRoute, planNonlinearExport } from './eject-models.js';
 import { buildGenericNonlinearR, buildUnsupportedNonlinearR } from './eject-nlreg-scripts.js';
+import { hiddenSeriesNames, renamedSeriesNotes, withUniqueSeriesNames } from './eject-series.js';
 
 /** R function for the exact Dunnett many-to-one P value (multivariate t; unequal n allowed). */
 const DUNNETT_EXACT_P_R: readonly string[] = [
@@ -190,7 +191,11 @@ function buildInlineDataFrameR(table: DataTable): string[] {
         const errUppers: (number | null)[] = [];
         const ns: (number | null)[] = [];
         const seriesNames: string[] = [];
+        const rows: number[] = [];
         const excluded: boolean[] = [];
+        // An excluded error value or N is never used: it is written as missing.
+        const used = (columnId: string, subcolumnIndex: number, rowIndex: number): boolean =>
+          !isCellExcluded(table, { columnId, subcolumnIndex, rowIndex });
         const isAsymCi =
           table.subcolumnFormat === 'mean_ci_n' &&
           table.series.some((s) => s.subcolumns.length >= 4);
@@ -202,14 +207,16 @@ function buildInlineDataFrameR(table: DataTable): string[] {
             if (x === null || mean === null || mean === undefined) continue;
             xs.push(x);
             ys.push(mean);
-            errs.push(s.subcolumns[1]?.[r] ?? null);
             if (isAsymCi) {
+              errs.push(s.subcolumns[1]?.[r] ?? null);
               errUppers.push(s.subcolumns[2]?.[r] ?? null);
               ns.push(s.subcolumns[3]?.[r] ?? null);
             } else {
-              ns.push(s.subcolumns[2]?.[r] ?? null);
+              errs.push(used(s.id, 1, r) ? (s.subcolumns[1]?.[r] ?? null) : null);
+              ns.push(used(s.id, 2, r) ? (s.subcolumns[2]?.[r] ?? null) : null);
             }
             seriesNames.push(s.name);
+            rows.push(r + 1);
             excluded.push(
               isCellExcluded(table, { columnId: '__x__', subcolumnIndex: 0, rowIndex: r }) ||
                 isCellExcluded(table, { columnId: s.id, subcolumnIndex: 0, rowIndex: r }),
@@ -218,7 +225,7 @@ function buildInlineDataFrameR(table: DataTable): string[] {
         }
         pushAll(lines, [`# Pre-summarized XY table (${table.subcolumnFormat}): subcolumns are summary statistics, not raw replicates`], ['df_raw <- data.frame('], [`  x = ${rVecNum(xs)},`], [`  y = ${rVecNum(ys)},`], (isAsymCi
             ? [`  ci_lower = ${rVecNum(errs)},`, `  ci_upper = ${rVecNum(errUppers)},`]
-            : [`  err = ${rVecNum(errs)},`]), [`  n = ${rVecNum(ns)},`], [`  series = factor(${rVecStr(seriesNames)}, levels = ${rVecUniqueLevels(table.series.map((s) => s.name))}),`], [`  excluded = ${rVecBool(excluded)}`], [')'], ['df <- df_raw[!df_raw$excluded, , drop = FALSE]']);
+            : [`  err = ${rVecNum(errs)},`]), [`  n = ${rVecNum(ns)},`], [`  series = factor(${rVecStr(seriesNames)}, levels = ${rVecUniqueLevels(table.series.map((s) => s.name))}),`], [`  row = ${rVecNum(rows)},`], [`  excluded = ${rVecBool(excluded)}`], [')'], ['df <- df_raw[!df_raw$excluded, , drop = FALSE]']);
         break;
       }
 
@@ -226,6 +233,7 @@ function buildInlineDataFrameR(table: DataTable): string[] {
       const ys: (number | null)[] = [];
       const seriesNames: string[] = [];
       const reps: number[] = [];
+      const rows: number[] = [];
       const excluded: boolean[] = [];
 
       for (const s of table.series) {
@@ -239,6 +247,7 @@ function buildInlineDataFrameR(table: DataTable): string[] {
             ys.push(y);
             seriesNames.push(s.name);
             reps.push(sc + 1);
+            rows.push(r + 1);
             excluded.push(
               isCellExcluded(table, { columnId: '__x__', subcolumnIndex: 0, rowIndex: r }) ||
                 isCellExcluded(table, { columnId: s.id, subcolumnIndex: sc, rowIndex: r }),
@@ -252,6 +261,7 @@ function buildInlineDataFrameR(table: DataTable): string[] {
         `  y = ${rVecNum(ys)},`,
         `  series = factor(${rVecStr(seriesNames)}, levels = ${rVecUniqueLevels(table.series.map((s) => s.name))}),`,
         `  replicate = ${rVecNum(reps)},`,
+        `  row = ${rVecNum(rows)},`,
         `  excluded = ${rVecBool(excluded)}`,
         ')',
         'df <- df_raw[!df_raw$excluded, , drop = FALSE]',
@@ -2091,13 +2101,30 @@ function buildPlotBlockR(
     const isAsymCi =
       table.subcolumnFormat === 'mean_ci_n' &&
       table.series.some((s) => s.subcolumns.length >= 4);
-    pushAll(lines, ['p <- ggplot(df, aes(x = x, y = y, color = series)) +'], (isSummary
+    // A data set hidden on the graph is fitted and reported like the others, and not drawn. The
+    // colors are tied to the names, so the ones that are drawn keep theirs.
+    const hidden = hiddenSeriesNames(table, plot);
+    if (hidden.length > 0) {
+      lines.push(
+        '# Hidden on the graph in the project: these data sets are still fitted and reported, not drawn.',
+        `hidden_series <- ${rVecStr(hidden)}`,
+        'df_shown <- df[!(df$series %in% hidden_series), , drop = FALSE]',
+        'pred_shown <- pred_grid[!(pred_grid$series %in% hidden_series), , drop = FALSE]',
+      );
+    }
+    const dfName = hidden.length > 0 ? 'df_shown' : 'df';
+    const predName = hidden.length > 0 ? 'pred_shown' : 'pred_grid';
+    const colorValues =
+      hidden.length > 0
+        ? 'setNames(expand_palette(palette_hex, length(levels(df$series))), levels(df$series))'
+        : 'expand_palette(palette_hex, length(levels(df$series)))';
+    pushAll(lines, [`p <- ggplot(${dfName}, aes(x = x, y = y, color = series)) +`], (isSummary
         ? [
             isAsymCi
               ? '  geom_errorbar(aes(ymin = ci_lower, ymax = ci_upper), width = 0.12, linewidth = 0.45) +'
               : '  geom_errorbar(aes(ymin = y - ifelse(is.na(err), 0, err), ymax = y + ifelse(is.na(err), 0, err)), width = 0.12, linewidth = 0.45) +',
           ]
-        : []), ['  geom_point(size = 1.6, alpha = 0.85) +'], ['  geom_line(data = pred_grid, aes(x = x, y = y_fit, color = series), linewidth = 0.7) +'], ['  scale_color_manual(values = expand_palette(palette_hex, length(levels(df$series)))) +'], [`  labs(title = ${rStr(title)}, x = ${rStr(xLabel)}, y = ${rStr(yLabel)}, color = NULL) +`], ['  pub_theme']);
+        : []), ['  geom_point(size = 1.6, alpha = 0.85) +'], [`  geom_line(data = ${predName}, aes(x = x, y = y_fit, color = series), linewidth = 0.7) +`], [`  scale_color_manual(values = ${colorValues}) +`], [`  labs(title = ${rStr(title)}, x = ${rStr(xLabel)}, y = ${rStr(yLabel)}, color = NULL) +`], ['  pub_theme']);
   } else if (table.kind === 'survival') {
     lines.push(
       'if (nrow(df) > 0) {',
@@ -2363,11 +2390,14 @@ export function ejectToRScript(
   options: EjectROptions = {},
 ): string {
   // The graph's own data (or its transform's result), never another table's; names in plain characters.
-  const { plot, table, analysis } = plainTextDeep(resolveExportTarget(workspace, options));
+  const target = plainTextDeep(resolveExportTarget(workspace, options));
+  const { plot, analysis } = target;
 
-  if (!table) {
+  if (!target.table) {
     throw new Error('Cannot eject R script: workspace contains no data tables');
   }
+  // The script keys data sets on their names: two that share one are told apart, not pooled.
+  const { table, renamed } = withUniqueSeriesNames(target.table);
 
   const pal = getPalette(plot?.palette ?? 'okabe_ito');
   const activeExclusions = table.exclusions.filter((e) => e.active);
@@ -2392,6 +2422,7 @@ export function ejectToRScript(
             .join('; ')}`,
         ]
       : ['# Active exclusions: none']),
+    ...renamedSeriesNotes(renamed).map((n) => `# ${rComment(n)}`),
     '# =============================================================================',
     ...buildMethodProvenanceHeaderR(workspace, relevantAnalyses),
     '',

@@ -345,7 +345,9 @@ function sampleSdOf(values: readonly number[]): number {
  * replicate of a row gets the sample SD of that row's included replicates (so a row of n replicates
  * weighs n/SD², the same as a Mean/SD/N row), and a row that cannot give an SD is an error instead
  * of a silent weight of 1. A 95% CI half-width is always turned into an SD at 95%, whatever
- * confidence level the fit reports.
+ * confidence level the fit reports. On a summary table the weight of a mean is N/SD², and an SEM or
+ * a 95% CI becomes an SD through N, so every used row also needs a whole N of 2 or more: a blank,
+ * fractional or single N is an error that names the row, never a silent N of 1.
  */
 function extractXYSeriesData(
   table: XYTable,
@@ -397,6 +399,13 @@ function extractXYSeriesData(
           throw new Error(
             `1/SD² weighting needs ${article} ${errName} above zero at every X. ${setName}, row ${r + 1} has ${
               typeof errVal === 'number' ? `${article} ${errName} of ${errVal}` : `no ${errName}`
+            }. Enter it, exclude that row, or choose another weighting.`,
+          );
+        }
+        if (weightBySd && !(typeof nVal === 'number' && Number.isInteger(nVal) && nVal >= 2)) {
+          throw new Error(
+            `1/SD² weighting needs a whole N of 2 or more at every X. ${setName}, row ${r + 1} has ${
+              typeof nVal === 'number' ? `an N of ${nVal}` : 'no N'
             }. Enter it, exclude that row, or choose another weighting.`,
           );
         }

@@ -795,7 +795,13 @@ describe('@sigcurve/cli headless commands & JSON contracts', () => {
     const parityJson = JSON.parse(parityRes.stdout);
     expect(parityJson.passed).toBe(true);
     expect(parityJson.parity).toBeDefined();
-    expect(parityJson.parity.passed).toBe(true);
+    // How much was compared depends on what is installed where the test runs: a pass needs both
+    // Python and R, one of them alone is "partial", neither is "not run". None of them is a failure.
+    const enginesRan = (['python', 'r'] as const).filter((e) => parityJson.parity.engines[e].status === 'passed').length;
+    const expectedStatus = enginesRan === 2 ? 'passed' : enginesRan === 1 ? 'partial' : 'not_run';
+    expect(parityJson.parity.status).toBe(expectedStatus);
+    expect(parityJson.parityStatus).toBe(expectedStatus);
+    expect(parityJson.parity.passed).toBe(enginesRan === 2);
     expect(parityJson.parity.checks.length).toBeGreaterThanOrEqual(10);
     for (const chk of parityJson.parity.checks) {
       expect(Number.isFinite(chk.sigcurve)).toBe(true);
@@ -807,7 +813,9 @@ describe('@sigcurve/cli headless commands & JSON contracts', () => {
     // Also verify human output renders cleanly
     const parityHuman = await execCli(['verify', '--parity']);
     expect(parityHuman.code).toBe(EXIT_OK);
-    expect(parityHuman.stdout).toContain('Live External Parity Cross-Check: PASS');
+    expect(parityHuman.stdout).toContain(
+      `Live External Parity Cross-Check: ${enginesRan === 2 ? 'PASS' : enginesRan === 1 ? 'PARTIAL' : 'NOT RUN'}`,
+    );
 
     // 3. Graceful skip behavior when external runtimes are unavailable
     const prevPy = process.env.SIGCURVE_PYTHON;
@@ -818,9 +826,27 @@ describe('@sigcurve/cli headless commands & JSON contracts', () => {
       const skippedRes = await execCli(['verify', '--parity', '--json']);
       expect(skippedRes.code).toBe(EXIT_OK);
       const skippedJson = JSON.parse(skippedRes.stdout);
-      expect(skippedJson.parity.passed).toBe(true);
+      // Nothing was compared: that is "not run", never a pass.
+      expect(skippedJson.parity.passed).toBe(false);
+      expect(skippedJson.parity.status).toBe('not_run');
+      expect(skippedJson.parityStatus).toBe('not_run');
+      expect(skippedJson.selfTestPassed).toBe(true);
       expect(skippedJson.parity.engines.python.status).toBe('skipped');
       expect(skippedJson.parity.engines.r.status).toBe('skipped');
+
+      const skippedHuman = await execCli(['verify', '--parity']);
+      expect(skippedHuman.code).toBe(EXIT_OK);
+      expect(skippedHuman.stdout).toContain('Live External Parity Cross-Check: NOT RUN');
+      expect(skippedHuman.stdout).toContain('nothing was compared');
+      expect(skippedHuman.stdout).not.toContain('Cross-Check: PASS');
+
+      // A release check asks for both engines: without them it fails.
+      const strictRes = await execCli(['verify', '--parity-strict', '--json']);
+      expect(strictRes.code).toBe(EXIT_VERIFY_FAIL);
+      const strictJson = JSON.parse(strictRes.stdout);
+      expect(strictJson.passed).toBe(false);
+      expect(strictJson.selfTestPassed).toBe(true);
+      expect(strictJson.parity.status).toBe('not_run');
     } finally {
       if (prevPy === undefined) delete process.env.SIGCURVE_PYTHON;
       else process.env.SIGCURVE_PYTHON = prevPy;

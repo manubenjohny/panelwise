@@ -268,7 +268,8 @@ sigcurve verify --certificate ./iq_oq_cert.json --parity --json
 
 - Automatically probes `.venv/bin/python`, `python3`, and `Rscript` (override via `SIGCURVE_PYTHON=/path/to/python` or `SIGCURVE_RSCRIPT=/path/to/Rscript`, or set to `none` to skip one engine).
 - Verifies **14 live metrics** across 4PL dose-response (`LogIC50`, `HillSlope`, $R^2$), Ratio Paired $t$-test ($t$, $p$), $2\times 2$ Fisher's exact ($p$, sample OR), ROC DeLong AUC, Welch's $t$ ($t$, $p$), Shapiro–Wilk $W$, and Kaplan–Meier + Log-rank ($\chi^2$, $p$, control median).
-- If an external runtime is not installed, that engine is reported as `SKIPPED` gracefully without crashing; any numerical discrepancy beyond tolerance returns exit code `3`.
+- If an external runtime is not installed, that engine is reported as `SKIPPED` without crashing, and the result line says how much was really compared: `PASS` only when both Python and R ran and agreed, `PARTIAL` when one of them ran, `NOT RUN` when neither did (the JSON carries the same as `parity.status`: `passed`, `partial`, `not_run` or `failed`). A skipped engine is never counted as a pass.
+- Any numerical discrepancy beyond tolerance returns exit code `3`. `--parity-strict` also returns `3` unless both engines ran, which is what a release check should use.
 
 ### 4. Full Repository Differential Fuzzing & Ejected-Code Parity (CI / Developer Gate)
 

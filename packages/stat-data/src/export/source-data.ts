@@ -190,7 +190,10 @@ export interface ExcludedEntry {
 interface CellSink {
   mode: ExclusionMode;
   excluded: ExcludedEntry[];
-  /** Plotted values written so far that are not excluded (X values are not counted). */
+  /**
+   * Plotted values written so far that are not excluded (X values are not counted, and neither are
+   * the Y values of an XY row whose X is blank or excluded: the graph does not draw them).
+   */
   included?: number;
 }
 
@@ -712,6 +715,7 @@ function xyData(table: XYTable, plot: PlotSpec, sink: CellSink): PanelData {
 
   const nRows = table.xValues.length;
   const included: number[][][] = visible.map(() => []);
+  const noX: RowWithoutX[] = [];
   for (let r = 0; r < nRows; r++) {
     const row: Row = [
       ...(titled ? [rowLabel(table.rowTitles, r)] : []),
@@ -720,15 +724,31 @@ function xyData(table: XYTable, plot: PlotSpec, sink: CellSink): PanelData {
     for (const c of xErrCols) {
       row.push(emit(sink, c.values[r], exclusionAt(table, '__x__', c.sub, r), c.header, r + 1));
     }
+    // A row without a usable X (blank or excluded) is neither drawn nor fitted: its Y values stay
+    // in the table below but are not counted as shown.
+    const xv = getEffectiveCellValue(table, { columnId: '__x__', subcolumnIndex: 0, rowIndex: r });
+    const xUsable = typeof xv === 'number' && Number.isFinite(xv);
+    let leftOut = 0;
     visible.forEach((s, si) => {
       const inc: number[] = [];
       const subCount = names ? 3 : s.subcolumns.length;
       for (let sc = 0; sc < subCount; sc++) {
-        row.push(emit(sink, s.subcolumns[sc]?.[r], exclusionAt(table, s.id, sc, r), columnNames[si]![sc]!, r + 1, inc));
+        const ex = exclusionAt(table, s.id, sc, r);
+        row.push(emit(sink, s.subcolumns[sc]?.[r], ex, columnNames[si]![sc]!, r + 1, xUsable ? inc : undefined));
+        // Of a Mean / error / N cell only the mean counts as a value.
+        if (!xUsable && !ex && (replicates || sc === 0) && finiteOrNull(s.subcolumns[sc]?.[r]) !== null) leftOut += 1;
       }
       included[si]![r] = inc;
     });
+    if (leftOut > 0) {
+      const excludedX = finiteOrNull(table.xValues[r]) !== null && exclusionAt(table, '__x__', 0, r) !== undefined;
+      noX.push({ row: r + 1, count: leftOut, excludedX });
+    }
     data.push(row);
+  }
+  for (const excludedX of [false, true]) {
+    const rows = noX.filter((n) => n.excludedX === excludedX);
+    if (rows.length > 0) notes.push(noXNote(rows, replicates ? 'value' : 'mean', excludedX));
   }
 
   if (!replicates) {
@@ -932,6 +952,36 @@ function panelData(source: DataTable, plot: PlotSpec, sink: CellSink): PanelData
   const all = graphSeries(plot, source);
   const hidden = hiddenSeriesIds(plot, all);
   return hidden.size === 0 ? panel : { ...panel, notes: [hiddenNote(all.filter((s) => hidden.has(s.id))), ...panel.notes] };
+}
+
+interface RowWithoutX {
+  /** 1-based table row. */
+  row: number;
+  /** Values of that row that would otherwise be drawn. */
+  count: number;
+  /** True when the row's X is there but excluded; false when it is blank. */
+  excludedX: boolean;
+}
+
+/** One sentence about the values an XY graph leaves out because their row has no usable X. */
+function noXNote(rows: readonly RowWithoutX[], noun: string, excludedX: boolean): string {
+  const count = rows.reduce((a, n) => a + n.count, 0);
+  const numbers = rows.map((n) => String(n.row));
+  const listed =
+    numbers.length <= 5
+      ? numbers.length === 1
+        ? numbers[0]!
+        : `${numbers.slice(0, -1).join(', ')} and ${numbers[numbers.length - 1]!}`
+      : `${numbers.slice(0, 5).join(', ')} and ${numbers.length - 5} more`;
+  const one = rows.length === 1;
+  const why = excludedX
+    ? one
+      ? "the row's X value is excluded"
+      : "the rows' X values are excluded"
+    : one
+      ? 'the row has no X value'
+      : 'the rows have no X value';
+  return `${count} ${count === 1 ? noun : `${noun}s`} in ${one ? 'row' : 'rows'} ${listed} ${count === 1 ? 'is' : 'are'} not drawn or fitted: ${why}.`;
 }
 
 function hiddenNote(hidden: ReadonlyArray<{ name: string }>): string {

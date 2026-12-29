@@ -56,6 +56,9 @@ function findPython(): string | null {
 }
 
 function findRscript(): string | null {
+  // As for Python: a named program first, so the suite can run where Rscript is not on the PATH.
+  const named = process.env.SIGCURVE_RSCRIPT;
+  if (named && existsSync(named)) return named;
   try {
     const out = execFileSync('which', ['Rscript'], { encoding: 'utf8' }).trim();
     return out || null;
@@ -1295,4 +1298,171 @@ describe('Hard Numerical Parity: Panelwise stat-core vs Executed Python & R Scri
       expectClose(pyS.profileCiUpper, scS.ciUpper!, { rel: 2e-2, abs: 2e-3, label: '5PL 1/Y2 Py vs SC S ciHi' });
     }
   }, 180_000); // runs seven Python / R script pairs, each loading its statistics packages
+
+  it('Family 9: 1/SD² weights from raw replicates and from 95% CI tables, same-named and hidden data sets, and rows the app refuses', async () => {
+    const X = [1, 2, 3, 4, 5, 6, 7, 8];
+    type Fit = { series: string; parameters: Record<string, { value: number }> };
+    const fitsOf = (json: Record<string, unknown> | null): Fit[] => (json ? (json.fits as Fit[]) : []);
+    const exclude = (columnId: string, subcolumnIndex: number, rowIndex: number) => ({
+      id: `ex-${columnId}-${subcolumnIndex}-${rowIndex}`,
+      cellRef: { columnId, subcolumnIndex, rowIndex },
+      active: true,
+      source: 'manual' as const,
+      reason: 'test',
+      timestamp: '2020-01-01T00:00:00.000Z',
+    });
+    const makeWs = (
+      id: string,
+      table: Partial<XYTable> & Pick<XYTable, 'series'>,
+      spec: Record<string, unknown>,
+      hidden: string[] = [],
+    ): SigCurveWorkspace => {
+      const ws = createEmptyWorkspace({ id: `ws-${id}`, name: `Parity ${id}` });
+      ws.tables.push({
+        id: 'tbl',
+        name: 'Made-up line',
+        kind: 'xy',
+        xTitle: 'X',
+        xFormat: 'numbers',
+        xValues: X,
+        yTitle: 'Y',
+        subcolumnFormat: 'replicates',
+        subcolumnCount: table.series[0]!.subcolumns.length,
+        exclusions: [],
+        ...table,
+      } as XYTable);
+      ws.analyses.push({
+        id: 'an',
+        name: 'Fit',
+        sourceId: 'tbl',
+        enabled: true,
+        spec: { kind: 'nonlinear_regression', equationId: 'linear', ciMethod: 'asymptotic', ...spec },
+      } as SigCurveWorkspace['analyses'][number]);
+      const plot = createDefaultPlotSpec({ id: 'plot', name: 'Fit', sourceId: 'tbl', kind: 'xy', analysisIds: ['an'] });
+      if (hidden.length > 0) plot.seriesStyles = hidden.map((seriesId) => ({ seriesId, visible: false }));
+      ws.plots.push(plot);
+      return ws;
+    };
+    /** Runs both scripts and checks every fitted parameter of every data set against the app. */
+    const compare = async (tag: string, ws: SigCurveWorkspace, tol: { rel: number; abs: number }): Promise<void> => {
+      const app = evaluateWorkspace(ws).snapshot.results['an'] as NonlinearRegressionResult;
+      const res = await runEjectedPair(tag, ws, 'an');
+      for (const [lang, json] of [['Py', res.pyJson], ['R', res.rJson]] as const) {
+        if (!json) continue;
+        const fits = fitsOf(json);
+        expect(fits, `${tag} ${lang}: one fit per data set`).toHaveLength(app.fits.length);
+        app.fits.forEach((f, i) => {
+          for (const p of f.parameters) {
+            expectClose(fits[i]!.parameters[p.name]!.value, p.value, { ...tol, label: `${tag} ${lang} ${f.seriesName} ${p.name}` });
+          }
+        });
+      }
+    };
+
+    // 1. Raw replicates, 1/SD²: the last row is very noisy, so an unweighted fit gives slope 3.005.
+    const reps = [
+      [1, 2, 3, 4, 5, 6, 7, 8],
+      [1.2, 1.8, 3.1, 4.2, 5.1, 6.1, 7.2, 8.1],
+      [0.9, 2.1, 3, 4, 4.8, 6, 7, 80],
+    ];
+    const wsRaw = makeWs('raw', { series: [{ id: 's', name: 'Condition', subcolumns: reps }] }, { weighting: '1/SD2' });
+    const appRaw = evaluateWorkspace(wsRaw).snapshot.results['an'] as NonlinearRegressionResult;
+    expectClose(appRaw.fits[0]!.parameters.find((p) => p.name === 'Slope')!.value, 1.00406221, { abs: 1e-7, label: 'app weighted slope' });
+    await compare('f9_raw_weighted', wsRaw, { rel: 0, abs: 1e-5 });
+
+    // Unequal replicate counts, one excluded reading, an excluded X, a blank X and a repeated X.
+    const wsOdd = makeWs(
+      'odd',
+      {
+        xValues: [1, 2, 3, 3, 5, 6, null, 8, 9, 10],
+        subcolumnCount: 4,
+        series: [
+          {
+            id: 's',
+            name: 'Condition',
+            subcolumns: [
+              [1.1, 2.0, 3.2, 2.7, 5.3, 6.1, 7.0, 8.4, 9.1, 10.6],
+              [0.9, 2.3, 2.9, 3.4, 4.6, 5.8, 7.3, 7.7, 8.7, 9.0],
+              [1.0, null, 3.1, 3.0, 5.0, 6.4, 7.1, 8.0, 9.6, 12.5],
+              [null, null, 3.0, null, 5.2, 55, null, 8.2, null, 10.1],
+            ],
+          },
+        ],
+        exclusions: [exclude('s', 3, 5), exclude('__x__', 0, 8)],
+      },
+      { weighting: '1/SD2' },
+    );
+    await compare('f9_raw_uneven', wsOdd, { rel: 1e-5, abs: 1e-5 });
+
+    // The same weighting in a nonlinear model.
+    const curve = (k: number) => X.map((x) => 2 + 30 * (1 - Math.exp(-k * x)));
+    const jitter = [0.4, -0.3, 0.2, -0.5, 0.6, -0.2, 0.3, -0.4];
+    const wsCurve = makeWs(
+      'curve',
+      {
+        series: [
+          {
+            id: 's',
+            name: 'Condition',
+            subcolumns: [curve(0.35).map((y, i) => y + jitter[i]!), curve(0.35).map((y, i) => y - 1.5 * jitter[i]!), curve(0.35).map((y, i) => y + (i === 7 ? 9 : 0.2))],
+          },
+        ],
+      },
+      { weighting: '1/SD2', equationId: 'one_phase_association' },
+    );
+    await compare('f9_raw_curve', wsCurve, { rel: 2e-3, abs: 1e-4 });
+
+    // 2. Entered 95% CI half-widths: the fit's own confidence level does not change the weights.
+    const ciSeries = [{ id: 's', name: 'Condition', subcolumns: [[1, 2, 3, 4, 5, 6, 7, 25], [1, 1, 1, 1, 1, 1, 1, 1], [8, 8, 8, 8, 8, 8, 8, 2]] }];
+    for (const alpha of [0.1, 0.05, 0.01]) {
+      const wsCi = makeWs(`ci${alpha}`, { subcolumnFormat: 'mean_ci_n', subcolumnCount: 3, series: ciSeries }, { weighting: '1/SD2', alpha });
+      const appCi = evaluateWorkspace(wsCi).snapshot.results['an'] as NonlinearRegressionResult;
+      expectClose(appCi.fits[0]!.parameters.find((p) => p.name === 'Slope')!.value, 4.24277, { abs: 1e-5, label: `app CI slope at alpha ${alpha}` });
+      await compare(`f9_ci_${String(alpha).replace('.', '_')}`, wsCi, { rel: 0, abs: 1e-5 });
+    }
+
+    // 3. Two data sets under one name are fitted one by one; 4. a hidden data set is still fitted.
+    const line = (slope: number) => [X.map((x) => slope * x), X.map((x) => slope * x + 0.2), X.map((x) => slope * x - 0.2)];
+    const twoSeries = (second: string) => [
+      { id: 'series0', name: 'Dose', subcolumns: line(1) },
+      { id: 'series1', name: second, subcolumns: line(4) },
+    ];
+    const same = await runEjectedPair('f9_same_name', makeWs('same', { series: twoSeries('Dose') }, {}), 'an');
+    const hiddenRun = await runEjectedPair('f9_hidden', makeWs('hidden', { series: twoSeries('Other') }, {}, ['series1']), 'an');
+    for (const [label, json, names] of [
+      ['same Py', same.pyJson, ['Dose', 'Dose (2)']],
+      ['same R', same.rJson, ['Dose', 'Dose (2)']],
+      ['hidden Py', hiddenRun.pyJson, ['Dose', 'Other']],
+      ['hidden R', hiddenRun.rJson, ['Dose', 'Other']],
+    ] as const) {
+      if (!json) continue;
+      const fits = fitsOf(json);
+      expect(fits.map((f) => String(f.series)), label).toEqual(names);
+      expectClose(fits[0]!.parameters.Slope!.value, 1, { abs: 1e-9, label: `${label} first slope` });
+      expectClose(fits[1]!.parameters.Slope!.value, 4, { abs: 1e-9, label: `${label} second slope` });
+    }
+
+    // 5. A row the app refuses (blank N under 1/SD²) stops both scripts as well.
+    const wsBad = makeWs(
+      'bad',
+      { subcolumnFormat: 'mean_sd_n', subcolumnCount: 3, series: [{ id: 's', name: 'Condition', subcolumns: [[1, 2, 3, 4, 5, 6, 7, 25], [1, 1, 1, 1, 1, 1, 1, 1], [8, 8, 8, 8, 8, 8, 8, null]] }] },
+      { weighting: '1/SD2' },
+    );
+    expect(Object.values(evaluateWorkspace(wsBad).errors).join(' ')).toMatch(/needs a whole N of 2 or more at every X\. "Condition", row 8 has no N/);
+    const stopped = /1\/SD\^2 weighting needs an error value above zero and a whole n of 2 or more at every X\. Condition, row 8/;
+    if (PYTHON_BIN) {
+      const pyPath = path.join(WORK_DIR, 'f9_bad.py');
+      writeFileSync(pyPath, ejectToPythonScript(wsBad, { analysisId: 'an' }), 'utf8');
+      await expect(execFileAsync(PYTHON_BIN, [pyPath, path.join(WORK_DIR, 'f9_bad.svg')], { encoding: 'utf8', timeout: 30_000 })).rejects.toMatchObject({
+        stderr: expect.stringMatching(stopped),
+      });
+    }
+    if (RSCRIPT_BIN) {
+      const rPath = path.join(WORK_DIR, 'f9_bad.R');
+      writeFileSync(rPath, ejectToRScript(wsBad, { analysisId: 'an' }), 'utf8');
+      await expect(execFileAsync(RSCRIPT_BIN, ['--vanilla', rPath, path.join(WORK_DIR, 'f9_bad.pdf')], { encoding: 'utf8', timeout: 30_000 })).rejects.toMatchObject({
+        stderr: expect.stringMatching(stopped),
+      });
+    }
+  }, 300_000); // runs ten Python / R script pairs
 });

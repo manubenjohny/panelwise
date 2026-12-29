@@ -121,8 +121,14 @@ function weightLinesR(ctx: NonlinearScriptContext): string[] {
   const fmt = ctx.table.subcolumnFormat;
   if (fmt === 'replicates') {
     return [
-      '  # 1/SD^2 weighting needs a per-point SD; raw replicates carry none, so every point gets weight 1 (as in the app).',
-      '  w <- rep(1, nrow(sub))',
+      "  # 1/SD^2 weights: each reading gets 1/SD^2 of its own table row (the sample SD of that row's",
+      '  # included readings), as in the app. A row with one reading, or with identical readings, has no SD.',
+      '  row_sd <- ave(sub$y, sub$row, FUN = function(v) if (length(v) > 1) stats::sd(v) else NA_real_)',
+      '  bad <- !(is.finite(row_sd) & row_sd > 0)',
+      '  if (any(bad)) {',
+      '    stop(sprintf("1/SD^2 weighting needs at least two different replicate values at every X. %s, row %d has none: exclude that row or choose another weighting.", s, as.integer(sub$row[bad][1])), call. = FALSE)',
+      '  }',
+      '  w <- 1 / row_sd^2',
     ];
   }
   if (fmt === 'mean_ci_n' && ctx.table.series.some((s) => s.subcolumns.length >= 4)) {
@@ -132,14 +138,20 @@ function weightLinesR(ctx: NonlinearScriptContext): string[] {
     ];
   }
   const lines = [
-    '  # 1/SD^2 weights from the summary columns: w = n / SD^2 (SD = 1 and n = 1 where missing)',
-    '  sd_obs <- ifelse(is.finite(sub$err) & sub$err > 0, sub$err, 1)',
-    '  n_obs <- ifelse(is.finite(sub$n) & sub$n >= 1, sub$n, 1)',
+    '  # 1/SD^2 weights from the summary columns: w = n / SD^2, as in the app. Every row needs an',
+    '  # error value above zero and a whole n of 2 or more.',
+    '  bad <- !(is.finite(sub$err) & sub$err > 0 & is.finite(sub$n) & sub$n >= 2 & sub$n == floor(sub$n))',
+    '  if (any(bad)) {',
+    '    stop(sprintf("1/SD^2 weighting needs an error value above zero and a whole n of 2 or more at every X. %s, row %d does not have them: exclude that row or choose another weighting.", s, as.integer(sub$row[bad][1])), call. = FALSE)',
+    '  }',
+    '  sd_obs <- sub$err',
+    '  n_obs <- sub$n',
   ];
   if (fmt === 'mean_sem_n') lines.push('  sd_obs <- ifelse(n_obs > 1, sd_obs * sqrt(n_obs), sd_obs)  # SEM to SD');
   if (fmt === 'mean_ci_n') {
     lines.push(
-      `  sd_obs <- ifelse(n_obs > 1, sd_obs / pmax(qt(${0.5 + 0.5 * (1 - ctx.alpha)}, pmax(n_obs - 1, 1)), 1e-6) * sqrt(n_obs), sd_obs)  # CI half-width to SD`,
+      '  # The table holds 95% intervals, whatever confidence level the fit reports.',
+      '  sd_obs <- ifelse(n_obs > 1, sd_obs / pmax(qt(0.975, pmax(n_obs - 1, 1)), 1e-6) * sqrt(n_obs), sd_obs)  # 95% CI half-width to SD',
     );
   }
   lines.push('  w <- n_obs / pmax(sd_obs, 1e-30)^2');
@@ -318,8 +330,13 @@ function weightLinesPython(ctx: NonlinearScriptContext): string[] {
   const fmt = ctx.table.subcolumnFormat;
   if (fmt === 'replicates') {
     return [
-      '    # 1/SD^2 weighting needs a per-point SD; raw replicates carry none, so every point gets weight 1 (as in the app).',
-      '    w = np.ones_like(yv)',
+      "    # 1/SD^2 weights: each reading gets 1/SD^2 of its own table row (the sample SD of that row's",
+      '    # included readings), as in the app. A row with one reading, or with identical readings, has no SD.',
+      '    row_sd = sub.groupby("row")["y"].transform("std").to_numpy(dtype=float)',
+      '    bad = ~(np.isfinite(row_sd) & (row_sd > 0))',
+      '    if bad.any():',
+      '        raise SystemExit(f"1/SD^2 weighting needs at least two different replicate values at every X. {name}, row {int(sub[\'row\'].to_numpy()[bad][0])} has none: exclude that row or choose another weighting.")',
+      '    w = 1.0 / row_sd ** 2',
     ];
   }
   if (fmt === 'mean_ci_n' && ctx.table.series.some((s) => s.subcolumns.length >= 4)) {
@@ -329,17 +346,21 @@ function weightLinesPython(ctx: NonlinearScriptContext): string[] {
     ];
   }
   const lines = [
-    '    # 1/SD^2 weights from the summary columns: w = n / SD^2 (SD = 1 and n = 1 where missing)',
+    '    # 1/SD^2 weights from the summary columns: w = n / SD^2, as in the app. Every row needs an',
+    '    # error value above zero and a whole n of 2 or more.',
     '    err_v = sub["err"].to_numpy(dtype=float)',
     '    n_v = sub["n"].to_numpy(dtype=float)',
-    '    sd_obs = np.where(np.isfinite(err_v) & (err_v > 0), err_v, 1.0)',
-    '    n_obs = np.where(np.isfinite(n_v) & (n_v >= 1), n_v, 1.0)',
+    '    bad = ~(np.isfinite(err_v) & (err_v > 0) & np.isfinite(n_v) & (n_v >= 2) & (n_v == np.floor(n_v)))',
+    '    if bad.any():',
+    '        raise SystemExit(f"1/SD^2 weighting needs an error value above zero and a whole n of 2 or more at every X. {name}, row {int(sub[\'row\'].to_numpy()[bad][0])} does not have them: exclude that row or choose another weighting.")',
+    '    sd_obs, n_obs = err_v, n_v',
   ];
   if (fmt === 'mean_sem_n') lines.push('    sd_obs = np.where(n_obs > 1, sd_obs * np.sqrt(n_obs), sd_obs)  # SEM to SD');
   if (fmt === 'mean_ci_n') {
     lines.push(
-      `    t_crit = stats.t.ppf(${0.5 + 0.5 * (1 - ctx.alpha)}, np.maximum(n_obs - 1.0, 1.0))`,
-      '    sd_obs = np.where(n_obs > 1, sd_obs / np.maximum(t_crit, 1e-6) * np.sqrt(n_obs), sd_obs)  # CI half-width to SD',
+      '    # The table holds 95% intervals, whatever confidence level the fit reports.',
+      '    t_crit = stats.t.ppf(0.975, np.maximum(n_obs - 1.0, 1.0))',
+      '    sd_obs = np.where(n_obs > 1, sd_obs / np.maximum(t_crit, 1e-6) * np.sqrt(n_obs), sd_obs)  # 95% CI half-width to SD',
     );
   }
   lines.push('    w = n_obs / np.maximum(sd_obs, 1e-30) ** 2');

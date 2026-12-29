@@ -1,6 +1,7 @@
-import { spawnSync } from 'node:child_process';
+import { spawnSync, type SpawnSyncReturns } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
@@ -432,6 +433,7 @@ function printHelp(io: CliIo): void {
       '  pivot <tidy.csv> [--target <kind>]     Auto-pivot tidy R/pandas CSV to Prism xy|column|grouped|nested workspace',
       '  ai-context <file> [--out <prompt.md>]  Build zero-API-key context pack for Claude.ai / ChatGPT / Gemini web',
       '  verify [--certificate <p>] [--parity]  Run NIST StRD self-test, SHA-256 GxP certificate & live Python/R parity',
+      '         [--parity-strict]               As --parity, and fail unless both Python and R ran',
       '  diff <a.panelwise.json> <b.panelwise.json> Semantic workspace diff (cells, exclusions, parameter/p deltas)',
       '  git-init [dir]                         Configure Git semantic diff driver for .panelwise.json/.pzfx/.prism',
       '  eln export <file> --format <fmt>       Export to notion|obsidian|benchling|elabftw|ro-crate|quarto|jupyter|latex',
@@ -1270,7 +1272,8 @@ export async function runCli(argv: readonly string[], io: CliIo = DEFAULT_IO): P
       const format = (flagStr(parsed.flags, 'format') ?? 'json').toLowerCase();
       const outPath = flagStr(parsed.flags, 'out');
       const certPath = flagStr(parsed.flags, 'certificate');
-      const runParity = Boolean(parsed.flags.parity);
+      const strictParity = Boolean(parsed.flags['parity-strict']);
+      const runParity = Boolean(parsed.flags.parity) || strictParity;
 
       const cert = buildValidationCertificate(report);
       if (certPath) {
@@ -1285,7 +1288,10 @@ export async function runCli(argv: readonly string[], io: CliIo = DEFAULT_IO): P
       }
 
       const parity = runParity ? runLiveParityCrossCheck() : undefined;
-      const allPassed = report.passed && (parity ? parity.passed : true);
+      // A comparison that disagrees fails the run. One that could not run (Python or R missing) is
+      // reported as "not run" or "partial", never as a pass, and fails the run under --parity-strict.
+      const parityOk = !parity || parity.status === 'passed' || (!strictParity && parity.status !== 'failed');
+      const allPassed = report.passed && parityOk;
 
       const jsonPayload = {
         ...report,
@@ -1295,7 +1301,7 @@ export async function runCli(argv: readonly string[], io: CliIo = DEFAULT_IO): P
         algorithmRegistryCount: cert.certificate.algorithmRegistry.length,
         sha256: cert.sha256,
         ...(certPath ? { certificatePath: path.resolve(certPath) } : {}),
-        ...(parity ? { parity } : {}),
+        ...(parity ? { parityStatus: parity.status, parity } : {}),
       };
 
       const humanLines: string[] = [];
@@ -1877,7 +1883,14 @@ export interface ParityEngineSummary {
 }
 
 export interface LiveParityReport {
+  /** True only when both Python and R ran and every comparison agreed. */
   passed: boolean;
+  /**
+   * `passed`: both engines ran and agreed. `partial`: one ran and agreed, the other was not
+   * available. `not_run`: neither ran, so nothing was compared. `failed`: a comparison
+   * disagreed or an engine stopped with an error.
+   */
+  status: 'passed' | 'partial' | 'not_run' | 'failed';
   elapsedMs: number;
   engines: {
     python: ParityEngineSummary;
@@ -2243,7 +2256,8 @@ function runLiveParityCrossCheck(): LiveParityReport {
     const res = spawnSync(pyProbe.executable, ['-c', PY_PARITY_SCRIPT], {
       input: pyInput,
       encoding: 'utf8',
-      timeout: 15_000,
+      // Loading SciPy for the first time can take many seconds on a busy computer.
+      timeout: 60_000,
     });
     if (res.status === 0 && res.stdout.trim()) {
       try {
@@ -2280,11 +2294,21 @@ function runLiveParityCrossCheck(): LiveParityReport {
       `km_t2=${kmT2.join(',')}`,
       `km_s2=${kmS2.join(',')}`,
     ].join('\n');
-    const res = spawnSync(rProbe.executable, ['--vanilla', '-e', R_PARITY_SCRIPT], {
-      input: rInput,
-      encoding: 'utf8',
-      timeout: 15_000,
-    });
+    // The script goes to R as a file: Rscript on Windows cannot take a script of this length,
+    // with its line breaks and quotes, as a command-line argument.
+    const rDir = fs.mkdtempSync(path.join(os.tmpdir(), 'panelwise-parity-'));
+    let res: SpawnSyncReturns<string>;
+    try {
+      const rFile = path.join(rDir, 'parity.R');
+      fs.writeFileSync(rFile, R_PARITY_SCRIPT, 'utf8');
+      res = spawnSync(rProbe.executable, ['--vanilla', rFile], {
+        input: rInput,
+        encoding: 'utf8',
+        timeout: 60_000,
+      });
+    } finally {
+      fs.rmSync(rDir, { recursive: true, force: true });
+    }
     if (res.status === 0) {
       for (const rawLine of res.stdout.split(/\r?\n/)) {
         const line = rawLine.trim();
@@ -2418,8 +2442,14 @@ function runLiveParityCrossCheck(): LiveParityReport {
   const pySummary = summarizeEngine(pyProbe, pyRunError, (c) => c.python);
   const rSummary = summarizeEngine(rProbe, rRunError, (c) => c.r);
 
+  // An engine that did not run has shown nothing: two skipped engines are "not run", not a pass.
+  const failed = !checks.every((c) => c.passed) || pySummary.status === 'failed' || rSummary.status === 'failed';
+  const ran = [pySummary, rSummary].filter((e) => e.status === 'passed').length;
+  const status: LiveParityReport['status'] = failed ? 'failed' : ran === 2 ? 'passed' : ran === 1 ? 'partial' : 'not_run';
+
   return {
-    passed: checks.every((c) => c.passed) && pySummary.status !== 'failed' && rSummary.status !== 'failed',
+    passed: status === 'passed',
+    status,
     elapsedMs: Number((performance.now() - t0).toFixed(1)),
     engines: {
       python: pySummary,
@@ -2440,8 +2470,17 @@ function formatLiveParityHumanSummary(parity: LiveParityReport): string {
     return `${o.status === 'pass' ? 'PASS' : 'FAIL'} (Δ=${d})`;
   };
 
+  const ranPython = parity.engines.python.status === 'passed';
+  const headline =
+    parity.status === 'passed'
+      ? 'PASS'
+      : parity.status === 'failed'
+        ? 'FAIL'
+        : parity.status === 'partial'
+          ? `PARTIAL, only ${ranPython ? 'Python' : 'R'} ran and ${ranPython ? 'R' : 'Python'} was not compared`
+          : 'NOT RUN, neither Python nor R ran, so nothing was compared';
   const lines = [
-    `Live External Parity Cross-Check: ${parity.passed ? 'PASS' : 'FAIL'} (${parity.elapsedMs} ms)`,
+    `Live External Parity Cross-Check: ${headline} (${parity.elapsedMs} ms)`,
     fmtEngine('Python', parity.engines.python),
     fmtEngine('R     ', parity.engines.r),
     ...parity.checks.map(
