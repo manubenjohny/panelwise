@@ -23,6 +23,10 @@
 import {
   channelColourName,
   columnErrorMode,
+  describeTraceProcessing,
+  drawingEditCounts,
+  isStepEnabled,
+  primaryTraceChannel,
   describeChannelDisplay,
   describePictureLevels,
   evaluateWorkspace,
@@ -65,6 +69,7 @@ import {
   type SigCurveWorkspace,
   type SubcolumnFormat,
   type SurvivalTable,
+  type TraceSet,
   type TransformNode,
   type WorkspaceAsset,
   type XYTable,
@@ -174,7 +179,7 @@ export function buildFigureSourceData(
 type Row = XlsxCellValue[];
 type ExclusionMode = 'omit' | 'mark';
 
-interface ExcludedEntry {
+export interface ExcludedEntry {
   column: string;
   /** 1-based row of the table (and of the data block). */
   row: number;
@@ -185,6 +190,8 @@ interface ExcludedEntry {
 interface CellSink {
   mode: ExclusionMode;
   excluded: ExcludedEntry[];
+  /** Plotted values written so far that are not excluded (X values are not counted). */
+  included?: number;
 }
 
 interface SourceDataContext {
@@ -247,7 +254,10 @@ function emit(
     sink.excluded.push({ column, row, value: v, reason: describeExclusion(exclusion) });
     return sink.mode === 'mark' ? `${formatNumber(v)} (excluded)` : null;
   }
-  included?.push(v);
+  if (included) {
+    included.push(v);
+    sink.included = (sink.included ?? 0) + 1;
+  }
   return v;
 }
 
@@ -1075,6 +1085,9 @@ function curveFitRows(results: ReadonlyArray<{ name: string; result: AnalysisRes
       }
       rows.push([name, fit.seriesName, result.equationName, 'R squared', fit.rSquared, null, null, null, null]);
       rows.push([name, fit.seriesName, result.equationName, 'n (points fitted)', fit.nPoints, null, null, null, null]);
+      rows.push([name, fit.seriesName, result.equationName, 'n (points excluded)', fit.nExcluded, null, null, null, null]);
+      rows.push([name, fit.seriesName, result.equationName, 'Weighting', describeWeighting(result.weighting), null, null, null, null]);
+      rows.push([name, fit.seriesName, result.equationName, 'Fit', describeFitEnd(fit), null, null, null, null]);
     }
   }
   if (rows.length === 0) return [];
@@ -1082,6 +1095,52 @@ function curveFitRows(results: ReadonlyArray<{ name: string; result: AnalysisRes
     ['Analysis', 'Data set', 'Equation', 'Parameter', 'Best-fit value', 'SE', 'CI lower', 'CI upper', 'CI level'],
     ...rows,
   ];
+}
+
+const WEIGHTING_TEXT: Record<string, string> = {
+  none: 'None (every point has weight 1)',
+  '1/Y': '1/Y',
+  '1/Y2': '1/Y²',
+  '1/X': '1/X',
+  '1/X2': '1/X²',
+  '1/SD2': '1/SD² (inverse variance)',
+};
+
+/** How a fit weighted its points, in words. */
+export function describeWeighting(weighting: string): string {
+  return WEIGHTING_TEXT[weighting] ?? weighting;
+}
+
+/** Whether a fit reached an answer, in words (the reason it stopped when it did not). */
+export function describeFitEnd(fit: { converged: boolean; ambiguous: boolean; stopReason?: string }): string {
+  if (!fit.converged) return `Did not converge${fit.stopReason ? ` (${fit.stopReason})` : ''}`;
+  return fit.ambiguous ? 'Converged; ambiguous (a parameter is not pinned down by the data)' : 'Converged';
+}
+
+/** Most fitted points listed per fit (a fit of more says so and lists the first ones). */
+export const FIT_POINTS_LISTED = 20000;
+
+/**
+ * The points each weighted fit used, with the weight each one got: weighted sum of squares
+ * = sum of weight × residual². An unweighted fit lists nothing (every weight is 1, as its
+ * "Weighting" line says).
+ */
+function fitPointRows(results: ReadonlyArray<{ name: string; result: AnalysisResult }>): Row[] {
+  const rows: Row[] = [];
+  for (const { name, result } of results) {
+    if (result.kind !== 'nonlinear_regression' || result.weighting === 'none') continue;
+    for (const fit of result.fits) {
+      const listed = fit.residuals.slice(0, FIT_POINTS_LISTED);
+      for (const p of listed) {
+        rows.push([name, fit.seriesName, p.rowIndex + 1, p.x, p.yObserved, p.yPredicted, p.residual, p.weight]);
+      }
+      if (fit.residuals.length > listed.length) {
+        rows.push([name, fit.seriesName, `The first ${listed.length} of ${fit.residuals.length} fitted points are listed.`, null, null, null, null, null]);
+      }
+    }
+  }
+  if (rows.length === 0) return [];
+  return [['Analysis', 'Data set', 'Row', 'X', 'Y', 'Fitted Y', 'Residual', 'Weight'], ...rows];
 }
 
 function humanize(id: string): string {
@@ -1316,6 +1375,8 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     }
     rows.push(['File name', asset.name]);
     rows.push(['File type', asset.sourceMimeType || asset.mimeType]);
+    const changed = describeDrawingChanges(ctx.workspace, panel);
+    if (changed) rows.push(['Changed in Panelwise', changed]);
     rows.push(['Note', 'Diagram (vector drawing); it has no underlying numerical data.']);
     return { rows, content: 'Diagram', itemName: asset.name, tableName: '' };
   }
@@ -1347,6 +1408,10 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
   if (plot.kind === 'cytometry') {
     const cyto = cytometrySourceRows(ctx.workspace, plot);
     return { rows: [...head, ...cyto.rows], content: cyto.content, itemName: plot.name, tableName: cyto.tableName };
+  }
+  if (plot.kind === 'trace') {
+    const rec = recordingSourceRows(ctx.workspace, plot);
+    return { rows: [...head, ...rec.rows], content: PLOT_KIND_LABEL.trace, itemName: plot.name, tableName: rec.name };
   }
   const src = resolveSource(ctx, plot.sourceId);
   if (!src.table) {
@@ -1403,6 +1468,10 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
   if (fits.length > 0) {
     pushAll(rows, [[]], [['Curve fits (linked analyses)']], fits);
   }
+  const fitPoints = fitPointRows(linked);
+  if (fitPoints.length > 0) {
+    pushAll(rows, [[]], [['Weighted fits: the points fitted and the weight of each (weighted sum of squares = sum of weight × residual²)']], fitPoints);
+  }
   const stats = statisticsRows(linked);
   if (stats.length > 0) {
     pushAll(rows, [[]], [['Statistics (linked analyses)']], stats);
@@ -1414,6 +1483,120 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     itemName: plot.name,
     tableName: src.chain.length > 0 ? `${tableName} (transformed: ${src.chain.map((t) => t.name).join(' → ')})` : tableName,
   };
+}
+
+// ============================================================================
+// The facts behind one graph panel (the workbook's own, for the Source card)
+// ============================================================================
+
+/** What the workbook states about one graph panel, before it is laid out as rows. */
+export interface GraphPanelFacts {
+  graphType: string;
+  /** The table the values were entered in (the first table when transforms stand between). */
+  table?: DataTable;
+  /** The transforms between that table and the graph, first to last. */
+  transforms: TransformNode[];
+  errorBars?: string;
+  nPerGroup?: string;
+  /** Plotted values that are not excluded. Absent where the table holds entered means, or the graph is not drawn value by value. */
+  included?: number;
+  excluded: ExcludedEntry[];
+  notes: string[];
+  /** The analyses the graph draws, in order. `result` is absent when one has none. */
+  analyses: Array<{ id: string; name: string; enabled: boolean; result?: AnalysisResult; error?: string }>;
+}
+
+export interface GraphPanelFactsOptions {
+  /**
+   * Calculate what the project has no results for (default). `false`: use the results the
+   * project carries and nothing else, for a screen that must not wait on a calculation.
+   */
+  evaluate?: boolean;
+  /** Why an analysis has no result, by analysis id (the app keeps these beside the results). */
+  errors?: Readonly<Record<string, string>>;
+}
+
+/** Whether a table's cells are single measurements (not entered means, SDs and Ns). */
+function holdsSingleValues(table: DataTable): boolean {
+  if (table.kind === 'column' || table.kind === 'nested') return true;
+  return (table.kind === 'xy' || table.kind === 'grouped') && table.subcolumnFormat === 'replicates';
+}
+
+/**
+ * The facts of a graph that draws a data table (not a recording or cytometry events): the same
+ * ones {@link buildFigureSourceData} writes on the panel's sheet.
+ */
+export function graphPanelFacts(
+  workspace: SigCurveWorkspace,
+  layout: LayoutSpec,
+  plot: PlotSpec,
+  options: GraphPanelFactsOptions = {},
+): GraphPanelFacts {
+  const ctx: SourceDataContext =
+    options.evaluate === false
+      ? { workspace, layout, mode: 'omit', evaluation: () => null }
+      : createContext(workspace, layout, 'omit');
+  const src = resolveSource(ctx, plot.sourceId);
+  const results = workspace.computedSnapshot ? workspace.computedSnapshot.results : ctx.evaluation()?.snapshot.results;
+  const errors = options.errors ?? (workspace.computedSnapshot ? undefined : ctx.evaluation()?.errors);
+  const analyses = plotAnalysisIds(plot, workspace.analyses).map((id) => {
+    const node = workspace.analyses.find((a) => a.id === id);
+    const result = results?.[id];
+    const error = errors?.[id];
+    return { id, name: node?.name ?? id, enabled: node?.enabled !== false, ...(result ? { result } : {}), ...(error ? { error } : {}) };
+  });
+  if (!src.table) {
+    return { graphType: PLOT_KIND_LABEL[plot.kind] ?? plot.kind, transforms: src.chain, excluded: [], notes: [], analyses };
+  }
+  const sink: CellSink = { mode: 'omit', excluded: [] };
+  const pd = panelData(src.table, plot, sink);
+  const fromAnalysis = drawnFromAnalysis(plot, src.table);
+  return {
+    graphType: graphTypeLabel(plot, src.table),
+    table: src.rootTable ?? src.table,
+    transforms: src.chain,
+    errorBars: describeErrorBars(plot, src.table),
+    ...(pd.nPerGroup ? { nPerGroup: pd.nPerGroup } : {}),
+    ...(sink.included !== undefined && !fromAnalysis && holdsSingleValues(src.table) ? { included: sink.included } : {}),
+    excluded: sink.excluded,
+    notes: [...(src.note ? [src.note] : []), ...pd.notes],
+    analyses,
+  };
+}
+
+/** What was changed in a pasted drawing on the figure page, in words (null when nothing was). */
+export function describeDrawingChanges(ws: SigCurveWorkspace, panel: LayoutPanel): string | null {
+  const c = panel.content;
+  if (c?.kind !== 'diagram') return null;
+  const parts: string[] = [];
+  const { changed } = drawingEditCounts(panel, ws);
+  if (changed > 0) parts.push(`${changed} ${changed === 1 ? 'piece' : 'pieces'} (text, lines or shapes) changed`);
+  if (c.fit === 'stretch') parts.push('stretched one way, with text, lines and symbols at their own size');
+  if (parts.length === 0) return null;
+  return `${parts.join('; ')}. The drawing as pasted is kept in the project.`;
+}
+
+/** How many of a recording's sweeps (or ROIs) a graph shows, and of how many. */
+export function recordingSweepsShown(set: TraceSet): { shown: number; total: number; noun: string } {
+  const select = set.processing.filter(isStepEnabled).find((s) => s.kind === 'select_sweeps');
+  const shown = select && select.kind === 'select_sweeps' ? set.sweeps.filter((s) => select.sweepIds.includes(s.id)).length : set.sweeps.length;
+  return { shown, total: set.sweeps.length, noun: set.modality === 'imaging' ? 'ROIs' : 'sweeps' };
+}
+
+/** The sheet of a recording panel: which recording, which signal, how many sweeps, how it was processed. */
+function recordingSourceRows(ws: SigCurveWorkspace, plot: PlotSpec): { rows: Row[]; name: string } {
+  const set = ws.traceSets?.find((t) => t.id === plot.sourceId);
+  const top: Row[] = [['Graph', plot.name], ['Graph type', PLOT_KIND_LABEL.trace]];
+  if (!set) return { rows: [...top, [], ['Note', 'The recording of this graph was not found in the project.']], name: '' };
+  const rows: Row[] = [...top, ['Recording', set.name]];
+  if (set.sourceFile?.trim()) rows.push(['Source file', set.sourceFile.trim()]);
+  const channel = primaryTraceChannel(set, plot.trace?.channelId);
+  if (channel) rows.push(['Signal', `${channel.name}${channel.unit ? ` (${channel.unit})` : ''}`]);
+  const n = recordingSweepsShown(set);
+  rows.push([n.noun.charAt(0).toUpperCase() + n.noun.slice(1), n.shown === n.total ? String(n.total) : `${n.shown} of ${n.total} shown`]);
+  rows.push(['Processing (for Methods)', describeTraceProcessing(set)]);
+  rows.push(['Note', 'The samples are stored in the project; a data deposition package writes them as CSV under data/recordings/.']);
+  return { rows, name: set.name };
 }
 
 function findAsset(ws: SigCurveWorkspace, id: string): WorkspaceAsset | undefined {

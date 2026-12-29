@@ -4,20 +4,46 @@
  * A start with nothing from the last session opens an empty project (one figure, no panels) with
  * the welcome window over it. A project that came back opens as it was, with no window.
  */
-import { createDefaultLayoutSpec, createEmptyWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core';
+import { BUILTIN_JOURNAL_ARTBOARDS, createDefaultLayoutSpec, createEmptyWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { workspaceHasBackupContent } from './backupSchedule';
 
 export const UNTITLED_PROJECT = 'Untitled project';
 
-/** A project with one empty figure and nothing else: no data table, no graph, no panel. */
-export function buildEmptyProject(name?: string, stamp: string = Date.now().toString(36)): SigCurveWorkspace {
+/** The width of a new project's first figure: the figure page's 1, 1.5 and 2 column sizes. */
+export type FirstFigureWidth = 'single' | 'one-and-half' | 'double';
+
+/** What a new project gets when no width is chosen. */
+export const DEFAULT_FIRST_FIGURE_WIDTH: FirstFigureWidth = 'double';
+
+/** The three widths, named as on the figure page, with the millimeters the app defines for them. */
+export const FIRST_FIGURE_WIDTHS: ReadonlyArray<{ id: FirstFigureWidth; label: string; widthMm: number }> = (
+  [
+    ['single', '1 column'],
+    ['one-and-half', '1.5 column'],
+    ['double', '2 column'],
+  ] as const
+).map(([id, label]) => ({ id, label, widthMm: BUILTIN_JOURNAL_ARTBOARDS[id].widthMm }));
+
+/** The page starts one row of panels tall at every width, and grows as panels are added. */
+const FIRST_FIGURE_HEIGHT_MM = 72;
+
+/**
+ * A project with one empty figure and nothing else: no data table, no graph, no panel.
+ * `width` is the figure's width (2 columns unless another is chosen).
+ */
+export function buildEmptyProject(
+  name?: string,
+  stamp: string = Date.now().toString(36),
+  width: FirstFigureWidth = DEFAULT_FIRST_FIGURE_WIDTH,
+): SigCurveWorkspace {
   const ws = createEmptyWorkspace({ id: `ws-${stamp}`, name: name?.trim() || UNTITLED_PROJECT });
+  const size = FIRST_FIGURE_WIDTHS.find((w) => w.id === width) ?? FIRST_FIGURE_WIDTHS.find((w) => w.id === DEFAULT_FIRST_FIGURE_WIDTH)!;
   const figure = createDefaultLayoutSpec({
     id: `layout-${stamp}`,
     name: 'Figure 1',
-    journalPreset: 'double',
-    widthMm: 174,
-    heightMm: 72,
+    journalPreset: size.id,
+    widthMm: size.widthMm,
+    heightMm: FIRST_FIGURE_HEIGHT_MM,
   });
   return { ...ws, layouts: [figure] };
 }

@@ -18,12 +18,22 @@ const withPicture = (): SigCurveWorkspace => ({
   assets: [{ id: 'a1', name: 'Plot.png', mimeType: 'image/png', data: 'iVBORw0KGgo=', byteLength: 8 }],
 });
 
+/** The project files the desktop app was asked to keep on its list of recent ones, in order. */
+let remembered: string[] = [];
+
 /** The desktop app: records each call, and saves wherever `choose` says. `picks` is the file its Open dialog returns. */
 function desktop(choose: (offered: string) => string | null, picks?: { path: string; name: string }) {
   const calls: { command: string; name?: string; bytes: Uint8Array }[] = [];
+  remembered = [];
   const invoke = async (command: string, args: { suggestedFilename?: string; base64Content?: string; path?: string }) => {
     if (command === 'open_file_with_dialog') return picks ?? null;
     if (command === 'read_opened_file') return new TextEncoder().encode('{}').buffer;
+    // The list of recent projects is the program's own; it is not a save.
+    if (command === 'recent_projects_list') return [];
+    if (command === 'recent_projects_remember') {
+      remembered.push(args.path ?? '');
+      return undefined;
+    }
     calls.push({ command, name: args.suggestedFilename ?? args.path, bytes: Uint8Array.from(atob(args.base64Content ?? ''), (c) => c.charCodeAt(0)) });
     return command === 'save_file_with_dialog' ? choose(args.suggestedFilename!) : args.path;
   };
@@ -55,6 +65,16 @@ describe('saving a project', () => {
   it('says nothing was saved when the dialog is cancelled', async () => {
     desktop(() => null);
     expect(await saveProject(plain(), { currentFileName: '' })).toEqual({ fileName: null, downloaded: false });
+    expect(remembered).toEqual([]);
+  });
+
+  it('puts a project file on the list of recent ones when it is opened and when it is saved', async () => {
+    desktop((name) => `D:\\Drafts\\${name}`);
+    setProjectOrigin({ desktopPath: 'C:\\Figures\\Fig 1.panelwise' });
+    await saveProject(withPicture(), { currentFileName: 'Fig 1.panelwise' });
+    await saveProject(withPicture(), { currentFileName: 'Fig 1.panelwise', saveAs: true });
+    await Promise.resolve();
+    expect(remembered).toEqual(['C:\\Figures\\Fig 1.panelwise', 'C:\\Figures\\Fig 1.panelwise', 'D:\\Drafts\\Fig 1.panelwise']);
   });
 
   it('asks again with a name that opens when the project was saved as .zip before', async () => {

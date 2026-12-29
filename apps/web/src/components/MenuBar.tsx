@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from 'react';
 import { useExportActions } from '../store/exportActions';
 import { useProjectUi } from '../store/projectUi';
+import { clearRecentProjects, listRecentProjects, noRecentProjects, subscribeRecentProjects } from '../store/recentProjects';
 import { useStudio, type FontPreset } from '../store/workspaceStore';
 import { openTraceImport } from '../store/traceUi';
 import { pickCytometryFiles } from '../store/cytometryUi';
@@ -9,6 +10,8 @@ import { openPictureExport } from './PictureExport';
 import { openFrameStripDialog } from '../store/frameStrip';
 import { AppLogoMark } from './UI';
 import { DepositionDialog } from './modals/DepositionDialog';
+import { ProjectCheckDialog } from './modals/ProjectCheckDialog';
+import { LabTemplateDialog } from './modals/LabTemplateDialog';
 import { graphTypesForTable, type TableGraphType } from '@sigcurve/stat-core';
 
 /** Insert ▸ New Graph of This Data As ▸ … */
@@ -98,6 +101,10 @@ export function MenuBar({ right }: { right?: ReactNode }) {
   const ex = useExportActions();
   const [open, setOpen] = useState<string | null>(null);
   const [depositionOpen, setDepositionOpen] = useState(false);
+  const [checkOpen, setCheckOpen] = useState(false);
+  // Project files opened or saved lately on this computer (none where a file cannot be opened again).
+  const recents = useSyncExternalStore(subscribeRecentProjects, listRecentProjects, noRecentProjects);
+  const [templateOpen, setTemplateOpen] = useState(false);
   const barRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -179,6 +186,25 @@ export function MenuBar({ right }: { right?: ReactNode }) {
       items: [
         { label: 'New Project…', shortcut: `${MOD}N`, onSelect: ui.newProject, testId: 'menu-file-new' },
         { label: 'Open…', shortcut: `${MOD}O`, onSelect: () => ui.openProject(), testId: 'menu-file-open' },
+        ...(recents.length > 0
+          ? [
+              {
+                label: 'Open Recent',
+                testId: 'menu-file-open-recent',
+                submenu: [
+                  ...recents.map((r) => ({
+                    label: r.name,
+                    onSelect: () =>
+                      void ui.openRecentProject(r.id).then((problem) => {
+                        if (problem) s.notify(problem.message);
+                      }),
+                  })),
+                  { separator: true as const },
+                  { label: 'Clear List', onSelect: () => void clearRecentProjects(), testId: 'menu-file-clear-recent' },
+                ],
+              },
+            ]
+          : []),
         {
           label: 'Open Example…',
           onSelect: () => ui.guardUnsaved(() => ui.openWelcome('startup', null, 'samples', true)),
@@ -228,6 +254,8 @@ export function MenuBar({ right }: { right?: ReactNode }) {
             { label: 'Excel (.xlsx)', onSelect: () => ex.exportTables('xlsx') },
           ],
         },
+        { label: 'Check Project…', onSelect: () => setCheckOpen(true), testId: 'menu-file-check' },
+        { label: 'Lab Template…', onSelect: () => setTemplateOpen(true), testId: 'menu-file-template' },
         { label: 'Deposition Package (.zip)…', onSelect: () => setDepositionOpen(true), testId: 'menu-file-deposition' },
         { label: 'Publish to ELN / Notion…', shortcut: `${SHIFT}${MOD}E`, onSelect: () => s.setActiveModal('notion') },
         { separator: true },
@@ -460,6 +488,8 @@ export function MenuBar({ right }: { right?: ReactNode }) {
       </div>
       <div className="pm-right">{right}</div>
       {depositionOpen && <DepositionDialog close={() => setDepositionOpen(false)} />}
+      {checkOpen && <ProjectCheckDialog close={() => setCheckOpen(false)} />}
+      {templateOpen && <LabTemplateDialog close={() => setTemplateOpen(false)} />}
     </div>
   );
 }

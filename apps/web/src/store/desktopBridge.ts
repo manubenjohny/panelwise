@@ -162,6 +162,37 @@ export async function listVaultFiles(): Promise<VaultFileEntry[]> {
   return invokeDesktop<VaultFileEntry[]>('vault_list_files');
 }
 
+/** A project file opened or saved lately, as the desktop program lists it (in its own data folder). */
+export interface DesktopRecentProject {
+  path: string;
+  name: string;
+  folder: string;
+  usedAt: number;
+}
+
+export async function listDesktopRecentProjects(): Promise<DesktopRecentProject[]> {
+  if (!isDesktopRuntime()) return [];
+  return invokeDesktop<DesktopRecentProject[]>('recent_projects_list');
+}
+
+/** A project was opened from, or saved to, this file (one picked in a dialog this session). */
+export async function rememberDesktopRecentProject(path: string): Promise<void> {
+  await invokeDesktop<void>('recent_projects_remember', { path });
+}
+
+/** Make a listed project readable again; rejects when it is gone ("not found…") or not listed. */
+export async function reopenDesktopRecentProject(path: string): Promise<OpenedFileEntry> {
+  return invokeDesktop<OpenedFileEntry>('recent_projects_reopen', { path });
+}
+
+export async function forgetDesktopRecentProject(path: string): Promise<void> {
+  await invokeDesktop<void>('recent_projects_forget', { path });
+}
+
+export async function clearDesktopRecentProjects(): Promise<void> {
+  await invokeDesktop<void>('recent_projects_clear');
+}
+
 export async function readOpenedDesktopFile(entry: OpenedFileEntry): Promise<{
   name: string;
   bytes: Uint8Array;

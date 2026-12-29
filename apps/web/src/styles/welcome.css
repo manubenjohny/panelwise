@@ -1,5 +1,5 @@
 /*
- * The welcome window (a name, one button, a short list) and the New panel window
+ * The welcome window (a name, one button, a short list, the recent projects) and the New panel window
  * ("What did you measure?" cards, then values and names).
  */
 
@@ -227,6 +227,25 @@
   margin: 0;
   color: var(--mute);
 }
+/* The width of the first figure: a label and a short list on one line. */
+.pw-start-width {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.pw-start .pw-select {
+  width: auto;
+  min-width: 0;
+  height: 26px;
+  border-color: var(--soft);
+  background: var(--elev);
+  color: var(--ink);
+}
+.pw-start .pw-select:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--focus-ring);
+}
 
 .pw-start .pw-btn {
   border-color: var(--soft);
@@ -248,7 +267,7 @@
   background: color-mix(in srgb, var(--accent) 88%, #000000);
   border-color: color-mix(in srgb, var(--accent) 88%, #000000);
 }
-.pw-start :is(.pw-btn, .pw-start-row, .pw-sample, .pw-close):focus-visible {
+.pw-start :is(.pw-btn, .pw-start-row, .pw-sample, .pw-close, .pw-recent-row, .pw-recent-link):focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
@@ -292,6 +311,104 @@
 }
 .pw-start-row-more {
   color: var(--mute);
+}
+
+/* Recent projects: the file's name, its folder where that is known, and when it was last used. */
+.pw-recent {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.pw-recent-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 12px;
+  padding-bottom: 2px;
+}
+.pw-recent-link {
+  appearance: none;
+  flex: 0 0 auto;
+  padding: 0;
+  border: 0;
+  border-radius: 2px;
+  background: none;
+  color: var(--mute);
+  font: inherit;
+  font-size: 12px;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
+.pw-recent-link:hover {
+  color: var(--ink);
+}
+.pw-recent-list {
+  display: flex;
+  flex-direction: column;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.pw-recent-row {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+  width: calc(100% + 16px);
+  min-height: 28px;
+  margin: 0 -8px;
+  padding: 4px 8px;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.pw-recent-row:hover {
+  background: var(--hover-bg);
+}
+.pw-recent-name,
+.pw-recent-folder {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pw-recent-name {
+  flex: 0 1 auto;
+  font-weight: 500;
+}
+/* A long name leaves room for the start of the folder. */
+.pw-recent-row:has(.pw-recent-folder:not(:empty)) .pw-recent-name {
+  max-width: 62%;
+}
+.pw-recent-folder {
+  flex: 1 1 0;
+  font-size: 12px;
+  color: var(--mute);
+}
+.pw-recent-when {
+  flex: 0 0 auto;
+  font-size: 12px;
+  color: var(--mute);
+}
+/* A file that is gone or cannot be read: said under the list, with the way to drop the entry. */
+.pw-recent-problem {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+  margin: 4px 0 0;
+  font-size: 12px;
+  color: var(--text);
+}
+.pw-recent-problem .pw-recent-link {
+  color: var(--ink);
 }
 
 /* The examples, in the same window. */

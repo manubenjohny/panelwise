@@ -15,6 +15,7 @@ export * from './ai-context.js';
 export * from './notion.js';
 export * from './eln.js';
 export * from './source-data.js';
+export * from './panel-source.js';
 export * from './figure-scene-walk.js';
 export * from './figure-legend.js';
 export * from './figure-check.js';

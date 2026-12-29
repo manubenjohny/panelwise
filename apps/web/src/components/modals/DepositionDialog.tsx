@@ -54,6 +54,7 @@ export function DepositionDialog({ close }: { close: () => void }) {
   });
   const [keywordText, setKeywordText] = useState((initial.keywords ?? []).join(', '));
   const [includeTiff, setIncludeTiff] = useState(true);
+  const [includeScripts, setIncludeScripts] = useState(true);
   const [busy, setBusy] = useState<string | null>(null);
 
   const authors = meta.authors ?? [];
@@ -100,7 +101,7 @@ export function DepositionDialog({ close }: { close: () => void }) {
     window.setTimeout(() => {
       try {
         const current = { ...s.workspace, deposition: clean, computedSnapshot: s.snapshot };
-        const pkg = buildDepositionPackage(current, { skipTiff: !includeTiff });
+        const pkg = buildDepositionPackage(current, { skipTiff: !includeTiff, skipScripts: !includeScripts });
         triggerFileDownload(pkg.filename, pkg.bytes, 'application/zip');
         s.notify(
           pkg.warnings.length
@@ -295,13 +296,24 @@ export function DepositionDialog({ close }: { close: () => void }) {
           <span>Include each figure as a 600 dpi TIFF (as well as PDF)</span>
         </label>
 
+        <label className="sc-row" style={{ gap: 6, fontSize: 12 }}>
+          <input
+            type="checkbox"
+            data-testid="deposition-include-scripts"
+            checked={includeScripts}
+            onChange={(e) => setIncludeScripts(e.target.checked)}
+          />
+          <span>Include an R and a Python script for each graph panel (they redraw it and run its analysis)</span>
+        </label>
+
         <div
           data-testid="deposition-contents"
           style={{ padding: '8px 10px', borderRadius: 'var(--radius)', background: 'var(--subtle-bg)', fontSize: 12, lineHeight: '17px' }}
         >
           <div>
             <strong style={{ color: 'var(--ink)' }}>In the package:</strong> {contents}; the project file; README, metadata.json
-            and .zenodo.json.
+            and .zenodo.json; and manifest.json, which says for each panel where its numbers come from (data files, values
+            shown and excluded, fit or test).
           </div>
           <div style={{ color: 'var(--mute)', marginTop: 4 }} data-testid="deposition-nwb-note">
             Ready for general data repositories. DANDI needs recordings as NWB files, which this package does not make.

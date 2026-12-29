@@ -10,7 +10,13 @@
  * - missing, duplicate or skipped panel letters, and letters out of reading order;
  * - a figure wider than 2 columns, or not at the 1, 1.5 or 2 column widths;
  * - a statistic shown (brackets, P values) with no n available for the legend;
- * - text or marks running past the edge of the figure.
+ * - text or marks running past the edge of the figure;
+ * - the data behind each panel: a graph, table, recording or file that is gone, a fit that did
+ *   not converge or is ambiguous, an analysis drawn on a graph with no result, values left out
+ *   (a note, with the reasons given), changes to a drawing that no longer fit it.
+ *
+ * {@link checkProject} runs this for every figure and adds the cautions the calculations raised
+ * about tables and analyses.
  *
  * Pure TypeScript (zero DOM, zero Node builtins).
  */
@@ -29,15 +35,18 @@ import {
   pictureResolutionsByPanel,
   PRINT_MIN_PPI,
   linkedAnalysisIds,
+  plainText,
   plainTextDeep,
   PT_TO_MM,
   sceneNodeBounds,
+  drawingEditCounts,
   type SceneDocument,
 } from '@sigcurve/stat-core';
 import type { CvdSimulationMode, DataTable, LayoutPanel, LayoutSpec, PlotSpec, SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 import { hexToRgb, simulateCvdHex } from '../catalogs/palettes.js';
 import { draftFigureLegend, type FigureLegendDraft } from './figure-legend.js';
 import { walkFigureScene } from './figure-scene-walk.js';
+import { describeFigureSources, type PanelSourceRef } from './panel-source.js';
 
 // ============================================================================
 // Public API
@@ -54,7 +63,14 @@ export type FigureIssueCode =
   | 'figure_width'
   | 'figure_height'
   | 'statistic_without_n'
-  | 'outside_figure';
+  | 'outside_figure'
+  | 'source_missing'
+  | 'fit_not_converged'
+  | 'fit_ambiguous'
+  | 'analysis_without_result'
+  | 'values_excluded'
+  | 'drawing_changes_left_out'
+  | 'data_caution';
 
 export interface FigureIssue {
   /** Stable within one check (code and panel). */
@@ -65,6 +81,8 @@ export interface FigureIssue {
   panelId?: string;
   message: string;
   detail?: string;
+  /** The table, analysis, graph or recording to open to deal with it. */
+  ref?: PanelSourceRef;
 }
 
 export interface FigureCheckOptions {
@@ -72,6 +90,8 @@ export interface FigureCheckOptions {
   scene?: SceneDocument;
   /** The drafted legend (tells which panels have a known n). Default: drafted here. */
   legend?: FigureLegendDraft;
+  /** Why an analysis has no result, by analysis id (the app keeps these beside the results). */
+  errors?: Readonly<Record<string, string>>;
 }
 
 /** Smallest text size accepted at the printed size (pt); smaller is an error. */
@@ -116,6 +136,7 @@ export function checkFigure(workspace: SigCurveWorkspace, layoutId: string, opti
     ...checkSize(layout),
     ...checkStatistics(ws, layout, scene, options.legend, name),
     ...checkOutside(layout, scene, name),
+    ...checkSources(ws, layout, name, options.errors),
   ];
 
   const order = new Map(panelsInLetterOrder(layout).map((p, i) => [p.id, i]));
@@ -125,6 +146,87 @@ export function checkFigure(workspace: SigCurveWorkspace, layoutId: string, opti
       (a.panelId ? (order.get(a.panelId) ?? 0) + 1 : 0) - (b.panelId ? (order.get(b.panelId) ?? 0) + 1 : 0) ||
       a.code.localeCompare(b.code),
   );
+}
+
+// ============================================================================
+// The whole project
+// ============================================================================
+
+/** The check of one figure of a project. `failed`: why it could not be checked. */
+export interface ProjectCheckFigure {
+  layoutId: string;
+  name: string;
+  issues: FigureIssue[];
+  failed?: string;
+}
+
+export interface ProjectCheck {
+  figures: ProjectCheckFigure[];
+  /** Cautions the calculations raised about tables, graphs and analyses (on a figure or not). */
+  data: FigureIssue[];
+}
+
+/**
+ * Check every figure of a project, and list the cautions its calculations raised (small n,
+ * pseudoreplication, unequal variances, unbounded intervals, ...). A figure that cannot be
+ * checked says why; the others are still checked.
+ */
+export function checkProject(workspace: SigCurveWorkspace, options: Pick<FigureCheckOptions, 'errors'> = {}): ProjectCheck {
+  const ws = withSnapshot(workspace);
+  const figures: ProjectCheckFigure[] = ws.layouts.map((layout) => {
+    try {
+      return { layoutId: layout.id, name: plainText(layout.name), issues: checkFigure(ws, layout.id, options) };
+    } catch (err) {
+      return { layoutId: layout.id, name: plainText(layout.name), issues: [], failed: err instanceof Error ? err.message : String(err) };
+    }
+  });
+  const seen = new Set<string>();
+  const data: FigureIssue[] = [];
+  for (const d of ws.computedSnapshot?.diagnostics ?? []) {
+    const key = `${d.code}:${d.targetType}:${d.targetId}:${d.message}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const ref = diagnosticRef(ws, d.targetType, d.targetId);
+    data.push({
+      id: `data_caution:${d.id}`,
+      code: 'data_caution',
+      severity: d.severity === 'critical' ? 'error' : d.severity === 'warning' ? 'warning' : 'note',
+      message: ref?.name ? `${ref.name}: ${lowerFirst(d.title)}` : d.title,
+      detail: d.message,
+      ...(ref ? { ref: { section: ref.section, id: ref.id } } : {}),
+    });
+  }
+  return {
+    figures,
+    data: plainTextDeep(data).sort((a, b) => SEVERITY_ORDER[a.severity] - SEVERITY_ORDER[b.severity]),
+  };
+}
+
+/** Every issue of a project check, figures first. */
+export function projectCheckIssues(check: ProjectCheck): FigureIssue[] {
+  return [...check.figures.flatMap((f) => f.issues), ...check.data];
+}
+
+function diagnosticRef(
+  ws: SigCurveWorkspace,
+  targetType: string,
+  targetId: string,
+): (PanelSourceRef & { name: string }) | null {
+  if (targetType === 'analysis') {
+    const a = ws.analyses.find((x) => x.id === targetId);
+    return a ? { section: 'analyses', id: a.id, name: a.name } : null;
+  }
+  if (targetType === 'plot') {
+    const p = ws.plots.find((x) => x.id === targetId);
+    return p ? { section: 'graphs', id: p.id, name: p.name } : null;
+  }
+  if (targetType === 'table') {
+    const t = ws.tables.find((x) => x.id === targetId);
+    if (t) return { section: 'tables', id: t.id, name: t.name };
+    const tr = ws.transforms.find((x) => x.id === targetId);
+    return tr ? { section: 'transforms', id: tr.id, name: tr.name } : null;
+  }
+  return null;
 }
 
 /** One line for the figure page, e.g. "2 errors, 1 warning" or "No problems found". */
@@ -179,6 +281,103 @@ function fmt(v: number, digits = 2): string {
 
 function upperFirst(s: string): string {
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : s;
+}
+
+function lowerFirst(s: string): string {
+  // "ROUT outliers" keeps its capitals; "Small n" becomes "small n".
+  return s && /^[A-Z][a-z]/.test(s) ? s.charAt(0).toLowerCase() + s.slice(1) : s;
+}
+
+// ============================================================================
+// The data behind each panel
+// ============================================================================
+
+function checkSources(
+  ws: SigCurveWorkspace,
+  layout: LayoutSpec,
+  name: PanelNamer,
+  errors: Readonly<Record<string, string>> | undefined,
+): FigureIssue[] {
+  const out: FigureIssue[] = [];
+  for (const src of describeFigureSources(ws, layout.id, { evaluate: false, errors })) {
+    const panelId = src.panelId;
+    const who = upperFirst(name(panelId));
+    src.problems.forEach((p, i) => {
+      out.push({
+        id: `source_missing:${panelId}:${i}`,
+        code: 'source_missing',
+        severity: 'error',
+        panelId,
+        message: `${who}: ${lowerFirst(p).replace(/\.$/, '')}`,
+        detail: 'The panel cannot be traced to its data, and the Source data workbook will say so. Point the panel at a graph or file that is in the project.',
+      });
+    });
+    for (const a of src.analyses) {
+      const ref: PanelSourceRef = { section: 'analyses', id: a.id };
+      const bad = a.fits?.filter((f) => !f.converged) ?? [];
+      const vague = a.fits?.filter((f) => f.converged && f.ambiguous) ?? [];
+      const sets = (fits: ReadonlyArray<{ dataSet: string }>) => fits.map((f) => f.dataSet).join(', ');
+      if (bad.length > 0) {
+        out.push({
+          id: `fit_not_converged:${panelId}:${a.id}`,
+          code: 'fit_not_converged',
+          severity: 'error',
+          panelId,
+          ref,
+          message: `${who}: the fit “${a.name}” did not converge`,
+          detail: `${a.what}${a.fits && a.fits.length > 1 ? ` (${sets(bad)})` : ''}. The curve drawn is where the search stopped, not a best fit. Try other starting values, fix or constrain a parameter, or choose a simpler equation.`,
+        });
+      }
+      if (vague.length > 0) {
+        out.push({
+          id: `fit_ambiguous:${panelId}:${a.id}`,
+          code: 'fit_ambiguous',
+          severity: 'warning',
+          panelId,
+          ref,
+          message: `${who}: the fit “${a.name}” is ambiguous`,
+          detail: `${a.what}${a.fits && a.fits.length > 1 ? ` (${sets(vague)})` : ''}. At least one parameter is not pinned down by the data, so its value and interval mean little. Constrain or share a parameter, or collect data where the curve bends.`,
+        });
+      }
+      if (a.state === 'none' && a.text !== 'Switched off') {
+        out.push({
+          id: `analysis_without_result:${panelId}:${a.id}`,
+          code: 'analysis_without_result',
+          severity: 'warning',
+          panelId,
+          ref,
+          message: `${who}: the analysis “${a.name}” has no result`,
+          detail: `${a.text.startsWith('No result: ') ? a.text.slice('No result: '.length) : 'It has not been calculated.'} Nothing of it is drawn on the graph or written to the Source data.`,
+        });
+      }
+    }
+    if (src.excluded > 0) {
+      const listed = src.excludedFirst.slice(0, 3).map((e) => `${e.column}, row ${e.row} (${e.reason})`);
+      const more = src.excluded - listed.length;
+      out.push({
+        id: `values_excluded:${panelId}`,
+        code: 'values_excluded',
+        severity: 'note',
+        panelId,
+        ...(src.data?.section ? { ref: { section: src.data.section, id: src.data.id } } : {}),
+        message: `${who}: ${src.excluded} value${src.excluded === 1 ? ' is' : 's are'} excluded`,
+        detail: `${listed.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Say in the legend or Methods what was excluded and why; the Source data workbook lists every one.`,
+      });
+    }
+    const panel = layout.panels.find((p) => p.id === panelId);
+    const stale = panel ? drawingEditCounts(panel, ws).stale : 0;
+    if (stale > 0) {
+      out.push({
+        id: `drawing_changes_left_out:${panelId}`,
+        code: 'drawing_changes_left_out',
+        severity: 'warning',
+        panelId,
+        message: `${who}: ${stale} change${stale === 1 ? '' : 's'} to the drawing ${stale === 1 ? 'is' : 'are'} not shown`,
+        detail: 'The drawing was replaced, and these changes no longer match a piece of it. Make them again on the new drawing, or use Reset drawing to drop them.',
+      });
+    }
+  }
+  return out;
 }
 
 function quote(s: string): string {

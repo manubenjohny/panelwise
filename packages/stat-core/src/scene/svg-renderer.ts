@@ -197,6 +197,109 @@ export function serializePathCommands(commands: readonly PathCommand[]): string 
   return parts.join(' ');
 }
 
+/**
+ * A run of at least this many like marks in a row (the points of one data set of a dense graph)
+ * is written inside one group that carries what they share (fill, stroke, clip, data
+ * attributes), each mark keeping only its own place and size. It draws exactly as before and is
+ * a fraction of the text: a graph of 50,000 points is about a quarter of the size, so it reaches
+ * the screen and is brought up to date faster, and the exported file is smaller.
+ */
+export const SVG_DENSE_RUN = 2000;
+
+type PlainMark = Extract<SceneNode, { kind: 'circle' | 'rect' | 'polygon' }>;
+
+/**
+ * A mark that can share a group: a circle, square or polygon with no id of its own and no
+ * opacity of its own (a group's opacity blends the whole group at once, which is not the same
+ * picture where marks overlap; fill and stroke opacity are inherited and are).
+ */
+function isPlainMark(n: SceneNode): n is PlainMark {
+  return (n.kind === 'circle' || n.kind === 'rect' || n.kind === 'polygon') && !n.id && (n.opacity === undefined || n.opacity >= 1);
+}
+
+function sameDash(a: number[] | undefined, b: number[] | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  for (let i = 0; i < a.length; i++) if (a[i] !== b[i]) return false;
+  return true;
+}
+
+function sameDataAttr(a: Record<string, string> | undefined, b: Record<string, string> | undefined): boolean {
+  if (a === b) return true;
+  if (!a || !b) return false;
+  const keys = Object.keys(a);
+  if (keys.length !== Object.keys(b).length) return false;
+  for (const k of keys) if (a[k] !== b[k]) return false;
+  return true;
+}
+
+/** Whether two marks can stand in one group: same shape, and everything but place and size the same. */
+function sharesGroup(a: PlainMark, b: PlainMark): boolean {
+  return (
+    a.kind === b.kind &&
+    a.fill === b.fill &&
+    a.fillOpacity === b.fillOpacity &&
+    a.stroke === b.stroke &&
+    a.strokeWidth === b.strokeWidth &&
+    a.strokeOpacity === b.strokeOpacity &&
+    a.strokeLinecap === b.strokeLinecap &&
+    a.strokeLinejoin === b.strokeLinejoin &&
+    a.clipId === b.clipId &&
+    sameDash(a.strokeDasharray, b.strokeDasharray) &&
+    sameDataAttr(a.dataAttr, b.dataAttr)
+  );
+}
+
+/** A mark with only its own place and size (its group carries the rest). */
+function bareMark(n: PlainMark): string {
+  switch (n.kind) {
+    case 'circle':
+      return `<circle cx="${fmt(n.cx)}" cy="${fmt(n.cy)}" r="${fmt(n.r)}"/>`;
+    case 'rect':
+      return `<rect x="${fmt(n.x)}" y="${fmt(n.y)}" width="${fmt(n.width)}" height="${fmt(n.height)}"${n.rx ? ` rx="${fmt(n.rx)}"` : ''}${n.ry ? ` ry="${fmt(n.ry)}"` : ''}/>`;
+    case 'polygon':
+      return `<polygon points="${n.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ')}"/>`;
+  }
+}
+
+/** The nodes of a layer or group as SVG text, long runs of like marks grouped (see {@link SVG_DENSE_RUN}). */
+function renderNodes(
+  nodes: readonly SceneNode[],
+  indent: string,
+  opts: ResolvedSvgOptions,
+  defaultFontFamily: string,
+  ctx: SvgRenderContext,
+): string[] {
+  const out: string[] = [];
+  const sep = opts.pretty ? '\n' : '';
+  const inner = opts.pretty ? indent + '  ' : '';
+  let i = 0;
+  while (i < nodes.length) {
+    const first = nodes[i]!;
+    if (nodes.length - i >= SVG_DENSE_RUN && isPlainMark(first) && !(first.kind === 'polygon' && first.points.length === 0)) {
+      let j = i + 1;
+      while (j < nodes.length) {
+        const next = nodes[j]!;
+        if (!isPlainMark(next) || !sharesGroup(first, next) || (next.kind === 'polygon' && next.points.length === 0)) break;
+        j++;
+      }
+      if (j - i >= SVG_DENSE_RUN) {
+        const clip = first.clipId ? ` clip-path="url(#${escapeXmlAttr(first.clipId)})"` : '';
+        const head = `${indent}<g ${serializeStyleAttrs(ctx, first, first.kind === 'circle' ? '#111114' : 'none')}${clip}${serializeDataAttrs(ctx, first.dataAttr)}>`;
+        const marks: string[] = new Array(j - i);
+        for (let k = i; k < j; k++) marks[k - i] = inner + bareMark(nodes[k] as PlainMark);
+        out.push(`${head}${sep}${marks.join(sep)}${sep}${indent}</g>`);
+        i = j;
+        continue;
+      }
+    }
+    const text = renderNode(first, indent, opts, defaultFontFamily, ctx);
+    if (text.length > 0) out.push(text);
+    i++;
+  }
+  return out;
+}
+
 function renderNode(
   node: SceneNode,
   indent: string,
@@ -341,10 +444,7 @@ function renderNode(
       const attrStr = attrs.length > 0 ? ' ' + attrs.join(' ') : '';
       const childIndent = opts.pretty ? indent + '  ' : '';
       const sep = opts.pretty ? '\n' : '';
-      const inner = node.children
-        .map((c) => renderNode(c, childIndent, opts, defaultFontFamily, ctx))
-        .filter((s) => s.length > 0)
-        .join(sep);
+      const inner = renderNodes(node.children, childIndent, opts, defaultFontFamily, ctx).join(sep);
       if (!inner) return '';
       return `${indent}<g${idAttr}${attrStr}${dataAttrs}>${sep}${inner}${sep}${indent}</g>`;
     }
@@ -400,9 +500,7 @@ export function renderSceneToSvg(doc: SceneDocument, options: SvgRenderOptions =
   for (const layer of doc.layers) {
     if (layer.nodes.length === 0 && !opts.includeEmptyLayers) continue;
     const layerId = layer.id.startsWith('layer-') ? layer.id : `layer-${layer.id}`;
-    const inner = layer.nodes
-      .map((n) => renderNode(n, i2, opts, defaultFont, ctx))
-      .filter((s) => s.length > 0);
+    const inner = renderNodes(layer.nodes, i2, opts, defaultFont, ctx);
     if (inner.length === 0 && !opts.includeEmptyLayers) continue;
     lines.push(`${i1}<g id="${escapeXmlAttr(layerId)}">`);
     if (inner.length > 0) {

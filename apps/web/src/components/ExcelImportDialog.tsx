@@ -5,31 +5,40 @@
  * build tables). Right: a live preview of each sheet with the picked cells highlighted and
  * the tables that will be created. Recipes can be saved, reused on the next file, and
  * exported/imported as JSON so a lab can share one "subroutine" for its plate layouts.
+ *
+ * The file is read in a worker (`workers/excelClient.ts`): while that takes time the dialog says
+ * that it is reading and can be canceled. A large workbook stays in the worker, which works out
+ * each preview, so a rule can be typed meanwhile. A small one is worked out here, at once. Either
+ * way Import takes the tables the preview already made.
  */
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
   colIndexToLetters,
   createDefaultExcelRecipe,
   parseExcelRecipeJson,
-  runExcelImportRecipe,
   serializeExcelRecipe,
   type ExcelFieldRole,
   type ExcelFieldRule,
   type ExcelImportRecipe,
   type ExcelTableCounts,
-  type SheetExtraction,
+  type RunExcelRecipeOptions,
   type XlsxCellValue,
 } from '@sigcurve/stat-data';
-import type { DataTable } from '@sigcurve/stat-core';
 import { useStudio, type ExcelImportSession } from '../store/workspaceStore';
 import { slugFilename, triggerFileDownload } from '../store/importers';
 import { TABLE_KIND_LABEL } from '../store/projectTree';
-import { maxOfAll } from '@sigcurve/stat-core';
+import { LocalExcelSource, openExcelSource, type ExcelImportSource, type ExcelReadProgress } from '../workers/excelClient';
+import { PREVIEW_COLS, PREVIEW_ROWS, type ExcelPreview, type ExcelPreviewSheet } from '../workers/excelPreview';
 
 const RECIPES_KEY = 'sigcurve:excel-recipes:v1';
 const LAST_RECIPE_KEY = 'sigcurve:excel-recipe-last:v1';
-const PREVIEW_ROWS = 80;
-const PREVIEW_COLS = 26;
+/**
+ * The "Reading…" window shows only when a read takes longer than this. A small file is read in
+ * less (most of it is the worker starting), so it opens as before, with nothing shown in between.
+ */
+const READING_SHOWN_AFTER_MS = 400;
+
+const EMPTY_PREVIEW: ExcelPreview = { sheets: [], tables: [], tableCounts: [], warnings: [] };
 
 const ROLE_LABEL: Record<ExcelFieldRole, string> = { x: 'X values', y: 'Y data', label: 'Row labels' };
 
@@ -95,21 +104,6 @@ function cellDisplay(v: XlsxCellValue | undefined): string {
   return v;
 }
 
-function describeTable(t: DataTable): string {
-  switch (t.kind) {
-    case 'xy': {
-      const reps = t.subcolumnCount > 1 ? ` × ${t.subcolumnCount} replicates` : '';
-      return `${t.series.length} series${reps}, ${t.xValues.length} rows`;
-    }
-    case 'column':
-      return `${t.columns.length} column${t.columns.length === 1 ? '' : 's'}, ${maxOfAll(0, t.columns.map((c) => c.values.length))} rows`;
-    case 'multiple_variables':
-      return `${t.columns.length} variables, ${maxOfAll(0, t.columns.map((c) => c.values.length))} rows`;
-    default:
-      return '';
-  }
-}
-
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`;
 
 /** "3 columns picked, 8 values, 8 X–Y pairs": what went into a table, so nothing goes missing unseen. */
@@ -128,7 +122,7 @@ function TableCounts({ counts, columns }: { counts: ExcelTableCounts | undefined
 }
 
 /** Why a recipe gives no table, in the sheet's own words. */
-function nothingToImport(sheets: SheetExtraction[]): string {
+function nothingToImport(sheets: ExcelPreviewSheet[]): string {
   if (sheets.length === 0) return 'the workbook has no sheets';
   const included = sheets.filter((x) => x.included);
   if (included.length === 0) return 'no sheet name matches the filter';
@@ -145,28 +139,226 @@ interface Popover {
   line: number;
 }
 
+/** What the reading window says the reader is doing. */
+function readingLine(progress: ExcelReadProgress | null): string {
+  if (progress?.stage === 'preview') return 'Preparing the preview…';
+  if (progress?.stage !== 'sheet') return 'Reading…';
+  const count = progress.sheetCount ?? 1;
+  const which = count > 1 ? `sheet ${(progress.sheetIndex ?? 0) + 1} of ${count}` : 'sheet';
+  return progress.sheetName ? `Reading ${which} “${progress.sheetName}”…` : `Reading ${which}…`;
+}
+
+/** Shown while a file is read: what is being read, how far it has got, and a way to stop. */
+function ExcelReadingWindow({
+  fileName,
+  progress,
+  onCancel,
+}: {
+  fileName: string;
+  progress: ExcelReadProgress | null;
+  onCancel: () => void;
+}) {
+  const cancelRef = useRef(onCancel);
+  cancelRef.current = onCancel;
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      e.stopPropagation();
+      cancelRef.current();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, []);
+
+  // A share is known only while a worksheet is read; it stops short of 100 until the read is over.
+  const percent =
+    progress?.stage === 'sheet' && progress.fraction !== undefined
+      ? Math.max(0, Math.min(99, Math.floor(progress.fraction * 100)))
+      : null;
+  return (
+    <div className="pw-backdrop" role="dialog" aria-modal="true" aria-label={`Reading ${fileName}`} data-testid="excel-reading">
+      <div className="pw-window xi-reading">
+        <div className="pw-titlebar">
+          <span>
+            Import Excel — <strong>{fileName}</strong>
+          </span>
+        </div>
+        <div className="xi-reading-body">
+          <div className="xi-reading-line">
+            <span className="xi-reading-stage" data-testid="xi-reading-stage">
+              {readingLine(progress)}
+            </span>
+            {percent !== null && (
+              <span className="xi-muted" data-testid="xi-reading-percent">
+                {percent}%
+              </span>
+            )}
+          </div>
+          <div
+            className={`xi-reading-bar${percent === null ? ' xi-unknown' : ''}`}
+            role="progressbar"
+            aria-label={`Reading ${fileName}`}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            aria-valuenow={percent ?? undefined}
+          >
+            <span style={percent === null ? undefined : { width: `${percent}%` }} />
+          </div>
+        </div>
+        <div className="pw-footer">
+          <span />
+          <div className="pw-footer-actions">
+            <button type="button" className="pw-btn" data-testid="xi-reading-cancel" autoFocus onClick={onCancel}>
+              Cancel
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The preview of a recipe. A small workbook held in the window gives it at once, as part of the
+ * render. Otherwise it arrives a little later: `pending` says the one shown is for an earlier
+ * recipe.
+ */
+function useExcelPreview(
+  source: ExcelImportSource,
+  recipe: ExcelImportRecipe,
+  onError: (message: string) => void,
+): { preview: ExcelPreview; pending: boolean } {
+  const immediate = source.immediate;
+  const now = useMemo(() => (immediate ? source.previewNow(recipe) : null), [immediate, source, recipe]);
+  // The last preview that arrived and the recipe it is for.
+  const [late, setLate] = useState<{ recipe: ExcelImportRecipe | null; preview: ExcelPreview }>(() => {
+    const first = immediate ? null : source.previewNow(recipe);
+    return first ? { recipe, preview: first } : { recipe: null, preview: EMPTY_PREVIEW };
+  });
+  const lateRecipe = useRef(late.recipe);
+  const asked = useRef(0);
+  const arrived = useRef(0);
+  const onErrorRef = useRef(onError);
+  onErrorRef.current = onError;
+
+  useEffect(() => {
+    if (immediate || lateRecipe.current === recipe) return;
+    const mine = ++asked.current;
+    source.preview(recipe).then(
+      (preview) => {
+        // Null: a later edit took this request's place. An answer older than the one shown is dropped.
+        if (!preview || mine < arrived.current) return;
+        arrived.current = mine;
+        lateRecipe.current = recipe;
+        setLate({ recipe, preview });
+      },
+      (err) => onErrorRef.current(err instanceof Error ? err.message : String(err)),
+    );
+  }, [immediate, source, recipe]);
+
+  if (now) return { preview: now, pending: false };
+  return { preview: late.preview, pending: late.recipe !== recipe };
+}
+
 export function ExcelImportDialog({ session }: { session: ExcelImportSession }) {
   const s = useStudio();
-  const { fileName, workbook } = session;
+  const sRef = useRef(s);
+  sRef.current = s;
+  const { fileName, workbook, file } = session;
+
+  const [firstRecipe] = useState<ExcelImportRecipe>(() => loadLastRecipe() ?? createDefaultExcelRecipe(''));
+  // One import comes out of this dialog, so every run uses the same table ids: the tables a
+  // preview makes are the ones Import takes.
+  const [options] = useState<RunExcelRecipeOptions>(() => ({
+    idPrefix: `xl-${Date.now().toString(36)}`,
+    sourceFile: fileName,
+    combinedName: fileName.replace(/\.[^.]+$/, ''),
+  }));
+
+  // A workbook that was read already is used as it is.
+  const given = useMemo(() => (workbook ? new LocalExcelSource(workbook, options) : null), [workbook, options]);
+  useEffect(() => () => given?.dispose(), [given]);
+
+  // A file is read here: in a worker where there is one, so the window stays usable meanwhile.
+  const [read, setRead] = useState<ExcelImportSource | null>(null);
+  const [progress, setProgress] = useState<ExcelReadProgress | null>(null);
+  const [showReading, setShowReading] = useState(false);
+  useEffect(() => {
+    if (given || !file) return;
+    let live = true;
+    let opened: ExcelImportSource | null = null;
+    const timer = setTimeout(() => setShowReading(true), READING_SHOWN_AFTER_MS);
+    const reading = openExcelSource(file, { recipe: firstRecipe, options }, (p) => {
+      if (live) setProgress(p);
+    });
+    reading.done.then(
+      (source) => {
+        if (!live) {
+          source.dispose();
+          return;
+        }
+        if (source.sheets.length === 0) {
+          source.dispose();
+          sRef.current.notify(`"${fileName}" has no sheets to import`);
+          sRef.current.closeExcelImport();
+          return;
+        }
+        opened = source;
+        setRead(source);
+      },
+      (err) => {
+        if (!live) return;
+        sRef.current.notify(`Could not read "${fileName}": ${err instanceof Error ? err.message : String(err)}`);
+        sRef.current.closeExcelImport();
+      },
+    );
+    return () => {
+      live = false;
+      clearTimeout(timer);
+      // Ends the worker: a read that is still going on stops here.
+      reading.cancel();
+      opened?.dispose();
+      setRead(null);
+    };
+  }, [given, file, fileName, firstRecipe, options]);
+
+  const source = given ?? read;
+  if (source) return <ExcelImportWindow fileName={fileName} source={source} firstRecipe={firstRecipe} />;
+  if (!file || !showReading) return null;
+  return <ExcelReadingWindow fileName={fileName} progress={progress} onCancel={() => s.closeExcelImport()} />;
+}
+
+function ExcelImportWindow({
+  fileName,
+  source,
+  firstRecipe,
+}: {
+  fileName: string;
+  source: ExcelImportSource;
+  firstRecipe: ExcelImportRecipe;
+}) {
+  const s = useStudio();
+  const sheets = source.sheets;
   const baseName = fileName.replace(/\.[^.]+$/, '');
 
-  const [recipe, setRecipe] = useState<ExcelImportRecipe>(() => loadLastRecipe() ?? createDefaultExcelRecipe(''));
+  const [recipe, setRecipe] = useState<ExcelImportRecipe>(firstRecipe);
   const [saved, setSaved] = useState<ExcelImportRecipe[]>(loadSavedRecipes);
   const [asFigure, setAsFigure] = useState(true);
   const [figureName, setFigureName] = useState(baseName);
   const [popover, setPopover] = useState<Popover | null>(null);
   const [status, setStatus] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
   const loadInputRef = useRef<HTMLInputElement>(null);
   const windowRef = useRef<HTMLDivElement>(null);
 
-  const result = useMemo(
-    () => runExcelImportRecipe(workbook, recipe, { idPrefix: 'preview', sourceFile: fileName, combinedName: baseName }),
-    [workbook, recipe, fileName, baseName],
+  // `pending`: the preview shown is for an earlier recipe, and the one for this recipe is on its way.
+  const { preview: result, pending } = useExcelPreview(source, recipe, (message) =>
+    setStatus(`Could not update the preview: ${message}`),
   );
   const firstOk = Math.max(0, result.sheets.findIndex((x) => x.ok));
   const [sheetIndex, setSheetIndex] = useState(firstOk);
-  const sheet = workbook.sheets[Math.min(sheetIndex, workbook.sheets.length - 1)];
-  const ex: SheetExtraction | undefined = result.sheets[Math.min(sheetIndex, result.sheets.length - 1)];
+  const sheet = sheets[Math.min(sheetIndex, sheets.length - 1)];
+  const ex: ExcelPreviewSheet | undefined = result.sheets[Math.min(sheetIndex, result.sheets.length - 1)];
 
   const close = () => s.closeExcelImport();
 
@@ -200,6 +392,11 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
 
   /** Set (or clear, with role null) the rule for a title / position picked in the preview. */
   const pick = (target: Popover, role: ExcelFieldRole | null) => {
+    // The columns found on the sheet are those of an earlier recipe until the preview catches up.
+    if (pending) {
+      setPopover(null);
+      return;
+    }
     setRecipe((r) => {
       // With no rules everything is imported: spell that out first so one change keeps the rest.
       let fields: ExcelFieldRule[] =
@@ -233,6 +430,7 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
 
   const openPopover = (e: ReactMouseEvent, title: string | null, line: number) => {
     e.stopPropagation();
+    if (pending) return;
     // Position inside the dialog window (it may be transformed by its open animation).
     const rect = (e.currentTarget as HTMLElement).getBoundingClientRect();
     const win = windowRef.current?.getBoundingClientRect();
@@ -275,38 +473,52 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
   };
 
   // ── Import ─────────────────────────────────────────────────────────────────
+  // The tables are the ones the preview made for this recipe. Only when the recipe was edited
+  // since (a large workbook, a preview still on its way) is it run once more, for the new recipe.
   const runImport = () => {
-    const final = runExcelImportRecipe(workbook, recipe, {
-      idPrefix: `xl-${Date.now().toString(36)}`,
-      sourceFile: fileName,
-      combinedName: baseName,
-    });
-    if (final.tables.length === 0) return;
-    try {
-      localStorage.setItem(LAST_RECIPE_KEY, JSON.stringify(recipe));
-    } catch {
-      // ignore
-    }
-    s.importExcelTables({
-      tables: final.tables,
-      fileName,
-      recipeName: recipe.name,
-      figureName: asFigure ? figureName : undefined,
-    });
+    if (importing) return;
+    setImporting(true);
+    source.tables(recipe).then(
+      (tables) => {
+        if (tables.length === 0) {
+          setImporting(false);
+          return;
+        }
+        try {
+          localStorage.setItem(LAST_RECIPE_KEY, JSON.stringify(recipe));
+        } catch {
+          // ignore
+        }
+        s.importExcelTables({
+          tables,
+          fileName,
+          recipeName: recipe.name,
+          figureName: asFigure ? figureName : undefined,
+        });
+      },
+      (err) => {
+        setImporting(false);
+        setStatus(`Could not import: ${err instanceof Error ? err.message : String(err)}`);
+      },
+    );
   };
 
   // ── Preview grid ───────────────────────────────────────────────────────────
   const rows = sheet?.rows ?? [];
+  const rowCount = sheet?.rowCount ?? 0;
   const nRows = Math.min(rows.length, PREVIEW_ROWS);
   const nCols = Math.min(PREVIEW_COLS, rows.slice(0, nRows).reduce((m, r) => Math.max(m, r.length), 0));
   const columns = recipe.layout === 'columns';
+  // The grid is colored by what the preview found. While a preview is on its way that is still the
+  // earlier recipe's, laid out its way.
+  const foundColumns = ex ? ex.layout === 'columns' : columns;
   const fieldByLine = new Map((ex?.fields ?? []).map((f) => [f.index, f]));
   const unitsFrom = ex ? ex.dataStart - ex.skippedLines : 0;
 
   const cellClass = (r: number, c: number): string => {
     if (!ex || !ex.included) return 'xi-cell xi-out';
-    const line = columns ? c : r;
-    const pos = columns ? r : c;
+    const line = foundColumns ? c : r;
+    const pos = foundColumns ? r : c;
     const field = fieldByLine.get(line);
     const classes = ['xi-cell'];
     if (pos === ex.headerIndex) {
@@ -341,6 +553,7 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
       aria-modal="true"
       aria-label={`Import Excel: ${fileName}`}
       data-testid="excel-import-dialog"
+      data-preview={pending ? 'updating' : 'ready'}
       onMouseDown={() => setPopover(null)}
     >
       <div className="pw-window xi-window" ref={windowRef}>
@@ -348,7 +561,7 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
           <span>
             Import Excel — <strong>{fileName}</strong>{' '}
             <span className="xi-muted">
-              ({workbook.sheets.length} sheet{workbook.sheets.length === 1 ? '' : 's'})
+              ({sheets.length} sheet{sheets.length === 1 ? '' : 's'})
             </span>
           </span>
           <button type="button" className="pw-close" aria-label="Close" onClick={close}>
@@ -629,9 +842,9 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
           </section>
 
           {/* ── Preview ────────────────────────────────────────────── */}
-          <section className="xi-preview" aria-label="Preview">
+          <section className={`xi-preview${pending ? ' xi-stale' : ''}`} aria-label="Preview" aria-busy={pending}>
             <div className="xi-sheet-tabs" role="tablist" aria-label="Sheets">
-              {workbook.sheets.map((sh, i) => {
+              {sheets.map((sh, i) => {
                 const info = result.sheets[i];
                 const state = !info?.included ? 'off' : info.ok ? (info.warnings.length ? 'warn' : 'ok') : 'skip';
                 return (
@@ -667,11 +880,11 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
                     <tr>
                       <th className="xi-corner" />
                       {Array.from({ length: nCols }, (_, c) => {
-                        const field = columns ? fieldByLine.get(c) : undefined;
+                        const field = foundColumns ? fieldByLine.get(c) : undefined;
                         return (
                           <th
                             key={c}
-                            className={`xi-colhead ${field ? `xi-hdr-${field.role}` : ''} ${columns ? 'xi-clickable' : ''}`}
+                            className={`xi-colhead ${field ? `xi-hdr-${field.role}` : ''} ${columns && !pending ? 'xi-clickable' : ''}`}
                             title={columns ? `Pick column ${colIndexToLetters(c)} by position` : undefined}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={columns ? (e) => openPopover(e, null, c) : undefined}
@@ -684,11 +897,11 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
                   </thead>
                   <tbody>
                     {Array.from({ length: nRows }, (_, r) => {
-                      const field = !columns ? fieldByLine.get(r) : undefined;
+                      const field = !foundColumns ? fieldByLine.get(r) : undefined;
                       return (
                         <tr key={r}>
                           <th
-                            className={`xi-rowhead ${field ? `xi-hdr-${field.role}` : ''} ${!columns ? 'xi-clickable' : ''}`}
+                            className={`xi-rowhead ${field ? `xi-hdr-${field.role}` : ''} ${!columns && !pending ? 'xi-clickable' : ''}`}
                             title={!columns ? `Pick row ${r + 1} by position` : undefined}
                             onMouseDown={(e) => e.stopPropagation()}
                             onClick={!columns ? (e) => openPopover(e, null, r) : undefined}
@@ -698,7 +911,7 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
                           {Array.from({ length: nCols }, (_, c) => {
                             const v = rows[r]?.[c];
                             const text = cellDisplay(v);
-                            const isTitle = ex?.headerIndex === (columns ? r : c) && text !== '';
+                            const isTitle = !pending && ex?.headerIndex === (foundColumns ? r : c) && text !== '';
                             return (
                               <td
                                 key={c}
@@ -717,8 +930,8 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
                   </tbody>
                 </table>
               )}
-              {rows.length > PREVIEW_ROWS && (
-                <div className="xi-muted xi-pad">Showing the first {PREVIEW_ROWS} of {rows.length} rows.</div>
+              {rowCount > PREVIEW_ROWS && (
+                <div className="xi-muted xi-pad">Showing the first {PREVIEW_ROWS} of {rowCount} rows.</div>
               )}
             </div>
 
@@ -735,13 +948,19 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
               <div className="xi-result-head" data-testid="xi-result-head">
                 {emptyReason !== null
                   ? `Nothing to import: ${emptyReason}`
-                  : `Will create ${tableCount} table${tableCount === 1 ? '' : 's'} from ${okSheets} of ${workbook.sheets.length} sheet${workbook.sheets.length === 1 ? '' : 's'}`}
+                  : `Will create ${tableCount} table${tableCount === 1 ? '' : 's'} from ${okSheets} of ${sheets.length} sheet${sheets.length === 1 ? '' : 's'}`}
+                {pending && (
+                  <span className="xi-muted" data-testid="xi-updating">
+                    {' '}
+                    · Updating…
+                  </span>
+                )}
               </div>
               <ul className="xi-result-list">
                 {result.tables.slice(0, 12).map((t, i) => (
                   <li key={t.id}>
                     {asFigure && <span className="xi-panel-badge">{String.fromCharCode(97 + (i % 26))}</span>}
-                    <strong>{t.name}</strong> <span className="xi-muted">· {TABLE_KIND_LABEL[t.kind]} · {describeTable(t)}</span>
+                    <strong>{t.name}</strong> <span className="xi-muted">· {TABLE_KIND_LABEL[t.kind]} · {t.shape}</span>
                     <TableCounts counts={result.tableCounts[i]} columns={columns} />
                   </li>
                 ))}
@@ -785,11 +1004,11 @@ export function ExcelImportDialog({ session }: { session: ExcelImportSession }) 
               type="button"
               className="pw-btn pw-btn-primary"
               data-testid="xi-import-btn"
-              disabled={tableCount === 0}
+              disabled={tableCount === 0 || importing}
               title={emptyReason !== null ? `Nothing to import: ${emptyReason}` : undefined}
               onClick={runImport}
             >
-              Import {tableCount > 0 ? `${tableCount} table${tableCount === 1 ? '' : 's'}` : ''}
+              {importing ? 'Importing…' : <>Import {tableCount > 0 ? `${tableCount} table${tableCount === 1 ? '' : 's'}` : ''}</>}
             </button>
           </div>
         </div>

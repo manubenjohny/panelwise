@@ -1061,6 +1061,327 @@ test.describe('Welcome window', () => {
     await expect(page).toHaveTitle('Untitled project — Panelwise');
     await expect(page.getByTestId('figure-composer')).toBeVisible();
   });
+
+  test('a new project starts with a figure 2 columns wide, or with the width chosen in the window', async ({ page }) => {
+    await page.goto('/?welcome=1');
+    await waitForDagSettled(page);
+    const welcome = welcomeWindow(page);
+    const width = welcome.getByLabel('Figure width');
+    /** The first figure of the project as it is kept for the next start: size name, width and height in mm. */
+    const firstFigure = () =>
+      page.evaluate(() => {
+        const figure = JSON.parse(localStorage.getItem('sigcurve:workspace:v1') ?? '{"layouts":[{}]}').layouts[0];
+        return [figure.journalPreset, figure.widthMm, figure.heightMm];
+      });
+
+    // The three widths of the figure page, by the same names; 2 columns unless another is chosen.
+    await expect(width).toHaveValue('double');
+    await expect(width.locator('option')).toHaveText(['1 column (85 mm)', '1.5 column (120 mm)', '2 column (174 mm)']);
+    await welcome.getByTestId('welcome-project-name').fill('Bench check');
+    await welcome.getByTestId('welcome-create').click();
+    await expect(welcome).toBeHidden();
+    await expect(page.getByTestId('composer-preset-double')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(firstFigure).toEqual(['double', 174, 72]);
+
+    // One column. Enter in the list of widths picks a width; it does not create the project.
+    await clickMenu(page, 'File', 'New Project…');
+    await expect(width).toHaveValue('double');
+    await width.selectOption({ label: '1 column (85 mm)' });
+    await width.press('Enter');
+    await expect(welcome).toBeVisible();
+    await welcome.getByTestId('welcome-project-name').fill('Plate 3');
+    await page.keyboard.press('Enter');
+    await expect(welcome).toBeHidden();
+    await expect(page).toHaveTitle('Plate 3 — Panelwise');
+    await expect(page.getByTestId('composer-preset-single')).toHaveAttribute('aria-pressed', 'true');
+    await expect(page.getByTestId('composer-preset-double')).toHaveAttribute('aria-pressed', 'false');
+    await expect.poll(firstFigure).toEqual(['single', 85, 72]);
+
+    // One and a half columns; the next window starts at 2 columns again.
+    await clickMenu(page, 'File', 'New Project…');
+    await width.selectOption('one-and-half');
+    await welcome.getByTestId('welcome-create').click();
+    await expect(page.getByTestId('composer-preset-one-and-half')).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(firstFigure).toEqual(['one-and-half', 120, 72]);
+    await clickMenu(page, 'File', 'New Project…');
+    await expect(width).toHaveValue('double');
+    await expectCleanChrome(page, 'New project with a width');
+  });
+
+  /**
+   * A browser that a person started and that has the File System Access API. The test has no
+   * Open or Save As window to click in, so both hand over a file of the browser's own private
+   * folder: the one named by `fileToPick`.
+   */
+  const usePickedFiles = (page: Page) =>
+    page.addInitScript(() => {
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
+      const picked = async (create: boolean) => {
+        const folder = await navigator.storage.getDirectory();
+        return folder.getFileHandle((window as unknown as { fileToPick: string }).fileToPick, { create });
+      };
+      Object.assign(window, { showOpenFilePicker: async () => [await picked(false)], showSaveFilePicker: () => picked(true) });
+    });
+  const pickNext = (page: Page, name: string) =>
+    page.evaluate((n) => {
+      (window as unknown as { fileToPick: string }).fileToPick = n;
+    }, name);
+  /** File ▸ Save As… to a file of that name. */
+  const saveAs = async (page: Page, name: string) => {
+    await pickNext(page, name);
+    await clickMenu(page, 'File', 'Save As…');
+    await expect(page.getByTestId('studio-toast').filter({ hasText: `Saved "${name}"` })).toBeVisible();
+  };
+  const RECENT_KEY = 'panelwise:recent-projects:v1';
+  /** After File ▸ Close Project: waits until the empty project is what the next start brings back. */
+  const closedProjectKept = (page: Page) =>
+    expect
+      .poll(() => page.evaluate(() => [localStorage.getItem('sigcurve:workspace:v1') ?? '', localStorage.getItem('sigcurve:project-file-name:v1') ?? ''].join('|')))
+      .toMatch(/"Untitled project".*\|$/s);
+  const recentList = (page: Page) => welcomeWindow(page).getByTestId('welcome-recent');
+  const recentNames = (page: Page) => recentList(page).locator('.pw-recent-name');
+
+  test('a project saved to a file or opened from one is listed as recent, and one click opens it again', async ({ page }) => {
+    await usePickedFiles(page);
+    await page.goto('/');
+    const welcome = welcomeWindow(page);
+    await expect(welcome).toBeVisible();
+    // Nothing was saved or opened yet: no list, and no heading for one.
+    await expect(recentList(page)).toHaveCount(0);
+    await expect(welcome.getByText('Recent projects')).toHaveCount(0);
+
+    // An example is not a file: it is not listed.
+    await welcome.getByTestId('welcome-samples').click();
+    await welcome.getByTestId('welcome-sample-dose-response-4pl').dblclick();
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    await clickMenu(page, 'File', 'New Project…');
+    await expect(welcome).toBeVisible();
+    await expect(recentList(page)).toHaveCount(0);
+    await welcome.getByTestId('welcome-close').click();
+
+    // Saved to two files, one after the other.
+    await saveAs(page, 'plate-3.panelwise.json');
+    await expect(page).toHaveTitle('plate-3 — Panelwise');
+    await saveAs(page, 'bench-check.panelwise.json');
+    await expect(page).toHaveTitle('bench-check — Panelwise');
+
+    // The welcome window lists both, the newest first, under the four lines it always has.
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(welcome).toBeVisible();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
+    await expect(welcome.locator('.pw-start-row .pw-start-row-name')).toHaveText(['Open…', 'Import from Excel…', 'Examples', 'Quick guide']);
+    await expect(recentList(page).getByText('Recent projects')).toBeVisible();
+    await expect(recentNames(page)).toHaveText(['bench-check.panelwise.json', 'plate-3.panelwise.json']);
+    await expect(recentList(page).locator('.pw-recent-when')).toHaveText(['today', 'today']);
+    const box = (await welcome.locator('.pw-window').boundingBox())!;
+    expect(box.width).toBeLessThanOrEqual(560);
+    expect(box.height).toBeLessThan(560);
+
+    // One click opens a project: no window to pick a file in.
+    await recentList(page).getByRole('button', { name: 'plate-3.panelwise.json' }).click();
+    await expect(welcome).toBeHidden();
+    await waitForDagSettled(page);
+    await expect(page).toHaveTitle('plate-3 — Panelwise');
+    await expect(page.getByTestId('studio-toast').filter({ hasText: 'Opened "plate-3.panelwise.json"' })).toBeVisible();
+    expect((await listed(page)).tables).toBeGreaterThan(0);
+
+    // It is that file's project: Save writes the change into the file it came from.
+    await page.getByTestId('nav-graphs-plot-ic50').click();
+    await page.getByTestId('series-color-0').fill('#112233');
+    await expect(page).toHaveTitle('• plate-3 — Panelwise');
+    await page.keyboard.press('Control+s');
+    await expect(page).toHaveTitle('plate-3 — Panelwise');
+    const fileText = (name: string) =>
+      page.evaluate(async (n) => (await (await (await navigator.storage.getDirectory()).getFileHandle(n)).getFile()).text(), name);
+    expect(await fileText('plate-3.panelwise.json')).toContain('#112233');
+    expect(await fileText('bench-check.panelwise.json')).not.toContain('#112233');
+
+    // The project opened last is now the first of the list; each file is listed once. The list is
+    // in the New project window as well.
+    await clickMenu(page, 'File', 'New Project…');
+    await expect(page.getByRole('dialog', { name: 'New project' })).toBeVisible();
+    await expect(recentNames(page)).toHaveText(['plate-3.panelwise.json', 'bench-check.panelwise.json']);
+    await recentList(page).getByRole('button', { name: 'bench-check.panelwise.json' }).click();
+    await expect(welcome).toBeHidden();
+    await expect(page).toHaveTitle('bench-check — Panelwise');
+
+    // File ▸ Open… lists the file it opens too.
+    await pickNext(page, 'plate-3.panelwise.json');
+    await clickMenu(page, 'File', 'Open…');
+    await expect(page).toHaveTitle('plate-3 — Panelwise');
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(recentNames(page)).toHaveText(['plate-3.panelwise.json', 'bench-check.panelwise.json']);
+
+    // The list is this browser's: it is kept apart from the project, and is not in the files.
+    const stored = await page.evaluate((key) => JSON.parse(localStorage.getItem(key) ?? '[]') as Array<Record<string, unknown>>, RECENT_KEY);
+    expect(stored.map((e) => [e.name, Object.keys(e).sort().join()])).toEqual([
+      ['plate-3.panelwise.json', 'id,name,usedAt'],
+      ['bench-check.panelwise.json', 'id,name,usedAt'],
+    ]);
+    expect(await fileText('plate-3.panelwise.json')).not.toContain('bench-check');
+    expect(await page.evaluate(() => localStorage.getItem('sigcurve:workspace:v1') ?? '')).not.toContain('bench-check');
+  });
+
+  test('a recent project whose file is gone says so and can be taken off the list; Clear list empties it', async ({ page }) => {
+    await usePickedFiles(page);
+    await openSample(page, 'dose-response-4pl');
+    await saveAs(page, 'plate-3.panelwise.json');
+    await saveAs(page, 'bench-check.panelwise.json');
+    await clickMenu(page, 'File', 'Close Project');
+    const welcome = welcomeWindow(page);
+    await expect(recentNames(page)).toHaveText(['bench-check.panelwise.json', 'plate-3.panelwise.json']);
+
+    // The list is there at the next start. An entry shows its folder where that is known (a long
+    // one with its middle left out) and when the file was last used.
+    await page.evaluate((key) => {
+      const list = JSON.parse(localStorage.getItem(key)!) as Array<{ folder?: string; usedAt: number }>;
+      list[0]!.folder = 'C:\\Lab\\Assays\\2026\\Calcium imaging\\Plate 3';
+      list[1]!.usedAt -= 24 * 3600 * 1000;
+      localStorage.setItem(key, JSON.stringify(list));
+    }, RECENT_KEY);
+    await closedProjectKept(page);
+    await page.goto('/');
+    await expect(welcome).toBeVisible();
+    await expect(recentNames(page)).toHaveText(['bench-check.panelwise.json', 'plate-3.panelwise.json']);
+    await expect(recentList(page).locator('.pw-recent-folder')).toHaveText(['C:\\…\\2026\\Calcium imaging\\Plate 3', '']);
+    await expect(recentList(page).locator('.pw-recent-when')).toHaveText(['today', 'yesterday']);
+    await expectCleanChrome(page, 'Welcome window with recent projects');
+
+    // The file of one is deleted outside Panelwise. Clicking it says so in the window, which stays.
+    await page.evaluate(async () => (await navigator.storage.getDirectory()).removeEntry('plate-3.panelwise.json'));
+    const problem = welcome.getByTestId('welcome-recent-problem');
+    await expect(problem).toHaveCount(0);
+    await recentList(page).getByRole('button', { name: 'plate-3.panelwise.json' }).click();
+    await expect(problem).toContainText('"plate-3.panelwise.json" was not found. It may have been moved, renamed or deleted.');
+    await expect(welcome).toBeVisible();
+    await expect(page).toHaveTitle('Untitled project — Panelwise');
+    await expect(recentNames(page)).toHaveCount(2);
+
+    // Removed from the list: the other entry stays, and still opens.
+    await problem.getByRole('button', { name: 'Remove from list' }).click();
+    await expect(problem).toHaveCount(0);
+    await expect(recentNames(page)).toHaveText(['bench-check.panelwise.json']);
+    await recentList(page).getByRole('button', { name: 'bench-check.panelwise.json' }).click();
+    await expect(welcome).toBeHidden();
+    await expect(page).toHaveTitle('bench-check — Panelwise');
+
+    // Clear list: the list and its heading go, and nothing of it is left in the browser.
+    await clickMenu(page, 'File', 'Close Project');
+    await expect(recentNames(page)).toHaveText(['bench-check.panelwise.json']);
+    await welcome.getByTestId('welcome-recent-clear').click();
+    await expect(recentList(page)).toHaveCount(0);
+    await expect(welcome.getByText('Recent projects')).toHaveCount(0);
+    await expect(welcome.getByTestId('welcome-project-name')).toBeFocused();
+    expect(await page.evaluate((key) => localStorage.getItem(key), RECENT_KEY)).toBeNull();
+    await closedProjectKept(page);
+    await page.goto('/');
+    await expect(welcome).toBeVisible();
+    await expect(recentList(page)).toHaveCount(0);
+  });
+
+  test('there is no list of recent projects where a file cannot be opened again later', async ({ page }) => {
+    // A list in the page's storage, as if one had been kept: it is not shown in the desktop app
+    // (whose list the program keeps itself; here it has none) nor in a browser that can only
+    // upload and download.
+    const kept = JSON.stringify([{ id: 'r1', name: 'plate-3.panelwise', folder: 'C:\\Lab\\Assays', usedAt: Date.now() }]);
+    await page.addInitScript(
+      ([key, list]) => {
+        localStorage.setItem(key, list);
+        Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
+        if (sessionStorage.getItem('as') === 'desktop') {
+          const invoke = async (command: string) => (command === 'get_opened_files' ? [] : null);
+          (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+        } else if (sessionStorage.getItem('as') === 'plain browser') {
+          Object.assign(window, { showOpenFilePicker: undefined, showSaveFilePicker: undefined });
+        }
+      },
+      [RECENT_KEY, kept] as const,
+    );
+    const welcome = welcomeWindow(page);
+    await page.goto('/');
+    await expect(welcome).toBeVisible();
+    for (const kind of ['desktop', 'plain browser']) {
+      await page.evaluate((as) => sessionStorage.setItem('as', as), kind);
+      await page.goto('/');
+      await expect(welcome, kind).toBeVisible();
+      await expect(welcome.locator('.pw-start-row'), kind).toHaveCount(4);
+      await expect(recentList(page), kind).toHaveCount(0);
+      await expect(welcome.getByText('Recent projects'), kind).toHaveCount(0);
+    }
+  });
+
+  test('the desktop app lists the recent projects its program keeps, with their folders, and opens one by a click', async ({ page }) => {
+    await openSample(page, 'dose-response-4pl');
+    const [saved] = await Promise.all([page.waitForEvent('download'), page.keyboard.press('Control+s')]);
+    const bytes = [...fs.readFileSync((await saved.path())!)];
+    // A stand-in for the desktop program: it keeps the list, lets a listed file be read again,
+    // and notes what it was asked.
+    await page.addInitScript((content) => {
+      localStorage.clear();
+      Object.defineProperty(Object.getPrototypeOf(navigator), 'webdriver', { get: () => false });
+      const asked: string[] = [];
+      (window as unknown as { asked: string[] }).asked = asked;
+      const keep = (list: unknown) => sessionStorage.setItem('program-list', JSON.stringify(list));
+      const kept = (): Array<{ path: string; name: string; folder: string; usedAt: number }> =>
+        JSON.parse(
+          sessionStorage.getItem('program-list') ??
+            JSON.stringify([
+              { path: 'D:\\Bench\\Run 12\\plate-3.panelwise', name: 'plate-3.panelwise', folder: 'D:\\Bench\\Run 12', usedAt: Date.now() - 60_000 },
+              { path: 'D:\\Bench\\Old\\moved-away.panelwise', name: 'moved-away.panelwise', folder: 'D:\\Bench\\Old', usedAt: Date.now() - 86_400_000 * 3 },
+            ]),
+        );
+      const invoke = async (command: string, args: { path?: string } = {}) => {
+        asked.push(args.path ? `${command} ${args.path}` : command);
+        if (command === 'get_opened_files') return [];
+        if (command === 'recent_projects_list') return kept();
+        if (command === 'recent_projects_reopen') {
+          if (args.path?.includes('moved-away')) throw `not found: ${args.path}`;
+          const entry = kept().find((e) => e.path === args.path);
+          if (!entry) throw 'access denied: this file is not on the list of recent projects';
+          return { path: entry.path, name: entry.name };
+        }
+        if (command === 'recent_projects_forget') return keep(kept().filter((e) => e.path !== args.path)), null;
+        if (command === 'recent_projects_clear') return keep([]), null;
+        if (command === 'recent_projects_remember') return null;
+        if (command === 'read_opened_file') return new Uint8Array(content).buffer;
+        if (command === 'save_project_to_path') return args.path;
+        return null;
+      };
+      (window as unknown as { __TAURI__: unknown }).__TAURI__ = { core: { invoke } };
+    }, bytes);
+    const welcome = welcomeWindow(page);
+    const asked = () => page.evaluate(() => (window as unknown as { asked: string[] }).asked);
+    await page.goto('/');
+    await expect(welcome).toBeVisible();
+    await expect(recentNames(page)).toHaveText(['plate-3.panelwise', 'moved-away.panelwise']);
+    await expect(recentList(page).locator('.pw-recent-folder').first()).toHaveText('D:\\Bench\\Run 12');
+
+    // A file that is gone says so, and can be taken off the list (the program's list).
+    await recentList(page).getByRole('button', { name: /moved-away\.panelwise/ }).click();
+    const problem = welcome.getByTestId('welcome-recent-problem');
+    await expect(problem).toContainText('"moved-away.panelwise" was not found');
+    await welcome.getByTestId('welcome-recent-remove').click();
+    await expect(recentNames(page)).toHaveText(['plate-3.panelwise']);
+    expect(await asked()).toContain('recent_projects_forget D:\\Bench\\Old\\moved-away.panelwise');
+
+    // One click opens the other: the program makes it readable, the page reads it.
+    await recentList(page).getByRole('button', { name: /plate-3\.panelwise/ }).click();
+    await expect(welcome).toBeHidden();
+    await expect(page).toHaveTitle('plate-3 — Panelwise');
+    const calls = await asked();
+    expect(calls).toContain('recent_projects_reopen D:\\Bench\\Run 12\\plate-3.panelwise');
+    expect(calls.indexOf('read_opened_file D:\\Bench\\Run 12\\plate-3.panelwise')).toBeGreaterThan(calls.indexOf('recent_projects_reopen D:\\Bench\\Run 12\\plate-3.panelwise'));
+    // Opening it counts as using it.
+    expect(calls).toContain('recent_projects_remember D:\\Bench\\Run 12\\plate-3.panelwise');
+
+    // File > Open Recent holds the same list; Save goes back into the file's own path.
+    await page.getByTestId('menu-bar').getByTestId('menu-file').click();
+    await expect(page.getByTestId('menu-file-open-recent')).toBeVisible();
+    await page.keyboard.press('Escape');
+    await page.keyboard.press('Control+s');
+    await expect.poll(async () => (await asked()).filter((c) => c.startsWith('save_project_to_path'))).toEqual(['save_project_to_path D:\\Bench\\Run 12\\plate-3.panelwise']);
+  });
 });
 
 // ============================================================================

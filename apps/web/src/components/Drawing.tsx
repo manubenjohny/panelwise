@@ -4,12 +4,22 @@
  */
 import { useLayoutEffect, useRef, type HTMLAttributes } from 'react';
 
+/**
+ * Give `old` the attributes of `next`. Names and values are read as plain text: an attribute's
+ * own object is asked for only when its value differs, which keeps a graph of tens of thousands
+ * of points (each a node with several attributes) quick to bring up to date.
+ */
 function sameAttributes(old: Element, next: Element): void {
-  for (const a of Array.from(next.attributes)) {
-    if (old.getAttribute(a.name) !== a.value) old.setAttributeNS(a.namespaceURI, a.name, a.value);
+  const names = next.getAttributeNames();
+  for (let i = 0; i < names.length; i++) {
+    const name = names[i]!;
+    const value = next.getAttribute(name) ?? '';
+    if (old.getAttribute(name) !== value) {
+      old.setAttributeNS(next.getAttributeNode(name)?.namespaceURI ?? null, name, value);
+    }
   }
-  if (old.attributes.length !== next.attributes.length) {
-    for (const a of Array.from(old.attributes)) if (!next.hasAttribute(a.name)) old.removeAttributeNode(a);
+  if (old.attributes.length !== names.length) {
+    for (const name of old.getAttributeNames()) if (!next.hasAttribute(name)) old.removeAttribute(name);
   }
 }
 
@@ -25,9 +35,9 @@ function sameChildren(old: Node, next: Node): void {
       const nextO = o.nextSibling;
       if (o.nodeType !== n.nodeType || o.nodeName !== n.nodeName) {
         old.replaceChild(n, o);
-      } else if (n instanceof Element) {
-        sameAttributes(o as Element, n);
-        sameChildren(o, n);
+      } else if (n.nodeType === 1) {
+        sameAttributes(o as Element, n as Element);
+        if (o.firstChild || n.firstChild) sameChildren(o, n);
       } else if (o.nodeValue !== n.nodeValue) {
         o.nodeValue = n.nodeValue;
       }

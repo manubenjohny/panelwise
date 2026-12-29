@@ -69,7 +69,28 @@ export interface ReadXlsxOptions {
   skipSheets?: ReadonlyArray<string | RegExp>;
   /** Optional maximum number of rows (1-based Excel row count) to parse per sheet. */
   maxRows?: number;
+  /**
+   * Called as the read goes on: once when the file is unpacked, then now and then while each
+   * worksheet is read. It changes nothing about what is read.
+   */
+  onProgress?: (progress: XlsxReadProgress) => void;
 }
+
+/** How far a workbook read has got. */
+export interface XlsxReadProgress {
+  /** 'unpacked': the file is unzipped and its sheets are known. 'sheet': a worksheet is being read. */
+  stage: 'unpacked' | 'sheet';
+  /** With 'sheet': the worksheet being read and its 0-based place among the sheets that are read. */
+  sheetName?: string;
+  sheetIndex?: number;
+  /** How many worksheets are read in all. */
+  sheetCount: number;
+  /** Share of all the worksheet data read so far, from 0 to 1. */
+  fraction: number;
+}
+
+/** A worksheet reports its position once in this many rows. */
+const PROGRESS_EVERY_ROWS = 4096;
 
 const MAX_XLSX_BYTES = 100 * 1024 * 1024;
 const MAX_XLSX_ENTRIES = 10_000;
@@ -324,6 +345,8 @@ function parseWorksheetSheetData(
   sharedStrings: readonly string[],
   sheetName: string,
   maxRows?: number,
+  /** Told the share of this worksheet's text read so far (0 to 1), once in a few thousand rows. */
+  onPosition?: (fraction: number) => void,
 ): { rows: XlsxCellValue[][]; formulasWithoutResult?: XlsxFormulasWithoutResult } {
   assertXmlSafe(wsXml);
 
@@ -343,6 +366,7 @@ function parseWorksheetSheetData(
   let currentRowIdx = -1;
   let implicitRow = 0;
   let implicitCol = 0;
+  let rowTags = 0;
 
   let inCell = false;
   let cellDepth = -1;
@@ -535,6 +559,7 @@ function parseWorksheetSheetData(
 
     if (!inRow) {
       if (localTag === 'row') {
+        if (onPosition && ++rowTags % PROGRESS_EVERY_ROWS === 0) onPosition(pos / len);
         const attrs = attrStr ? parseXmlAttrs(attrStr) : {};
         const rowIdx = attrs.r ? Number.parseInt(attrs.r, 10) - 1 : implicitRow;
         implicitRow = rowIdx + 1;
@@ -676,6 +701,13 @@ export function readXlsxWorkbook(
     return { sheets: [] };
   }
 
+  // Progress goes by the size of each worksheet's text: reading that text is where the time goes.
+  const report = options.onProgress;
+  const present = selectedDefs.filter((def) => parts.get(def.path));
+  const totalBytes = report ? present.reduce((n, def) => n + (parts.get(def.path)?.byteLength ?? 0), 0) : 0;
+  let doneBytes = 0;
+  report?.({ stage: 'unpacked', sheetCount: present.length, fraction: 0 });
+
   // 2. Parse optional sharedStrings.xml
   const sharedStrings: string[] = [];
   const sharedStringsBytes = parts.get(sharedStringsPath) ?? parts.get(SHARED_STRINGS_PATH);
@@ -688,16 +720,33 @@ export function readXlsxWorkbook(
 
   // 3. Stream-parse each selected worksheet `<sheetData>` cleanly without building huge DOM trees
   const sheets: XlsxSheet[] = [];
-  for (const def of selectedDefs) {
+  for (const def of present) {
     const rawSheet = parts.get(def.path);
     if (!rawSheet) continue;
+    const sheetIndex = sheets.length;
+    const sheetBytes = rawSheet.byteLength;
+    /** `within`: the share of this worksheet read so far. */
+    const sheetProgress = report
+      ? (within: number) =>
+          report({
+            stage: 'sheet',
+            sheetName: def.name,
+            sheetIndex,
+            sheetCount: present.length,
+            fraction: totalBytes > 0 ? Math.min(1, (doneBytes + within * sheetBytes) / totalBytes) : 1,
+          })
+      : undefined;
+    sheetProgress?.(0);
     const parsed = parseWorksheetSheetData(
       strFromU8(rawSheet),
       sharedStrings,
       def.name,
       options.maxRows,
+      sheetProgress,
     );
     sheets.push({ name: def.name, ...parsed });
+    sheetProgress?.(1);
+    doneBytes += sheetBytes;
   }
 
   return { sheets };

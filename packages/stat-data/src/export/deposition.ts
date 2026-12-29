@@ -4,6 +4,8 @@
  *
  *   README.md          title, authors, description, figure list (which file is which panel),
  *                      legends, Methods text, software, licence
+ *   manifest.json      for each panel: its data files, the sheet with its numbers, the values
+ *                      shown and excluded, the fit or test and how it ended (for programs)
  *   metadata.json      DataCite-style metadata (titles, creators with ORCID, rights, …)
  *   .zenodo.json       Zenodo upload metadata
  *   figures/           each figure as vector PDF and as TIFF (600 dpi by default)
@@ -12,6 +14,8 @@
  *   data/recordings/   every recording channel as CSV (time, one column per sweep / ROI)
  *   data/pictures/     pictures and diagrams as stored in the project (original bytes)
  *   data/structures/   chemical structures as MOL files
+ *   scripts/           for each graph panel, an R and a Python script that redraw it and run
+ *                      its analysis from the numbers written in the script
  *   project/           the project file, which opens in Panelwise
  *
  * Pure TypeScript (zero DOM, zero Node builtins).
@@ -49,7 +53,10 @@ import { buildExportScene } from './figure-check.js';
 import { draftFigureLegend, figureNumberAndTitle } from './figure-legend.js';
 import { exportSceneToPdf } from './pdf.js';
 import { exportSceneToTiff } from './raster.js';
-import { buildFigureSourceData } from './source-data.js';
+import { buildFigureSourceData, type ExcludedEntry } from './source-data.js';
+import { describeFigureSources, panelSourceLines, type PanelSource, type PanelSourceFit } from './panel-source.js';
+import { ejectToRScript } from './eject-r.js';
+import { ejectToPythonScript } from './eject-python.js';
 
 // ============================================================================
 // Licences, ORCID, DOI
@@ -313,6 +320,8 @@ export interface DepositionPackageOptions {
   tiffDpi?: number;
   /** Leave the TIFFs out (PDFs only). Default false. */
   skipTiff?: boolean;
+  /** Leave out the R and Python scripts of the graph panels. Default false. */
+  skipScripts?: boolean;
   /** Date written in the metadata (ISO). Default: the project's last change. */
   date?: string;
   /** Called before each slow step, e.g. "Figure 2 (TIFF)". */
@@ -326,6 +335,90 @@ export interface DepositionPackageResult {
   files: string[];
   /** Things that could not be included (e.g. a figure too large for a TIFF). */
   warnings: string[];
+  /** What `manifest.json` holds. */
+  manifest: DepositionManifest;
+}
+
+/** A script longer than this is left out (a graph of a very large table). */
+const MAX_SCRIPT_CHARS = 3_000_000;
+
+/** One panel in `manifest.json`: where it comes from, for a program or a careful reader. */
+export interface DepositionManifestPanel {
+  letter: string;
+  /** What the panel shows, e.g. "XY graph", "Image". */
+  content: string;
+  graph?: string;
+  /** The table, recording or event file the graph draws. */
+  data?: string;
+  /** Files of the package that hold the panel's data. */
+  dataFiles: string[];
+  /** The sheet of the figure's source data workbook with the numbers the panel plots. */
+  sourceData?: { file: string; sheet: string };
+  /** The calculations between the table and the graph, in order. */
+  through?: Array<{ name: string; steps: string[] }>;
+  /** A picture's or recording's own file. */
+  file?: { name: string; type: string; pixels?: string };
+  valuesShown?: number;
+  valuesExcluded: number;
+  /** The first excluded values with their reasons; the workbook lists every one. */
+  excluded?: ExcludedEntry[];
+  n?: string;
+  errorBars?: string;
+  analyses: Array<{ name: string; what: string; result: string; weighting?: string; fits?: PanelSourceFit[] }>;
+  /** What was done to a picture or drawing after it was brought in. */
+  changes?: string[];
+  /** What could not be traced (a graph, table or file that is gone). */
+  problems?: string[];
+  /** Scripts that redraw the panel and run its analysis. */
+  scripts?: string[];
+}
+
+export interface DepositionManifest {
+  format: 'panelwise-deposition-manifest';
+  version: 1;
+  title: string;
+  date: string;
+  software: { name: string; version: string };
+  projectFile: string;
+  figures: Array<{ figure: string; title: string; legend: string; files: string[]; panels: DepositionManifestPanel[] }>;
+}
+
+function manifestPanel(src: PanelSource, row: { data: string[] } | undefined, sheet: { file: string; sheet: string } | undefined, scripts: string[]): DepositionManifestPanel {
+  const through = src.transforms.filter((t) => t.enabled).map((t) => ({ name: t.name, steps: t.steps }));
+  return {
+    letter: src.letter,
+    content: src.content,
+    ...(src.graph ? { graph: src.graph.name } : {}),
+    ...(src.data ? { data: src.data.name } : {}),
+    dataFiles: row?.data ?? [],
+    ...(sheet ? { sourceData: sheet } : {}),
+    ...(through.length ? { through } : {}),
+    ...(src.file ? { file: src.file } : {}),
+    ...(src.shown !== undefined ? { valuesShown: src.shown } : {}),
+    valuesExcluded: src.excluded,
+    ...(src.excludedFirst.length ? { excluded: src.excludedFirst } : {}),
+    ...(src.nPerGroup ? { n: src.nPerGroup } : {}),
+    ...(src.errorBars ? { errorBars: src.errorBars } : {}),
+    analyses: src.analyses.map((a) => ({
+      name: a.name,
+      what: a.what,
+      result: a.text,
+      ...(a.weighting ? { weighting: a.weighting } : {}),
+      ...(a.fits?.length ? { fits: a.fits } : {}),
+    })),
+    ...(src.changes.length ? { changes: src.changes } : {}),
+    ...(src.problems.length ? { problems: src.problems } : {}),
+    ...(scripts.length ? { scripts } : {}),
+  };
+}
+
+/** A panel's source in one README line: what the panel table does not already say. */
+function sourceSentence(src: PanelSource): string {
+  const said = new Set(['Graph', 'Table', 'Recording', 'Events', 'File']);
+  return panelSourceLines(src)
+    .filter((l) => !said.has(l.label))
+    .map((l) => `${l.label}: ${l.text.replace(/\s*\n\s*/g, ' ')}`)
+    .join('; ');
 }
 
 const MIME_EXT: Record<string, string> = {
@@ -370,6 +463,12 @@ interface FigureEntry {
   legend: string;
   files: string[];
   panels: Array<{ letter: string; content: string; data: string[] }>;
+  /** Where each lettered panel comes from. */
+  sources: PanelSource[];
+  /** The figure's source data workbook and its sheet names (null when it could not be made). */
+  sheets: { file: string; names: string[] } | null;
+  /** The scripts of each graph panel, by panel id. */
+  scripts: Map<string, string[]>;
 }
 
 /** Build the deposition package of a project (all figures, data, project file, metadata). */
@@ -466,7 +565,37 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
         legend = '';
       }
     }
+    // Where each panel comes from (names in plain characters, results as the project has them).
+    let sources: PanelSource[] = [];
+    try {
+      sources = describeFigureSources(plain, layout.id, { evaluate: false }).filter((s) => s.letter);
+    } catch {
+      sources = [];
+    }
+    const scripts = new Map<string, string[]>();
+    if (!options.skipScripts) {
+      for (const src of sources) {
+        if (src.kind !== 'graph' || !src.graph || src.problems.length > 0) continue;
+        const made: string[] = [];
+        for (const [ext, eject] of [['R', ejectToRScript], ['py', ejectToPythonScript]] as const) {
+          try {
+            const text = eject(ws, { plotId: src.graph.id });
+            if (text.length > MAX_SCRIPT_CHARS) {
+              warnings.push(`Figure ${number}, panel ${src.letter}: the ${ext === 'R' ? 'R' : 'Python'} script was left out (its table is very large).`);
+              continue;
+            }
+            const path = paths.take('scripts', `${slug(`figure-${number}`, `figure-${index + 1}`)}-panel-${slug(src.letter, 'x')}`, ext);
+            put(path, text);
+            made.push(path);
+          } catch {
+            // A kind of graph the scripts do not cover: the panel has none.
+          }
+        }
+        if (made.length) scripts.set(src.panelId, made);
+      }
+    }
     const figFiles: string[] = [];
+    let sheets: { file: string; names: string[] } | null = null;
     if (scene) {
       try {
         const path = paths.take('figures', base, 'pdf');
@@ -492,6 +621,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
       const path = paths.take('source-data', `${base}-source-data`, 'xlsx');
       put(path, src.bytes, false);
       figFiles.push(path);
+      sheets = { file: path, names: src.sheetNames };
     } catch (err) {
       warnings.push(`Figure ${number}: source data not made (${err instanceof Error ? err.message : String(err)}).`);
     }
@@ -502,6 +632,9 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
       legend,
       files: figFiles,
       panels: panelRows(plain, plain.layouts[index], { tableFiles, recordingFiles, assetFiles, structureFiles }),
+      sources,
+      sheets,
+      scripts,
     });
   });
 
@@ -524,6 +657,30 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     methods = '';
   }
 
+  const manifest: DepositionManifest = {
+    format: 'panelwise-deposition-manifest',
+    version: 1,
+    title: depositionTitle(plain, meta),
+    date,
+    software: { name: software.name, version: software.version },
+    projectFile: projectPath,
+    figures: figures.map((f) => ({
+      figure: f.heading,
+      title: f.title,
+      legend: f.legend,
+      files: f.files,
+      panels: f.sources.map((src) =>
+        manifestPanel(
+          src,
+          f.panels.find((p) => p.letter.trim() === src.letter),
+          // A panel's sheet carries its letter.
+          f.sheets && f.sheets.names.includes(src.letter) ? { file: f.sheets.file, sheet: src.letter } : undefined,
+          f.scripts.get(src.panelId) ?? [],
+        ),
+      ),
+    })),
+  };
+
   const dataFiles = describeDataFiles(plain, { tableFiles, recordingFiles, assetFiles, structureFiles });
   const formats = [...new Set(order.map(formatOf).filter((f): f is string => Boolean(f)))];
   const readme = buildReadme(plain, meta, { software, date, figures, methods, dataFiles, projectPath, warnings });
@@ -534,12 +691,14 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     { level: 6 },
   ];
   head['.zenodo.json'] = [strToU8(`${JSON.stringify(buildZenodoMetadata(plain, meta, { software, date }), null, 2)}\n`), { level: 6 }];
+  head['manifest.json'] = [strToU8(`${JSON.stringify(manifest, null, 2)}\n`), { level: 6 }];
   const all: Zippable = { ...head, ...files };
   const bytes = zipSync(all, { mtime: new Date('2000-01-01T00:00:00Z') });
   return {
     filename: `${slug(depositionTitle(ws, meta), 'project')}-deposition.zip`,
     bytes,
-    files: ['README.md', 'metadata.json', '.zenodo.json', ...order],
+    files: ['README.md', 'metadata.json', '.zenodo.json', 'manifest.json', ...order],
+    manifest,
     warnings,
   };
 }
@@ -723,6 +882,10 @@ function buildReadme(
   out.push('| `source-data/` | The numbers behind each panel, one workbook per figure (one sheet per panel letter) |');
   out.push('| `data/` | Data tables (CSV), recordings (CSV), pictures and diagrams (as stored in the project), chemical structures (MOL) |');
   out.push('| `project/` | The project file, with every table, analysis, graph and figure; it opens in Panelwise |');
+  if (info.figures.some((f) => f.scripts.size > 0)) {
+    out.push('| `scripts/` | For each graph panel, an R and a Python script that redraw it and run its analysis; the numbers are written in the script |');
+  }
+  out.push('| `manifest.json` | For each panel: its data files, the sheet with its numbers, the values shown and excluded, the fit or test and how it ended (for programs) |');
   out.push('| `metadata.json`, `.zenodo.json` | Metadata for data repositories |', '');
 
   out.push('## Figures', '');
@@ -737,6 +900,15 @@ function buildReadme(
       }
       out.push('');
     }
+    const traced = f.sources
+      .map((src) => {
+        const said = sourceSentence(src);
+        const scripts = f.scripts.get(src.panelId) ?? [];
+        const parts = [said, scripts.length ? `Scripts: ${scripts.map((p) => `\`${p}\``).join(', ')}` : ''].filter(Boolean);
+        return parts.length ? `- ${src.letter}: ${mdCell(parts.join('; '))}` : '';
+      })
+      .filter(Boolean);
+    if (traced.length) pushAll(out, ['Where the numbers come from:'], [''], traced, ['']);
     if (f.legend) out.push(`Legend: ${f.legend}`, '');
   }
 

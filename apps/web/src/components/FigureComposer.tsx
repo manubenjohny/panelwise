@@ -399,6 +399,11 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     [layout, previewTemplate],
   );
   const panelLetters = useMemo(() => layoutPanelLetters(viewLayout, { forNavigation: true }), [viewLayout]);
+  // The project with its results, as the exports read it (for the Source lines of a panel).
+  const sourceWorkspace = useMemo(
+    () => (s.snapshot ? { ...s.workspace, computedSnapshot: s.snapshot } : s.workspace),
+    [s.workspace, s.snapshot],
+  );
   const gapMm = layout.gapMm ?? PUB_GUTTER_MM;
 
   const pxPerMm = BASE_PX_PER_MM * zoom;
@@ -2859,6 +2864,11 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               letter={panelLetters.get(selectedPanel.id) ?? ''}
               assets={s.workspace.assets ?? []}
               plots={s.workspace.plots}
+              source={{
+                workspace: sourceWorkspace,
+                errors: s.analysisErrors,
+                onOpen: (ref) => s.setSelection(ref.section, ref.id),
+              }}
               onClose={() => setPropertiesOpen(false)}
               onOpenPicture={selectedPanel.content?.kind === 'image' ? (opts) => showPicture(selectedPanel, opts) : undefined}
               onEditPieces={selectedPanel.content?.kind === 'diagram' ? () => setEditingDrawing(selectedPanel.id) : undefined}

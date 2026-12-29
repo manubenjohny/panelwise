@@ -35,6 +35,34 @@ pub struct OpenedFileEntry {
     pub name: String,
 }
 
+/// A project file opened or saved lately: the welcome window and File ▸ Open Recent list them.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct RecentProjectEntry {
+    /// The file's full path, as Panelwise itself resolved it when the file was opened or saved.
+    pub path: String,
+    pub name: String,
+    /// The folder it is in, for showing.
+    pub folder: String,
+    /// When it was last opened or saved (ms since 1970).
+    pub used_at: u64,
+}
+
+/// How many recent projects are kept.
+pub const MAX_RECENT_PROJECTS: usize = 8;
+/// The list is a small file in the app's own data folder; a larger one is not read.
+const MAX_RECENT_PROJECTS_FILE_BYTES: u64 = 256 * 1024;
+const RECENT_PROJECTS_FILE: &str = "recent-projects.json";
+
+/// A path as people read it: Windows' long-path prefix taken off.
+fn display_path(path: &Path) -> String {
+    let text = path.display().to_string();
+    if let Some(rest) = text.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{rest}");
+    }
+    text.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(text)
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct HandoffRuntimeInfo {
@@ -512,6 +540,8 @@ pub struct DesktopState {
     /// Files handed over by the system that the page has not picked up yet.
     files_to_open: Mutex<Vec<OpenedFileEntry>>,
     last_export_dir: Mutex<Option<PathBuf>>,
+    /// Where the list of recent projects is kept (the app's own data folder). None: no list.
+    recent_projects_file: Mutex<Option<PathBuf>>,
 }
 
 impl Default for DesktopState {
@@ -522,6 +552,7 @@ impl Default for DesktopState {
             opened_files: Mutex::new(Vec::new()),
             files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
+            recent_projects_file: Mutex::new(None),
         }
     }
 }
@@ -535,6 +566,7 @@ impl DesktopState {
             opened_files: Mutex::new(Vec::new()),
             files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
+            recent_projects_file: Mutex::new(None),
         })
     }
 
@@ -730,6 +762,146 @@ impl DesktopState {
 
     pub fn read_opened_file(&self, path: &str) -> Result<Vec<u8>, String> {
         self.read_opened_file_with_limit(path, MAX_OPENED_FILE_BYTES)
+    }
+
+    /// Keep the list of recent projects in this file (in the app's own data folder).
+    pub fn set_recent_projects_file(&self, file: PathBuf) {
+        if let Ok(mut guard) = self.recent_projects_file.lock() {
+            *guard = Some(file);
+        }
+    }
+
+    fn recent_projects_path(&self) -> Option<PathBuf> {
+        self.recent_projects_file.lock().ok().and_then(|g| g.clone())
+    }
+
+    /// The recent projects, newest first. A list that is missing, too large or not readable is
+    /// an empty list; an entry that is not a Panelwise project file is left out.
+    pub fn list_recent_projects(&self) -> Vec<RecentProjectEntry> {
+        let Some(file) = self.recent_projects_path() else {
+            return Vec::new();
+        };
+        let Ok(meta) = fs::metadata(&file) else {
+            return Vec::new();
+        };
+        if !meta.is_file() || meta.len() > MAX_RECENT_PROJECTS_FILE_BYTES {
+            return Vec::new();
+        }
+        let Ok(text) = fs::read_to_string(&file) else {
+            return Vec::new();
+        };
+        let mut list: Vec<RecentProjectEntry> = serde_json::from_str(&text).unwrap_or_default();
+        list.retain(|e| !e.path.is_empty() && is_sigcurve_project_file(Path::new(&e.path)));
+        list.truncate(MAX_RECENT_PROJECTS);
+        list
+    }
+
+    fn store_recent_projects(&self, list: &[RecentProjectEntry]) -> Result<(), String> {
+        let file = self
+            .recent_projects_path()
+            .ok_or_else(|| "there is no place to keep the recent projects".to_string())?;
+        if let Some(parent) = file.parent() {
+            fs::create_dir_all(parent)
+                .map_err(|e| format!("failed to create {}: {e}", parent.display()))?;
+        }
+        let text = serde_json::to_string_pretty(list)
+            .map_err(|e| format!("failed to write the recent projects: {e}"))?;
+        // Written beside the list and moved over it, so a stop half-way leaves the old list.
+        let tmp = file.with_extension("json.tmp");
+        fs::write(&tmp, text).map_err(|e| format!("failed to write {}: {e}", tmp.display()))?;
+        fs::rename(&tmp, &file).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("failed to write {}: {e}", file.display())
+        })
+    }
+
+    /// Put a project file on the list of recent projects. Only a Panelwise project file that was
+    /// opened or saved through a native dialog or by the system this session qualifies: the page
+    /// cannot put a path of its own making on the list.
+    pub fn remember_recent_project(&self, path: &str, now_ms: u64) -> Result<(), String> {
+        let canon = fs::canonicalize(path)
+            .map_err(|e| format!("project file not accessible ({path}): {e}"))?;
+        if !is_sigcurve_project_file(&canon) {
+            return Err(format!(
+                "only Panelwise project files are listed as recent: {}",
+                canon.display()
+            ));
+        }
+        let allowed = {
+            let guard = self
+                .opened_files
+                .lock()
+                .map_err(|_| "failed to lock opened_files state".to_string())?;
+            guard.contains(&canon)
+        };
+        if !allowed {
+            return Err(format!(
+                "access denied: {} was not opened or saved through Panelwise this session",
+                canon.display()
+            ));
+        }
+        let key = canon.display().to_string();
+        let mut list = self.list_recent_projects();
+        list.retain(|e| e.path != key);
+        list.insert(
+            0,
+            RecentProjectEntry {
+                name: canon
+                    .file_name()
+                    .and_then(|s| s.to_str())
+                    .unwrap_or("unknown")
+                    .to_string(),
+                folder: canon.parent().map(display_path).unwrap_or_default(),
+                path: key,
+                used_at: now_ms,
+            },
+        );
+        list.truncate(MAX_RECENT_PROJECTS);
+        self.store_recent_projects(&list)
+    }
+
+    /// Let the page read (and save over) a project from the list of recent projects again.
+    /// The path must be on the list as Panelwise wrote it, and must still lead to that same
+    /// project file: a link put in its place leads elsewhere and is refused.
+    pub fn reopen_recent_project(&self, path: &str) -> Result<OpenedFileEntry, String> {
+        if !self.list_recent_projects().iter().any(|e| e.path == path) {
+            return Err("access denied: this file is not on the list of recent projects".to_string());
+        }
+        let canon = fs::canonicalize(path).map_err(|e| {
+            if e.kind() == ErrorKind::NotFound {
+                format!("not found: {path}")
+            } else {
+                format!("project file not accessible ({path}): {e}")
+            }
+        })?;
+        if canon.display().to_string() != path || !is_sigcurve_project_file(&canon) {
+            return Err(format!(
+                "access denied: {path} no longer leads to the project file that was listed"
+            ));
+        }
+        self.allowlist_opened_file(&canon)
+    }
+
+    /// Take one file off the list of recent projects.
+    pub fn forget_recent_project(&self, path: &str) -> Result<(), String> {
+        let list = self.list_recent_projects();
+        let kept: Vec<RecentProjectEntry> = list.iter().filter(|e| e.path != path).cloned().collect();
+        if kept.len() == list.len() {
+            return Ok(());
+        }
+        self.store_recent_projects(&kept)
+    }
+
+    /// Empty the list of recent projects.
+    pub fn clear_recent_projects(&self) -> Result<(), String> {
+        let Some(file) = self.recent_projects_path() else {
+            return Ok(());
+        };
+        match fs::remove_file(&file) {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(format!("failed to clear the recent projects: {e}")),
+        }
     }
 
     /// File ▸ Save: overwrite a project in place. Only Panelwise project files that the user
@@ -1263,6 +1435,61 @@ pub mod commands {
         require_main_window(&window)?;
         state.read_opened_file(&path).map(tauri::ipc::Response::new)
     }
+
+    /// The project files opened or saved lately, newest first.
+    #[tauri::command]
+    pub fn recent_projects_list(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<Vec<RecentProjectEntry>, String> {
+        require_main_window(&window)?;
+        Ok(state.list_recent_projects())
+    }
+
+    /// A project was opened from, or saved to, this file.
+    #[tauri::command]
+    pub fn recent_projects_remember(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, DesktopState>,
+        path: String,
+    ) -> Result<(), String> {
+        require_main_window(&window)?;
+        let now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_millis() as u64)
+            .unwrap_or(0);
+        state.remember_recent_project(&path, now_ms)
+    }
+
+    /// Make a listed project readable again; `read_opened_file` then reads it.
+    #[tauri::command]
+    pub fn recent_projects_reopen(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, DesktopState>,
+        path: String,
+    ) -> Result<OpenedFileEntry, String> {
+        require_main_window(&window)?;
+        state.reopen_recent_project(&path)
+    }
+
+    #[tauri::command]
+    pub fn recent_projects_forget(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, DesktopState>,
+        path: String,
+    ) -> Result<(), String> {
+        require_main_window(&window)?;
+        state.forget_recent_project(&path)
+    }
+
+    #[tauri::command]
+    pub fn recent_projects_clear(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, DesktopState>,
+    ) -> Result<(), String> {
+        require_main_window(&window)?;
+        state.clear_recent_projects()
+    }
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
@@ -1281,6 +1508,8 @@ pub fn run() {
                     let vault_dir = app_data.join("vault");
                     let _ = fs::create_dir_all(&vault_dir);
                     let _ = state.set_vault_root(&vault_dir);
+                    // The list of recent projects lives beside it, in the app's own folder.
+                    state.set_recent_projects_file(app_data.join(RECENT_PROJECTS_FILE));
                 }
 
                 // Start embedded localhost WS bridge on :47841 with authenticated handoff token,
@@ -1336,6 +1565,11 @@ pub fn run() {
                 commands::llm_api_request,
                 commands::get_opened_files,
                 commands::read_opened_file,
+                commands::recent_projects_list,
+                commands::recent_projects_remember,
+                commands::recent_projects_reopen,
+                commands::recent_projects_forget,
+                commands::recent_projects_clear,
                 commands::save_file_with_dialog,
                 commands::save_project_to_path,
                 commands::open_file_with_dialog,
@@ -1631,6 +1865,7 @@ mod tests {
             opened_files: Mutex::new(Vec::new()),
             files_to_open: Mutex::new(Vec::new()),
             last_export_dir: Mutex::new(None),
+            recent_projects_file: Mutex::new(None),
         };
         assert!(raw_etc_state.open_pinned_vault(false).is_err());
         assert!(raw_etc_state.open_pinned_vault(true).is_err());
@@ -1723,6 +1958,130 @@ mod tests {
                 .unwrap(),
             b"<GraphPadPrismFile/>"
         );
+    }
+
+    #[test]
+    fn recent_projects_list_only_reopens_project_files_that_were_opened_before() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("app-data");
+        let project = dir.path().join("plate-3.panelwise.json");
+        let second = dir.path().join("plate-4.panelwise");
+        let never_opened = dir.path().join("other.panelwise.json");
+        let table = dir.path().join("readings.pzfx");
+        fs::write(&project, b"{\"one\":1}").unwrap();
+        fs::write(&second, b"{\"two\":2}").unwrap();
+        fs::write(&never_opened, b"NOT_OPENED").unwrap();
+        fs::write(&table, b"<data/>").unwrap();
+
+        // First run: two projects and a data file are opened through Panelwise.
+        let first = DesktopState::default();
+        // No place for the list yet: nothing is listed and nothing breaks.
+        assert!(first.list_recent_projects().is_empty());
+        first.set_recent_projects_file(data.join(RECENT_PROJECTS_FILE));
+        assert!(first.list_recent_projects().is_empty());
+
+        let opened = first.allowlist_opened_file(&project).unwrap();
+        let opened_second = first.allowlist_opened_file(&second).unwrap();
+        let opened_table = first.allowlist_opened_file(&table).unwrap();
+        first.remember_recent_project(&opened.path, 1_000).unwrap();
+        first.remember_recent_project(&opened_second.path, 2_000).unwrap();
+        // A data file is not a project, and a file never opened here is not listed by asking.
+        assert!(first.remember_recent_project(&opened_table.path, 3_000).is_err());
+        assert!(first
+            .remember_recent_project(&never_opened.display().to_string(), 3_000)
+            .is_err());
+
+        let list = first.list_recent_projects();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "plate-4.panelwise");
+        assert_eq!(list[0].used_at, 2_000);
+        assert_eq!(list[1].name, "plate-3.panelwise.json");
+        assert!(!list[1].folder.is_empty());
+        assert!(!list[1].folder.starts_with(r"\\?\"));
+
+        // Used again: it moves to the top, and is listed once.
+        first.remember_recent_project(&opened.path, 5_000).unwrap();
+        let list = first.list_recent_projects();
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].name, "plate-3.panelwise.json");
+        assert_eq!(list[0].used_at, 5_000);
+
+        // A later run: nothing is readable until it is reopened from the list.
+        let later = DesktopState::default();
+        later.set_recent_projects_file(data.join(RECENT_PROJECTS_FILE));
+        let listed = later.list_recent_projects();
+        assert_eq!(listed.len(), 2);
+        assert!(later.read_opened_file(&listed[0].path).is_err());
+        // Only a path on the list, exactly as listed.
+        assert!(later
+            .reopen_recent_project(&never_opened.display().to_string())
+            .is_err());
+        assert!(later
+            .reopen_recent_project(&fs::canonicalize(&never_opened).unwrap().display().to_string())
+            .is_err());
+        assert!(later.read_opened_file(&never_opened.display().to_string()).is_err());
+
+        let again = later.reopen_recent_project(&listed[0].path).unwrap();
+        assert_eq!(again.name, "plate-3.panelwise.json");
+        assert_eq!(later.read_opened_file(&again.path).unwrap(), b"{\"one\":1}");
+        // File > Save writes back into it.
+        later.save_project_in_place(&again.path, b"{\"one\":11}").unwrap();
+        assert_eq!(fs::read(&project).unwrap(), b"{\"one\":11}");
+
+        // A file that is gone says so, and stays unreadable.
+        fs::remove_file(&second).unwrap();
+        let gone = later.reopen_recent_project(&listed[1].path).unwrap_err();
+        assert!(gone.starts_with("not found"), "{gone}");
+
+        // Forget one, then clear.
+        later.forget_recent_project(&listed[1].path).unwrap();
+        assert_eq!(later.list_recent_projects().len(), 1);
+        later.forget_recent_project("no such entry").unwrap();
+        later.clear_recent_projects().unwrap();
+        assert!(later.list_recent_projects().is_empty());
+        later.clear_recent_projects().unwrap();
+        assert!(later.reopen_recent_project(&listed[0].path).is_err());
+    }
+
+    #[test]
+    fn recent_projects_list_is_bounded_and_survives_a_damaged_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("app-data").join(RECENT_PROJECTS_FILE);
+        let state = DesktopState::default();
+        state.set_recent_projects_file(file.clone());
+
+        for i in 0..(MAX_RECENT_PROJECTS + 3) {
+            let project = dir.path().join(format!("run-{i}.panelwise.json"));
+            fs::write(&project, b"{}").unwrap();
+            let opened = state.allowlist_opened_file(&project).unwrap();
+            state.remember_recent_project(&opened.path, i as u64).unwrap();
+        }
+        let list = state.list_recent_projects();
+        assert_eq!(list.len(), MAX_RECENT_PROJECTS);
+        assert_eq!(list[0].name, format!("run-{}.panelwise.json", MAX_RECENT_PROJECTS + 2));
+
+        // A list someone edited by hand: entries that are not project files are left out, so
+        // the list cannot be used to make another kind of file readable.
+        let secret = dir.path().join("notes.txt");
+        fs::write(&secret, b"SECRET").unwrap();
+        let secret_path = fs::canonicalize(&secret).unwrap().display().to_string();
+        let edited = serde_json::json!([
+            { "path": secret_path, "name": "notes.txt", "folder": "x", "usedAt": 9 },
+            { "path": list[0].path, "name": list[0].name, "folder": "x", "usedAt": 8 }
+        ]);
+        fs::write(&file, edited.to_string()).unwrap();
+        let read = state.list_recent_projects();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].path, list[0].path);
+        assert!(state.reopen_recent_project(&secret_path).is_err());
+
+        // Not JSON, or far too large: an empty list, and the next project starts a new one.
+        fs::write(&file, b"{ not json").unwrap();
+        assert!(state.list_recent_projects().is_empty());
+        fs::write(&file, vec![b' '; (MAX_RECENT_PROJECTS_FILE_BYTES + 1) as usize]).unwrap();
+        assert!(state.list_recent_projects().is_empty());
+        state.remember_recent_project(&list[0].path, 77).unwrap();
+        assert_eq!(state.list_recent_projects().len(), 1);
     }
 
     #[test]

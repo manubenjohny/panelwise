@@ -1,7 +1,9 @@
 /**
  * Pre-submission check: a float-bar button that measures the figure as it will be printed
- * (text size, line width, picture resolution, colours, panel letters, width, n, edges) and lists
- * what to fix. Clicking an issue selects its panel.
+ * (text size, line width, picture resolution, colours, panel letters, width, n, edges), looks at
+ * the data behind each panel (a missing graph or file, a fit that did not converge, an analysis
+ * with no result, excluded values) and lists what to fix. Clicking an issue selects its panel;
+ * an issue about an analysis or a table can open it.
  */
 
 import { useCallback, useEffect, useRef, useState } from 'react';
@@ -36,13 +38,13 @@ export function FigureCheckPanel({
   const run = useCallback(() => {
     try {
       const ws = s.snapshot ? { ...s.workspace, computedSnapshot: s.snapshot } : s.workspace;
-      setIssues(checkFigure(ws, layout.id, { scene: buildScene() }));
+      setIssues(checkFigure(ws, layout.id, { scene: buildScene(), errors: s.analysisErrors }));
       setFailed(null);
     } catch (err) {
       setIssues(null);
       setFailed(err instanceof Error ? err.message : String(err));
     }
-  }, [s.workspace, s.snapshot, layout.id, buildScene]);
+  }, [s.workspace, s.snapshot, s.analysisErrors, layout.id, buildScene]);
 
   // Check again (after a pause) while the list is open and the figure changes.
   useEffect(() => {
@@ -77,7 +79,7 @@ export function FigureCheckPanel({
         type="button"
         className={`sc-float-btn ${open ? 'active' : ''}`}
         data-testid="figure-check-btn"
-        title="Check the figure before submission: text size, line width, picture resolution, colours, panel letters, width"
+        title="Check the figure before submission: text size, line width, picture resolution, colors, panel letters, width, and the data behind each panel"
         aria-expanded={open}
         aria-haspopup="dialog"
         onClick={() => {
@@ -135,7 +137,7 @@ export function FigureCheckPanel({
               {issues.map((issue) => {
                 const sev = SEVERITY_STYLE[issue.severity];
                 return (
-                  <li key={issue.id}>
+                  <li key={issue.id} style={{ display: 'flex', alignItems: 'flex-start', gap: 4 }}>
                     <button
                       type="button"
                       className="sc-popover-item"
@@ -146,7 +148,7 @@ export function FigureCheckPanel({
                       onClick={() => {
                         if (issue.panelId) s.setSelectedElement({ kind: 'panel', id: issue.panelId });
                       }}
-                      style={{ alignItems: 'flex-start', justifyContent: 'flex-start', gap: 8, cursor: issue.panelId ? 'pointer' : 'default' }}
+                      style={{ alignItems: 'flex-start', justifyContent: 'flex-start', gap: 8, flex: 1, minWidth: 0, cursor: issue.panelId ? 'pointer' : 'default' }}
                     >
                       <span style={{ color: sev.color, paddingTop: 1, flex: '0 0 auto' }} aria-label={sev.label} title={sev.label}>
                         <Icon name={issue.severity === 'note' ? 'info' : 'warning'} size={13} />
@@ -160,13 +162,25 @@ export function FigureCheckPanel({
                         ) : null}
                       </span>
                     </button>
+                    {issue.ref ? (
+                      <button
+                        type="button"
+                        className="sc-btn sc-btn-ghost sc-btn-sm"
+                        data-testid="figure-check-open"
+                        style={{ flex: '0 0 auto', marginTop: 3 }}
+                        title={issue.ref.section === 'analyses' ? 'Open this analysis' : issue.ref.section === 'traces' ? 'Open this recording' : 'Open this table'}
+                        onClick={() => s.setSelection(issue.ref!.section, issue.ref!.id)}
+                      >
+                        Open
+                      </button>
+                    ) : null}
                   </li>
                 );
               })}
             </ul>
           ) : null}
           <div style={{ fontSize: 11, color: 'var(--mute)', lineHeight: '15px', padding: '6px 2px 0' }}>
-            Measured at the printed size. Text inside imported drawings is not checked.
+            Measured at the printed size. Text inside imported drawings is not checked. File ▸ Check Project checks every figure.
           </div>
         </div>
       )}

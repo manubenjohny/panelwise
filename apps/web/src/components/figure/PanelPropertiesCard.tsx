@@ -12,6 +12,7 @@ import { MoleculeFields } from './MoleculeFields';
 import { ZoomInsetsEditor, usePictureLayoutForZoom } from './ZoomBoxTool';
 import { FrameStripFields, FrameStripFromStackButton } from './FrameStripFields';
 import { PanelTitleFields } from './PanelTitleFields';
+import { PanelSourceSection, type PanelSourceSectionProps } from './PanelSourceSection';
 import {
   isChannelPicture,
   isSplicedPicture,
@@ -321,6 +322,8 @@ export interface PanelPropertiesCardProps {
   onEditPieces?: () => void;
   /** Change the whole figure (e.g. size every structure to one scale). */
   onLayout?: (fn: (l: LayoutSpec) => LayoutSpec, summary?: string) => void;
+  /** Where the panel comes from (its graph, table, fits, file): the project to read it from, and how to open a sheet. */
+  source?: Pick<PanelSourceSectionProps, 'workspace' | 'errors' | 'onOpen'>;
 }
 
 export function PanelPropertiesCard({
@@ -338,6 +341,7 @@ export function PanelPropertiesCard({
   onEditStructure,
   onEditPieces,
   onLayout,
+  source,
 }: PanelPropertiesCardProps) {
   const content = panel.content;
   const cell = layout.template?.cells.find((c) => c.panelId === panel.id);
@@ -774,6 +778,12 @@ export function PanelPropertiesCard({
           <Row label="Spans rows">
             <NumberInput value={cell.rowSpan} min={1} max={layout.template!.rows.length} step={1} ariaLabel="Rows spanned" onCommit={(v) => v && onSpan(cell.colSpan, v)} />
           </Row>
+        </>
+      )}
+      {source && content?.kind !== 'text' && content?.kind !== 'shape' && (
+        <>
+          <div className="sc-popover-sep" />
+          <PanelSourceSection {...source} layoutId={layout.id} panelId={panel.id} />
         </>
       )}
     </div>

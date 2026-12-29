@@ -481,3 +481,68 @@ td.xi-clickable:hover {
 .xi-popover-item.current::after {
   content: '  ✓';
 }
+
+/* ── Reading a file ───────────────────────────────────────────────────────── */
+.pw-window.xi-reading {
+  width: min(440px, 94vw);
+  height: auto;
+}
+.xi-reading-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 20px 16px 18px;
+}
+.xi-reading-line {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+.xi-reading-stage {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.xi-reading-bar {
+  height: 6px;
+  border-radius: 3px;
+  background: #e3e3e8;
+  overflow: hidden;
+}
+.xi-reading-bar > span {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+  background: #0f6e73;
+  transition: width 120ms linear;
+}
+/* No share known yet: the bar moves from side to side. */
+.xi-reading-bar.xi-unknown > span {
+  width: 35%;
+  animation: xi-reading-slide 1.1s ease-in-out infinite alternate;
+}
+@keyframes xi-reading-slide {
+  from {
+    margin-left: 0;
+  }
+  to {
+    margin-left: 65%;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .xi-reading-bar.xi-unknown > span {
+    width: 100%;
+    opacity: 0.45;
+    animation: none;
+  }
+}
+
+/* The preview shown is for an earlier recipe: it dims if the new one takes more than a moment. */
+.xi-stale .xi-grid-wrap,
+.xi-stale .xi-result-list {
+  opacity: 0.55;
+  transition: opacity 150ms linear 200ms;
+}

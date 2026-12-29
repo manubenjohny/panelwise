@@ -1,15 +1,26 @@
 /**
  * The welcome window: a small window that shows when no project is open (at start-up, or after
- * File ▸ Close Project) and for File ▸ New Project…. It names a new, empty project, and under
- * that offers a file, an Excel workbook, the examples and the Quick guide.
+ * File ▸ Close Project) and for File ▸ New Project…. It names a new, empty project and sets the
+ * width of its figure, and under that offers a file, an Excel workbook, the examples and the
+ * Quick guide. Where the browser can open a file again later, the recent projects follow.
  *
  * The window that asks what a new panel holds is NewPanelDialog; both open from the same state.
  */
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { PANELWISE_VERSION } from '@sigcurve/stat-core';
 import { STUDIO_FIXTURES, STUDIO_FIXTURE_CATEGORIES } from '../store/fixtures';
-import { UNTITLED_PROJECT } from '../store/projectStart';
+import { DEFAULT_FIRST_FIGURE_WIDTH, FIRST_FIGURE_WIDTHS, UNTITLED_PROJECT, type FirstFigureWidth } from '../store/projectStart';
 import { useProjectUi, type WelcomeState } from '../store/projectUi';
+import {
+  clearRecentProjects,
+  describeLastUsed,
+  forgetRecentProject,
+  listRecentProjects,
+  shortenFolder,
+  noRecentProjects,
+  subscribeRecentProjects,
+  type RecentProblem,
+} from '../store/recentProjects';
 import { useStudio } from '../store/workspaceStore';
 import { NewPanelDialog } from './NewPanelDialog';
 import { AppLogoMark } from './UI';
@@ -27,6 +38,11 @@ function StartWindow({ state }: { state: WelcomeState }) {
 
   const [view, setView] = useState<'start' | 'examples'>(examplesOnly ? 'examples' : 'start');
   const [projectName, setProjectName] = useState(UNTITLED_PROJECT);
+  const [figureWidth, setFigureWidth] = useState<FirstFigureWidth>(DEFAULT_FIRST_FIGURE_WIDTH);
+  // Project files opened or saved on this computer lately (none where they cannot be opened again).
+  const recents = useSyncExternalStore(subscribeRecentProjects, listRecentProjects, noRecentProjects);
+  const [recentProblem, setRecentProblem] = useState<RecentProblem | null>(null);
+  const openingRecent = useRef(false);
   const [sampleId, setSampleId] = useState<string>(STUDIO_FIXTURES[0]?.id ?? '');
   const dialogRef = useRef<HTMLDivElement>(null);
   const nameRef = useRef<HTMLInputElement>(null);
@@ -45,7 +61,7 @@ function StartWindow({ state }: { state: WelcomeState }) {
 
   const createProject = () => {
     const run = () => {
-      s.newProject({ projectName });
+      s.newProject({ projectName, figureWidth });
       ui.closeWelcome();
     };
     if (guarded) run();
@@ -54,6 +70,30 @@ function StartWindow({ state }: { state: WelcomeState }) {
 
   const openExample = (id: string = sampleId) => {
     if (id) ui.openSample(id, guarded);
+  };
+
+  const openRecent = async (id: string) => {
+    if (openingRecent.current) return;
+    openingRecent.current = true;
+    setRecentProblem(null);
+    try {
+      // A file that is gone, or that the browser will not read, is said here in the window.
+      setRecentProblem(await ui.openRecentProject(id, guarded));
+    } finally {
+      openingRecent.current = false;
+    }
+  };
+
+  const removeRecent = (id: string) => {
+    setRecentProblem(null);
+    void forgetRecentProject(id);
+    nameRef.current?.focus();
+  };
+
+  const clearRecents = () => {
+    setRecentProblem(null);
+    void clearRecentProjects();
+    nameRef.current?.focus();
   };
 
   const confirm = () => (view === 'examples' ? openExample() : createProject());
@@ -67,8 +107,14 @@ function StartWindow({ state }: { state: WelcomeState }) {
         e.preventDefault();
         e.stopPropagation();
         close();
-      } else if (e.key === 'Enter' && !e.isComposing && (!(e.target instanceof HTMLButtonElement) || e.target.getAttribute('role') === 'option')) {
-        // In the name box it creates the project; on an example it opens that example.
+      } else if (
+        e.key === 'Enter' &&
+        !e.isComposing &&
+        !(e.target instanceof HTMLSelectElement) &&
+        (!(e.target instanceof HTMLButtonElement) || e.target.getAttribute('role') === 'option')
+      ) {
+        // In the name box it creates the project; on an example it opens that example. On a
+        // button and in the list of widths, Enter is that control's own.
         e.preventDefault();
         confirm();
       } else if (view === 'examples' && (e.key === 'ArrowDown' || e.key === 'ArrowUp')) {
@@ -138,6 +184,25 @@ function StartWindow({ state }: { state: WelcomeState }) {
                   Create project
                 </button>
               </div>
+              <div className="pw-start-width">
+                <label className="pw-start-label" htmlFor="pw-start-width">
+                  Figure width
+                </label>
+                <select
+                  id="pw-start-width"
+                  className="pw-select"
+                  data-testid="welcome-figure-width"
+                  title="The width of the first figure. You can change it later on the figure page."
+                  value={figureWidth}
+                  onChange={(e) => setFigureWidth(e.target.value as FirstFigureWidth)}
+                >
+                  {FIRST_FIGURE_WIDTHS.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.label} ({w.widthMm} mm)
+                    </option>
+                  ))}
+                </select>
+              </div>
               <p className="pw-hint">Starts with one empty figure. Add graphs, pictures and data as you go.</p>
             </div>
 
@@ -155,6 +220,51 @@ function StartWindow({ state }: { state: WelcomeState }) {
                 'welcome-learn',
               )}
             </div>
+
+            {recents.length > 0 && (
+              <div className="pw-recent" data-testid="welcome-recent">
+                <div className="pw-recent-head">
+                  <span className="pw-start-label" id="pw-recent-title">
+                    Recent projects
+                  </span>
+                  <button type="button" className="pw-recent-link" data-testid="welcome-recent-clear" onClick={clearRecents}>
+                    Clear list
+                  </button>
+                </div>
+                <ul className="pw-recent-list" aria-labelledby="pw-recent-title">
+                  {recents.map((r) => (
+                    <li key={r.id}>
+                      <button
+                        type="button"
+                        className="pw-recent-row"
+                        data-testid="welcome-recent-item"
+                        title={r.folder ? `${r.name} in ${r.folder}` : r.name}
+                        onClick={() => void openRecent(r.id)}
+                      >
+                        <span className="pw-recent-name">{r.name}</span>
+                        <span className="pw-recent-folder">{r.folder ? shortenFolder(r.folder) : ''}</span>
+                        <span className="pw-recent-when">{describeLastUsed(r.usedAt)}</span>
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+                {recentProblem && (
+                  <p className="pw-recent-problem" role="alert" data-testid="welcome-recent-problem">
+                    <span>{recentProblem.message}</span>
+                    {recentProblem.reason !== 'permission' && (
+                      <button
+                        type="button"
+                        className="pw-recent-link"
+                        data-testid="welcome-recent-remove"
+                        onClick={() => removeRecent(recentProblem.id)}
+                      >
+                        Remove from list
+                      </button>
+                    )}
+                  </p>
+                )}
+              </div>
+            )}
           </div>
         ) : (
           <>

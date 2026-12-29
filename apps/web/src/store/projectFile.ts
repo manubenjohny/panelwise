@@ -23,6 +23,7 @@ import {
   saveProjectToDesktopPath,
 } from './desktopBridge';
 import { slugFilename, triggerFileDownload } from './importers';
+import { rememberRecentProject } from './recentProjects';
 
 export const PROJECT_EXTENSION = '.panelwise.json';
 export const OPEN_ACCEPT =
@@ -79,6 +80,8 @@ export function setProjectOrigin(origin: ProjectOrigin | null): void {
   projectTurn++;
   currentHandle = origin?.handle ?? null;
   setDesktopProjectPath(origin?.desktopPath ?? null);
+  // The welcome window lists it among the recent projects (kept on this computer only).
+  if (origin) void rememberRecentProject(origin);
 }
 
 /** Asks "Save changes?" before another project takes the open one's place. Set by the window. */
@@ -208,6 +211,7 @@ export async function saveProject(
       const w = await ownHandle.createWritable();
       await w.write(blob);
       await w.close();
+      void rememberRecentProject({ handle: ownHandle });
       return done({ fileName: ownHandle.name, downloaded: false });
     } catch (err) {
       if (isAbort(err)) return { fileName: null, downloaded: false };
@@ -221,6 +225,7 @@ export async function saveProject(
     if (!options.saveAs && ownDesktopPath && baseName(ownDesktopPath) === options.currentFileName) {
       try {
         const written = await saveProjectToDesktopPath(ownDesktopPath, bytes);
+        void rememberRecentProject({ desktopPath: ownDesktopPath });
         return done({ fileName: baseName(written), downloaded: false });
       } catch {
         if (stillOpen()) currentDesktopPath = null; // moved, deleted or read-only → fall through to Save As
@@ -229,6 +234,7 @@ export async function saveProject(
     const path = await saveFileWithDesktopDialog(suggested, bytes, payload.mimeType);
     if (!path) return { fileName: null, downloaded: false };
     if (stillOpen()) setDesktopProjectPath(path);
+    void rememberRecentProject({ desktopPath: path });
     return done({ fileName: baseName(path), downloaded: false });
   }
 
@@ -246,6 +252,7 @@ export async function saveProject(
       await w.write(blob);
       await w.close();
       if (stillOpen()) currentHandle = handle;
+      void rememberRecentProject({ handle });
       return done({ fileName: handle.name, downloaded: false });
     } catch (err) {
       if (isAbort(err)) return { fileName: null, downloaded: false };

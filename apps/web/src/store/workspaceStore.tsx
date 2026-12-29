@@ -57,12 +57,10 @@ import {
   applyAiPatchToWorkspace,
   BIOSUITE_BROADCAST_CHANNEL,
   decodeSuiteHandoffHash,
-  detectCsvDelimiter,
   detectInstrumentFile,
   getWorkspaceHandoffMeta,
   importInstrumentToWorkspace,
   importSuiteHandoffToWorkspace,
-  parseRfc4180,
   readXlsxWorkbook,
   safeDeserializeWorkspaceWithRepair,
   describeWorkspaceRepairs,
@@ -99,7 +97,7 @@ import {
 import { graphInContext, panelDisplayLabel, panelLetter, panelLetterIn, placeNextPanel, type PanelRef } from './projectTree';
 import { renameColumnIn } from './tableClipboard';
 import { askBeforeReplacing, isProjectFileName, projectDisplayName, setProjectOrigin, type ProjectOrigin } from './projectFile';
-import { buildEmptyProject, projectIsOpen, UNTITLED_PROJECT } from './projectStart';
+import { buildEmptyProject, projectIsOpen, UNTITLED_PROJECT, type FirstFigureWidth } from './projectStart';
 import { openNonlinearFitDialog } from './fitModels';
 import { applyOutlierOutputs, outlierOutputsMayChange } from './outlierActions';
 import { isTraceImportFile, openTraceImport } from './traceUi';
@@ -179,12 +177,14 @@ export interface NewPanelSpec {
 }
 
 /** A new project. Without a `kind` it is empty: one figure, no panel, no data table. */
-export type NewProjectSpec = Partial<NewPanelSpec> & { projectName?: string };
+export type NewProjectSpec = Partial<NewPanelSpec> & { projectName?: string; figureWidth?: FirstFigureWidth };
 
-/** A spreadsheet waiting in the Import Excel dialog. */
+/** A spreadsheet waiting in the Import Excel dialog: a workbook already read, or a file to read. */
 export interface ExcelImportSession {
   fileName: string;
-  workbook: XlsxWorkbook;
+  workbook?: XlsxWorkbook;
+  /** Not read yet: the dialog reads it away from the window's own thread and says that it is reading. */
+  file?: File;
 }
 
 export interface ImportExcelTablesInput {
@@ -193,21 +193,6 @@ export interface ImportExcelTablesInput {
   recipeName?: string;
   /** Place every table as a panel of a new figure with this name; omit to add the tables unfiled. */
   figureName?: string;
-}
-
-/** Read an .xlsx workbook, or a CSV/TSV as a one-sheet workbook. */
-export async function readSpreadsheetFile(file: File): Promise<XlsxWorkbook> {
-  const lower = file.name.toLowerCase();
-  if (lower.endsWith('.xls')) {
-    throw new Error('Old .xls workbooks cannot be read. Open the file in Excel and save it as .xlsx first.');
-  }
-  if (/\.(csv|tsv|txt)$/.test(lower)) {
-    const text = await file.text();
-    return {
-      sheets: [{ name: file.name.replace(/\.[^.]+$/, '') || 'Sheet1', rows: parseRfc4180(text, detectCsvDelimiter(text)) }],
-    };
-  }
-  return readXlsxWorkbook(new Uint8Array(await file.arrayBuffer()));
 }
 
 export interface TableMetadataPatch {
@@ -1630,6 +1615,10 @@ export interface StudioContextValue {
   copiedPlotStyle: Partial<PlotSpec> | null;
   copyPlotStyle: (plotId?: string) => void;
   applyCopiedPlotStyle: (target: string | 'all') => void;
+  /** The style of a graph as Style Copy would take it, without copying it (a lab template saves it). */
+  plotStyleOf: (plotId: string) => Partial<PlotSpec> | null;
+  /** Make a style the one that Paste style applies (a lab template brings one). */
+  setCopiedPlotStyle: (style: Partial<PlotSpec> | null) => void;
   cloneFamilyTemplate: (tableId: string, options?: { clearYData?: boolean }) => CloneFamilyResult | null;
   hoveredFamilyIds: ReadonlySet<string>;
   setHoveredEntity: (id: string | null) => void;
@@ -3465,7 +3454,7 @@ export function StudioProvider({
     (spec: NewProjectSpec = {}) => {
       const stamp = Date.now().toString(36);
       const projectName = spec.projectName?.trim() || UNTITLED_PROJECT;
-      const ws = buildEmptyProject(projectName, stamp);
+      const ws = buildEmptyProject(projectName, stamp, spec.figureWidth);
       const layout = ws.layouts[0];
       if (!spec.kind) {
         // An empty project: its one figure is on screen, ready for the first panel.
@@ -4080,21 +4069,11 @@ export function StudioProvider({
 
   openProjectFileRef.current = openProjectFile;
 
-  const openExcelImport = useCallback(
-    async (file: File) => {
-      try {
-        const workbook = await readSpreadsheetFile(file);
-        if (workbook.sheets.length === 0) {
-          notify(`"${file.name}" has no sheets to import`);
-          return;
-        }
-        setExcelImport({ fileName: file.name, workbook });
-      } catch (err) {
-        notify(`Could not read "${file.name}": ${err instanceof Error ? err.message : String(err)}`);
-      }
-    },
-    [notify],
-  );
+  // The Import Excel dialog reads the file (in a worker, so the window stays usable), shows that
+  // it is reading, and says so when the file cannot be read or has no sheets.
+  const openExcelImport = useCallback(async (file: File) => {
+    setExcelImport({ fileName: file.name, file });
+  }, []);
 
   const closeExcelImport = useCallback(() => setExcelImport(null), []);
 
@@ -4283,6 +4262,11 @@ export function StudioProvider({
     },
     [section, activeId, splitPlot, notify],
   );
+
+  const plotStyleOf = useCallback((plotId: string): Partial<PlotSpec> | null => {
+    const plot = workspaceRef.current.plots.find((p) => p.id === plotId);
+    return plot ? extractPlotStyle(plot, ...plotDataRef.current(plot)) : null;
+  }, []);
 
   const applyCopiedPlotStyle = useCallback(
     (target: string | 'all') => {
@@ -4587,6 +4571,8 @@ export function StudioProvider({
       copiedPlotStyle,
       copyPlotStyle,
       applyCopiedPlotStyle,
+      plotStyleOf,
+      setCopiedPlotStyle,
       cloneFamilyTemplate,
       hoveredFamilyIds,
       setHoveredEntity,
@@ -4715,6 +4701,8 @@ export function StudioProvider({
       copiedPlotStyle,
       copyPlotStyle,
       applyCopiedPlotStyle,
+      plotStyleOf,
+      setCopiedPlotStyle,
       cloneFamilyTemplate,
       hoveredFamilyIds,
       applyAiPatchText,

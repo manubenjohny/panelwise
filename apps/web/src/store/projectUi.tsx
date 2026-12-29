@@ -33,6 +33,7 @@ import {
 import { pictureSize, unusedPictures } from './fluorescence';
 import { latestChangesKeptAtStart } from './backupStore';
 import { projectIsOpen, shouldShowWelcomeAtStartup } from './projectStart';
+import { findRecentProject, type RecentProblem } from './recentProjects';
 import { useStudio } from './workspaceStore';
 import { requestFigurePicture, type FigurePictureKind } from './figurePicture';
 
@@ -68,6 +69,12 @@ export interface ProjectUiValue {
 
   newProject: () => void;
   openProject: (skipGuard?: boolean) => void;
+  /**
+   * Open one of the recent projects (`listRecentProjects`) by its id, after offering to save
+   * unsaved changes. Resolves to null once the file was found, and to the reason when it cannot
+   * be opened (moved, deleted, no permission); it never rejects.
+   */
+  openRecentProject: (id: string, skipGuard?: boolean) => Promise<RecentProblem | null>;
   /** File ▸ Import Excel…: pick a workbook and open the rule-based Excel import dialog. */
   importExcel: () => void;
   /** Resolves to true when the project as it is on screen is in its file. */
@@ -240,6 +247,24 @@ export function ProjectUiProvider({
     });
   }, [guardUnsaved]);
 
+  const openRecentProject = useCallback(
+    async (id: string, skipGuard = false): Promise<RecentProblem | null> => {
+      // The file is looked for first: there is nothing to save or give up for a file that is gone.
+      const found = await findRecentProject(id);
+      if (!found.ok) return found.problem;
+      const run = skipGuard ? (fn: () => void) => fn() : guardUnsaved;
+      run(() => {
+        void (async () => {
+          // Read now, not before the question: saving may have written to this very file.
+          await sRef.current.openProjectFile(await found.read(), { origin: found.origin });
+          setWelcome(null);
+        })().catch((err) => sRef.current.notify(`Could not open the file: ${err instanceof Error ? err.message : String(err)}`));
+      });
+      return null;
+    },
+    [guardUnsaved],
+  );
+
   const importExcel = useCallback(() => {
     void (async () => {
       const file = await pickSpreadsheetFile();
@@ -388,6 +413,7 @@ export function ProjectUiProvider({
       closeWelcome,
       newProject,
       openProject,
+      openRecentProject,
       importExcel,
       saveProject,
       closeProject,
@@ -413,6 +439,7 @@ export function ProjectUiProvider({
       closeWelcome,
       newProject,
       openProject,
+      openRecentProject,
       importExcel,
       saveProject,
       closeProject,
