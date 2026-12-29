@@ -135,6 +135,79 @@ async function longestWait(page: Page): Promise<number> {
   });
 }
 
+/** What the reading window showed, noted from inside the page. */
+interface ReadingSeen {
+  shown: boolean;
+  /** The window's words when it appeared. */
+  text: string;
+  cancelEnabled: boolean;
+  /** Each line it showed, in order. */
+  stages: string[];
+  /** Each percentage it showed, in order. */
+  percents: number[];
+  /** How long it stayed, in milliseconds (0 while it is still there). */
+  stayed: number;
+  /** True once Cancel or Escape was pressed for it. */
+  pressed: boolean;
+}
+
+/**
+ * Watches for the reading window from inside the page, from before the file is picked. On a fast
+ * machine the whole read is over in about a second, and a look from the test can come after the
+ * window has gone; from inside the page nothing is missed. It notes every line and percentage the
+ * window shows and how long it stays, restarts the thread watch when it appears, and for
+ * `press` presses Cancel or Escape as soon as the window is up (after a moment, so that the
+ * window has taken its keyboard listener).
+ */
+async function watchReading(page: Page, press: 'nothing' | 'cancel' | 'escape' = 'nothing') {
+  await page.evaluate((what) => {
+    const w = window as unknown as {
+      __reading?: ReadingSeen & { from: number };
+      __readingWatch?: MutationObserver;
+      __beat?: { last: number; longest: number };
+    };
+    w.__readingWatch?.disconnect();
+    const seen = { shown: false, text: '', cancelEnabled: false, stages: [] as string[], percents: [] as number[], stayed: 0, pressed: false, from: 0 };
+    w.__reading = seen;
+    const look = () => {
+      const box = document.querySelector('[data-testid="excel-reading"]');
+      const now = performance.now();
+      if (!box) {
+        if (seen.shown && !seen.stayed) seen.stayed = Math.max(1, Math.round(now - seen.from));
+        return;
+      }
+      if (!seen.shown) {
+        seen.shown = true;
+        seen.from = now;
+        seen.text = box.textContent ?? '';
+        const cancel = box.querySelector<HTMLButtonElement>('[data-testid="xi-reading-cancel"]');
+        seen.cancelEnabled = cancel !== null && !cancel.disabled;
+        if (w.__beat) {
+          w.__beat.last = now;
+          w.__beat.longest = 0;
+        }
+        if (what !== 'nothing') {
+          window.setTimeout(() => {
+            seen.pressed = true;
+            if (what === 'cancel') document.querySelector<HTMLButtonElement>('[data-testid="xi-reading-cancel"]')?.click();
+            else window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }));
+          }, 60);
+        }
+      }
+      const stage = box.querySelector('[data-testid="xi-reading-stage"]')?.textContent ?? '';
+      if (stage && seen.stages[seen.stages.length - 1] !== stage) seen.stages.push(stage);
+      const percent = Number.parseInt(box.querySelector('[data-testid="xi-reading-percent"]')?.textContent ?? '', 10);
+      if (Number.isFinite(percent) && seen.percents[seen.percents.length - 1] !== percent) seen.percents.push(percent);
+    };
+    const watch = new MutationObserver(look);
+    watch.observe(document.body, { childList: true, subtree: true, characterData: true });
+    w.__readingWatch = watch;
+  }, press);
+}
+
+const readingSeen = (page: Page): Promise<ReadingSeen> =>
+  page.evaluate(() => (window as unknown as { __reading: ReadingSeen }).__reading);
+
 /** Whether the worker that reads workbooks is running. */
 const excelWorkerRuns = (page: Page) => page.workers().some((worker) => /excel\.worker/.test(worker.url()));
 
@@ -162,28 +235,25 @@ test.describe('Import Excel: a very large workbook', () => {
   test('reads 150,000 rows without holding up the window; rules can be typed; Import takes the preview', async ({ page }) => {
     const file = bigWorkbook();
     await openSample(page, 'dose-response-4pl');
-    await importExcel(page, 'plate-3-large.xlsx', file);
-    const started = Date.now();
     await watchThread(page);
-
-    // While the file is read the window says so, shows how far the read has got, and offers Cancel.
-    const reading = page.getByTestId('excel-reading');
-    await expect(reading).toBeVisible();
-    await expect(reading).toContainText('plate-3-large.xlsx');
-    await expect(reading.getByTestId('xi-reading-cancel')).toBeEnabled();
-    await expect(reading.getByTestId('xi-reading-stage')).toHaveText('Reading sheet “Plate 3”…', { timeout: 60_000 });
-    const percent = reading.getByTestId('xi-reading-percent');
-    await expect(percent).toBeVisible();
-    const early = Number.parseInt((await percent.textContent()) ?? '', 10);
-    await expect
-      .poll(async () => ((await percent.count()) ? Number.parseInt((await percent.textContent()) ?? '', 10) : 100), { timeout: 120_000 })
-      .toBeGreaterThan(early);
+    await watchReading(page);
+    await importExcel(page, 'plate-3-large.xlsx', file);
 
     const dialog = page.getByTestId('excel-import-dialog');
     await expect(dialog).toBeVisible({ timeout: 180_000 });
-    const opened = Date.now() - started;
     const waitWhileReading = await longestWait(page);
-    await expect(reading).toHaveCount(0);
+    await expect(page.getByTestId('excel-reading')).toHaveCount(0);
+
+    // While the file was read the window said so, showed how far the read had got, and offered Cancel.
+    const seen = await readingSeen(page);
+    expect(seen.shown).toBe(true);
+    expect(seen.text).toContain('plate-3-large.xlsx');
+    expect(seen.cancelEnabled).toBe(true);
+    expect(seen.stages).toContain('Reading sheet “Plate 3”…');
+    expect(seen.stages[seen.stages.length - 1]).toBe('Preparing the preview…');
+    expect(Math.max(...seen.percents)).toBeGreaterThan(Math.min(...seen.percents));
+    expect(Math.max(...seen.percents)).toBeLessThan(100);
+    const opened = seen.stayed;
 
     // The read took seconds. The window was never kept waiting anywhere near that long: read in
     // the window's own thread, it would have waited for nearly all of it.
@@ -237,28 +307,37 @@ test.describe('Import Excel: a very large workbook', () => {
   });
 
   test('Cancel stops the read; the next import starts clean', async ({ page }) => {
+    const workersStarted: string[] = [];
+    page.on('worker', (worker) => workersStarted.push(worker.url()));
     await openSample(page, 'dose-response-4pl');
+    await watchThread(page);
+    // Cancel is pressed from inside the page as soon as the reading window is up: the read has
+    // only just begun then, however fast the machine.
+    await watchReading(page, 'cancel');
     await importExcel(page, 'plate-3-large.xlsx', bigWorkbook());
     const reading = page.getByTestId('excel-reading');
-    await expect(reading).toBeVisible();
-    await watchThread(page);
-    expect(excelWorkerRuns(page)).toBe(true);
-    await reading.getByTestId('xi-reading-cancel').click();
+    await expect.poll(async () => (await readingSeen(page)).pressed, { timeout: 60_000 }).toBe(true);
     await expect(reading).toHaveCount(0);
+    expect(workersStarted.filter((url) => /excel\.worker/.test(url))).toHaveLength(1);
     expect(await longestWait(page)).toBeLessThan(1000 * SLACK);
     await expect.poll(() => excelWorkerRuns(page)).toBe(false);
 
-    // Nothing arrives later: the read really stopped.
+    // Nothing arrives later: the read really stopped, before it reached the preview.
     await page.waitForTimeout(1500);
     await expect(page.getByTestId('excel-import-dialog')).toHaveCount(0);
     await expect(page.getByText(/Could not read/)).toHaveCount(0);
+    expect((await readingSeen(page)).stages).not.toContain('Preparing the preview…');
 
     // Escape stops it too.
+    await watchReading(page, 'escape');
     await importExcel(page, 'plate-3-large.xlsx', bigWorkbook());
-    await expect(reading).toBeVisible();
-    await page.keyboard.press('Escape');
+    await expect.poll(async () => (await readingSeen(page)).pressed, { timeout: 60_000 }).toBe(true);
     await expect(reading).toHaveCount(0);
+    expect(workersStarted.filter((url) => /excel\.worker/.test(url))).toHaveLength(2);
     await expect.poll(() => excelWorkerRuns(page)).toBe(false);
+    await page.waitForTimeout(1500);
+    await expect(page.getByTestId('excel-import-dialog')).toHaveCount(0);
+    expect((await readingSeen(page)).stages).not.toContain('Preparing the preview…');
 
     // The window is free for the next file straight away.
     await importExcel(page, 'plates.xlsx', smallWorkbook());
