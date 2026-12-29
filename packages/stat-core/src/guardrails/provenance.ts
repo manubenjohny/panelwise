@@ -110,7 +110,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'np.mean(x); np.std(x, ddof=1); np.quantile(x, [0.25, 0.5, 0.75], method="linear"); scipy.stats.skew(x, bias=False)',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Mean, SD, SEM, mean CI, geometric mean/SD factor, skewness, and kurtosis match GraphPad Prism 10 identically. Quartiles (Q1, Q3, IQR) use R Type 7 / NumPy default (n - 1)p, whereas Prism 10 uses Weibull / R Type 6 (n + 1)p - 1, producing slightly wider IQRs on small samples.',
+      'Mean, SD, SEM, mean CI, geometric mean/SD factor, skewness, and kurtosis use the same formulas as documented for GraphPad Prism 10. Quartiles (Q1, Q3, IQR) use R Type 7 / NumPy default (n - 1)p, whereas Prism 10 documents Weibull / R Type 6 (n + 1)p - 1, which gives slightly wider IQRs on small samples.',
     knownDivergences: [
       'Quartiles/IQR: Panelwise/R/NumPy default to Hyndman-Fan Type 7 ((n - 1)p), whereas GraphPad Prism 10 defaults to Type 6 ((n + 1)p - 1).',
       'NumPy np.std(x) defaults to ddof=0 (population SD); always pass ddof=1 to match sample SD in Panelwise, R, and Prism.',
@@ -130,7 +130,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.shapiro(x)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::shapiro.test(), scipy.stats.shapiro(), and GraphPad Prism 10 across 3 <= n <= 5000.',
+      'Exact match to R stats::shapiro.test() and scipy.stats.shapiro() across 3 <= n <= 5000; the same method as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Undefined for n < 3 or n > 5000 (returns NaN in Panelwise and errors in R shapiro.test).',
       'All-identical observations return W = 1, p = 1 in Panelwise rather than throwing an error as in R.',
@@ -150,7 +150,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.normaltest(x)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to scipy.stats.normaltest() and GraphPad Prism 10 for n >= 8.',
+      'Exact match to scipy.stats.normaltest() for n >= 8; the same method as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Requires n >= 8 (returns NaN for n < 8); SciPy emits a kurtosis warning for 8 <= n < 20 while still computing the same Anscombe-Glynn formula.',
       'Uses population moments (divided by n) internally per D’Agostino-Pearson / SciPy, not sample-bias-corrected G1/G2.',
@@ -171,7 +171,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.anderson(x, dist="norm") # raw A^2 only; apply Stephens (1986) A*^2 transform for p-value',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R nortest::ad.test() and GraphPad Prism 10 for both A² and Stephens modified A*² p-value.',
+      'Exact match to R nortest::ad.test() for both A² and Stephens modified A*² p-value; the same method as documented for GraphPad Prism 10.',
     knownDivergences: [
       'scipy.stats.anderson() returns raw A² and discrete critical-value tables (15%, 10%, 5%, 2.5%, 1%) rather than a continuous Stephens p-value unless explicitly converted.',
       'Standardization uses sample SD (ddof = 1) per Stephens (1986), R nortest, and Prism.',
@@ -193,7 +193,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.levene(*groups, center="median"); scipy.stats.levene(*groups, center="mean"); scipy.stats.bartlett(*groups)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R car::leveneTest / stats::bartlett.test, SciPy levene / bartlett, and GraphPad Prism 10.',
+      'Exact match to R car::leveneTest / stats::bartlett.test and SciPy levene / bartlett; the same tests as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Do not confuse Brown-Forsythe homoscedasticity test (median-centered Levene test on variances) with Brown-Forsythe 1-way ANOVA F* (heteroscedastic test of group means).',
       'Bartlett test is sensitive to non-normality; prefer Brown-Forsythe (median-centered) when distributions are skewed.',
@@ -214,7 +214,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# Compare scipy.stats.norm.logpdf vs scipy.stats.lognorm.logpdf MLE with AICc penalty 4 + 12/(n - 3)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Matches GraphPad Prism 10 "Compare Normal vs. Lognormal" AICc likelihood comparison (Jacobian-adjusted on original X scale).',
+      'Follows the "Compare Normal vs. Lognormal" AICc likelihood comparison documented for GraphPad Prism 10 (Jacobian-adjusted on original X scale).',
     knownDivergences: [
       'Omitting the Jacobian term -Σ ln(x_i) when comparing log-likelihood of ln(X) against X produces invalid AICc differences.',
       'Requires strictly positive values (x_i > 0) and n >= 4; reports "indeterminate" when |ΔAICc| < 2.',
@@ -238,7 +238,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# No SciPy built-in; self-contained Lorentzian IRLS + RSDR = percentile(|r|, 68.26895)*N/(N-K) + top-30% BH FDR',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Curve ROUT (nlreg/optimizer.ts) matches Motulsky & Brown (2006) / GraphPad Prism 10 Weibull/Type-6 P_68.27 RSDR closely. 1D column ROUT (stats/outliers.ts) uses R Type-7 linear interpolation for P_68.27 and MAD/0.67449 fixed Lorentzian scale (matching NumPy percentile), which can differ slightly in RSDR on tiny n.',
+      'Curve ROUT (nlreg/optimizer.ts) follows Motulsky & Brown (2006) with the Weibull/Type-6 P_68.27 RSDR documented for GraphPad Prism 10. 1D column ROUT (stats/outliers.ts) uses R Type-7 linear interpolation for P_68.27 and MAD/0.67449 fixed Lorentzian scale (matching NumPy percentile), which can differ slightly in RSDR on tiny n.',
     knownDivergences: [
       'Neither base R nor SciPy ships ROUT; naive z-score or IQR fences do not control FDR across multiple simultaneous outliers.',
       'ROUT restricts the Benjamini-Hochberg step-up scan to the largest 30% of |residuals| (Motulsky & Brown 2006) to avoid masking.',
@@ -259,7 +259,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# Compute G = max|x - mean(x)|/std(x, ddof=1) and invert t_obs = sqrt((n-2)*G^2 / ((n-1)^2/n - G^2)) via 2*n*scipy.stats.t.sf(t_obs, n-2)',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to GraphPad Prism 10 Grubbs' test and R outliers::grubbs.test(two.sided = TRUE).",
+      "Exact match to R outliers::grubbs.test(two.sided = TRUE); the same test as documented for GraphPad Prism 10 Grubbs' test.",
     knownDivergences: [
       "Grubbs' test detects only a single most-extreme outlier and suffers from masking when >= 2 outliers exist; use ROUT for multiple outliers.",
       'Some tables list one-sided critical values (alpha/n instead of alpha/(2n)); Panelwise and Prism use two-sided alpha/(2n).',
@@ -281,7 +281,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.ttest_ind(a, b, equal_var = True)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match on |t|, df, two-sided p-value, SE, and CI width. Note sign convention: Panelwise, R, and SciPy compute mean(A) - mean(B), whereas Prism defaults to mean(B) - mean(A).',
+      'Exact match to R and SciPy on |t|, df, two-sided p-value, SE, and CI width. Note sign convention: Panelwise, R, and SciPy compute mean(A) - mean(B), whereas Prism documents mean(B) - mean(A) as its default.',
     knownDivergences: [
       'Sign convention: Panelwise/R/SciPy report A - B, whereas GraphPad Prism defaults to Column B - Column A (opposite sign on t and mean difference, identical two-sided p).',
       'R t.test() defaults to var.equal = FALSE (Welch), whereas scipy.stats.ttest_ind() defaults to equal_var = True (Student).',
@@ -300,7 +300,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.ttest_ind(a, b, equal_var = False)',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to R stats::t.test(var.equal = FALSE), scipy.stats.ttest_ind(equal_var = False), and GraphPad Prism 10 Welch's t-test (with A - B sign convention).",
+      "Exact match to R stats::t.test(var.equal = FALSE) and scipy.stats.ttest_ind(equal_var = False) (with A - B sign convention); the same test as documented for GraphPad Prism 10 Welch's t-test.",
     knownDivergences: [
       'scipy.stats.ttest_ind() defaults to equal_var = True; forgetting equal_var = False silently runs pooled Student t instead of Welch t.',
       'Effect size Cohen d under unequal variances uses average variance sqrt((s_A² + s_B²)/2) (Delacre et al. 2017) rather than pooled SD.',
@@ -318,7 +318,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.ttest_rel(b, a)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 (including B - A sign convention), R stats::t.test(b, a, paired = TRUE), and scipy.stats.ttest_rel(b, a).',
+      'Exact match to R stats::t.test(b, a, paired = TRUE) and scipy.stats.ttest_rel(b, a); the same test, with the B - A sign convention, as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Order of arguments matters for sign: Panelwise and Prism compute B - A, so pass (b, a) to R t.test(b, a, paired=TRUE) and scipy.stats.ttest_rel(b, a) to match sign.',
       'Pairs where either A_i or B_i is missing/excluded are dropped listwise before computing differences.',
@@ -338,7 +338,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'res = scipy.stats.ttest_rel(np.log(b), np.log(a)) # GMR = np.exp(np.mean(np.log(b/a)))',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Ratio Paired t-test on t, df, p-value, geometric mean ratio, and asymmetric 95% CI (base-e vs base-10 logs are scale-invariant for t, p, and back-transformed GMR/CI).',
+      'The same test as documented for the GraphPad Prism 10 Ratio Paired t-test: t, df, p-value, geometric mean ratio, and asymmetric 95% CI (base-e vs base-10 logs are scale-invariant for t, p, and back-transformed GMR/CI).',
     knownDivergences: [
       'Log-space difference field reports mean(ln(B/A)), whereas Prism displays mean(log10(B/A)) alongside the identical back-transformed geometric mean ratio.',
       'Requires strictly positive paired values (A_i > 0 and B_i > 0); non-positive pairs are omitted.',
@@ -356,7 +356,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.ttest_1samp(x, popmean = mu0)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match on t, df, and p-value vs R, SciPy, and Prism 10. Note: ciLower/ciUpper report the CI of the sample mean (matching R t.test$conf.int), whereas Prism reports the CI of the discrepancy (x̄ - μ_0).',
+      'Exact match on t, df, and p-value vs R and SciPy. Note: ciLower/ciUpper report the CI of the sample mean (matching R t.test$conf.int), whereas Prism documents the CI of the discrepancy (x̄ - μ_0).',
     knownDivergences: [
       'CI target: Panelwise and R return the CI for the sample mean x̄, whereas GraphPad Prism reports the CI for the discrepancy (x̄ - μ_0) = CI_mean - μ_0.',
     ],
@@ -375,7 +375,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.mannwhitneyu(a, b, use_continuity = True, method = "auto")',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Exact match to R wilcox.test() and SciPy mannwhitneyu(). Differs from GraphPad Prism 10 when ties are present in small samples (Prism computes exact permutation with ties via shift algorithm, whereas Panelwise/R/SciPy use tie-corrected normal approximation) and on large-sample continuity correction (Panelwise/R/SciPy default ON; Prism defaults OFF).',
+      'Exact match to R wilcox.test() and SciPy mannwhitneyu(). Differs from the method documented for GraphPad Prism 10 when ties are present in small samples (Prism documents an exact permutation with ties, whereas Panelwise/R/SciPy use the tie-corrected normal approximation) and on large-sample continuity correction (Panelwise/R/SciPy default ON; Prism documents OFF).',
     knownDivergences: [
       'With ties on small n: R, SciPy, and Panelwise fall back to tie-corrected normal approximation, whereas Prism uses exact permutation.',
       'Continuity correction: Panelwise defaults to continuityCorrection = true (matching R & SciPy); Prism asymptotic mode omits the 0.5 continuity correction.',
@@ -387,7 +387,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     algorithmId: 'wilcoxon_signed_rank',
     displayName: 'Wilcoxon Matched-Pairs Signed-Rank Test',
     variant:
-      'Paired differences d_i = B_i - A_i, statistic W = W+; supports classic Wilcoxon zero-drop (default, matching R/SciPy) and Pratt (1959) zero-ranking (zeroHandling: "pratt", matching Prism 10); exact DP for n_r <= 20 without zeros/ties, else tie-corrected normal with 0.5 continuity correction (default)',
+      'Paired differences d_i = B_i - A_i, statistic W = W+; supports classic Wilcoxon zero-drop (default, matching R/SciPy) and Pratt (1959) zero-ranking (zeroHandling: "pratt", the convention documented for Prism 10); exact DP for n_r <= 20 without zeros/ties, else tie-corrected normal with 0.5 continuity correction (default)',
     formulaSummary:
       'Wilcoxon: drop d_i=0, rank |d_i|, Var = n_r(n_r+1)(2n_r+1)/24 - Σ(t³-t)/48. Pratt: rank all |d_i| incl. n_0 zeros, μ = [N(N+1)-n_0(n_0+1)]/4, Var = [N(N+1)(2N+1)-n_0(n_0+1)(2n_0+1)]/24 - Σ_{nz}(t³-t)/48',
     citation:
@@ -398,7 +398,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.wilcoxon(b - a, zero_method = "wilcox", correction = True) # pass zero_method="pratt" for Pratt mode',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Default zeroHandling is "wilcoxon" (dropping exact zeros, matching R wilcox.test and SciPy default). Setting zeroHandling: "pratt" matches GraphPad Prism 10’s Pratt (1959) zero-handling and scipy.stats.wilcoxon(zero_method="pratt"). Note also that Panelwise uses tie-corrected asymptotic normal with 0.5 continuity correction when zeros or ties occur, whereas Prism computes exact permutation for small tied samples.',
+      'Default zeroHandling is "wilcoxon" (dropping exact zeros, matching R wilcox.test and SciPy default). Setting zeroHandling: "pratt" follows the Pratt (1959) zero-handling documented for GraphPad Prism 10, matching scipy.stats.wilcoxon(zero_method="pratt"). Note also that Panelwise uses tie-corrected asymptotic normal with 0.5 continuity correction when zeros or ties occur, whereas Prism documents an exact permutation for small tied samples.',
     knownDivergences: [
       'Zero differences (d_i = 0): GraphPad Prism 10 defaults to Pratt (1959) zero-ranking, whereas R stats::wilcox.test() and scipy.stats.wilcoxon() default to dropping zeros ("wilcox"). Panelwise explicitly supports both via zeroHandling.',
       'Continuity correction: Panelwise and R default to 0.5 continuity correction on the asymptotic normal z, whereas scipy.stats.wilcoxon() defaults to correction = False!',
@@ -419,7 +419,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.ks_2samp(a, b, method = "exact") # tie-free data',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Follows GraphPad Prism: exact permutation P value (with ties) when C(nA + nB, nA) < 60,000, otherwise the Press et al. approximation; two-sided only.',
+      'Follows the method documented for GraphPad Prism: exact permutation P value (with ties) when C(nA + nB, nA) < 60,000, otherwise the Press et al. approximation; two-sided only.',
     knownDivergences: [
       'Large samples: SciPy and R use other asymptotic approximations, so P values differ slightly from Prism / Panelwise.',
     ],
@@ -438,7 +438,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.wilcoxon(np.asarray(x) - mu0, zero_method = "wilcox", correction = True)',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Matches R stats::wilcox.test(x, mu = mu0) identically. Same documented Prism differences as paired Wilcoxon: default zero-drop vs Prism Pratt zero-ranking, and tie-corrected asymptotic normal vs Prism exact tied permutation.',
+      'Matches R stats::wilcox.test(x, mu = mu0) identically. Same documented differences from Prism as the paired Wilcoxon: default zero-drop vs the Pratt zero-ranking Prism documents, and tie-corrected asymptotic normal vs the exact tied permutation Prism documents.',
     knownDivergences: [
       'Zero handling: Prism defaults to Pratt when x_i == μ_0; R and Panelwise default to dropping exact zeros (Pratt available via zeroHandling: "pratt").',
       'scipy.stats.wilcoxon() defaults to correction = False, while Panelwise and R default to continuityCorrection = true.',
@@ -460,7 +460,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.f_oneway(*groups)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::aov(), scipy.stats.f_oneway(), and GraphPad Prism 10 Ordinary One-Way ANOVA.',
+      'Exact match to R stats::aov() and scipy.stats.f_oneway(); the same test as documented for GraphPad Prism 10 Ordinary One-Way ANOVA.',
     knownDivergences: [
       'Assumes homoscedasticity; when group variances differ sharply with unequal n, use Welch ANOVA or Brown-Forsythe ANOVA instead.',
     ],
@@ -478,7 +478,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'statsmodels.stats.oneway.anova_oneway(groups, use_var = "unequal")',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to R stats::oneway.test(var.equal = FALSE), statsmodels anova_oneway(use_var='unequal'), and GraphPad Prism 10 Welch's ANOVA.",
+      "Exact match to R stats::oneway.test(var.equal = FALSE) and statsmodels anova_oneway(use_var='unequal'); the same test as documented for GraphPad Prism 10 Welch's ANOVA.",
     knownDivergences: [
       'Undefined when any group has zero variance (s_i² = 0 -> w_i = ∞); returns NaN matching R oneway.test().',
       'scipy.stats has no built-in Welch 1-way ANOVA; use statsmodels.stats.oneway.anova_oneway(use_var="unequal").',
@@ -498,7 +498,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'res = statsmodels.stats.oneway.anova_oneway(groups, use_var = "bf"); res.statistic, res.pvalue2 # .pvalue2 uses classic df1 = k - 1 (.pvalue uses Mehrotra 1997 df_num!)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Brown-Forsythe ANOVA, R onewaytests::bf.test(), and statsmodels anova_oneway(use_var="bf").pvalue2 (classic df1 = k - 1).',
+      'Exact match to R onewaytests::bf.test() and statsmodels anova_oneway(use_var="bf").pvalue2 (classic df1 = k - 1); the same test as documented for GraphPad Prism 10 Brown-Forsythe ANOVA.',
     knownDivergences: [
       'FAMOUS PYTHON TRAP: statsmodels anova_oneway(use_var="bf").pvalue uses Mehrotra (1997) modified fractional numerator df_num, NOT classic Brown & Forsythe (1974) df1 = k - 1; read res.pvalue2 (and res.df2) in statsmodels to match Prism 10, R onewaytests::bf.test, and Panelwise!',
       'Naming trap: Brown-Forsythe ANOVA (F* for unequal-variance means) is distinct from the Brown-Forsythe variance-homogeneity test (median-centered Levene test).',
@@ -518,7 +518,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.kruskal(*groups)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::kruskal.test(), scipy.stats.kruskal(), and GraphPad Prism 10 for tie-corrected H and chi² p-value (Prism uses exact permutation only for tiny k = 3, n_i <= 5 tables).',
+      'Exact match to R stats::kruskal.test() and scipy.stats.kruskal() for tie-corrected H and chi² p-value; the same statistic as documented for GraphPad Prism 10 (which documents an exact permutation only for tiny k = 3, n_i <= 5 tables).',
     knownDivergences: [
       'For tiny 3-group designs with n_i <= 5, GraphPad Prism computes exact permutation p-values while R, SciPy, and Panelwise use the asymptotic chi²_{k-1} distribution.',
     ],
@@ -538,7 +538,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'pingouin.rm_anova(dv="y", within="cond", subject="subj", data=df, correction=True) # or statsmodels AnovaRM (uncorrected)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Omnibus F, Geisser-Greenhouse ε_GG, Lecoutre Huynh-Feldt ε_HF, and sphericity-adjusted p-values match GraphPad Prism 10 and R car::Anova() identically.',
+      'Omnibus F, Geisser-Greenhouse ε_GG, Lecoutre Huynh-Feldt ε_HF, and sphericity-adjusted p-values match R car::Anova() identically; the same corrections as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Missing values: complete-case RM-ANOVA drops subjects with any missing timepoint; switch to REML Mixed-Effects (reml_mixed) when values are missing.',
       'statsmodels AnovaRM reports only uncorrected F p-values (no GG/HF ε correction).',
@@ -558,7 +558,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.friedmanchisquare(*condition_columns)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::friedman.test(), scipy.stats.friedmanchisquare(), and GraphPad Prism 10 asymptotic chi² Friedman test.',
+      'Exact match to R stats::friedman.test() and scipy.stats.friedmanchisquare(); the same asymptotic chi² Friedman test as documented for GraphPad Prism 10.',
     knownDivergences: [
       'For very small n and k without ties, Prism reports exact permutation p-values whereas R, SciPy, and Panelwise evaluate chi²_{k-1}.',
       'Requires complete matched rows; subjects with any missing condition are excluded listwise.',
@@ -576,7 +576,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     rEquivalent: 'per row: t.test(a, b, var.equal = TRUE); then p.adjust(p, method = "BH") or mutoss::TSBKY',
     pythonEquivalent: 'scipy.stats.ttest_ind per row; statsmodels.stats.multitest.multipletests(p, method = "fdr_tsbky")',
     prismParityStatus: 'exact',
-    prismParityNote: "Same per-row tests and corrections as Prism 10's Multiple t tests analysis (individual or pooled variance, FDR or family-wise correction).",
+    prismParityNote: "Same per-row tests and corrections as documented for Prism 10's Multiple t tests analysis (individual or pooled variance, FDR or family-wise correction).",
     knownDivergences: ['With summary data (mean, SD, N) only unpaired parametric tests are possible, as in Prism.'],
   },
 
@@ -595,7 +595,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'sm.stats.anova_lm(ols("y ~ C(row, Sum) * C(col, Sum)", data=df).fit(), typ = 3)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 and R car::Anova(..., type = 3) for unbalanced ordinary 2-way ANOVA, mixed split-plot RM, and doubly RM (including Lecoutre 1991 Huynh-Feldt ε).',
+      'Exact match to R car::Anova(..., type = 3) for unbalanced ordinary 2-way ANOVA, mixed split-plot RM, and doubly RM (including Lecoutre 1991 Huynh-Feldt ε); the same Type III convention as documented for GraphPad Prism 10.',
     knownDivergences: [
       'R base anova(lm(y ~ A * B)) computes sequential Type I SS, which depends on factor order and diverges sharply from Prism/SigCurve Type III SS on unbalanced designs.',
       'In statsmodels, calling anova_lm(model, typ=3) with default treatment coding (instead of C(..., Sum)) gives WRONG main-effect Type III SS!',
@@ -620,7 +620,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'statsmodels.formula.api.mixedlm("y ~ C(factor, Sum)", df, groups=df["subject"]).fit(reml = True) # Wald chi2 only; no Satterthwaite df',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Matches R lme4::lmer(..., REML=TRUE) + lmerTest Satterthwaite variance components, REML log-likelihood, marginal means, and F-statistics to < 1e-5. Differs from GraphPad Prism 10 default mixed-effects when Prism applies Geisser-Greenhouse df scaling instead of compound-symmetry Satterthwaite df; matches Prism when sphericity/compound symmetry is selected.',
+      'Matches R lme4::lmer(..., REML=TRUE) + lmerTest Satterthwaite variance components, REML log-likelihood, marginal means, and F-statistics to < 1e-5. Differs from the default documented for GraphPad Prism 10 mixed-effects, which applies Geisser-Greenhouse df scaling instead of compound-symmetry Satterthwaite df unless sphericity/compound symmetry is selected.',
     knownDivergences: [
       'statsmodels MixedLM reports asymptotic Wald z/chi² tests without Satterthwaite denominator df, overstating significance on small biological sample sizes.',
       'GraphPad Prism 10 mixed-effects defaults to applying Geisser-Greenhouse correction unless compound symmetry is assumed; Panelwise uses compound-symmetry REML with Fai-Cornelius Satterthwaite df (matching lme4/lmerTest) for 1-way & mixed 2-way RM, and subject-level bounded df for doubly RM.',
@@ -643,7 +643,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'statsmodels.formula.api.mixedlm("y ~ C(group)", df, groups=df["bio_rep"]).fit(reml = True) # lacks Satterthwaite df',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R lme4/lmerTest Satterthwaite and GraphPad Prism 10 Nested t-test / Nested 1-way ANOVA (REML variance components & biological-level df; note on singular σ²_bio = 0 boundaries Panelwise retains the random effect and reports residual df N - k).',
+      'Exact match to R lme4/lmerTest Satterthwaite (REML variance components & biological-level df); the same model as documented for the GraphPad Prism 10 Nested t-test / Nested 1-way ANOVA (note on singular σ²_bio = 0 boundaries Panelwise retains the random effect and reports residual df N - k).',
     knownDivergences: [
       'Treating technical replicates as independent in an ordinary t-test/ANOVA (pseudoreplication) severely inflates Type I error by using N_tech - k df instead of biological-level Satterthwaite df.',
       'statsmodels MixedLM matches REML variance components but lacks Satterthwaite df for small numbers of biological replicates.',
@@ -666,7 +666,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.tukey_hsd(*groups)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::TukeyHSD(), scipy.stats.tukey_hsd(), and GraphPad Prism 10 Tukey multiple comparisons (< 1e-9).',
+      'Exact match to R stats::TukeyHSD() and scipy.stats.tukey_hsd() (< 1e-9); the same test as documented for GraphPad Prism 10 Tukey multiple comparisons.',
     knownDivergences: [
       'statsmodels pairwise_tukeyhsd uses an older approximation for Studentized range p-values on extreme tails; prefer scipy.stats.tukey_hsd() for exact parity with Panelwise and R.',
     ],
@@ -685,7 +685,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.dunnett(*treatments, control = ctrl)',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to R multcomp/mvtnorm, scipy.stats.dunnett(), and GraphPad Prism 10 Dunnett's test for both balanced and unbalanced group sizes.",
+      "Exact match to R multcomp/mvtnorm and scipy.stats.dunnett() for both balanced and unbalanced group sizes; the same test as documented for GraphPad Prism 10 Dunnett's test.",
     knownDivergences: [
       'scipy.stats.dunnett() uses randomized quasi-Monte Carlo (QMC) integration by default, causing small run-to-run jitter unless random_state is pinned; Panelwise uses deterministic quadrature accurate to < 1e-10.',
       'Requires pooled ANOVA MS_within; for unequal variances use Dunnett T3 instead.',
@@ -704,7 +704,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'statsmodels.stats.multitest.multipletests(raw_p, method = "sidak")[1]',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to statsmodels multipletests(method="sidak"), R emmeans(adjust="sidak"), and GraphPad Prism 10 Šídák post-hoc test.',
+      'Exact match to statsmodels multipletests(method="sidak") and R emmeans(adjust="sidak"); the same correction as documented for the GraphPad Prism 10 Šídák post-hoc test.',
     knownDivergences: [
       'Naive 1 - (1 - p)^m loses precision for p < 1e-12; Panelwise uses -expm1(m * log1p(-p)) to stay accurate into extreme tails.',
     ],
@@ -723,7 +723,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'statsmodels.stats.multitest.multipletests(raw_p, method = "holm-sidak")[1]',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to statsmodels multipletests(method="holm-sidak") and GraphPad Prism 10 Holm-Šídák adjusted p-values; like Prism, no CIs, since a step-down procedure has no matching confidence interval.',
+      'Exact match to statsmodels multipletests(method="holm-sidak"); the same adjusted p-values as documented for GraphPad Prism 10 Holm-Šídák. No CIs, since a step-down procedure has no matching confidence interval.',
     knownDivergences: [
       'Base R p.adjust(..., method="holm") implements Holm-Bonferroni, NOT Holm-Šídák; Holm-Šídák is slightly more powerful.',
       'Step-down procedures cannot invert into simultaneous CIs, so Panelwise (like Prism) reports none; an unadjusted pairwise CI would disagree with the adjusted P value.',
@@ -741,7 +741,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'statsmodels.stats.multitest.multipletests(raw_p, method = "bonferroni")[1]',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R p.adjust(method="bonferroni"), statsmodels, and GraphPad Prism 10 Bonferroni post-hoc test.',
+      'Exact match to R p.adjust(method="bonferroni") and statsmodels; the same correction as documented for the GraphPad Prism 10 Bonferroni post-hoc test.',
     knownDivergences: [
       'Pairwise t-tests inside ANOVA post-hoc use pooled MS_within and df_within, NOT standalone unpooled two-sample t-tests (which use smaller df and different SEs).',
     ],
@@ -758,7 +758,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.false_discovery_control(raw_p, method = "bh")',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R p.adjust(method="BH"), scipy.stats.false_discovery_control(method="bh"), statsmodels fdr_bh, and GraphPad Prism 10 BH FDR.',
+      'Exact match to R p.adjust(method="BH"), scipy.stats.false_discovery_control(method="bh"), and statsmodels fdr_bh; the same procedure as documented for GraphPad Prism 10 BH FDR.',
     knownDivergences: [
       'Controls expected False Discovery Rate (FDR <= Q), NOT family-wise error rate (FWER); q-values are generally smaller than Bonferroni/Holm adjusted p-values.',
     ],
@@ -773,7 +773,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     rEquivalent: 'stats::p.adjust(raw_p, method = "BY")',
     pythonEquivalent: 'statsmodels.stats.multitest.multipletests(raw_p, method = "fdr_by")',
     prismParityStatus: 'exact',
-    prismParityNote: 'Matches R p.adjust(method="BY") and the Benjamini-Yekutieli option in GraphPad Prism.',
+    prismParityNote: 'Matches R p.adjust(method="BY"); the same procedure as the Benjamini-Yekutieli option documented for GraphPad Prism.',
     knownDivergences: ['More conservative than BH; controls FDR under any dependence between tests.'],
   },
 
@@ -786,7 +786,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     rEquivalent: 'agricolae::LSD.test(model, trt, p.adj = "none")',
     pythonEquivalent: 'statsmodels pairwise t tests with pooled MSE and method = "none"',
     prismParityStatus: 'exact',
-    prismParityNote: "Matches Prism's \"Don't correct for multiple comparisons\" Fisher's LSD option.",
+    prismParityNote: 'The same test as the "Don\'t correct for multiple comparisons" Fisher\'s LSD option documented for Prism.',
     knownDivergences: ['Each comparison stands alone: the family-wise error rate is not controlled.'],
   },
 
@@ -804,7 +804,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'statsmodels.stats.multitest.multipletests(raw_p, alpha = q, method = "fdr_tsbky")',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10’s recommended two-stage linear step-up BKY FDR discovery decisions and statsmodels fdr_tsbky.',
+      'Exact match to statsmodels fdr_tsbky; the same two-stage linear step-up BKY FDR procedure as GraphPad Prism 10 documents and recommends.',
     knownDivergences: [
       'BKY q-values depend explicitly on target Q (via Stage 1 threshold q/(1 + q)), unlike BH q-values which are threshold-independent.',
       'Not available in base R p.adjust() or scipy.stats.false_discovery_control(); requires statsmodels fdr_tsbky in Python.',
@@ -823,7 +823,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scikit_posthocs.posthoc_dunn(groups, p_adjust = "bonferroni")',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to GraphPad Prism 10 Dunn's post-hoc test for both Kruskal-Wallis and Friedman (including tie correction and Bonferroni multiplicity adjustment).",
+      "The same test as documented for GraphPad Prism 10 Dunn's post-hoc test for both Kruskal-Wallis and Friedman (including tie correction and Bonferroni multiplicity adjustment).",
     knownDivergences: [
       'dunn.test::dunn.test() in R reports ONE-sided p-values by default unless altp = TRUE is passed, and defaults to method = "none" (unadjusted)!',
       'scikit_posthocs.posthoc_dunn() defaults to p_adjust = None (unadjusted) and FSA::dunnTest() defaults to Holm rather than Bonferroni.',
@@ -843,7 +843,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'pingouin.pairwise_gameshowell(dv = "y", between = "group", data = df)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Games-Howell post-hoc test (recommended after Welch/Brown-Forsythe ANOVA when n_i > 50 or unequal variances), R rstatix, and pingouin.',
+      'Exact match to R rstatix and pingouin; the same test as documented for the GraphPad Prism 10 Games-Howell post-hoc test (recommended after Welch/Brown-Forsythe ANOVA when n_i > 50 or unequal variances).',
     knownDivergences: [
       'Uses pairwise unpooled variances and individual Welch-Satterthwaite df_ij rather than pooled ANOVA MS_within.',
       'Not included in base R or SciPy; requires rstatix/PMCMRplus in R or pingouin in Python.',
@@ -863,7 +863,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# No SciPy/statsmodels built-in; integrate Studentized Maximum Modulus P(max_{1<=r<=m}|Z_r/S| > |t|) over radial chi_df density',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to GraphPad Prism 10 Dunnett's T3 (Prism's recommended post-hoc after Welch/Brown-Forsythe ANOVA for n_i < 50) and R PMCMRplus::dunnettT3Test().",
+      "Exact match to R PMCMRplus::dunnettT3Test(); the same test as documented for GraphPad Prism 10 Dunnett's T3 (the post-hoc its guide recommends after Welch/Brown-Forsythe ANOVA for n_i < 50).",
     knownDivergences: [
       'Dunnett T3 is NOT Dunnett many-to-one test: T3 uses Studentized Maximum Modulus (SMM, ρ = 0) with pairwise Welch df for unequal variances across all pairs (or selected family).',
       'Absent from SciPy and statsmodels; requires numerical SMM quadrature.',
@@ -879,7 +879,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     rEquivalent: 'PMCMRplus::tamhaneT2Test(y ~ group, welchdf = TRUE)',
     pythonEquivalent: 'scipy.stats.ttest_ind(a, b, equal_var=False) per pair; statsmodels multipletests(p, method="sidak")',
     prismParityStatus: 'exact',
-    prismParityNote: "Matches GraphPad Prism 10's Tamhane T2 after Welch or Brown-Forsythe ANOVA.",
+    prismParityNote: "The same test as documented for GraphPad Prism 10's Tamhane T2 after Welch or Brown-Forsythe ANOVA.",
     knownDivergences: [],
   },
 
@@ -899,7 +899,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'scipy.stats.fisher_exact(mat) # 2x2 only; R×C uses Mehta-Patel exact or MC',
     prismParityStatus: 'exact',
     prismParityNote:
-      "Exact match to R stats::fisher.test(), scipy.stats.fisher_exact() (2×2), and GraphPad Prism 10 default two-sided Fisher's exact test (sum of small probabilities).",
+      "Exact match to R stats::fisher.test() and scipy.stats.fisher_exact() (2×2); the same two-sided method (sum of small probabilities) as documented for GraphPad Prism 10 Fisher's exact test.",
     knownDivergences: [
       'Prism offers a legacy "double the one-sided p-value" option that differs from sum-of-small-probabilities on asymmetric tables; Panelwise, R, SciPy, and Prism default all use sum-of-small-probabilities.',
       'scipy.stats.fisher_exact() supports only 2×2 tables; Panelwise implements exact Mehta-Patel Fisher-Freeman-Halton for arbitrary R×C tables.',
@@ -921,7 +921,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.chi2_contingency(mat, correction = False) # statsmodels.stats.contingency_tables.Table.test_ordinal_association for trend',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Chi-square (default without Yates correction) and Chi-square test for trend, as well as R chisq.test(correct = FALSE) and prop.trend.test().',
+      'Exact match to R chisq.test(correct = FALSE) and prop.trend.test(); the same defaults as documented for GraphPad Prism 10 Chi-square (no Yates correction) and Chi-square test for trend.',
     knownDivergences: [
       'CRITICAL DEFAULT TRAP: Both R chisq.test() and scipy.stats.chi2_contingency() default to Yates continuity correction ON for 2×2 tables (correct=TRUE / correction=True), whereas Panelwise and GraphPad Prism default to OFF (pass correct=FALSE / correction=False to match).',
     ],
@@ -941,7 +941,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# No SciPy built-in for Baptista-Pike minlike CI (scipy odds_ratio uses Cornfield equal-tailed or Woolf); requires noncentral hypergeometric minlike root-finding',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 recommended Baptista-Pike exact conditional Odds Ratio 95% CI (handles zero cells cleanly without +0.5 adjustment).',
+      'The Baptista-Pike exact conditional Odds Ratio 95% CI, the method GraphPad Prism 10 documents and recommends (handles zero cells cleanly without +0.5 adjustment).',
     knownDivergences: [
       'R stats::fisher.test()$conf.int and scipy.stats.contingency.odds_ratio(kind="conditional").confidence_interval() compute Cornfield (1956) equal-tailed conditional CIs (P(X>=a)=α/2, P(X<=a)=α/2), which are wider than Baptista-Pike minlike CIs!',
       'Woolf logit CI (scipy odds_ratio(kind="sample")) relies on asymptotic normality and fails on zero cells without Haldane-Anscombe +0.5 adjustment, diverging severely on small counts.',
@@ -964,7 +964,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'sklearn.metrics.roc_auc_score(y, s) # AUC only; SciPy/scikit-learn lack DeLong SE & 2-curve test — requires Sun-Xu placement helper',
     prismParityStatus: 'sigcurve_enhanced',
     prismParityNote:
-      'AUC, midpoint thresholds, and Wilson sensitivity/specificity CIs match Prism 10 and R pROC. Panelwise upgrades default AUC SE to exact DeLong (1988) (matching R pROC to < 1e-13) and adds exact 2-curve paired/unpaired DeLong comparison (Prism defaults to Wilson/Brown or Hanley-McNeil SE and lacks 2-curve DeLong testing; Hanley-McNeil SE remains selectable via seMethod: "hanley_mcneil").',
+      'AUC, midpoint thresholds, and Wilson sensitivity/specificity CIs match R pROC and follow the conventions documented for Prism 10. Panelwise sets the default AUC SE to exact DeLong (1988) (matching R pROC to < 1e-13) and adds exact 2-curve paired/unpaired DeLong comparison (Prism documents Wilson/Brown or Hanley-McNeil SE; Hanley-McNeil SE remains selectable via seMethod: "hanley_mcneil").',
     knownDivergences: [
       'GraphPad Prism 10 defaults to Wilson/Brown CI (and previously Hanley-McNeil SE), which differs from exact nonparametric DeLong SE (matched to R pROC).',
       'Null p-value against AUC = 0.5 uses exact tie-corrected Mann-Whitney null SE rather than alternative-hypothesis DeLong/Hanley-McNeil SE (which can collapse to 0 when AUC = 1.0).',
@@ -986,7 +986,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'lifelines.KaplanMeierFitter().fit(time, event_observed = status)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R survival::survfit(conf.type="log-log"), Python lifelines KaplanMeierFitter, and GraphPad Prism 10 Ŝ(t), Greenwood SE, and asymmetric log-log 95% CIs. When Ŝ(t) hits 0.5000 exactly, Panelwise matches R survfit’s midpoint rule 0.5(t_i + t_{i+1}) (Prism reports t_i).',
+      'Exact match to R survival::survfit(conf.type="log-log") and Python lifelines KaplanMeierFitter for Ŝ(t), Greenwood SE, and asymmetric log-log 95% CIs; the same conventions as documented for GraphPad Prism 10. When Ŝ(t) hits 0.5000 exactly, Panelwise matches R survfit’s midpoint rule 0.5(t_i + t_{i+1}) (Prism documents t_i).',
     knownDivergences: [
       'R survival::survfit() defaults to conf.type = "log", NOT "log-log"; always pass conf.type = "log-log" to match Panelwise, lifelines, and GraphPad Prism 10.',
       'Exact-0.5 median tie: when Ŝ(t_i) = 0.5000 exactly, R survfit and Panelwise take the midpoint 0.5(t_i + t_{next drop}), whereas Prism reports t_i.',
@@ -1007,7 +1007,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'lifelines.statistics.logrank_test(tA, tB, eA, eB) # lifelines does not emit Mantel-Haenszel or Log-rank HR directly',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R survival::survdiff(rho = 0), lifelines logrank_test, and GraphPad Prism 10 for χ², df, p-value, Mantel-Haenszel HR + CI, and Log-rank HR + CI (< 1e-12).',
+      'Exact match to R survival::survdiff(rho = 0) and lifelines logrank_test for χ², df, p-value, Mantel-Haenszel HR + CI, and Log-rank HR + CI (< 1e-12); the same statistics as documented for GraphPad Prism 10.',
     knownDivergences: [
       'Hazard Ratio mismatch: Cox proportional hazards (survival::coxph / lifelines CoxPHFitter) estimates partial-likelihood HR, which differs from both Mantel-Haenszel (Peto) HR and Log-rank HR reported by Panelwise and Prism when HR is far from 1.',
       'R survdiff() does not compute HR or CI; Prism and Panelwise report both Mantel-Haenszel and Log-rank HRs.',
@@ -1027,7 +1027,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
     pythonEquivalent: 'lifelines.statistics.logrank_test(tA, tB, eA, eB, weightings = "wilcoxon")',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Gehan-Breslow-Wilcoxon test and lifelines logrank_test(weightings = "wilcoxon") (< 1e-12).',
+      'Exact match to lifelines logrank_test(weightings = "wilcoxon") (< 1e-12); the same test as documented for the GraphPad Prism 10 Gehan-Breslow-Wilcoxon test.',
     knownDivergences: [
       'FAMOUS R TRAP: survival::survdiff(..., rho = 1) implements the Peto & Peto modification (weights = Ŝ(t_i)), NOT true Gehan-Breslow-Wilcoxon (weights = N_i)! They diverge whenever censoring occurs.',
       'Weights early timepoints more heavily than late timepoints and depends on the censoring pattern.',
@@ -1052,10 +1052,10 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.optimize.curve_fit(f_4pl_or_5pl_logec50, x, y, sigma = y_if_1_over_Y2, absolute_sigma = False) # use shifted LogXb formula for 5PL!',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 for unweighted OLS 4PL, true-LogEC50 5PL, and global shared-parameter fits. With ROUT, outliers are removed and the remaining points refit by least squares, as in Prism (identical whenever the same points are flagged; the robust flagging step is not verified point-for-point against Prism). For 1/Y² weighting, Panelwise computes fixed observation weights 1/max(|Y_i|, y_floor)² from observed Y_i (matching Prism’s classic "1/Y²" option and scipy.curve_fit(sigma=y), NOT iterative predicted-value 1/Ŷ² weighting).',
+      'Unweighted OLS 4PL, true-LogEC50 5PL, and global shared-parameter fits use the same model definitions as documented for GraphPad Prism 10. With ROUT, outliers are removed and the remaining points refit by least squares, the procedure Prism documents (the robust flagging step is not verified point-for-point against Prism). For 1/Y² weighting, Panelwise computes fixed observation weights 1/max(|Y_i|, y_floor)² from observed Y_i (matching scipy.curve_fit(sigma=y), NOT iterative predicted-value 1/Ŷ² weighting).',
     knownDivergences: [
       '5PL LogEC50 vs LogXb trap: naive 5PL equations and R drc::LL.5() fit the inflection point X_b (where f(X_b) != (Bottom+Top)/2 when S != 1); Panelwise and Prism parameterize directly in LogEC50 via LogXb = LogEC50 + log10(2^(1/S)-1)/H so f(LogEC50) = (Bottom+Top)/2 identically.',
-      '1/Y² weighting: Panelwise uses fixed observed-Y weights 1/max(|Y_i|, y_floor)² (matching Prism classic 1/Y² and curve_fit sigma=y), NOT iteratively reweighted 1/Ŷ².',
+      '1/Y² weighting: Panelwise uses fixed observed-Y weights 1/max(|Y_i|, y_floor)² (matching curve_fit sigma=y), NOT iteratively reweighted 1/Ŷ².',
       'scipy.optimize.curve_fit() returns symmetric Wald CIs from pcov, NOT profile-likelihood CIs (see nlreg_profile_ci).',
     ],
   },
@@ -1074,7 +1074,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       '# NOT in scipy.optimize.curve_fit (which gives symmetric Wald CI ± t*sqrt(diag(pcov))); use constrained least_squares + brentq on SS_min*(1 + f.ppf(0.95, 1, df)/df)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 default "Asymmetrical (profile-likelihood)" CIs and R confint(nls_fit) on single-series fits (note: global multi-curve shared fits currently report asymptotic Wald CIs in evaluator.ts).',
+      'Exact match to R confint(nls_fit) on single-series fits; the same profile-likelihood method as the "Asymmetrical (profile-likelihood)" CIs documented for GraphPad Prism 10 (note: global multi-curve shared fits currently report asymptotic Wald CIs in evaluator.ts).',
     knownDivergences: [
       'FAMOUS PYTHON TRAP: scipy.optimize.curve_fit() pcov yields symmetric Wald intervals θ̂ ± t·SE that severely understate upper/lower uncertainty or cross physical boundaries on partial or steep sigmoid curves.',
       'Unbounded plateaus (missing Top/Bottom asymptote) are explicitly reported as lower_unbounded / upper_unbounded / unbounded and flag ambiguous = true rather than printing fake finite Wald intervals.',
@@ -1096,7 +1096,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'F = ((ss0 - ss1)/(df0 - df1)) / (ss1/df1); p = scipy.stats.f.sf(F, df0 - df1, df1); aicc = n*np.log(ss/n) + 2*K + 2*K*(K+1)/(n-K-1)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to GraphPad Prism 10 Compare tab for Extra-SS F-test, raw AICc, ΔAICc, and Akaike probability of preferred model.',
+      'The same Extra-SS F-test, raw AICc, ΔAICc, and Akaike probability of the preferred model as documented for the GraphPad Prism 10 Compare tab.',
     knownDivergences: [
       'R AIC() / MuMIn::AICc() includes the Gaussian constant N(ln(2π) + 1) in raw AICc values, whereas Prism and Panelwise omit it; ΔAICc and Akaike weights are mathematically identical.',
       'Forgetting to count σ² in K (using K = p_free instead of p_free + 1) corrupts the small-sample 2K(K+1)/(N-K-1) penalty.',
@@ -1118,7 +1118,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.odr.ODR(...) # Deming slope matches for fixed λ, but ODR uses asymptotic SE instead of Linnet jackknife SE; Passing-Bablok has no SciPy built-in',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Deming slope, intercept, and Linnet leave-one-out jackknife SEs/CIs match GraphPad Prism 10 and R mcr::mcreg() identically. Passing-Bablok matches R mcr::mcreg(method.reg="PaBa") (not built into Prism 10).',
+      'Deming slope, intercept, and Linnet leave-one-out jackknife SEs/CIs match R mcr::mcreg() identically; the same method as documented for GraphPad Prism 10. Passing-Bablok matches R mcr::mcreg(method.reg="PaBa").',
     knownDivergences: [
       'scipy.odr computes asymptotic Fisher-information SEs rather than Linnet (1990) leave-one-out jackknife SEs used by Panelwise, Prism 10, and clinical chemistry R package mcr.',
       'Ordinary least squares (OLS) attenuates slope toward 0 whenever X has measurement error.',
@@ -1143,7 +1143,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'scipy.stats.pearsonr(x, y); scipy.stats.spearmanr(x, y); scipy.stats.kendalltau(x, y, method = "asymptotic")',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'Pearson r, t, p, and Fisher-z CI match R, SciPy, and Prism 10 identically. Spearman ρ and Student-t p match R (exact=FALSE) and SciPy identically (Prism uses exact permutation for n <= 17 without ties and basic Fisher-z CI without the Bonett-Wright √(1 + ρ²/2) factor). Kendall τ_b matches R (exact=FALSE) and SciPy asymptotic mode identically.',
+      'Pearson r, t, p, and Fisher-z CI match R and SciPy identically (the same convention as documented for Prism 10). Spearman ρ and Student-t p match R (exact=FALSE) and SciPy identically (Prism documents an exact permutation for n <= 17 without ties and a basic Fisher-z CI without the Bonett-Wright √(1 + ρ²/2) factor). Kendall τ_b matches R (exact=FALSE) and SciPy asymptotic mode identically.',
     knownDivergences: [
       'Spearman CI: Panelwise uses the more accurate Bonett-Wright / Fieller SE √((1 + ρ²/2)/(n - 3)), whereas Prism uses basic Fisher-z SE 1/√(n - 3).',
       'Small-n exact p-values: R cor.test(method="spearman"/"kendall") and Prism default to exact permutation on small tie-free samples, while Panelwise and scipy.stats.spearmanr use the tie-safe Student-t / asymptotic normal approximation.',
@@ -1163,7 +1163,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'from sklearn.decomposition import PCA; X_std = (X - X.mean(0)) / X.std(0, ddof=1); PCA().fit(X_std)',
     prismParityStatus: 'exact',
     prismParityNote:
-      'Exact match to R stats::prcomp(center = TRUE, scale. = standardize) and GraphPad Prism 10 standardized PCA on eigenvalues, proportion of variance, scores, and loadings (up to deterministic sign convention).',
+      'Exact match to R stats::prcomp(center = TRUE, scale. = standardize) on eigenvalues, proportion of variance, scores, and loadings (up to deterministic sign convention); the same standardized PCA as documented for GraphPad Prism 10.',
     knownDivergences: [
       'FAMOUS PYTHON TRAP: sklearn.preprocessing.StandardScaler divides by population SD (ddof = 0), which scales PCA eigenvalues by (n - 1)/n relative to R prcomp(), Prism 10, and Panelwise (ddof = 1)!',
       'Principal component sign (+/-) is arbitrary across SVD implementations; Panelwise enforces a deterministic sign where the largest-magnitude loading in each PC is positive.',
@@ -1184,7 +1184,7 @@ export const ALGORITHM_REGISTRY: Readonly<Record<AlgorithmId, MethodSignature>> 
       'statsmodels.stats.power.TTestIndPower().solve_power(effect_size = d, alpha = 0.05, power = 0.80) # external helper for prospective power',
     prismParityStatus: 'documented_variant',
     prismParityNote:
-      'GraphPad Prism 10 also does not include prospective power/sample-size calculation (GraphPad sells StatMate separately). Panelwise provides automatic low-n (< 3) peer-review guardrails and explicitly directs users to R pwr / statsmodels.stats.power for prospective sample-size planning.',
+      'Prospective power/sample-size calculation is not part of Panelwise. It provides automatic low-n (< 3) peer-review guardrails and directs users to R pwr / statsmodels.stats.power for prospective sample-size planning.',
     knownDivergences: [
       'Panelwise does not compute post-hoc "observed power" (which is a redundant 1-to-1 transform of the p-value; Hoenig & Heisey 2001).',
       'For prospective power calculations, use R pwr::pwr.t.test / pwr.anova.test or Python statsmodels.stats.power.',
@@ -1277,7 +1277,7 @@ export function getMethodSignatureForAnalysis(
           'np.percentile(x, [10, 25, 50, 75, 90], method="weibull"); scipy.stats.t.interval(...); scipy.stats.gmean(x); scipy.stats.hmean(x)',
         prismParityStatus: 'exact',
         prismParityNote:
-          'Matches GraphPad Prism 10 Descriptive Statistics, including its percentile method (type 6) and the binomial CI of the median with its actual confidence level.',
+          'Follows GraphPad Prism 10 Descriptive Statistics as documented, including its percentile method (type 6) and the binomial CI of the median with its actual confidence level.',
         knownDivergences: sig.knownDivergences.filter((d) => !d.startsWith('Quartiles/IQR')),
       };
     }
@@ -1348,7 +1348,7 @@ export function getMethodSignatureForAnalysis(
           displayName: "Iterative Grubbs' Outlier Test",
           variant: `${sig.variant}; repeated at the same alpha after removing each outlier until none is found or n < 3`,
           prismParityNote:
-            "Matches GraphPad Prism 10 Iterative Grubbs' (Grubbs' test repeated after removing each outlier).",
+            "Follows the Iterative Grubbs' method documented for GraphPad Prism 10 (Grubbs' test repeated after removing each outlier).",
         };
       }
       return cloneSignature(
@@ -1371,7 +1371,7 @@ export function getMethodSignatureForAnalysis(
           rEquivalent: 'stats::t.test(log(x), mu = log(mu0)); exp(t.test(log(x))$conf.int) / mu0',
           pythonEquivalent: 'scipy.stats.ttest_1samp(np.log(x), popmean = np.log(mu0))',
           prismParityNote:
-            'Matches GraphPad Prism 10 one sample ratio t test (t test on logarithms; the log base does not change t, df or P).',
+            'Follows the one sample ratio t test documented for GraphPad Prism 10 (t test on logarithms; the log base does not change t, df or P).',
           knownDivergences: [],
         };
       }
@@ -1386,7 +1386,7 @@ export function getMethodSignatureForAnalysis(
         sig.rEquivalent = 'coin::wilcoxsign_test(x ~ rep(mu0, length(x)), zero.method = "Pratt")';
         sig.pythonEquivalent = `scipy.stats.wilcoxon(np.asarray(x) - mu0, zero_method = "pratt", correction = ${cc ? 'True' : 'False'}, method = "approx")`;
         sig.prismParityNote =
-          'Pratt (1959) zero-handling matches GraphPad Prism 10 default zero-handling and scipy.stats.wilcoxon(zero_method="pratt") (note: Panelwise uses tie-corrected asymptotic normal when zeros/ties occur, while Prism uses exact permutation on small tied samples).';
+          'Pratt (1959) zero-handling, the default documented for GraphPad Prism 10, matching scipy.stats.wilcoxon(zero_method="pratt") (note: Panelwise uses tie-corrected asymptotic normal when zeros/ties occur, while Prism documents an exact permutation on small tied samples).';
       } else if (!cc) {
         sig.rEquivalent = 'stats::wilcox.test(x, mu = mu0, conf.int = TRUE, correct = FALSE)';
         sig.pythonEquivalent =
@@ -1430,7 +1430,7 @@ export function getMethodSignatureForAnalysis(
             sig.rEquivalent = `coin::wilcoxsign_test(b ~ a, zero.method = "Pratt") # exact Pratt z-variance`;
             sig.pythonEquivalent = `scipy.stats.wilcoxon(b - a, zero_method = "pratt", correction = ${cc ? 'True' : 'False'}, method = "approx")`;
             sig.prismParityNote =
-              'Pratt (1959) zero-handling matches GraphPad Prism 10 default zero-handling and scipy.stats.wilcoxon(zero_method="pratt") (note: Panelwise uses tie-corrected asymptotic normal when zeros/ties occur, while Prism uses exact permutation on small tied datasets).';
+              'Pratt (1959) zero-handling, the default documented for GraphPad Prism 10, matching scipy.stats.wilcoxon(zero_method="pratt") (note: Panelwise uses tie-corrected asymptotic normal when zeros/ties occur, while Prism documents an exact permutation on small tied datasets).';
           } else if (!cc) {
             sig.rEquivalent = 'stats::wilcox.test(b, a, paired = TRUE, correct = FALSE)';
             sig.pythonEquivalent =
@@ -1643,7 +1643,7 @@ export function getMethodSignatureForAnalysis(
           'Hanley & McNeil (1982), Radiology 143(1):29-36; DeLong et al. (1988), Biometrics 44(3):837-845';
         base.prismParityStatus = 'exact';
         base.prismParityNote =
-          'Hanley-McNeil SE matches classic GraphPad Prism ROC SE (with Wilson sensitivity/specificity CIs).';
+          'Hanley-McNeil SE, the classic ROC SE documented for GraphPad Prism (with Wilson sensitivity/specificity CIs).';
       }
       return base;
     }
@@ -1783,9 +1783,9 @@ export function getMethodSignatureForAnalysis(
         !isGlobal && robustLoss !== 'none' && (robustLoss === 'lorentzian' || spec.routQPercent !== undefined);
       const isExactPrism = !isGlobal && weighting === 'none' && robustLoss === 'none';
       const prismParityNote = isGlobal
-        ? `Global shared-parameter estimates and SSR match GraphPad Prism 10, but Panelwise currently emits symmetrical asymptotic Wald CIs (± t_crit·SE) for global shared fits rather than Prism 10 default profile-likelihood CIs.${weighting !== 'none' ? ` Weighting (${weighting}) uses fixed observed-data weights.` : ''}`
+        ? `Global shared-parameter fits use the same model definition as documented for GraphPad Prism 10, but Panelwise currently emits symmetrical asymptotic Wald CIs (± t_crit·SE) for global shared fits rather than the profile-likelihood CIs Prism 10 documents as its default.${weighting !== 'none' ? ` Weighting (${weighting}) uses fixed observed-data weights.` : ''}`
         : routRemoval
-          ? `ROUT as in GraphPad Prism 10 ("Detect & eliminate outliers"): outliers are removed and the reported parameters, SE, CI, n and df come from the least-squares fit of the remaining points, which equals Prism's whenever the same points are flagged. The robust fit used to flag outliers (IRLS ${robustLoss === 'lorentzian' ? 'Lorentzian' : robustLoss}, RSDR scale, FDR Q) follows Motulsky & Brown (2006) but is not verified point-for-point against Prism, so a borderline point may be flagged differently.`
+          ? `ROUT as documented for GraphPad Prism 10 ("Detect & eliminate outliers"): outliers are removed and the reported parameters, SE, CI, n and df come from the least-squares fit of the remaining points. The robust fit used to flag outliers (IRLS ${robustLoss === 'lorentzian' ? 'Lorentzian' : robustLoss}, RSDR scale, FDR Q) follows Motulsky & Brown (2006) but is not verified point-for-point against Prism, so a borderline point may be flagged differently.`
           : base.prismParityNote;
 
       return {
