@@ -11,6 +11,8 @@
 
 **[Download the latest release](https://github.com/manubenjohny/panelwise/releases/latest)** for Windows, macOS or Linux. The release page says which file to pick. Panelwise is not yet signed with a paid Microsoft or Apple certificate, so the first time you open it Windows or macOS asks you to confirm; the release page shows how.
 
+**[Download an example project](https://github.com/manubenjohny/panelwise/raw/main/examples/panelwise-example-figure.panelwise)** and open it in Panelwise: a nine-panel figure with a drawing, current and voltage recordings, curve fits, an ANOVA, an image and calcium imaging traces. All its data are simulated.
+
 ## What it does
 
 - **Figures first.** A figure is a page at a real column width (1 column 85 mm, 1.5 column 120 mm, 2 column 174 mm) with a choice of layouts. Panels snap to a grid, axes can be aligned across panels, and white space is set in millimetres. Panels resize from any edge or corner and can carry a title on a shaded bar. The defaults are 8 pt text, 0.5 pt axes with rounded ends, and symbol sizes that read well in print. The groups on a graph can be dragged into any order, hidden, renamed and styled one by one (bars, boxes, symbols, lines and error bars) or all at once, without touching the data table. Titles, names and labels take subscripts, superscripts, italics and Greek letters (IC₅₀, Ca²⁺, ΔF/F₀), and every export keeps them.
