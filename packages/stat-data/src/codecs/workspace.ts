@@ -13,6 +13,7 @@
 import {
   parseWorkspace,
   safeParseWorkspace,
+  withSchemaVersion,
   type AnalysisResult,
   type CellExclusion,
   type CellRef,
@@ -66,7 +67,7 @@ export function serializeWorkspace(
         return rest;
       })()
     : workspace;
-  const canonical = canonicalizeJsonValue(payload);
+  const canonical = canonicalizeJsonValue(withSchemaVersion(payload));
   return (pretty ? JSON.stringify(canonical, null, 2) : JSON.stringify(canonical)) + '\n';
 }
 

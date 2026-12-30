@@ -4,7 +4,7 @@
  * A whole project is never given up because one setting is out of range.
  */
 import { unlinkAnalysesOfOtherData } from '@sigcurve/stat-core';
-import { condenseProvenance, safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
+import { condenseProvenance, newerProjectMessage, safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 
 export interface WorkspaceRepair {
   /** Where it was, in words: "Figure 1 › panel 4 › scale bar › µm per pixel". */
@@ -38,6 +38,8 @@ const KEY_WORDS: Record<string, string> = {
   assets: 'picture',
   annotations: 'mark',
   insets: 'structure',
+  illustrations: 'illustration',
+  parts: 'part',
 };
 
 function words(key: string): string {
@@ -99,6 +101,8 @@ function removeAt(root: unknown, path: readonly PathKey[]): boolean {
 export function safeParseWorkspaceWithRepair(raw: unknown): RepairedWorkspaceParse {
   const first = safeParseWorkspace(raw);
   if (first.success) return opened(first.data, []);
+  const newer = newerProjectMessage(raw);
+  if (newer) return { success: false, error: new Error(newer) };
   if (raw == null || typeof raw !== 'object' || Array.isArray(raw)) {
     return { success: false, error: first.error as unknown as Error };
   }

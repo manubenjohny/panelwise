@@ -528,8 +528,8 @@ export function NavigatorSidebar() {
     );
   };
 
-  const { layouts, assets } = s.workspace;
-  const unused = useMemo(() => (infoOpen ? unusedPictures({ layouts, assets }) : null), [infoOpen, layouts, assets]);
+  const { layouts, assets, illustrations } = s.workspace;
+  const unused = useMemo(() => (infoOpen ? unusedPictures({ layouts, assets, illustrations }) : null), [infoOpen, layouts, assets, illustrations]);
   const removeUnused = () => {
     const count = unused?.ids.size ?? 0;
     s.commitWorkspace(

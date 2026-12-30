@@ -77,7 +77,7 @@ import {
 import { writeXlsxWorkbook, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from '../codecs/xlsx.js';
 import { cytometrySourceRows } from './source-data-cytometry.js';
 import { figureGraphErrorBars, figureGraphPanelData, heatmapClusterOrderRows } from './source-data-figures.js';
-import { describeFrameStrip, prismPercentile, xyXErrorBarKind } from '@sigcurve/stat-core';
+import { describeFrameStrip, describeIllustration, prismPercentile, xyXErrorBarKind } from '@sigcurve/stat-core';
 
 // ============================================================================
 // Public API
@@ -1434,6 +1434,21 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     const rows: Row[] = [...head, ['Content', 'Chemical structure'], [], ...moleculeRows(content)];
     rows.push(['Note', 'Chemical structure; it has no underlying numerical data.']);
     return { rows, content: 'Chemical structure', itemName: content.caption?.trim() || content.identifiers?.formula || '', tableName: '' };
+  }
+  if (content?.kind === 'illustration') {
+    const illustration = ctx.workspace.illustrations?.find((d) => d.id === content.illustrationId);
+    const rows: Row[] = [...head, ['Content', 'Illustration'], []];
+    if (!illustration) {
+      rows.push(['Note', 'The illustration was not found in the project.']);
+      return { rows, content: 'Illustration', itemName: '', tableName: '' };
+    }
+    for (const o of describeIllustration(ctx.workspace, illustration, content.stateId)) {
+      rows.push(['Part', o.partName], ['Structure file', o.fileName], ['Structure ID', o.entryId || 'None in the file'], ['Chains', o.chains], ['Drawn by', `${o.method}, version ${o.version}`]);
+      for (const change of o.changes) rows.push(['Changed in Panelwise', change]);
+      rows.push(['License', o.license], ['Credit', o.credit], []);
+    }
+    rows.push(['Note', 'Illustration (vector drawing); it has no underlying numerical data.']);
+    return { rows, content: 'Illustration', itemName: illustration.name, tableName: '' };
   }
   if (content?.kind === 'text' || content?.kind === 'shape') {
     const label = content.kind === 'text' ? 'Text' : 'Shape';

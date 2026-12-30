@@ -12,6 +12,7 @@
  * does not depend on the plot builders.
  */
 
+import type { IllustrationPanelContent } from '../schema/illustration-types.js';
 import type {
   DiagramPanelContent,
   ImagePanelContent,
@@ -60,6 +61,7 @@ import {
 import { assetDataUri } from './picture-uri.js';
 import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
+import { shownParts, storedDrawing, turnedDrawing } from './stored-drawing.js';
 import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { drawingWithEdits, drawingWithMoves, fittingDrawingEdits, tagDrawingPieces } from './drawing-edits.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
@@ -588,6 +590,53 @@ export function buildDiagramPanelScene(
   return doc;
 }
 
+/**
+ * An illustration at its real size, its middle on the middle of the panel. Its parts are drawn from their
+ * stored pictures; nothing is worked out from a structure here.
+ */
+export function buildIllustrationPanelScene(
+  ws: Pick<SigCurveWorkspace, 'assets' | 'illustrations'>,
+  panelId: string,
+  content: IllustrationPanelContent,
+  widthMm: number,
+  heightMm: number,
+  typo: TypographySpec = DEFAULT_TYPOGRAPHY,
+): SceneDocument {
+  const doc = createEmptySceneDocument(widthMm, heightMm, { defaultFontFamily: typo.fontFamily, backgroundColor: typo.backgroundColor });
+  const box: Rect = { x: 0, y: 0, w: widthMm, h: heightMm };
+  const illustration = ws.illustrations?.find((d) => d.id === content.illustrationId);
+  if (!illustration || illustration.parts.length === 0) {
+    placeholder(doc, box, illustration ? 'Empty illustration' : 'Illustration missing', typo);
+    return doc;
+  }
+  const left = (widthMm - illustration.widthMm) / 2;
+  const top = (heightMm - illustration.heightMm) / 2;
+  for (const { part, place, drawing: stored, hidden } of shownParts(illustration, content.stateId)) {
+    if (hidden) continue;
+    const picture = storedDrawing(findAsset(ws, stored.assetId));
+    const [x, y] = [left + place.xMm, top + place.yMm];
+    if (!picture) {
+      placeholder(doc, { x: x - stored.widthMm / 2, y: y - stored.heightMm / 2, w: stored.widthMm, h: stored.heightMm }, 'Picture missing', typo);
+      continue;
+    }
+    const drawing = turnedDrawing(picture, place.turnDeg, place.flipped);
+    const { width, height } = drawing.viewBox;
+    getOrCreateLayer(doc, 'data-points').nodes.push({
+      kind: 'vector',
+      id: `${panelId}-${part.id}`,
+      x: x - width / 2,
+      y: y - height / 2,
+      width,
+      height,
+      drawing,
+      ...(part.style?.opacity !== undefined ? { opacity: part.style.opacity } : {}),
+      assetId: stored.assetId,
+      dataAttr: { role: 'illustration-part', partId: part.id },
+    });
+  }
+  return doc;
+}
+
 export function buildShapePanelScene(
   panelId: string,
   content: ShapePanelContent,
@@ -900,7 +949,7 @@ export function panelTopStripMm(layout: LayoutSpec, panel: LayoutPanel, letters:
   // A picture or diagram fills its cell, so its letter always gets a strip above it (a dark
   // micrograph would hide a black letter); graphs keep theirs in the margin unless asked.
   const kind = panel.content?.kind;
-  const always = kind === 'image' || kind === 'diagram' || kind === 'molecule' || layout.reserveLabelSpace === true;
+  const always = kind === 'image' || kind === 'diagram' || kind === 'molecule' || kind === 'illustration' || layout.reserveLabelSpace === true;
   const letter = letters.get(panel.id)
     ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: always, labelPaddingMm: layout.labelPaddingMm })
     : 0;
@@ -922,7 +971,7 @@ export function figurePanelContentRect(
 
 export function buildFigureScene(
   layout: LayoutSpec,
-  workspace: Pick<SigCurveWorkspace, 'plots' | 'assets'>,
+  workspace: Pick<SigCurveWorkspace, 'plots' | 'assets' | 'illustrations'>,
   options: FigureSceneOptions,
 ): SceneDocument {
   const letters = layoutPanelLetters(layout);
@@ -943,6 +992,7 @@ export function buildFigureScene(
       else if (c.kind === 'text') scene = buildTextPanelScene(panel.id, c, rect.w, rect.h, typo);
       else if (c.kind === 'diagram') scene = buildDiagramPanelScene(workspace, panel.id, c, rect.w, rect.h, typo);
       else if (c.kind === 'molecule') scene = buildMoleculePanelScene(panel.id, c, rect.w, rect.h, typo);
+      else if (c.kind === 'illustration') scene = buildIllustrationPanelScene(workspace, panel.id, c, rect.w, rect.h, typo);
       else scene = buildShapePanelScene(panel.id, c, rect.w, rect.h, typo);
       scenes.set(panel.id, { scene, dx: 0, dy: 0 });
       continue;

@@ -34,6 +34,7 @@ import {
   plainTextDeep,
   pushAll,
   PANELWISE_VERSION,
+  STRUCTURE_MODEL_MIME,
 } from '@sigcurve/stat-core';
 import type {
   DepositionAuthor,
@@ -429,6 +430,9 @@ const MIME_EXT: Record<string, string> = {
   'application/pdf': 'pdf',
   'application/postscript': 'eps',
   'image/emf': 'emf',
+  'chemical/x-pdb': 'pdb',
+  'chemical/x-mmcif': 'cif',
+  'application/gzip': 'gz',
 };
 
 const VECTOR_MIME = 'application/vnd.sigcurve.vector+json';
@@ -520,7 +524,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
   const assetFiles = new Map<string, string>();
   const derived = derivedAssetIds(ws);
   for (const a of ws.assets ?? []) {
-    if (derived.has(a.id) || !a.data || a.mimeType === VECTOR_MIME) continue;
+    if (derived.has(a.id) || !a.data || a.mimeType === VECTOR_MIME || a.mimeType === STRUCTURE_MODEL_MIME) continue;
     const path = assetPath(paths, a);
     try {
       put(path, base64ToBytes(a.data), !/^image\/(png|jpeg)$/i.test(a.mimeType));
@@ -722,7 +726,7 @@ function derivedAssetIds(ws: SigCurveWorkspace): Set<string> {
 function assetPath(paths: PathSet, a: WorkspaceAsset): string {
   const ext = MIME_EXT[a.mimeType.toLowerCase()] ?? 'bin';
   const stem = a.name.replace(/\.[^./\\]+$/, '');
-  const dir = a.mimeType === 'image/svg+xml' || a.mimeType === 'image/emf' || a.mimeType === 'application/pdf' || a.mimeType === 'application/postscript' ? 'data/diagrams' : 'data/pictures';
+  const dir = a.mimeType === 'image/svg+xml' || a.mimeType === 'image/emf' || a.mimeType === 'application/pdf' || a.mimeType === 'application/postscript' ? 'data/diagrams' : /^chemical\/|gzip$/.test(a.mimeType) ? 'data/structures' : 'data/pictures';
   return paths.take(dir, slug(stem, a.id), ext);
 }
 
@@ -778,6 +782,11 @@ function panelContent(ws: SigCurveWorkspace, panel: LayoutPanel, maps: FileMaps)
   if (c?.kind === 'molecule') {
     const f = maps.structureFiles.get(panel.id);
     return { content: `Chemical structure ${c.caption?.trim() || c.identifiers?.formula || ''}`.trim(), data: f ? [f] : [] };
+  }
+  if (c?.kind === 'illustration') {
+    const illustration = ws.illustrations?.find((d) => d.id === c.illustrationId);
+    const files = (illustration?.parts ?? []).map((p) => maps.assetFiles.get(p.source.fileAssetId ?? '')).filter((p): p is string => Boolean(p));
+    return { content: `Illustration ${illustration?.name ?? ''}`.trim(), data: [...new Set(files)] };
   }
   if (c?.kind === 'text') return { content: 'Text', data: [] };
   if (c?.kind === 'shape') return { content: 'Shape', data: [] };

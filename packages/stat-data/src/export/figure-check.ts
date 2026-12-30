@@ -13,7 +13,9 @@
  * - text or marks running past the edge of the figure;
  * - the data behind each panel: a graph, table, recording or file that is gone, a fit that did
  *   not converge or is ambiguous, an analysis drawn on a graph with no result, values left out
- *   (a note, with the reasons given), changes to a drawing that no longer fit it.
+ *   (a note, with the reasons given), changes to a drawing that no longer fit it;
+ * - the molecules of an illustration: a picture, structure or file that is not in the project, a picture
+ *   drawn by an older method, a drawing larger than its panel.
  *
  * {@link checkProject} runs this for every figure and adds the cautions the calculations raised
  * about tables and analyses.
@@ -40,6 +42,7 @@ import {
   PT_TO_MM,
   sceneNodeBounds,
   drawingEditCounts,
+  type PartOrigin,
   type SceneDocument,
 } from '@sigcurve/stat-core';
 import type { CvdSimulationMode, DataTable, LayoutPanel, LayoutSpec, PlotSpec, SigCurveWorkspace } from '@sigcurve/stat-core/schema';
@@ -70,6 +73,11 @@ export type FigureIssueCode =
   | 'analysis_without_result'
   | 'values_excluded'
   | 'drawing_changes_left_out'
+  | 'molecule_picture_missing'
+  | 'molecule_structure_missing'
+  | 'molecule_file_removed'
+  | 'molecule_older_method'
+  | 'outside_panel'
   | 'data_caution';
 
 export interface FigureIssue {
@@ -137,6 +145,7 @@ export function checkFigure(workspace: SigCurveWorkspace, layoutId: string, opti
     ...checkStatistics(ws, layout, scene, options.legend, name),
     ...checkOutside(layout, scene, name),
     ...checkSources(ws, layout, name, options.errors),
+    ...checkIllustrationSize(layout, scene, name),
   ];
 
   const order = new Map(panelsInLetterOrder(layout).map((p, i) => [p.id, i]));
@@ -364,6 +373,7 @@ function checkSources(
         detail: `${listed.join('; ')}${more > 0 ? `; and ${more} more` : ''}. Say in the legend or Methods what was excluded and why; the Source data workbook lists every one.`,
       });
     }
+    for (const o of src.origins ?? []) out.push(...checkMolecule(o, panelId, who));
     const panel = layout.panels.find((p) => p.id === panelId);
     const stale = panel ? drawingEditCounts(panel, ws).stale : 0;
     if (stale > 0) {
@@ -378,6 +388,59 @@ function checkSources(
     }
   }
   return out;
+}
+
+function checkMolecule(o: PartOrigin, panelId: string, who: string): FigureIssue[] {
+  const out: FigureIssue[] = [];
+  const add = (code: FigureIssueCode, severity: FigureIssueSeverity, message: string, detail: string): void => {
+    out.push({ id: `${code}:${panelId}:${o.partId}`, code, severity, panelId, message: `${who}: ${message}`, detail });
+  };
+  const part = quote(o.partName);
+  if (o.picture !== 'ok') {
+    add(
+      'molecule_picture_missing',
+      'error',
+      o.picture === 'missing' ? `the picture of ${part} is missing` : `the picture of ${part} is damaged`,
+      o.structure === 'ok' ? 'An empty box is shown in its place. Use Update drawing to draw it again.' : `An empty box is shown in its place. Link the file ${o.fileName} again and use Update drawing.`,
+    );
+  }
+  if (o.structure !== 'ok') {
+    add('molecule_structure_missing', 'warning', `the structure data of ${part} is missing`, `Its picture stays as it is, but the molecule cannot be changed. Link the file ${o.fileName} again to change it.`);
+  }
+  if (o.originalFile !== 'kept') {
+    add(
+      'molecule_file_removed',
+      'note',
+      `the structure file of ${part} is not in the project`,
+      `${o.fileName} ${o.originalFile === 'removed' ? 'was taken out' : 'could not be found'}. The picture and the record of the file stay. Keep the file yourself if readers may ask for it.`,
+    );
+  }
+  if (o.olderMethod) {
+    add('molecule_older_method', 'note', `${part} was drawn by an older method`, 'Its picture stays as it is. Use Update drawing to draw it again with the current method, and look at it afterward.');
+  }
+  return out;
+}
+
+/** An illustration is shown at its real size, so a part can reach over the edge of a small panel. */
+function checkIllustrationSize(layout: LayoutSpec, scene: SceneDocument, name: PanelNamer): FigureIssue[] {
+  // a picture has a margin of about this much
+  const tol = 1.5;
+  const worst = new Map<string, number>();
+  walkFigureScene(scene, (w) => {
+    const panel = w.roles.includes('illustration-part') ? layout.panels.find((p) => p.id === w.panelId) : undefined;
+    const b = panel ? sceneNodeBounds(w.node, w.tx, w.ty) : null;
+    if (!panel || !b) return;
+    const by = Math.max(panel.xMm - b.minX, panel.yMm - b.minY, b.maxX - panel.xMm - panel.widthMm, b.maxY - panel.yMm - panel.heightMm);
+    if (by > tol) worst.set(panel.id, Math.max(by, worst.get(panel.id) ?? 0));
+  });
+  return [...worst].map(([panelId, by]) => ({
+    id: `outside_panel:${panelId}`,
+    code: 'outside_panel' as const,
+    severity: 'warning' as const,
+    panelId,
+    message: `${upperFirst(name(panelId))}: the illustration is larger than its panel`,
+    detail: `It reaches ${fmt(by, 1)} mm over the edge of the panel and may cover what is beside it. Make the panel larger, or the drawing smaller.`,
+  }));
 }
 
 function quote(s: string): string {

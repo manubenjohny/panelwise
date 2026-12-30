@@ -16,9 +16,15 @@ import type {
   TraceSet,
 } from './trace-types.js';
 import type { CytometryPlotOptions, CytometrySet } from './cytometry-types.js';
+import type { Illustration, IllustrationPanelContent } from './illustration-types.js';
 
 export const SIGCURVE_SCHEMA_VERSION = '1.0.0' as const;
-export type SigCurveSchemaVersion = typeof SIGCURVE_SCHEMA_VERSION;
+/**
+ * Written in place of 1.0.0 by a project that holds an illustration, so that programs that do not know
+ * illustrations refuse it (see `schema-version.ts`).
+ */
+export const ILLUSTRATION_SCHEMA_VERSION = '1.1.0' as const;
+export type SigCurveSchemaVersion = typeof SIGCURVE_SCHEMA_VERSION | typeof ILLUSTRATION_SCHEMA_VERSION;
 
 export type MetadataValue = string | number | boolean | null;
 export type MetadataMap = Record<string, MetadataValue>;
@@ -2600,6 +2606,8 @@ export interface WorkspaceAsset {
   /** Base64 file bytes. Empty while the bytes are held elsewhere (e.g. browser autosave store). */
   data: string;
   byteLength?: number;
+  /** SHA-256 of the file bytes, hex. Set on the assets of illustrations, where equal bytes are stored once. */
+  contentHash?: string;
   /** Free-text provenance note (e.g. conversion details). */
   note?: string;
   /**
@@ -3119,7 +3127,8 @@ export type LayoutPanelContent =
   | TextPanelContent
   | DiagramPanelContent
   | ShapePanelContent
-  | MoleculePanelContent;
+  | MoleculePanelContent
+  | IllustrationPanelContent;
 
 export type PanelLabelStyle =
   | 'lowercase-bold'
@@ -3341,6 +3350,8 @@ export interface SigCurveWorkspace {
   layouts: LayoutSpec[];
   /** Images and diagrams placed on figures (stored inside the project file). */
   assets?: WorkspaceAsset[];
+  /** Drawings made of parts, shown by illustration panels. Absent when there are none. */
+  illustrations?: Illustration[];
   /** Continuous recordings (ephys sweeps, imaging ΔF/F traces). */
   traceSets?: TraceSet[];
   /** Flow cytometry events read from FCS files (`PlotSpec.kind === 'cytometry'` draws them). */

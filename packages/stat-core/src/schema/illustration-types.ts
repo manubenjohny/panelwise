@@ -1,0 +1,250 @@
+/**
+ * Illustrations: drawings made of parts, as they are saved in a project.
+ *
+ * - A drawing lives in the project's list `illustrations`. A figure panel only names it
+ *   (`IllustrationPanelContent`), so several panels can show one drawing in different states.
+ * - A drawing is a list of parts. The order of the list is the stacking order: the first part lies at the back.
+ * - A generated part (a molecule) keeps its inputs (`params`) and a finished picture of them (`drawing`). What
+ *   is shown and exported is always the picture. It is made again only when somebody changes the inputs or
+ *   asks for an update, never on opening a project.
+ * - Places and sizes are in mm on the page, line weights and text in points, positions inside a molecule in Å
+ *   in the frame of its file. Angles are in degrees, clockwise on the page.
+ * - Every field is plain data. An absent optional field means what its comment says.
+ *
+ * Changing this format: a program that does not know a field drops it on opening. So a new field, part type or
+ * anchor kind needs a new project version (see `projectSchemaVersion`), which makes older programs refuse the
+ * file and not lose part of it.
+ */
+
+export type IllustrationVec3 = [number, number, number];
+/** A rotation, written row by row. */
+export type IllustrationTurn = [IllustrationVec3, IllustrationVec3, IllustrationVec3];
+
+export interface Illustration {
+  id: string;
+  name: string;
+  /** The page of the drawing, mm. A panel shows it at its real size, its middle on the middle of the panel. */
+  widthMm: number;
+  heightMm: number;
+  /** Number of the next part. It only goes up, so the id of a deleted part never comes back. */
+  nextPart: number;
+  /** From back to front. */
+  parts: IllustrationPart[];
+  /** Named versions of the drawing. Absent: there is only the drawing itself. */
+  states?: IllustrationState[];
+}
+
+/** What a figure panel holds. */
+export interface IllustrationPanelContent {
+  kind: 'illustration';
+  illustrationId: string;
+  /** The state shown. Absent: the drawing without a state. */
+  stateId?: string;
+}
+
+export interface PartPlace {
+  /** Where the middle of the part lies, mm from the left and top edge of the drawing's page. */
+  xMm: number;
+  yMm: number;
+  /** Turned in the plane of the page, clockwise. Absent: 0. */
+  turnDeg?: number;
+  /** Mirrored left to right, before it is turned. For a molecule this shows the wrong hand, and its source says so. */
+  flipped?: boolean;
+}
+
+/** The look of a part where it differs from what its type gives. */
+export interface PartStyle {
+  /** 0 to 1. Absent: 1. */
+  opacity?: number;
+  /** `#rrggbb`. Colors of a molecule are in its groups; these are for drawn shapes. */
+  fill?: string;
+  stroke?: string;
+  /** Points. */
+  strokeWidthPt?: number;
+}
+
+/** A part that rides on another part of the same drawing. */
+export interface PartAttachment {
+  /** Id of the part it is attached to. Never itself, and never in a circle. */
+  to: string;
+  anchor:
+    | /** A point in the box around the host: 0 to 1 from its left and top edge. */ { kind: 'box'; x: number; y: number }
+    | /** A place along the outline of the host: 0 at its start, 1 at its end. */ { kind: 'path'; at: number }
+    | /** A residue of a molecule. */ { kind: 'residue'; chainId: string; number: number; insertion?: string }
+    | /** A named site of a molecule. */ { kind: 'site'; siteId: string };
+  /** From the anchor to the middle of the part, mm. Absent: none. */
+  offsetMm?: [number, number];
+}
+
+/** The finished picture of a part, and how it was made. */
+export interface PartDrawing {
+  /** The asset with the picture (a `VectorDrawing` in mm). Drawn at its own size and never stretched. */
+  assetId: string;
+  /** Name and version of the method that drew it. */
+  method: string;
+  version: number;
+  /** SHA-256 of the inputs it was drawn from. */
+  inputsHash: string;
+  widthMm: number;
+  heightMm: number;
+  /** Molecules: mm = left + Å · scale from the left and top edge of the picture, to put a label on a residue. */
+  frame?: { scale: number; left: number; top: number };
+  /** Plain sentences from the method: what was left out, what is too small to read. */
+  notes?: string[];
+}
+
+/** Where a structure came from. Kept when the file itself is taken out of the project. */
+export interface StructureSource {
+  fileName: string;
+  format: 'pdb' | 'mmcif';
+  /** SHA-256 of the file and its size, so that the same file can be linked again. */
+  fileHash: string;
+  fileBytes: number;
+  /** The asset with the file as it was. Absent: it was taken out of the project. */
+  fileAssetId?: string;
+  /** The ID the file gives for itself. Absent: it gives none. */
+  entryId?: string;
+  title?: string;
+  /** What was read from it. */
+  read: { atoms: number; residues: number; chains: number };
+  /** Written by the user. Absent: worked out from the ID (see `structureLicense`). */
+  license?: string;
+  credit?: string;
+}
+
+interface PartBase {
+  /** Stays the same for the life of the part. */
+  id: string;
+  name: string;
+  /** Where the part is now, worked out also when it is attached to another part. */
+  place: PartPlace;
+  hidden?: boolean;
+  style?: PartStyle;
+  attach?: PartAttachment;
+}
+
+/** A chain, or a stretch of one by the authors' residue numbers, both ends included. */
+export interface MoleculeRange {
+  chainId: string;
+  first?: { number: number; insertion?: string };
+  last?: { number: number; insertion?: string };
+}
+export type MoleculeFoldLayer = 'none' | 'auto' | 'ribbons' | 'cylinders';
+
+/** Chains or stretches of chains that share one look. */
+export interface MoleculeGroup {
+  id: string;
+  /** For the user. Not drawn. */
+  name?: string;
+  /** A residue that two groups name goes with the first. Residues in no group are not drawn. */
+  parts: MoleculeRange[];
+  /** `#rrggbb`. */
+  color: string;
+  /** The Detail slider: size of the smallest feature kept, Å. */
+  detail: number;
+  /** Helices and strands inside the body. */
+  foldLayer: MoleculeFoldLayer;
+}
+
+/** A chain, or a stretch of one, with its own place or look. Everything is relative to the structure. */
+export interface MoleculePiece {
+  id: string;
+  name: string;
+  part: MoleculeRange;
+  /** About the middle of the piece, in the frame of the file. Absent: not turned. */
+  turn?: IllustrationTurn;
+  /** Å, in the frame of the file. Absent: not moved. */
+  shift?: IllustrationVec3;
+  /** Absent: 1, its real size. */
+  scale?: number;
+  /** Absent: as the group that holds its first residue. */
+  detail?: number;
+  foldLayer?: MoleculeFoldLayer;
+  color?: string;
+  hidden?: boolean;
+}
+
+/** Something drawn by hand at a residue. It is not in the structure, and the Source part says so. */
+export interface MoleculeAddedPiece {
+  id: string;
+  name: string;
+  type: 'loop' | 'tail' | 'motif' | 'phosphate' | 'lipid';
+  from: { chainId: string; number: number; insertion?: string };
+  /** The other end of a loop. */
+  to?: { chainId: string; number: number; insertion?: string };
+  /** Its length in residues. */
+  residues?: number;
+  color?: string;
+}
+
+export interface MoleculeSite {
+  id: string;
+  name: string;
+  residues: { chainId: string; number: number; insertion?: string }[];
+}
+
+/** Another structure of the same molecule, laid onto the first. */
+export interface MoleculeConformation {
+  id: string;
+  name: string;
+  structureAssetId: string;
+  source: StructureSource;
+  assembly?: string;
+  /** The part it is matched on: the part that does not move. */
+  matchedOn: MoleculeRange[];
+  /** Moves the file's frame of this structure into the frame of the first. */
+  move: { turn: IllustrationTurn; shift: IllustrationVec3 };
+  pieces?: MoleculePiece[];
+}
+
+/** The inputs of a molecule. */
+export interface MoleculePartParams {
+  /** The asset with the structure as it was read. The drawing reads only this. */
+  structureAssetId: string;
+  /** The model of the file that was read. */
+  model: number;
+  /** Id of the biological assembly. Absent: the chains as they are in the file. */
+  assembly?: string;
+  /** From the frame of the file into the eye's frame: x to the right, y up, z toward the viewer, Å. */
+  view: { turn: IllustrationTurn; shift: IllustrationVec3 };
+  /** The width of the picture, or a scale that several molecules share. */
+  size: { widthMm: number } | { mmPerAngstrom: number };
+  groups: MoleculeGroup[];
+  /** Points. */
+  lines: { outline: number; between: number; inner: number };
+  ions: boolean;
+  /** Where helices and strands come from. `auto`: the file's own records if it has any, or else the geometry. */
+  fold: 'auto' | 'file' | 'geometry';
+  pieces?: MoleculePiece[];
+  added?: MoleculeAddedPiece[];
+  sites?: MoleculeSite[];
+  conformations?: MoleculeConformation[];
+  /** The conformation shown. Absent: the structure itself. */
+  conformation?: string;
+}
+
+export interface MoleculePart extends PartBase {
+  type: 'molecule';
+  params: MoleculePartParams;
+  drawing: PartDrawing;
+  source: StructureSource;
+}
+
+/** One kind so far. Each kind has its own `type`, `params` and `source`. */
+export type IllustrationPart = MoleculePart;
+
+/** A named version of a drawing. What it does not name is shared with the drawing. */
+export interface IllustrationState {
+  id: string;
+  name: string;
+  overrides: PartOverride[];
+}
+export interface PartOverride {
+  partId: string;
+  place?: PartPlace;
+  hidden?: boolean;
+  /** For a molecule: the conformation and the view of this state, and the picture made from them. */
+  conformation?: string;
+  view?: MoleculePartParams['view'];
+  drawing?: PartDrawing;
+}

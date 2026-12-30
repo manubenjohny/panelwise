@@ -37,6 +37,7 @@ export * from './picture-pieces.js';
 export * from './figure-layouts.js';
 export * from './plot-baseline.js';
 export * from './vector-svg-export.js';
+export * from './stored-drawing.js';
 export * from './plot-overlays.js';
 export * from './trace-scale-bars.js';
 export * from './trace-plot.js';

@@ -16,3 +16,5 @@ export * from './selftest/index.js';
 export * from './agentic/index.js';
 export * from './traces/index.js';
 export * from './cytometry/index.js';
+export * from './structure/index.js';
+export * from './illustration/index.js';

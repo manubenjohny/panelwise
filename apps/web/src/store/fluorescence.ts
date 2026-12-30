@@ -458,10 +458,10 @@ export function assetIdsInUse(ws: Pick<SigCurveWorkspace, 'layouts'>): Set<strin
 export const pictureSize = (bytes: number): string => (bytes < 1e5 ? `${Math.max(1, Math.round(bytes / 1e3))} KB` : `${(bytes / 1e6).toFixed(1)} MB`);
 
 /** Pictures the project carries that no figure uses any more (their panels were deleted or replaced). */
-export function unusedPictures(ws: Pick<SigCurveWorkspace, 'layouts' | 'assets'>): { ids: Set<string>; bytes: number } {
+export function unusedPictures(ws: Pick<SigCurveWorkspace, 'layouts' | 'assets' | 'illustrations'>): { ids: Set<string>; bytes: number } {
   const used = assetIdsInUse(ws);
-  // Belt and braces: an id written anywhere in a figure counts as used.
-  const text = JSON.stringify(ws.layouts);
+  // Belt and braces: an id written anywhere in a figure or an illustration counts as used.
+  const text = JSON.stringify([ws.layouts, ws.illustrations]);
   const unused = (ws.assets ?? []).filter((a) => !used.has(a.id) && !text.includes(a.id));
   return { ids: new Set(unused.map((a) => a.id)), bytes: unused.reduce((n, a) => n + Math.round(a.data.length * 0.75), 0) };
 }

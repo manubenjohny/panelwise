@@ -26,6 +26,13 @@ import { cifValue, parseCif, StructureReadError, type CifBlock, type CifCategory
 import { combineMoves, type RigidMove, type Vec3 } from './geometry.js';
 import type { AssemblyPart, ChainSequence, MissingResidue, StructureAssembly, StructureModel } from './model.js';
 
+/**
+ * Name and version of this reader. They are stored with every structure that was read. Raise the version with
+ * every change after which the same file could give another model.
+ */
+export const STRUCTURE_READER = 'panelwise-structure-reader';
+export const STRUCTURE_READER_VERSION = 1;
+
 export interface ReadStructureOptions {
   /** Model number to read. Without it, the first model in the file. */
   model?: number;

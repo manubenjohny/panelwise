@@ -1,0 +1,109 @@
+/** What the parts of an illustration came from, in plain words: for the Source part, Check Project and the figure legend. */
+
+import type { Illustration, IllustrationPart, MoleculePartParams, StructureSource } from '../schema/illustration-types.js';
+import type { SigCurveWorkspace } from '../schema/types.js';
+import { shownParts, storedDrawing } from '../scene/stored-drawing.js';
+import { whatChanged } from '../structure/pieces.js';
+import { rangeText } from '../structure/ranges.js';
+import { isDrawnByOlderMethod } from './molecule.js';
+
+/** Whether an ID has the form of a Protein Data Bank entry: `9XYZ`, `pdb_00009xyz`. */
+export function isPdbId(id: string | undefined): boolean {
+  return !!id && /^(?:[1-9][a-z0-9]{3}|pdb_[a-z0-9]{8})$/i.test(id);
+}
+
+/**
+ * What can be said about the license of a structure. Only the ID in the file is known, so an entry of the
+ * Protein Data Bank is named as what the file says it is, and nothing is claimed for any other file.
+ */
+export function structureLicense(source: Pick<StructureSource, 'entryId' | 'license'>): string {
+  if (source.license?.trim()) return source.license.trim();
+  if (isPdbId(source.entryId)) return "Data files of the Protein Data Bank are CC0 1.0 (public domain). Crediting the authors of the structure is encouraged";
+  if (source.entryId) return `The ID ${source.entryId} is not one of the Protein Data Bank, so the license is not known. Check it before publishing`;
+  return 'The file gives no ID, so the license is not known. Check it before publishing';
+}
+
+const listed = (items: readonly string[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : (items[0] ?? ''));
+
+/** The chains a molecule draws: "chains A and B, chain C residues 5 to 40". */
+export function moleculeChains(params: Pick<MoleculePartParams, 'groups'>): string {
+  const ranges = params.groups.flatMap((g) => g.parts);
+  const whole = [...new Set(ranges.filter((r) => !r.first && !r.last).map((r) => r.chainId))];
+  const parts = [...new Set(ranges.filter((r) => (r.first || r.last) && !whole.includes(r.chainId)).map(rangeText))];
+  const named = whole.filter((id) => id);
+  const chains = [...(named.length ? [`${named.length > 1 ? 'chains' : 'chain'} ${listed(named)}`] : []), ...(whole.includes('') ? ['the chain without a name'] : [])];
+  return [...chains, ...parts].join(', ');
+}
+
+/** `missing`: not in the project. `damaged`: there, but it cannot be read. */
+export type StoredState = 'ok' | 'missing' | 'damaged';
+
+export interface PartOrigin {
+  partId: string;
+  partName: string;
+  fileName: string;
+  /** '' when the file gives none. */
+  entryId: string;
+  title: string;
+  chains: string;
+  read: StructureSource['read'];
+  /** The method that drew the picture, and whether a newer one is there. */
+  method: string;
+  version: number;
+  olderMethod: boolean;
+  license: string;
+  /** One line that names the structure, for the legend. */
+  credit: string;
+  /** Where the picture differs from the structure in the file. */
+  changes: string[];
+  /** `removed`: taken out on purpose. */
+  originalFile: 'kept' | 'removed' | 'missing';
+  structure: 'ok' | 'missing';
+  picture: StoredState;
+}
+
+/** What one part came from. With `shown`, the picture of the state that is shown is looked at. */
+export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: IllustrationPart, shown: Pick<IllustrationPart, 'drawing' | 'place'> = part): PartOrigin {
+  const { params, source } = part;
+  const { drawing, place } = shown;
+  const has = (id: string | undefined): boolean => !!ws.assets?.some((a) => a.id === id && a.data);
+  const structureName = source.entryId || source.fileName;
+  const moved = whatChanged(params.pieces ?? [], structureName);
+  const chains = moleculeChains(params);
+  const named = isPdbId(source.entryId) ? `PDB ID ${source.entryId}` : source.entryId ? `structure ${source.entryId}` : `structure file ${source.fileName}`;
+  return {
+    partId: part.id,
+    partName: part.name,
+    fileName: source.fileName,
+    entryId: source.entryId ?? '',
+    title: source.title ?? '',
+    chains,
+    read: source.read,
+    method: drawing.method,
+    version: drawing.version,
+    olderMethod: isDrawnByOlderMethod(drawing),
+    license: structureLicense(source),
+    credit: `Drawn from ${named}${chains ? ` (${chains})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}`,
+    changes: [
+      ...(params.assembly !== undefined ? [`Biological assembly ${params.assembly} built from the operators in the file`] : []),
+      ...(moved ? [moved] : []),
+      ...(params.added ?? []).map((a) => `${a.name} added by hand, not in the structure`),
+      ...(place.flipped ? ['Shown as a mirror image, which has the wrong hand'] : []),
+    ],
+    originalFile: source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing',
+    structure: has(params.structureAssetId) ? 'ok' : 'missing',
+    picture: storedDrawing(ws.assets?.find((a) => a.id === drawing.assetId)) ? 'ok' : has(drawing.assetId) ? 'damaged' : 'missing',
+  };
+}
+
+/** What the visible parts of a drawing came from, from back to front. */
+export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illustration: Illustration, stateId?: string): PartOrigin[] {
+  return shownParts(illustration, stateId)
+    .filter((s) => !s.hidden)
+    .map((s) => describePart(ws, s.part, s));
+}
+
+/** The credit line for the figure legend: one sentence for each different structure. '' when there is nothing to credit. */
+export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[]): string {
+  return [...new Set(origins.map((o) => `${o.credit}.`))].join(' ');
+}

@@ -8,6 +8,9 @@ export * from './trace-types.js';
 export * from './trace-zod.js';
 export * from './cytometry-types.js';
 export * from './cytometry-zod.js';
+export * from './illustration-types.js';
+export * from './illustration-zod.js';
+export * from './schema-version.js';
 export * from './provenance-log.js';
 
 import {
@@ -27,6 +30,7 @@ import {
   type SigCurveWorkspace,
   type SignificanceStars,
 } from './types.js';
+import { newerProjectMessage } from './schema-version.js';
 import { SigCurveWorkspaceSchema } from './zod.js';
 
 export interface CreateEmptyWorkspaceOptions {
@@ -561,6 +565,8 @@ export function formatSignificanceStars(pValue: number): SignificanceStars {
  * Parse and validate an unknown JSON payload into a typed SigCurveWorkspace v1.0.0.
  */
 export function parseWorkspace(input: unknown): SigCurveWorkspace {
+  const newer = newerProjectMessage(input);
+  if (newer) throw new Error(newer);
   return SigCurveWorkspaceSchema.parse(input);
 }
 

@@ -19,7 +19,9 @@
 import {
   buildLayoutScene,
   channelColourName,
+  describeIllustration,
   evaluateWorkspace,
+  illustrationCredit,
   isLetteredPanel,
   isSplicedPicture,
   isStepEnabled,
@@ -54,7 +56,7 @@ import { describeErrorBars, graphTypeLabel } from './source-data.js';
 // Public API
 // ============================================================================
 
-export type FigureLegendPanelKind = 'graph' | 'recording' | 'picture' | 'diagram' | 'structure' | 'text' | 'shape';
+export type FigureLegendPanelKind = 'graph' | 'recording' | 'picture' | 'diagram' | 'structure' | 'illustration' | 'text' | 'shape';
 
 export interface FigureLegendPanel {
   panelId: string;
@@ -222,6 +224,12 @@ function describePanel(ctx: LegendContext, panel: LayoutPanel, letter: string): 
     return { ...base, kind: 'diagram', text: withInsets(asset ? `Schematic (${asset.name}).` : 'Schematic.') };
   }
   if (c?.kind === 'molecule') return { ...base, kind: 'structure', text: `Chemical structure of ${moleculeName(c)}.` };
+  if (c?.kind === 'illustration') {
+    const illustration = ctx.ws.illustrations?.find((d) => d.id === c.illustrationId);
+    const origins = illustration ? describeIllustration(ctx.ws, illustration, c.stateId) : [];
+    const names = joinList([...new Set(origins.map((o) => o.partName).filter(Boolean))]);
+    return { ...base, kind: 'illustration', text: withInsets([`Illustration${names ? ` of ${names}` : ''}.`, illustrationCredit(origins)].filter(Boolean).join(' ')) };
+  }
   if (c?.kind === 'text') return { ...base, kind: 'text', text: sentence(c.text.split('\n')[0] ?? '') };
   if (c?.kind === 'shape') return { ...base, kind: 'shape', text: c.label?.trim() ? sentence(c.label) : '' };
 

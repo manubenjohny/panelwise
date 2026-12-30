@@ -11,11 +11,13 @@
  */
 
 import {
+  describeIllustration,
   describePictureLevels,
   isSplicedPicture,
   layoutPanelLetters,
   pictureLevelsLinear,
   plainText,
+  type PartOrigin,
 } from '@sigcurve/stat-core';
 import type { AnalysisResult, LayoutPanel, LayoutSpec, SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 import { describeTestForLegend } from './figure-legend.js';
@@ -58,7 +60,7 @@ export interface PanelSourceAnalysis {
   fits?: PanelSourceFit[];
 }
 
-export type PanelSourceKind = 'graph' | 'recording' | 'cytometry' | 'picture' | 'drawing' | 'structure' | 'text' | 'shape';
+export type PanelSourceKind = 'graph' | 'recording' | 'cytometry' | 'picture' | 'drawing' | 'structure' | 'illustration' | 'text' | 'shape';
 
 export interface PanelSource {
   panelId: string;
@@ -81,6 +83,8 @@ export interface PanelSource {
   nPerGroup?: string;
   errorBars?: string;
   analyses: PanelSourceAnalysis[];
+  /** Illustrations: what each part shown came from, from back to front. */
+  origins?: PartOrigin[];
   /** What was done to a picture or drawing after it was brought in. */
   changes: string[];
   /** What stops the panel from being traced: a graph, table or file that is gone. */
@@ -201,6 +205,13 @@ function panelSource(
   if (c?.kind === 'molecule') {
     return { ...base, kind: 'structure', content: 'Chemical structure', notes: ['Drawn in the project; it has no data table.'] };
   }
+  if (c?.kind === 'illustration') {
+    const illustration = ws.illustrations?.find((d) => d.id === c.illustrationId);
+    const found = { ...base, kind: 'illustration' as const, content: 'Illustration' };
+    if (!illustration) return { ...found, problems: ['The illustration of this panel is not in the project.'] };
+    const origins = describeIllustration(ws, illustration, c.stateId);
+    return { ...found, origins, ...(origins.length ? {} : { notes: ['Nothing is drawn in it yet.'] }) };
+  }
   if (c?.kind === 'diagram') {
     const asset = ws.assets?.find((a) => a.id === c.assetId);
     if (!asset) return { ...base, kind: 'drawing', content: 'Diagram', problems: ['The drawing file is not in the project.'] };
@@ -301,6 +312,24 @@ export interface PanelSourceLine {
   tone?: 'check';
 }
 
+/** One part of an illustration. `who` goes before each text when there are several. */
+function originLines(o: PartOrigin, who: string): PanelSourceLine[] {
+  const lines: PanelSourceLine[] = [];
+  const add = (label: string, text: string, tone?: 'check'): void => {
+    lines.push({ label, text: `${who}${text}`, ...(tone ? { tone } : {}) });
+  };
+  if (o.picture !== 'ok') add('Check', o.picture === 'missing' ? 'the picture is not in the project' : 'the picture is damaged and cannot be read', 'check');
+  if (o.structure !== 'ok') add('Check', 'the structure data is not in the project', 'check');
+  add('File', `${o.fileName}${o.originalFile === 'kept' ? '' : o.originalFile === 'removed' ? ' (taken out of the project)' : ' (missing from the project)'}`);
+  add('Structure', [o.entryId ? `ID ${o.entryId}` : 'no ID in the file', o.title, o.chains].filter(Boolean).join(', '));
+  add('Read', `${count(o.read.atoms, 'atom', 'atoms')}, ${count(o.read.residues, 'residue', 'residues')}, ${count(o.read.chains, 'chain', 'chains')}`);
+  add('Drawn by', `${o.method}, version ${o.version}${o.olderMethod ? ' (a newer version is there)' : ''}`);
+  for (const ch of o.changes) add('Changed', ch);
+  add('License', o.license);
+  add('Credit', o.credit);
+  return lines;
+}
+
 /** A panel's source as short labelled lines, top to bottom. */
 export function panelSourceLines(src: PanelSource): PanelSourceLine[] {
   const lines: PanelSourceLine[] = [];
@@ -339,6 +368,7 @@ export function panelSourceLines(src: PanelSource): PanelSourceLine[] {
       ...(a.state !== 'ok' ? { tone: 'check' as const } : {}),
     });
   }
+  for (const o of src.origins ?? []) lines.push(...originLines(o, (src.origins ?? []).length > 1 ? `${o.partName}: ` : ''));
   for (const ch of src.changes) lines.push({ label: 'Changed', text: ch });
   for (const n of src.notes) lines.push({ label: 'Note', text: n });
   return lines;

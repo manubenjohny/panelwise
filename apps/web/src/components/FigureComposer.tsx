@@ -1088,6 +1088,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     if (c.kind === 'image' || c.kind === 'diagram') return s.workspace.assets?.find((a) => a.id === c.assetId)?.name ?? 'Picture';
     if (c.kind === 'text') return c.text.split('\n')[0].slice(0, 24) || 'Text';
     if (c.kind === 'molecule') return c.caption?.trim() || c.identifiers?.formula || 'Structure';
+    if (c.kind === 'illustration') return s.workspace.illustrations?.find((d) => d.id === c.illustrationId)?.name || 'Illustration';
     return c.shape === 'rect' ? 'Box' : c.shape[0].toUpperCase() + c.shape.slice(1);
   };
 

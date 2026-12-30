@@ -6,6 +6,7 @@
 
 import { z } from 'zod';
 import {
+  ILLUSTRATION_SCHEMA_VERSION,
   SIGCURVE_SCHEMA_VERSION,
   type AnalysisNode,
   type AnalysisResult,
@@ -35,6 +36,8 @@ import {
   TraceSetSchema,
 } from './trace-zod.js';
 import { CytometryPlotOptionsSchema, CytometrySetSchema } from './cytometry-zod.js';
+import { IllustrationPanelContentSchema, IllustrationSchema } from './illustration-zod.js';
+import { withSchemaVersion } from './schema-version.js';
 
 export const MetadataValueSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
 export const MetadataMapSchema = z.record(z.string(), MetadataValueSchema);
@@ -2354,6 +2357,7 @@ export const WorkspaceAssetSchema = z.object({
   heightPx: z.number().int().nonnegative().optional(),
   data: z.string(),
   byteLength: z.number().int().nonnegative().optional(),
+  contentHash: z.string().optional(),
   note: z.string().optional(),
   source: z.object({ app: z.string().min(1).max(64), key: z.string().min(1).max(300), alt: z.string().max(400).optional() }).optional(),
 });
@@ -2680,6 +2684,7 @@ export const LayoutPanelContentSchema = z.discriminatedUnion('kind', [
     label: z.string().optional(),
   }),
   MoleculePanelContentSchema,
+  IllustrationPanelContentSchema,
 ]);
 
 export const PanelLabelStyleSchema = z.enum([
@@ -2873,7 +2878,7 @@ function keepNaturalLogMeaning<W extends { expressionLog?: 'log10'; analyses: un
 }
 
 export const SigCurveWorkspaceSchema = z.object({
-  schemaVersion: z.literal(SIGCURVE_SCHEMA_VERSION),
+  schemaVersion: z.enum([SIGCURVE_SCHEMA_VERSION, ILLUSTRATION_SCHEMA_VERSION]),
   id: z.string().min(1),
   name: z.string().min(1),
   description: z.string().optional(),
@@ -2887,6 +2892,7 @@ export const SigCurveWorkspaceSchema = z.object({
   plots: z.array(PlotSpecSchema),
   layouts: z.array(LayoutSpecSchema),
   assets: z.array(WorkspaceAssetSchema).optional(),
+  illustrations: z.array(IllustrationSchema).optional(),
   traceSets: z.array(TraceSetSchema).optional(),
   cytometrySets: z.array(CytometrySetSchema).optional(),
   traceMeasurements: z.array(TraceMeasurementNodeSchema).optional(),
@@ -2911,4 +2917,4 @@ export const SigCurveWorkspaceSchema = z.object({
     })
     .optional(),
   expressionLog: z.literal('log10').optional(),
-}).transform(keepNaturalLogMeaning) satisfies z.ZodType<SigCurveWorkspace>;
+}).transform((w) => withSchemaVersion(keepNaturalLogMeaning(w))) satisfies z.ZodType<SigCurveWorkspace>;
