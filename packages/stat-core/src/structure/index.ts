@@ -1,0 +1,23 @@
+/**
+ * Molecular structures: reading PDB and mmCIF text, and the geometry the illustration maker needs.
+ *
+ *     const model = readStructure(text);                       // or buildAssembly(readStructure(text))
+ *     const { fold } = secondaryStructure(model);              // one letter per residue
+ *     const view = orientView(model, { upright: true });       // file frame → eye
+ *     const screen = projectStructure(model, view);            // u, v, w per atom, Å
+ *     const frame = pageFrame(0.4, 40, 40, screenBounds(model, screen)!); // Å → mm
+ *
+ * The model itself is described in `model.ts`.
+ */
+export * from './geometry.js';
+export * from './model.js';
+export { StructureReadError } from './cif.js';
+export { readMmcif, readPdb, readStructure, structureFormat, type ReadStructureOptions } from './read.js';
+export * from './assembly.js';
+export * from './fold.js';
+export * from './ranges.js';
+export * from './view.js';
+export * from './membrane.js';
+export * from './match.js';
+export * from './pieces.js';
+export * from './pick.js';
