@@ -17,23 +17,23 @@
 
 Click a picture to see it full size.
 
-<table>
-  <tr>
-    <td width="33%" valign="top"><img src="assets/panelwise-figure.webp" alt="The figure page: a 174 by 240 mm figure with drawings, scatter plots with fitted curves and a bar graph" width="100%" /><br/><strong>Figure.</strong> Every panel on one page, at its printed size.</td>
-    <td width="33%" valign="top"><img src="assets/panelwise-graph.png" alt="A bar graph with individual points and error bars on a logarithmic axis, with its style settings on the right" width="100%" /><br/><strong>Graph.</strong> Pick a style, then set groups, symbols and axes.</td>
-    <td width="33%" valign="top"><img src="assets/panelwise-results.png" alt="One-way ANOVA results with the ANOVA table and multiple comparisons" width="100%" /><br/><strong>Statistics.</strong> Kept with the graph they belong to.</td>
-  </tr>
-</table>
+<p>
+  <img src="assets/panelwise-figure.webp" alt="The figure page: a 174 by 240 mm figure with drawings, scatter plots with fitted curves and a bar graph" width="275" />
+  <img src="assets/panelwise-graph.png" alt="A bar graph with individual points and error bars on a logarithmic axis, with its style settings on the right" width="275" />
+  <img src="assets/panelwise-results.png" alt="One-way ANOVA results with the ANOVA table and multiple comparisons" width="275" />
+</p>
+
+The figure page, with every panel at its printed size; a graph and its style settings; and the statistics, kept with the graph they belong to.
 
 **Fitting an I–V curve** (simulated data; [download this example](https://github.com/manubenjohny/panelwise/raw/main/examples/panelwise-example-iv-fit.panelwise) to try it)
 
-<table>
-  <tr>
-    <td width="33%" valign="top"><img src="assets/panelwise-fit-1-model.png" alt="The curve-fit window with the Boltzmann current-voltage model chosen, its equation and what each parameter means" width="100%" /><br/><strong>1. Pick a model.</strong> From the list, or write your own equation.</td>
-    <td width="33%" valign="top"><img src="assets/panelwise-fit-2-curve.png" alt="Simulated calcium current density against voltage for a control and a drug, with fitted curves" width="100%" /><br/><strong>2. Fit.</strong> The curves are drawn through the points. Simulated data.</td>
-    <td width="33%" valign="top"><img src="assets/panelwise-fit-3-values.png" alt="Fitted conductance, reversal potential, half-activation voltage and slope for the simulated data, with 95% confidence intervals" width="100%" /><br/><strong>3. Read the values.</strong> Each with its 95% confidence interval. Simulated data.</td>
-  </tr>
-</table>
+<p>
+  <img src="assets/panelwise-fit-1-model.png" alt="The curve-fit window with the Boltzmann current-voltage model chosen, its equation and what each parameter means" width="275" />
+  <img src="assets/panelwise-fit-2-curve.png" alt="Simulated calcium current density against voltage for a control and a drug, with fitted curves" width="275" />
+  <img src="assets/panelwise-fit-3-values.png" alt="Fitted conductance, reversal potential, half-activation voltage and slope for the simulated data, with 95% confidence intervals" width="275" />
+</p>
+
+**1.** Pick a model from the list, or write your own equation. **2.** Click Fit, and the curves are drawn through the points. **3.** Read the values, each with its 95% confidence interval. All the data in these three pictures are simulated.
 
 ## What it does
 
