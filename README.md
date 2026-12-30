@@ -13,6 +13,20 @@
 
 **[Download an example project](https://github.com/manubenjohny/panelwise/raw/main/examples/panelwise-example-figure.panelwise)** and open it in Panelwise: a nine-panel figure with a drawing, current and voltage recordings, curve fits, an ANOVA, an image and calcium imaging traces. All its data are simulated.
 
+## Screenshots
+
+**The figure page.** Every panel sits on one page at its printed size, next to the data behind it.
+
+<img src="assets/panelwise-figure.webp" alt="The figure page in Panelwise: a 174 by 240 mm figure with drawings, scatter plots with fitted curves and a bar graph, the list of its panels on the left and the page size and export settings on the right" width="100%" />
+
+**A graph.** Pick a plot style, then set the groups, symbols, bars and axes on the right.
+
+<img src="assets/panelwise-graph.png" alt="A bar graph with individual points and error bars on a logarithmic axis, with its style settings on the right" width="100%" />
+
+**Statistics.** The analysis stays in the project with the graph it belongs to, and can be written out as an R or Python script.
+
+<img src="assets/panelwise-results.png" alt="One-way ANOVA results in Panelwise, with the ANOVA table and multiple comparisons" width="100%" />
+
 ## What it does
 
 - **Figures first.** A figure is a page at a real column width (1 column 85 mm, 1.5 column 120 mm, 2 column 174 mm) with a choice of layouts. Panels snap to a grid, axes can be aligned across panels, and white space is set in millimetres. Panels resize from any edge or corner and can carry a title on a shaded bar. The defaults are 8 pt text, 0.5 pt axes with rounded ends, and symbol sizes that read well in print. The groups on a graph can be dragged into any order, hidden, renamed and styled one by one (bars, boxes, symbols, lines and error bars) or all at once, without touching the data table. Titles, names and labels take subscripts, superscripts, italics and Greek letters (IC₅₀, Ca²⁺, ΔF/F₀), and every export keeps them.
