@@ -363,6 +363,11 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-structure',
         },
         {
+          label: 'Molecule from a Structure File (PDB, mmCIF)…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'illustration'),
+          testId: 'menu-insert-illustration',
+        },
+        {
           label: 'Place Existing Graph in Figure',
           disabled: !figureTarget || placeableGraphs.length === 0,
           submenu: placeableGraphs.map((p) => ({

@@ -6,8 +6,10 @@ import {
   addMolecule,
   buildLayoutScene,
   canonicalText,
+  changeIllustration,
   changeMolecule,
   changePart,
+  copyIllustration,
   createDefaultLayoutSpec,
   createEmptyWorkspace,
   defaultMoleculeParams,
@@ -15,10 +17,12 @@ import {
   drawMolecule,
   illustrationCredit,
   isPdbId,
+  keepPictureOnly,
   linkOriginalFile,
   moleculeStructure,
   packStructure,
   parseWorkspace,
+  privateStructureNote,
   projectSchemaVersion,
   readMoleculeFile,
   readStructure,
@@ -29,6 +33,7 @@ import {
   sha256Hex,
   unpackStructure,
   updateMolecule,
+  withoutUnshownIllustrations,
   type MoleculePart,
   type SceneVectorNode,
   type SigCurveWorkspace,
@@ -290,6 +295,118 @@ describe('where it came from', () => {
     const { ws } = project();
     expect(describePart(ws, partOf(ws))).toMatchObject({ entryId: '', license: 'The file gives no ID, so the license is not known. Check it before publishing', credit: 'Drawn from structure file made-up.pdb (chains A and B)' });
     expect(['', undefined, 'MODEL', '0ABC', 'AF-X1-F1'].some(isPdbId)).toBe(false);
+  });
+});
+
+describe('a structure that others may not see', () => {
+  it('is named in plain words unless the file gives an ID of the Protein Data Bank', () => {
+    expect(privateStructureNote({ fileName: 'made-up.pdb' })).toBe('This project holds the atomic coordinates of made-up.pdb. Anyone who gets the project can read them.');
+    expect(privateStructureNote({ fileName: 'made-up.pdb', entryId: 'MODEL' }, true)).toBe('This project will hold the atomic coordinates of made-up.pdb. Anyone who gets the project can read them.');
+    expect(privateStructureNote({ fileName: 'made-up.cif', entryId: 'pdb_99999999' })).toBe('');
+    const { ws } = project();
+    expect(describePart(ws, partOf(ws))).toMatchObject({ structure: 'ok', originalFile: 'kept', privateNote: privateStructureNote(partOf(ws).source) });
+  });
+
+  it('can be taken out with its file, which leaves the picture and its record, and draws nothing', () => {
+    const { ws, id } = project();
+    method.forbidden = true;
+    const only = keepPictureOnly(ws, 'ill', id);
+    expect(kinds(only)).toEqual(['drawing']);
+    expect(pictureOf(only)).toBe(pictureOf(ws));
+    expect(partOf(only).drawing).toEqual(partOf(ws).drawing);
+    expect(partOf(only).params).toEqual(partOf(ws).params);
+    const { fileAssetId: _gone, ...record } = partOf(ws).source;
+    expect(partOf(only).source).toEqual({ ...record, pictureOnly: true });
+    expect(describePart(only, partOf(only))).toMatchObject({ structure: 'removed', originalFile: 'removed', picture: 'ok', privateNote: '' });
+    // the figure page shows the same picture
+    expect(textOf(only)).toBe(textOf(ws));
+    // done once
+    expect(keepPictureOnly(only, 'ill', id)).toBe(only);
+    // a saved project keeps the mark
+    const back = parseWorkspace(JSON.parse(JSON.stringify(only)));
+    expect(back.illustrations![0].parts[0].source.pictureOnly).toBe(true);
+    expect(projectSchemaVersion(only)).toBe('1.1.0');
+    expect(() => changeMolecule(only, 'ill', id, { ions: false })).toThrow('Link its file again');
+  });
+
+  it('comes back from the same file only, without drawing', () => {
+    const { ws, id } = project();
+    const only = keepPictureOnly(ws, 'ill', id);
+    method.forbidden = true;
+    expect(() => linkOriginalFile(only, 'ill', id, { name: 'x.pdb', text: TEXT.replace('20.00', '21.00') })).toThrow('This is not the file the molecule was made from (made-up.pdb), or it was changed since');
+    const linked = linkOriginalFile(only, 'ill', id, { name: 'renamed.pdb', text: TEXT });
+    expect(kinds(linked)).toEqual(['drawing', 'file', 'structure']);
+    expect(partOf(linked)).toEqual(partOf(ws));
+    expect(partOf(linked).source.pictureOnly).toBeUndefined();
+    // a file that a screen has read already is taken as it is
+    expect(partOf(linkOriginalFile(only, 'ill', id, FILE, readMoleculeFile(FILE)))).toEqual(partOf(ws));
+    method.forbidden = false;
+    expect(changeMolecule(linked, 'ill', id, { ions: false }).redrawn).toBe(true);
+  });
+
+  it('goes for every molecule made from the file, and stays for one made from another file', () => {
+    const { ws, id } = project();
+    const other = readMoleculeFile({ name: 'other.pdb', text: pdbText({ atoms: helixBundle(8) }) });
+    const twice = addMolecule(ws, 'ill', readMoleculeFile(FILE), { ...defaultMoleculeParams(readMoleculeFile(FILE), { widthMm: 30 }), ions: false });
+    const three = addMolecule(twice.workspace, 'ill', other, defaultMoleculeParams(other, { widthMm: 30 }));
+    const only = keepPictureOnly(three.workspace, 'ill', id);
+    expect(kinds(only)).toEqual(['drawing', 'drawing', 'drawing', 'file', 'structure']);
+    expect(only.illustrations![0].parts.map((p) => p.source.pictureOnly === true)).toEqual([true, true, false]);
+    expect(moleculeStructure(only, partOf(only, 2)).residues.length).toBe(other.model.residues.length);
+    const linked = linkOriginalFile(only, 'ill', twice.partId, FILE);
+    expect(linked.illustrations![0].parts).toEqual(three.workspace.illustrations![0].parts);
+    expect(kinds(linked)).toEqual(kinds(three.workspace));
+  });
+});
+
+describe('a drawing and its panel', () => {
+  it('gets a new name or page, and stays the same object when nothing changes', () => {
+    const { ws } = project();
+    const next = changeIllustration(ws, 'ill', { name: 'Channel', widthMm: 41.5, heightMm: 30 });
+    expect(next.illustrations![0]).toMatchObject({ name: 'Channel', widthMm: 41.5, heightMm: 30, parts: ws.illustrations![0].parts });
+    expect(changeIllustration(next, 'ill', { name: 'Channel', widthMm: 41.5 })).toBe(next);
+    expect(() => changeIllustration(ws, 'ill', { widthMm: 0 })).toThrow('above zero');
+    expect(() => changeIllustration(ws, 'none', { name: 'x' })).toThrow();
+  });
+
+  it('is copied for a duplicated panel, sharing what is stored until one of the two changes', () => {
+    const { ws, id } = project();
+    const copied = copyIllustration(ws, 'ill', { id: 'ill-2' });
+    expect(copied.illustrations!.map((d) => d.id)).toEqual(['ill', 'ill-2']);
+    expect(copied.illustrations![1].parts).toEqual(ws.illustrations![0].parts);
+    expect(copied.illustrations![1].parts[0]).not.toBe(ws.illustrations![0].parts[0]);
+    expect(copied.assets).toEqual(ws.assets);
+    expect(() => copyIllustration(copied, 'ill', { id: 'ill-2' })).toThrow('already an illustration');
+    const changed = changeMolecule(copied, 'ill-2', id, { ions: false }).workspace;
+    expect(changed.illustrations![0]).toEqual(ws.illustrations![0]);
+    expect(kinds(changed)).toEqual(['drawing', 'drawing', 'file', 'structure']);
+  });
+
+  it('goes with the last panel that shows it, and its files with it', () => {
+    const { ws } = project();
+    expect(withoutUnshownIllustrations(ws)).toBe(ws);
+    const shared = copyIllustration(ws, 'ill', { id: 'ill-2' });
+    // the copy has no panel: it goes, the files stay for the first
+    const swept = withoutUnshownIllustrations(shared);
+    expect(swept.illustrations!.map((d) => d.id)).toEqual(['ill']);
+    expect(swept.assets).toEqual(ws.assets);
+    const bare = { ...ws, layouts: ws.layouts.map((l) => ({ ...l, panels: [] })) };
+    const empty = withoutUnshownIllustrations(bare);
+    expect(empty.illustrations ?? []).toEqual([]);
+    expect(empty.assets ?? []).toEqual([]);
+    expect(projectSchemaVersion(empty)).toBe('1.0.0');
+  });
+
+  it('takes a model that a screen has read already, and refuses one from another file', () => {
+    const atoms = pdbText({ atoms: helixBundle(8) }).replace(/END\n$/, '');
+    const text = `MODEL        1\n${atoms}ENDMDL\nMODEL        2\n${atoms.replace(/ {2}1\.00 20\.00/g, '  1.00 30.00')}ENDMDL\nEND\n`;
+    const { ws, id } = project({ name: 'two.pdb', text });
+    const without = removeOriginalFile(ws, partOf(ws).source.fileAssetId!);
+    const second = readMoleculeFile({ name: 'two.pdb', text }, { model: 2 });
+    const { workspace } = changeMolecule(without, 'ill', id, { model: 2 }, undefined, second);
+    expect(moleculeStructure(workspace, partOf(workspace)).modelNumber).toBe(2);
+    expect(() => changeMolecule(without, 'ill', id, { model: 2 }, undefined, readMoleculeFile({ name: 'two.pdb', text: text.replace('30.00', '31.00') }, { model: 2 }))).toThrow('not the file the molecule was made from');
+    expect(() => changeMolecule(without, 'ill', id, { model: 2 }, undefined, readMoleculeFile({ name: 'two.pdb', text }, { model: 1 }))).toThrow('Model 2 was not read');
   });
 });
 

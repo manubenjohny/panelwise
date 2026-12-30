@@ -15,7 +15,8 @@
  *   not converge or is ambiguous, an analysis drawn on a graph with no result, values left out
  *   (a note, with the reasons given), changes to a drawing that no longer fit it;
  * - the molecules of an illustration: a picture, structure or file that is not in the project, a picture
- *   drawn by an older method, a drawing larger than its panel.
+ *   drawn by an older method, a drawing larger than its panel; as notes, a structure kept as a picture only
+ *   and coordinates in the project that nobody else may have.
  *
  * {@link checkProject} runs this for every figure and adds the cautions the calculations raised
  * about tables and analyses.
@@ -76,6 +77,8 @@ export type FigureIssueCode =
   | 'molecule_picture_missing'
   | 'molecule_structure_missing'
   | 'molecule_file_removed'
+  | 'molecule_picture_only'
+  | 'molecule_private_structure'
   | 'molecule_older_method'
   | 'outside_panel'
   | 'data_caution';
@@ -404,10 +407,22 @@ function checkMolecule(o: PartOrigin, panelId: string, who: string): FigureIssue
       o.structure === 'ok' ? 'An empty box is shown in its place. Use Update drawing to draw it again.' : `An empty box is shown in its place. Link the file ${o.fileName} again and use Update drawing.`,
     );
   }
-  if (o.structure !== 'ok') {
+  if (o.structure === 'removed') {
+    // a choice, not a fault: one note in place of the two below
+    add(
+      'molecule_picture_only',
+      'note',
+      `${part} is kept as a picture only`,
+      `Its structure and the file ${o.fileName} were taken out of this project, so nobody who gets the project can read the coordinates. The picture stays as it is. To change the molecule, use Edit molecule and give the same file again.`,
+    );
+  } else if (o.structure !== 'ok') {
     add('molecule_structure_missing', 'warning', `the structure data of ${part} is missing`, `Its picture stays as it is, but the molecule cannot be changed. Link the file ${o.fileName} again to change it.`);
   }
-  if (o.originalFile !== 'kept') {
+  if (o.privateNote) {
+    const [first, ...rest] = o.privateNote.split('. ');
+    add('molecule_private_structure', 'note', `${first.charAt(0).toLowerCase()}${first.slice(1)}`, `${rest.join('. ')} If the structure is not published, use Keep the picture only in the panel's properties before you send the project to someone.`);
+  }
+  if (o.originalFile !== 'kept' && o.structure !== 'removed') {
     add(
       'molecule_file_removed',
       'note',

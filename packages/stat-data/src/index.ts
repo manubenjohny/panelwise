@@ -14,3 +14,4 @@ export * from './export/index.js';
 export * from './image/index.js';
 export * from './import/pdf-vector.js';
 export * from './import/emf-vector.js';
+export * from './import/molecule-file.js';

@@ -10,6 +10,7 @@ import { useStudio, type CreateTableOptions } from '../store/workspaceStore';
 import { AppLogoMark } from './UI';
 import { TraceWelcomeCard } from './traces/TraceWelcomeCard';
 import { ImageWelcomeCard } from './figure/ImageWelcomeCard';
+import { IllustrationWelcomeCard } from './figure/IllustrationWelcomeCard';
 
 const APP_VERSION = PANELWISE_VERSION;
 
@@ -325,6 +326,12 @@ export function NewPanelDialog({ layoutId }: { layoutId: string | null }) {
                 onOpen={() => {
                   ui.closeWelcome();
                   ui.addPicture(targetLayoutId);
+                }}
+              />
+              <IllustrationWelcomeCard
+                onOpen={() => {
+                  ui.closeWelcome();
+                  ui.addPicture(targetLayoutId, 'illustration');
                 }}
               />
             </div>

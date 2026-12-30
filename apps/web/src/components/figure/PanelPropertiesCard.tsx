@@ -9,6 +9,7 @@ import { PictureLevelsEditor } from './PictureLevelsEditor';
 import { PictureSpliceEditor } from './PictureSplice';
 import { ChannelEditor, ConvertToChannelsButton } from './ChannelEditor';
 import { MoleculeFields } from './MoleculeFields';
+import { IllustrationFields } from './IllustrationFields';
 import { ZoomInsetsEditor, usePictureLayoutForZoom } from './ZoomBoxTool';
 import { FrameStripFields, FrameStripFromStackButton } from './FrameStripFields';
 import { PanelTitleFields } from './PanelTitleFields';
@@ -47,6 +48,7 @@ import {
 import { isLowResolution } from '../../store/pictureResolution';
 import type {
   DiagramPanelContent,
+  Illustration,
   ImagePanelContent,
   LayoutPanel,
   LayoutPanelContent,
@@ -55,6 +57,7 @@ import type {
   PanelImageFit,
   PlotSpec,
   ShapePanelContent,
+  SigCurveWorkspace,
   TextPanelContent,
   WorkspaceAsset,
 } from '@sigcurve/stat-core';
@@ -318,6 +321,12 @@ export interface PanelPropertiesCardProps {
   onOpenPicture?: (options?: { crop?: boolean }) => void;
   /** Chemical structures: open the structure dialog. */
   onEditStructure?: () => void;
+  /** The project's illustrations: what an illustration panel shows. */
+  illustrations?: readonly Illustration[];
+  /** Illustrations: open the Molecule dialog on the panel's molecule. */
+  onEditMolecule?: () => void;
+  /** Change the project itself (an illustration is kept outside the figure's own record). */
+  onWorkspace?: (fn: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string) => void;
   /** Drawings: pick and change single texts, lines and shapes on the figure page. */
   onEditPieces?: () => void;
   /** Change the whole figure (e.g. size every structure to one scale). */
@@ -339,6 +348,9 @@ export function PanelPropertiesCard({
   onClose,
   onOpenPicture,
   onEditStructure,
+  illustrations,
+  onEditMolecule,
+  onWorkspace,
   onEditPieces,
   onLayout,
   source,
@@ -359,6 +371,8 @@ export function PanelPropertiesCard({
         ? 'Diagram'
         : content?.kind === 'molecule'
           ? 'Chemical structure'
+        : content?.kind === 'illustration'
+          ? 'Illustration'
         : content?.kind === 'text'
           ? 'Text'
           : content?.kind === 'shape'
@@ -751,6 +765,9 @@ export function PanelPropertiesCard({
       {content?.kind === 'shape' && shape(content)}
       {content?.kind === 'molecule' && (
         <MoleculeFields layout={layout} panel={panel} content={content} onContent={onContent} onEdit={onEditStructure} onLayout={onLayout} />
+      )}
+      {content?.kind === 'illustration' && (
+        <IllustrationFields layout={layout} panel={panel} illustrations={illustrations ?? []} assets={assets} onEdit={onEditMolecule} onLayout={onLayout} onWorkspace={onWorkspace} />
       )}
       {!content && (
         <Check

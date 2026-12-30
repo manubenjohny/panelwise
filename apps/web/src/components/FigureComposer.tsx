@@ -76,6 +76,7 @@ import {
   buildFigureSourceData,
   exportReproducibleCodeBundle,
   exportSceneToSvg,
+  isMoleculeFileName,
   JOURNAL_PRESETS,
 } from '@sigcurve/stat-data';
 import { cropAlike, importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_TYPES, type ImportedFigureAsset } from '../store/figureAssets';
@@ -91,6 +92,8 @@ import { DrawingPieceEditor } from './figure/DrawingPieceEditor';
 import { EmptyFigureHint } from './figure/EmptyFigureHint';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
+import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
+import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
   clampMm,
@@ -257,6 +260,10 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     | { mode: 'edit'; panelId: string }
     | { mode: 'edit-inset'; panelId: string; insetId: string }
     | null
+  >(null);
+  /** Molecule dialog (New panel ▸ Illustration): making a molecule from a structure file, or changing a panel's. */
+  const [moleculeDialog, setMoleculeDialog] = useState<
+    { mode: 'add'; cellIndex?: number | null; atMm?: { x: number; y: number }; seed?: File } | { mode: 'edit'; panelId: string } | null
   >(null);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
@@ -672,7 +679,13 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     content: LayoutPanelContent,
     size: { widthMm: number; heightMm: number },
     summary: string,
-    options: { assets?: WorkspaceAsset[]; cellIndex?: number | null; atMm?: { x: number; y: number } } = {},
+    options: {
+      assets?: WorkspaceAsset[];
+      cellIndex?: number | null;
+      atMm?: { x: number; y: number };
+      /** What the panel shows, put into the project in the same undo step (an illustration). */
+      first?: (ws: SigCurveWorkspace) => SigCurveWorkspace;
+    } = {},
   ): string => {
     const m = layout.marginMm;
     const w = Math.min(size.widthMm, layout.widthMm - m.left - m.right);
@@ -702,7 +715,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       return addPanelToLayout(l, panel).layout;
     };
     s.commitWorkspace(
-      (prev) => {
+      (before) => {
+        const prev = options.first ? options.first(before) : before;
         const assets = options.assets?.length ? [...(prev.assets ?? []), ...options.assets] : prev.assets;
         // A picture's panel takes the picture's shape, and the figure stays boxy.
         const placeAndFit = (l: LayoutSpec) => respacePicturePanel(place(l), panel.id, { assets });
@@ -1019,6 +1033,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const check = () => {
       const kind = takeFigurePictureRequest(layout.id);
       if (kind === 'structure') setStructureDialog({ mode: 'add', onPanelId: structureHostRef.current ?? undefined });
+      else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1704,12 +1719,60 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     });
   };
 
+  /** The molecule the Molecule dialog is changing, with the project it was opened on. */
+  const editedMolecule = moleculeDialog?.mode === 'edit' ? moleculeOfPanel(s.workspace, layout.panels.find((p) => p.id === moleculeDialog.panelId)) : null;
+  const createMolecule = (made: NewMolecule) => {
+    const d = moleculeDialog;
+    setMoleculeDialog(null);
+    if (d?.mode !== 'add') return;
+    const illustrationId = newIllustrationId();
+    try {
+      // Drawn here, so that a structure that cannot be drawn is told before anything is added.
+      const added = withNewMolecule(s.workspace, illustrationId, made);
+      const page = added.illustrations?.find((i) => i.id === illustrationId);
+      if (!page) return;
+      const drawn = made.drawn;
+      addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), `Added molecule ${page.name}`, {
+        cellIndex: d.cellIndex ?? (d.atMm ? undefined : addTargetCell),
+        atMm: d.atMm,
+        first: (ws) => (ws === s.workspace ? added : withNewMolecule(ws, illustrationId, { ...made, drawn })),
+      });
+    } catch (err) {
+      s.notify(`The molecule could not be added: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  const applyMolecule = (edit: MoleculeEdit) => {
+    const at = editedMolecule && { illustrationId: editedMolecule.illustration.id, partId: editedMolecule.part.id };
+    setMoleculeDialog(null);
+    if (!at) return;
+    try {
+      const done = withMoleculeEdit(s.workspace, at, edit);
+      if (!done.changed) return;
+      s.commitWorkspace((prev) => (prev === s.workspace ? done.workspace : withMoleculeEdit(prev, at, edit).workspace), {
+        action: 'edit_layout',
+        targetId: layout.id,
+        summary: `Changed molecule ${edit.name.trim() || editedMolecule.part.name}`,
+      });
+    } catch (err) {
+      s.notify(`The molecule could not be changed: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+
   return (
     <div
       className="sc-canvas-wrap"
       data-testid="figure-composer"
       style={{ position: 'relative' }}
     >
+      {moleculeDialog && (moleculeDialog.mode === 'add' || editedMolecule) && (
+        <MoleculeFileDialog
+          editing={editedMolecule ? { workspace: s.workspace, illustrationId: editedMolecule.illustration.id, partId: editedMolecule.part.id } : undefined}
+          seed={moleculeDialog.mode === 'add' ? moleculeDialog.seed : undefined}
+          onCancel={() => setMoleculeDialog(null)}
+          onCreate={createMolecule}
+          onApply={applyMolecule}
+        />
+      )}
       {structureDialog && (structureDialog.mode === 'add' || editedStructure?.kind === 'molecule') && (
         <StructureDialog
           typography={figureTypography(layout)}
@@ -2007,6 +2070,19 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                   >
                     Chemical structure (SMILES, MOL)…
                   </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-btn sc-btn-sm"
+                    data-testid="composer-add-illustration"
+                    title="A protein or a complex drawn from its structure file (PDB or mmCIF), turned and sized by you"
+                    onClick={() => {
+                      setMoleculeDialog({ mode: 'add', cellIndex: addTargetCell });
+                      setAddMenuOpen(false);
+                    }}
+                  >
+                    Molecule from a structure file (PDB, mmCIF)…
+                  </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text
                   </button>
@@ -2212,6 +2288,15 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               }
             }}
             onDrop={(e) => {
+              const structureFile = Array.from(e.dataTransfer.files ?? []).find((f) => isMoleculeFileName(f.name));
+              if (structureFile) {
+                // A PDB or mmCIF file dropped on the figure opens the Molecule dialog with it.
+                e.preventDefault();
+                e.stopPropagation();
+                const rect = e.currentTarget.getBoundingClientRect();
+                setMoleculeDialog({ mode: 'add', atMm: { x: (e.clientX - rect.left) / pxPerMm, y: (e.clientY - rect.top) / pxPerMm }, seed: structureFile });
+                return;
+              }
               const chem = Array.from(e.dataTransfer.files ?? []).find((f) => isStructureFileName(f.name));
               if (chem) {
                 e.preventDefault();
@@ -2425,6 +2510,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                         if (p.content?.kind === 'image') showPicture(p);
                         else if (p.content?.kind === 'diagram') setEditingDrawing(p.id);
                         else if (p.content?.kind === 'molecule') setStructureDialog({ mode: 'edit', panelId: p.id });
+                        else if (p.content?.kind === 'illustration') setMoleculeDialog({ mode: 'edit', panelId: p.id });
                         else if (p.content || !p.plotId) setPropertiesOpen(true);
                         else s.setSelection('graphs', p.plotId);
                       }}
@@ -2874,6 +2960,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               onOpenPicture={selectedPanel.content?.kind === 'image' ? (opts) => showPicture(selectedPanel, opts) : undefined}
               onEditPieces={selectedPanel.content?.kind === 'diagram' ? () => setEditingDrawing(selectedPanel.id) : undefined}
               onEditStructure={selectedPanel.content?.kind === 'molecule' ? () => setStructureDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
+              illustrations={s.workspace.illustrations}
+              onEditMolecule={selectedPanel.content?.kind === 'illustration' ? () => setMoleculeDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
+              onWorkspace={(fn, summary) => s.commitWorkspace(fn, { action: 'edit_layout', targetId: layout.id, summary })}
               onLayout={(fn, summary) => s.updateLayout(layout.id, fn, summary)}
               onContent={(content, summary) =>
                 s.updateLayout(layout.id, (l) => withPictureContent(l, selectedPanel.id, content, s.workspace), summary)

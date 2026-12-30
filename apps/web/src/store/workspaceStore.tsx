@@ -53,6 +53,7 @@ import {
   appendProvenance,
 } from '@sigcurve/stat-core';
 import { GRAPH_LOOK_FIELDS, seriesStylesByPlace, withGraphType, withSeriesStylesByPlace, type TableGraphType } from '@sigcurve/stat-core';
+import { copyIllustration, withoutUnshownIllustrations } from '@sigcurve/stat-core';
 import {
   applyAiPatchToWorkspace,
   BIOSUITE_BROADCAST_CHANNEL,
@@ -2451,6 +2452,9 @@ export function StudioProvider({
         const now = new Date(nowMs).toISOString();
         let next = updater(prev);
         if (next === prev) return prev;
+        // An illustration is reached through its panel: when the last panel that shows it goes, it goes with
+        // its structure and picture (undo brings all of it back).
+        next = withoutUnshownIllustrations(next);
         // Results a project arrived with (an import, Auto-Analyze) describe its data before this
         // edit. The store keeps results in its snapshot, so drop them from the project itself.
         if (next.computedSnapshot) {
@@ -3813,11 +3817,15 @@ export function StudioProvider({
       // The copy takes the next free place; a letter typed by hand and "set aside" stay with the original.
       const { label: _label, unplaced: _unplaced, ...rest } = deepCloneJson(from);
       const panel: LayoutPanel = { ...rest, id: `panel-${suffix}`, plotId: made ? made.copy.id : from.plotId };
+      // A copied illustration panel gets a drawing of its own, so that each of the two can be changed alone.
+      const drawing = panel.content?.kind === 'illustration' ? ws.illustrations?.find((d) => panel.content?.kind === 'illustration' && d.id === panel.content.illustrationId) : undefined;
+      const drawingCopyId = `${drawing?.id}-copy-${suffix}`;
+      if (drawing && panel.content?.kind === 'illustration') panel.content = { ...panel.content, illustrationId: drawingCopyId };
       const letter = letterWhenAdded(layout, panel);
       const what = src ? `graph "${src.name}"` : `panel ${panelLetterIn(layout, from.id) || ''}`.trim();
       commitWorkspace(
         (prev) => ({
-          ...prev,
+          ...(drawing ? copyIllustration(prev, drawing.id, { id: drawingCopyId }) : prev),
           plots: made && src ? [...prev.plots.map((p) => (p.id === src.id ? made.original : p)), made.copy] : prev.plots,
           layouts: prev.layouts.map((l) => (l.id === layoutId ? addPanelToLayout(l, panel).layout : l)),
         }),

@@ -1,0 +1,584 @@
+/* The Molecule dialog (New panel ▸ Illustration). A setup window like the other pw- dialogs: always light. */
+
+.mfd-window {
+  width: min(1180px, calc(100vw - 32px));
+  height: min(820px, calc(100vh - 32px));
+  max-height: calc(100vh - 32px);
+  display: flex;
+  flex-direction: column;
+  color: #1d1d22;
+}
+
+.mfd-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 500px;
+}
+
+.mfd-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  min-width: 0;
+  min-height: 0;
+  padding: 12px 12px 10px 14px;
+}
+
+/* The preview: a sheet of paper. The picture is drawn at its page size, enlarged to fit. */
+.mfd-stage {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 220px;
+  overflow: hidden;
+  background: #fff;
+  border: 1px solid #d5d5dc;
+  border-radius: 3px;
+  outline: none;
+  touch-action: none;
+  user-select: none;
+}
+.mfd-stage.can-turn {
+  cursor: grab;
+}
+.mfd-stage.turning {
+  cursor: grabbing;
+}
+.mfd-stage:focus-visible {
+  border-color: #0067c0;
+  box-shadow: 0 0 0 1px #0067c0;
+}
+.mfd-stage.over {
+  border-color: #0067c0;
+  background: #f5f9fd;
+}
+.mfd-picture {
+  position: absolute;
+  pointer-events: none;
+  line-height: 0;
+}
+.mfd-picture svg {
+  display: block;
+}
+.mfd-lines {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+.mfd-lines path {
+  fill: none;
+  stroke-width: 1.5px;
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  vector-effect: non-scaling-stroke;
+}
+
+/* Where the membrane was found: a pale band behind the picture, its two edges dashed in front. */
+.mfd-band {
+  position: absolute;
+  left: 0;
+  right: 0;
+  background: #f1f1f4;
+  pointer-events: none;
+}
+.mfd-band span {
+  position: absolute;
+  right: 8px;
+  top: 3px;
+  font-size: 11px;
+  color: #62626b;
+}
+.mfd-band.lines {
+  background: none;
+  border-top: 1px dashed #a9a9b3;
+  border-bottom: 1px dashed #a9a9b3;
+}
+
+.mfd-empty {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 9px;
+  padding: 24px;
+  text-align: center;
+  font-size: 12.5px;
+  color: #44444c;
+}
+.mfd-empty strong {
+  font-size: 14px;
+  font-weight: 600;
+  color: #1d1d22;
+}
+.mfd-empty > span {
+  max-width: 420px;
+  line-height: 1.45;
+}
+.mfd-wait {
+  position: absolute;
+  left: 10px;
+  top: 8px;
+  padding: 2px 7px;
+  font-size: 12px;
+  color: #44444c;
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid #e3e3e8;
+  border-radius: 3px;
+}
+
+.mfd-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.mfd-spacer {
+  flex: 1 1 auto;
+}
+.mfd-seg {
+  display: inline-flex;
+  border: 1px solid #b9b9c2;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #fff;
+}
+.mfd-seg button {
+  height: 24px;
+  padding: 0 8px;
+  border: 0;
+  border-left: 1px solid #d5d5dc;
+  background: transparent;
+  color: #1d1d22;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mfd-seg button:first-child {
+  border-left: 0;
+}
+.mfd-seg button:hover:not(:disabled) {
+  background: #f3f3f6;
+}
+.mfd-seg button.on {
+  background: #e3eef9;
+  color: #00498a;
+}
+.mfd-seg button:disabled {
+  color: #a1a1aa;
+  cursor: default;
+}
+.mfd-seg button:focus-visible,
+.mfd-link-btn:focus-visible,
+.mfd-color-chip:focus-visible,
+.mfd-swatch:focus-visible {
+  outline: 2px solid #0067c0;
+  outline-offset: -2px;
+}
+.pw-btn.mfd-btn {
+  height: 26px;
+  min-height: 0;
+  padding: 0 9px;
+  font-size: 12px;
+}
+
+.mfd-membrane {
+  display: grid;
+  gap: 5px;
+  padding: 6px 9px;
+  font-size: 12px;
+  line-height: 1.4;
+  color: #44444c;
+  background: #f7f7f9;
+  border: 1px solid #e3e3e8;
+  border-radius: 3px;
+}
+.mfd-membrane-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.mfd-warn {
+  color: #8a5a00;
+}
+
+.mfd-under {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 16px;
+}
+.mfd-quiet {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #62626b;
+}
+.mfd-error {
+  font-size: 12px;
+  line-height: 1.4;
+  color: #a01d1d;
+}
+.mfd-notes {
+  margin: 0;
+  padding-left: 16px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #8a5a00;
+  max-height: 48px;
+  overflow: auto;
+}
+
+/* The settings, to the right of the preview */
+.mfd-side {
+  min-height: 0;
+  overflow: auto;
+  padding: 12px 14px 12px 12px;
+  border-left: 1px solid #e3e3e8;
+  background: #fafafb;
+  font-size: 12.5px;
+}
+.mfd-side section {
+  padding-bottom: 11px;
+  margin-bottom: 11px;
+  border-bottom: 1px solid #e3e3e8;
+}
+.mfd-side section:last-child {
+  border-bottom: 0;
+  margin-bottom: 0;
+  padding-bottom: 0;
+}
+.mfd-head {
+  margin: 0 0 6px;
+  font-size: 12.5px;
+  font-weight: 600;
+  color: #1d1d22;
+}
+.mfd-row .mfd-head {
+  margin: 0;
+}
+.mfd-file {
+  display: grid;
+  gap: 2px;
+  line-height: 1.4;
+  color: #44444c;
+  overflow-wrap: anywhere;
+}
+.mfd-file-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  color: #1d1d22;
+}
+.mfd-file-name strong {
+  font-weight: 600;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mfd-link {
+  display: grid;
+  gap: 7px;
+  justify-items: start;
+  margin-top: 8px;
+  line-height: 1.45;
+  color: #1d1d22;
+}
+.mfd-link p,
+.mfd-about p {
+  margin: 0;
+}
+.mfd-rows {
+  display: grid;
+  gap: 5px;
+  margin-top: 8px;
+}
+.mfd-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.mfd-row > span:first-child {
+  flex: 0 0 auto;
+  min-width: 44px;
+  color: #44444c;
+}
+.mfd-size .mfd-row > span:first-child {
+  min-width: 104px;
+}
+.pw-select.mfd-select,
+.pw-input.mfd-number,
+.pw-input.mfd-name,
+.mfd-group-name .pw-input {
+  height: 24px;
+  min-height: 0;
+  padding: 0 6px;
+  font-size: 12px;
+}
+.pw-select.mfd-select {
+  width: auto;
+  min-width: 0;
+  max-width: 100%;
+}
+.pw-select.mfd-select.wide,
+.pw-input.mfd-name {
+  flex: 1 1 auto;
+  width: auto;
+  min-width: 0;
+}
+.pw-input.mfd-number {
+  width: 84px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+/* Groups. One scale with its words on top; every Detail slider below lies under it. */
+.mfd-groups-hint {
+  margin: -2px 0 6px;
+}
+.mfd-detail-line {
+  display: grid;
+  grid-template-columns: 64px minmax(0, 1fr) 46px;
+  align-items: center;
+  gap: 8px;
+  min-height: 24px;
+  color: #44444c;
+}
+.mfd-all {
+  padding-bottom: 6px;
+  border-bottom: 1px solid #e3e3e8;
+}
+.mfd-all .mfd-detail-line:first-child {
+  min-height: 16px;
+}
+.mfd-stops {
+  position: relative;
+  display: block;
+  height: 14px;
+}
+.mfd-stops > span {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  font-size: 10.5px;
+  line-height: 14px;
+  color: #62626b;
+  white-space: nowrap;
+}
+.mfd-stops > span.first {
+  left: 0 !important;
+  transform: none;
+}
+.mfd-stops > span.last {
+  left: 100% !important;
+  transform: translateX(-100%);
+}
+.mfd-slider {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: #0067c0;
+}
+.mfd-detail-value {
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: #44444c;
+  white-space: nowrap;
+}
+.mfd-groups {
+  display: grid;
+}
+.mfd-group {
+  display: grid;
+  gap: 1px;
+  padding: 6px 0 5px;
+  border-bottom: 1px solid #ececf0;
+}
+.mfd-group:last-child {
+  border-bottom: 0;
+}
+.mfd-group-top {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+}
+.mfd-group-top > input[type='checkbox'] {
+  flex: 0 0 auto;
+  margin: 0;
+}
+.mfd-group-name {
+  flex: 1 1 auto;
+  display: grid;
+  min-width: 0;
+}
+.mfd-group-name .pw-input {
+  width: 100%;
+}
+.mfd-group-name .mfd-quiet {
+  font-size: 10.5px;
+  line-height: 1.25;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.mfd-group-fold {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 11.5px;
+  color: #62626b;
+}
+.mfd-group-actions {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+.mfd-link-btn {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: #0067c0;
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+.mfd-link-btn:hover:not(:disabled) {
+  text-decoration: underline;
+}
+.mfd-link-btn:disabled {
+  color: #a1a1aa;
+  cursor: default;
+}
+.mfd-group-foot {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: 7px;
+}
+.mfd-hidden {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 12px;
+  margin-top: 7px;
+  color: #44444c;
+}
+.mfd-hidden-chain {
+  display: inline-flex;
+  gap: 5px;
+  font-size: 12px;
+}
+
+.mfd-color {
+  position: relative;
+  display: inline-flex;
+}
+.mfd-color-chip {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(17, 17, 20, 0.3);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.mfd-swatches {
+  position: absolute;
+  z-index: 3;
+  left: 0;
+  top: 22px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 7px;
+  background: #fff;
+  border: 1px solid #b9b9c2;
+  border-radius: 4px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+}
+.mfd-swatch {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid rgba(17, 17, 20, 0.25);
+  border-radius: 3px;
+  cursor: pointer;
+}
+.mfd-swatch.on {
+  outline: 2px solid #0067c0;
+  outline-offset: 1px;
+}
+.mfd-swatch-other {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: 4px;
+  font-size: 11.5px;
+  color: #44444c;
+}
+.mfd-swatch-other input {
+  width: 26px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid #b9b9c2;
+  border-radius: 3px;
+  background: transparent;
+  cursor: pointer;
+}
+
+.mfd-size {
+  display: grid;
+  gap: 5px;
+}
+.pw-check.mfd-ions {
+  margin-top: 7px;
+}
+.mfd-about {
+  display: grid;
+  gap: 6px;
+  line-height: 1.45;
+}
+.pw-check.mfd-picture-only {
+  align-items: flex-start;
+}
+.pw-check.mfd-picture-only input {
+  margin-top: 2px;
+}
+.pw-check.mfd-picture-only > span {
+  display: grid;
+  gap: 1px;
+}
+.mfd-foot-note {
+  font-size: 12px;
+  color: #62626b;
+  font-variant-numeric: tabular-nums;
+}
+
+@media (max-width: 980px) {
+  .mfd-body {
+    grid-template-columns: minmax(0, 1fr);
+    overflow: auto;
+  }
+  .mfd-stage {
+    min-height: 300px;
+  }
+  .mfd-side {
+    overflow: visible;
+    border-left: 0;
+    border-top: 1px solid #e3e3e8;
+  }
+}
+
+.mfd-window .pw-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.pw-btn.mfd-btn {
+  min-width: 0;
+}

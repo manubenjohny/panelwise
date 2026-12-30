@@ -102,6 +102,12 @@ export interface StructureSource {
   fileBytes: number;
   /** The asset with the file as it was. Absent: it was taken out of the project. */
   fileAssetId?: string;
+  /**
+   * True: only the picture is kept. The structure as it was read (the coordinates) and the file were taken out of
+   * the project on purpose, so nobody who gets the project can read them. The asset that `structureAssetId` names
+   * is then not there; the same file, linked again, brings it back. Absent: the structure is kept.
+   */
+  pictureOnly?: boolean;
   /** The ID the file gives for itself. Absent: it gives none. */
   entryId?: string;
   title?: string;

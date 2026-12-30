@@ -23,6 +23,15 @@ export function structureLicense(source: Pick<StructureSource, 'entryId' | 'lice
   return 'The file gives no ID, so the license is not known. Check it before publishing';
 }
 
+/**
+ * The sentence for a project that holds the coordinates of a structure nobody else may have: one whose file gives
+ * no ID of the Protein Data Bank. '' for a public structure. `willHold`: said before the molecule is made.
+ */
+export function privateStructureNote(source: Pick<StructureSource, 'entryId' | 'fileName'>, willHold = false): string {
+  if (isPdbId(source.entryId)) return '';
+  return `This project ${willHold ? 'will hold' : 'holds'} the atomic coordinates of ${source.fileName}. Anyone who gets the project can read them.`;
+}
+
 const listed = (items: readonly string[]): string => (items.length > 1 ? `${items.slice(0, -1).join(', ')} and ${items[items.length - 1]}` : (items[0] ?? ''));
 
 /** The chains a molecule draws: "chains A and B, chain C residues 5 to 40". */
@@ -58,8 +67,11 @@ export interface PartOrigin {
   changes: string[];
   /** `removed`: taken out on purpose. */
   originalFile: 'kept' | 'removed' | 'missing';
-  structure: 'ok' | 'missing';
+  /** `removed`: taken out on purpose with the file, the picture only is kept. */
+  structure: 'ok' | 'removed' | 'missing';
   picture: StoredState;
+  /** What to say when the project holds coordinates that nobody else may have (see `privateStructureNote`), or ''. */
+  privateNote: string;
 }
 
 /** What one part came from. With `shown`, the picture of the state that is shown is looked at. */
@@ -71,6 +83,8 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
   const moved = whatChanged(params.pieces ?? [], structureName);
   const chains = moleculeChains(params);
   const named = isPdbId(source.entryId) ? `PDB ID ${source.entryId}` : source.entryId ? `structure ${source.entryId}` : `structure file ${source.fileName}`;
+  const structure = has(params.structureAssetId) ? 'ok' : source.pictureOnly ? 'removed' : 'missing';
+  const originalFile = source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing';
   return {
     partId: part.id,
     partName: part.name,
@@ -90,9 +104,10 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
       ...(params.added ?? []).map((a) => `${a.name} added by hand, not in the structure`),
       ...(place.flipped ? ['Shown as a mirror image, which has the wrong hand'] : []),
     ],
-    originalFile: source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing',
-    structure: has(params.structureAssetId) ? 'ok' : 'missing',
+    originalFile,
+    structure,
     picture: storedDrawing(ws.assets?.find((a) => a.id === drawing.assetId)) ? 'ok' : has(drawing.assetId) ? 'damaged' : 'missing',
+    privateNote: structure === 'ok' || originalFile === 'kept' ? privateStructureNote(source) : '',
   };
 }
 

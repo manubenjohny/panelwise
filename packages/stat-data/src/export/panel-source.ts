@@ -319,8 +319,8 @@ function originLines(o: PartOrigin, who: string): PanelSourceLine[] {
     lines.push({ label, text: `${who}${text}`, ...(tone ? { tone } : {}) });
   };
   if (o.picture !== 'ok') add('Check', o.picture === 'missing' ? 'the picture is not in the project' : 'the picture is damaged and cannot be read', 'check');
-  if (o.structure !== 'ok') add('Check', 'the structure data is not in the project', 'check');
-  add('File', `${o.fileName}${o.originalFile === 'kept' ? '' : o.originalFile === 'removed' ? ' (taken out of the project)' : ' (missing from the project)'}`);
+  if (o.structure === 'missing') add('Check', 'the structure data is not in the project', 'check');
+  add('File', `${o.fileName}${o.structure === 'removed' ? ' (kept as a picture only: the structure and the file were taken out of the project)' : o.originalFile === 'kept' ? '' : o.originalFile === 'removed' ? ' (taken out of the project)' : ' (missing from the project)'}`);
   add('Structure', [o.entryId ? `ID ${o.entryId}` : 'no ID in the file', o.title, o.chains].filter(Boolean).join(', '));
   add('Read', `${count(o.read.atoms, 'atom', 'atoms')}, ${count(o.read.residues, 'residue', 'residues')}, ${count(o.read.chains, 'chain', 'chains')}`);
   add('Drawn by', `${o.method}, version ${o.version}${o.olderMethod ? ' (a newer version is there)' : ''}`);

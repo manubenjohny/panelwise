@@ -1,7 +1,7 @@
 /** An illustration with a molecule in a project file, in the checks and texts of a figure, and in every export. */
 import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
+import { gzipSync, strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
   addIllustration,
   addMolecule,
@@ -10,6 +10,8 @@ import {
   createEmptyWorkspace,
   defaultMoleculeParams,
   drawMolecule,
+  keepPictureOnly,
+  linkOriginalFile,
   readMoleculeFile,
   removeOriginalFile,
   storedDrawing,
@@ -32,6 +34,8 @@ import {
   exportSceneToPng,
   exportSceneToSvg,
   exportSceneToTiff,
+  isMoleculeFileName,
+  moleculeFileInput,
   packWorkspace,
   packWorkspaceAsync,
   panelSourceLines,
@@ -167,9 +171,11 @@ describe('where it came from', () => {
 
 describe('Check Project', () => {
   const codes = (ws: SigCurveWorkspace): string[] => checkFigure(ws, 'L').map((i) => `${i.severity} ${i.code}`).filter((c) => /molecule|panel$|source/.test(c));
-  it('has nothing to say about a complete molecule', () => expect(codes(project())).toEqual([]));
+  /** A molecule from a file with an ID of the Protein Data Bank: nothing private in it. */
+  const published = (): SigCurveWorkspace => project([{ name: 'made-up.cif', text: CIF }]);
+  it('has nothing to say about a complete molecule', () => expect(codes(published())).toEqual([]));
   it('names what is missing, removed or old', () => {
-    const ws = project();
+    const ws = published();
     expect(codes(removeOriginalFile(ws, partOf(ws).source.fileAssetId!))).toEqual(['note molecule_file_removed']);
     expect(codes(without(ws, 'file'))).toEqual(['note molecule_file_removed']);
     expect(codes(without(ws, 'structure'))).toEqual(['warning molecule_structure_missing']);
@@ -183,6 +189,78 @@ describe('Check Project', () => {
     const small = structuredClone(ws);
     small.layouts[0].panels[0].widthMm = 25;
     expect(codes(small)).toEqual(['warning outside_panel']);
+  });
+  it('says, as a note, that the project holds coordinates of a structure without a public ID', () => {
+    const ws = project();
+    expect(codes(ws)).toEqual(['note molecule_private_structure']);
+    const note = checkFigure(ws, 'L').find((i) => i.code === 'molecule_private_structure')!;
+    expect(note.message).toBe('Panel a: this project holds the atomic coordinates of made-up.pdb');
+    expect(note.detail).toBe("Anyone who gets the project can read them. If the structure is not published, use Keep the picture only in the panel's properties before you send the project to someone.");
+    // the structure alone is as readable as the file
+    expect(codes(removeOriginalFile(ws, partOf(ws).source.fileAssetId!))).toEqual(['note molecule_file_removed', 'note molecule_private_structure']);
+    expect(checkProject(ws).figures[0].failed).toBeUndefined();
+  });
+  it('reports a structure that is kept as a picture only as a plain note, not a fault', () => {
+    const ws = project();
+    const only = keepPictureOnly(ws, 'ill', partOf(ws).id);
+    expect(codes(only)).toEqual(['note molecule_picture_only']);
+    const note = checkFigure(only, 'L').find((i) => i.code === 'molecule_picture_only')!;
+    expect(note.message).toBe('Panel a: “made-up” is kept as a picture only');
+    expect(note.detail).toContain('the file made-up.pdb were taken out of this project');
+    expect(checkProject(only).figures[0].failed).toBeUndefined();
+    const text = panelSourceLines(describePanelSource(only, 'L', 'mol')!).map((l) => `${l.label}: ${l.text}`);
+    expect(text).toContain('File: made-up.pdb (kept as a picture only: the structure and the file were taken out of the project)');
+    expect(text.some((t) => t.startsWith('Check:'))).toBe(false);
+    // the deposition has no file to give
+    expect(buildDepositionPackage(only, {}, { skipTiff: true } as never).files.filter((f) => f.startsWith('data/'))).toEqual([]);
+  });
+  it('saves and reopens a picture-only molecule without its coordinates, and takes the same file back', () => {
+    const ws = project();
+    const only = keepPictureOnly(ws, 'ill', partOf(ws).id);
+    method.forbidden = true;
+    const bytes = packWorkspace(only);
+    const files = Object.keys(unzipSync(bytes));
+    expect(files.filter((f) => /structure|\.pdb/.test(f))).toEqual([]);
+    expect(strFromU8(bytes, true)).not.toContain('ATOM  ');
+    const back = safeReadProjectBytes(bytes);
+    if (!back.success) throw back.error;
+    expect([back.missingAssets, back.repairs]).toEqual([[], []]);
+    expect(partOf(back.data).source.pictureOnly).toBe(true);
+    expect(JSON.stringify(buildLayoutScene(back.data.layouts[0], back.data))).toBe(JSON.stringify(buildLayoutScene(ws.layouts[0], ws)));
+    const linked = linkOriginalFile(back.data, 'ill', partOf(ws).id, { name: 'made-up.pdb', text: pdbText(smallScene()) });
+    expect(plain(linked.illustrations)).toEqual(plain(ws.illustrations));
+  });
+});
+
+describe('a structure file as the user gives it', () => {
+  const text = pdbText(smallScene());
+  const bytes = strToU8(text);
+  it('is known by its name', () => {
+    expect(['a.pdb', 'A.PDB', 'a.ent', 'a.cif', 'a.mmcif', 'a.pdb.gz', 'a.cif.gz'].every(isMoleculeFileName)).toBe(true);
+    expect(['a.mol', 'a.sdf', 'a.gz', 'a.pdb.zip', 'pdb', 'a.txt'].some(isMoleculeFileName)).toBe(false);
+  });
+  it('is read plain or gzipped, and a gzipped file is kept as it was given', () => {
+    const plainFile = readMoleculeFile(moleculeFileInput('made-up.pdb', bytes));
+    const zipped = gzipSync(bytes);
+    const packed = readMoleculeFile(moleculeFileInput('made-up.pdb.gz', zipped));
+    expect(packed.source.read).toEqual(plainFile.source.read);
+    expect(packed.structure.id).toBe(plainFile.structure.id);
+    expect(packed.original.mimeType).toBe('application/gzip');
+    expect(packed.source.fileBytes).toBe(zipped.length);
+    expect(plainFile.source.fileBytes).toBe(bytes.length);
+    // a large file comes through whole
+    const large = pdbText(largeComplex());
+    expect(moleculeFileInput('large.pdb.gz', gzipSync(strToU8(large))).text).toBe(large);
+  });
+  it('says in plain words what is wrong with a file that cannot be unpacked or read', () => {
+    expect(() => moleculeFileInput('a.pdb', new Uint8Array(0))).toThrow('This file is empty');
+    const zipped = gzipSync(bytes);
+    expect(() => moleculeFileInput('a.pdb.gz', zipped.subarray(0, zipped.length >> 1))).toThrow('This compressed file is damaged and cannot be unpacked');
+    const broken = zipped.slice();
+    broken.fill(255, 12, 40);
+    expect(() => moleculeFileInput('a.pdb.gz', broken)).toThrow('This compressed file is damaged');
+    expect(() => moleculeFileInput('a.pdb.gz', gzipSync(new Uint8Array(0)))).toThrow('This compressed file is empty');
+    expect(() => readMoleculeFile(moleculeFileInput('notes.pdb', strToU8('These are my notes.\n')))).toThrow();
   });
 });
 

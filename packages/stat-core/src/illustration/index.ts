@@ -3,8 +3,10 @@
  *
  * For screens
  * - make: `readMoleculeFile`, `defaultMoleculeParams`, `drawMolecule` (preview), `addIllustration`, `addMolecule`
- * - change: `changeMolecule`, `changePart`, `updateMolecule`, `removePart`, `removeOriginalFile`, `linkOriginalFile`
- * - read: `findIllustration`, `moleculeStructure`, `describePart`, `describeIllustration`, `illustrationCredit`
+ * - change: `changeMolecule`, `changePart`, `changeIllustration`, `copyIllustration`, `updateMolecule`, `removePart`,
+ *   `removeOriginalFile`, `keepPictureOnly`, `linkOriginalFile`, `withoutUnshownIllustrations`
+ * - read: `findIllustration`, `moleculeStructure`, `describePart`, `describeIllustration`, `illustrationCredit`,
+ *   `privateStructureNote`
  */
 export * from './sha256.js';
 export * from './content-assets.js';

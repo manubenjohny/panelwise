@@ -9,6 +9,9 @@
  *
  * Use these and do not edit `workspace.illustrations` by hand: they keep the project's version, its assets and
  * the numbers of the parts in order.
+ *
+ * A structure nobody else has: `keepPictureOnly` takes its coordinates and its file out of the project and leaves
+ * the picture, `linkOriginalFile` puts them back from the same file. Neither draws anything.
  */
 
 import type { Illustration, IllustrationPart, MoleculePartParams, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
@@ -51,10 +54,45 @@ export function addIllustration(ws: SigCurveWorkspace, of: { id: string; name: s
   return withIllustrations(ws, [...(ws.illustrations ?? []), { id: of.id, name: of.name, widthMm: of.widthMm, heightMm: of.heightMm, nextPart: 1, parts: [] }]);
 }
 
+/** Changes the name or the page of a drawing. Its parts keep their places, counted from the left and top edge. */
+export function changeIllustration(ws: SigCurveWorkspace, id: string, change: Partial<Pick<Illustration, 'name' | 'widthMm' | 'heightMm'>>): SigCurveWorkspace {
+  const d = illustrationOf(ws, id);
+  const next = { ...d, ...change };
+  if (!(next.widthMm > 0) || !(next.heightMm > 0)) throw new Error('An illustration needs a width and a height above zero');
+  return next.name === d.name && next.widthMm === d.widthMm && next.heightMm === d.heightMm ? ws : withIllustration(ws, next);
+}
+
+/**
+ * A second drawing with the same parts, for a panel that was duplicated: each can then be changed alone. The
+ * structures, files and pictures are stored once and shared until one of the two is changed. `id` has to be new.
+ */
+export function copyIllustration(ws: SigCurveWorkspace, id: string, of: { id: string; name?: string }): SigCurveWorkspace {
+  const d = illustrationOf(ws, id);
+  if (findIllustration(ws, of.id)) throw new Error('There is already an illustration with this id');
+  const copy = JSON.parse(JSON.stringify(d)) as Illustration;
+  return withIllustrations(ws, [...ws.illustrations!, { ...copy, id: of.id, name: of.name ?? d.name }]);
+}
+
+/** The drawings that a figure panel shows. */
+function shownIllustrations(ws: SigCurveWorkspace): Set<string> {
+  return new Set(ws.layouts.flatMap((l) => l.panels.flatMap((p) => (p.content?.kind === 'illustration' ? [p.content.illustrationId] : []))));
+}
+
+/**
+ * Takes out every drawing that no figure panel shows, with the files only it used: a drawing is reached through
+ * its panel, so one without a panel would stay in the project unseen, with its structures. The same object when
+ * every drawing is shown.
+ */
+export function withoutUnshownIllustrations(ws: SigCurveWorkspace): SigCurveWorkspace {
+  if (!ws.illustrations?.length) return ws;
+  const shown = shownIllustrations(ws);
+  return ws.illustrations.filter((d) => !shown.has(d.id)).reduce((next, d) => removeIllustration(next, d.id), ws);
+}
+
 /** Takes a drawing and the files only it used out of the project. Not while a figure panel shows it. */
 export function removeIllustration(ws: SigCurveWorkspace, id: string): SigCurveWorkspace {
   const d = illustrationOf(ws, id);
-  if (ws.layouts.some((l) => l.panels.some((p) => p.content?.kind === 'illustration' && p.content.illustrationId === id))) throw new Error('This illustration is still shown in a figure');
+  if (shownIllustrations(ws).has(id)) throw new Error('This illustration is still shown in a figure');
   return withoutUnusedAssets(withIllustrations(ws, ws.illustrations!.filter((x) => x !== d)), d.parts.flatMap((p) => assetIdsOf(d, p)));
 }
 
@@ -125,14 +163,17 @@ export type MoleculeChange = Partial<Omit<MoleculePartParams, 'structureAssetId'
 /**
  * Changes the settings of a molecule; a field set to `undefined` is taken away. The picture is drawn again,
  * with the current method, only when something it depends on is different: `redrawn` tells. Changing the
- * model reads the original file again, so it needs that file.
+ * model reads the original file again, so it needs that file; a screen that has read the other model already
+ * (from a compressed file, or in a worker) gives it as `read`.
  */
-export function changeMolecule(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: MoleculeChange, drawn?: MoleculeDrawing): { workspace: SigCurveWorkspace; redrawn: boolean } {
+export function changeMolecule(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: MoleculeChange, drawn?: MoleculeDrawing, read?: MoleculeFile): { workspace: SigCurveWorkspace; redrawn: boolean } {
   const part = partOf(ws, illustrationId, partId);
   let from = ws;
   const params: MoleculePartParams = { ...part.params, ...change, structureAssetId: part.params.structureAssetId };
   if (params.model !== part.params.model) {
-    const file = readMoleculeFile(originalFile(ws, part.source), { model: params.model });
+    const file = read ?? readMoleculeFile(originalFile(ws, part.source), { model: params.model });
+    if (file.source.fileHash !== part.source.fileHash) throw new Error(`This is not the file the molecule was made from (${part.source.fileName}), or it was changed since`);
+    if (file.model.modelNumber !== params.model) throw new Error(`Model ${params.model} was not read from the file`);
     from = withContentAssets(ws, [file.structure]);
     params.structureAssetId = file.structure.id;
   }
@@ -198,17 +239,59 @@ export function removeOriginalFile(ws: SigCurveWorkspace, fileAssetId: string): 
   return withoutUnusedAssets(next, [fileAssetId]);
 }
 
+/** Every structure in the project with the record of its file: of the parts and of their conformations. */
+function structuresOf(ws: SigCurveWorkspace): { structureAssetId: string; source: StructureSource }[] {
+  return (ws.illustrations ?? []).flatMap((d) =>
+    d.parts.flatMap((p) => [{ structureAssetId: p.params.structureAssetId, source: p.source }, ...(p.params.conformations ?? []).map((c) => ({ structureAssetId: c.structureAssetId, source: c.source }))]),
+  );
+}
+
 /**
- * Puts a removed file back. It has to be the same file to the last byte. Structure data that went missing is
- * read from it again. Nothing is drawn.
+ * Keeps the picture only: takes the structure as it was read (the coordinates) and the original file out of the
+ * project, for every molecule that was made from the file of this part. The pictures and the records of the file
+ * stay and are marked `pictureOnly`, so that Check Project reports a choice and not a fault. The molecules
+ * cannot be changed until `linkOriginalFile` puts the file back. Nothing is drawn.
  */
-export function linkOriginalFile(ws: SigCurveWorkspace, illustrationId: string, partId: string, input: MoleculeFileInput): SigCurveWorkspace {
+export function keepPictureOnly(ws: SigCurveWorkspace, illustrationId: string, partId: string): SigCurveWorkspace {
+  const { fileHash } = partOf(ws, illustrationId, partId).source;
+  const all = structuresOf(ws);
+  const ids = (list: typeof all): (string | undefined)[] => list.flatMap((s) => [s.structureAssetId, s.source.fileAssetId]);
+  // the same structure can also have come from another file (a compressed copy): then it stays
+  const needed = new Set(ids(all.filter((s) => s.source.fileHash !== fileHash)));
+  const gone = new Set(ids(all.filter((s) => s.source.fileHash === fileHash)).filter((id) => id !== undefined && !needed.has(id)));
+  const marked = all.every((s) => s.source.fileHash !== fileHash || (s.source.pictureOnly && s.source.fileAssetId === undefined));
+  if (marked && !ws.assets?.some((a) => gone.has(a.id))) return ws;
+  const next = withSources(ws, (s) => {
+    if (s.fileHash !== fileHash) return s;
+    const { fileAssetId: _gone, ...rest } = s;
+    return { ...rest, pictureOnly: true };
+  });
+  return { ...next, assets: next.assets?.filter((a) => !gone.has(a.id)) };
+}
+
+/**
+ * Puts a removed file back. It has to be the same file to the last byte. Structure data that went missing, or
+ * was taken out by `keepPictureOnly`, is read from it again for every molecule made from this file, each from
+ * the model it shows. Nothing is drawn.
+ */
+export function linkOriginalFile(ws: SigCurveWorkspace, illustrationId: string, partId: string, input: MoleculeFileInput, read?: MoleculeFile): SigCurveWorkspace {
   const part = partOf(ws, illustrationId, partId);
-  const file = readMoleculeFile(input, { model: part.params.model });
+  const file = read?.model.modelNumber === part.params.model ? read : readMoleculeFile(input, { model: part.params.model });
   const { fileHash } = part.source;
   if (file.source.fileHash !== fileHash) throw new Error(`This is not the file the molecule was made from (${part.source.fileName}), or it was changed since`);
-  const linked = withSources(withContentAssets(ws, [file.original]), (s) => (s.fileHash === fileHash ? { ...s, fileAssetId: file.original.id } : s));
-  if (ws.assets?.some((a) => a.id === part.params.structureAssetId && a.data)) return linked;
-  const again = partOf(linked, illustrationId, partId);
-  return withPart(withContentAssets(linked, [file.structure]), illustrationId, { ...again, params: { ...again.params, structureAssetId: file.structure.id } });
+  let next = withSources(withContentAssets(ws, [file.original]), (s) => {
+    if (s.fileHash !== fileHash) return s;
+    const { pictureOnly: _mark, ...rest } = s;
+    return { ...rest, fileAssetId: file.original.id };
+  });
+  const models = new Map([[part.params.model, file]]);
+  for (const d of next.illustrations ?? []) {
+    for (const p of d.parts) {
+      if (p.source.fileHash !== fileHash || next.assets?.some((a) => a.id === p.params.structureAssetId && a.data)) continue;
+      let again = models.get(p.params.model);
+      if (!again) models.set(p.params.model, (again = readMoleculeFile(input, { model: p.params.model })));
+      next = withPart(withContentAssets(next, [again.structure]), d.id, { ...p, params: { ...p.params, structureAssetId: again.structure.id } });
+    }
+  }
+  return next;
 }

@@ -35,6 +35,7 @@ const StructureSourceSchema = z.object({
   fileHash: z.string(),
   fileBytes: z.number().int().nonnegative(),
   fileAssetId: Id.optional(),
+  pictureOnly: z.boolean().optional(),
   entryId: z.string().optional(),
   title: z.string().optional(),
   read: z.object({ atoms: z.number().int().nonnegative(), residues: z.number().int().nonnegative(), chains: z.number().int().nonnegative() }),
