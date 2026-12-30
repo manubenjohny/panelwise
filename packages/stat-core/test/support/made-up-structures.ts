@@ -4,7 +4,7 @@
  * Each builder returns a plain list of atoms; `pdbText` and `cifText` write the same list in the two file
  * formats, so tests read them the way a user's file is read.
  */
-import { readStructure, type StructureModel } from '../../src/structure/index.js';
+import { readStructure, secondaryStructure, type StructureModel } from '../../src/structure/index.js';
 
 type P = [number, number, number];
 
@@ -202,4 +202,107 @@ export const modelOf = (file: MadeFile | MadeAtom[]): StructureModel => readStru
 export function seeded(seed: number): () => number {
   let q = seed;
   return () => (q = (q * 16807) % 2147483647) / 2147483647;
+}
+
+// ---- for drawings ----------------------------------------------------------------------------------
+
+/** Residues at the points, one Cα each. For loops, where only the course of the chain matters. */
+function coil(points: P[], options: Placed): MadeAtom[] {
+  return atomsOf(
+    points.map((p, i) => {
+      const along = unit(add(points[Math.min(points.length - 1, i + 1)], points[Math.max(0, i - 1)], -1));
+      const side = unit(cross(along, Math.abs(along[2]) < 0.8 ? [0, 0, 1] : [1, 0, 0]));
+      const C = add(add(p, along, 1.3), side, 0.6);
+      return { N: add(add(p, along, -1.3), side, 0.5), CA: p, C, O: add(C, side, 1.2) };
+    }),
+    options,
+  );
+}
+/** Helices of the given lengths side by side on a grid `across` wide, up and down, joined by loops. Residues count from 1. */
+export function helixChain(lengths: number[], options: Placed & { at?: P; across?: number } = {}): MadeAtom[] {
+  const { at = [0, 0, 0], across = 3, ...placed } = options;
+  const out: MadeAtom[] = [];
+  let next = placed.first ?? 1;
+  let end: P | null = null;
+  lengths.forEach((n, k) => {
+    const row = Math.floor(k / across);
+    const column = row % 2 ? across - 1 - (k % across) : k % across;
+    const helix = idealHelix(n, { ...placed, at: add(at, [column * 10, row * 10, 0]), down: k % 2 === 1 });
+    const start = helix.find((a) => a.name === 'CA')!.at;
+    if (end) {
+      // an arc that bulges along the helices, with a residue every 3.8 Å or so
+      const from = end;
+      const bulge: P = [0, 0, k % 2 ? 7 : -7];
+      const [b, c] = [add(from, bulge), add(start, bulge)];
+      const on = (t: number): P => [0, 1, 2].map((i) => (1 - t) ** 3 * from[i] + 3 * (1 - t) ** 2 * t * b[i] + 3 * (1 - t) * t * t * c[i] + t ** 3 * start[i]) as P;
+      const STEPS = 400;
+      const length = [0];
+      for (let i = 1; i <= STEPS; i++) length.push(length[i - 1] + Math.hypot(...add(on(i / STEPS), on((i - 1) / STEPS), -1)));
+      const count = Math.max(2, Math.round(length[STEPS] / 3.8) - 1);
+      const evenly = (i: number): P => on(length.findIndex((l) => l >= (length[STEPS] * i) / (count + 1)) / STEPS);
+      out.push(...coil(Array.from({ length: count }, (_, i) => evenly(i + 1)), { ...placed, first: next }));
+      next += count;
+    }
+    out.push(...helix.map((a) => ({ ...a, number: a.number - (placed.first ?? 1) + next })));
+    next += n;
+    end = helix.filter((a) => a.name === 'CA').at(-1)!.at;
+  });
+  return out;
+}
+/** Four more atoms on every residue, away from the backbone, so that a residue has the size of a real one. */
+export function withSideChains(atoms: MadeAtom[]): MadeAtom[] {
+  const out: MadeAtom[] = [];
+  for (let i = 0; i < atoms.length; ) {
+    let e = i;
+    while (e < atoms.length && atoms[e].number === atoms[i].number && atoms[e].chain === atoms[i].chain) e++;
+    const residue = atoms.slice(i, e);
+    const at = (name: string): P => residue.find((a) => a.name === name)!.at;
+    const [n, ca, c] = [at('N'), at('CA'), at('C')];
+    const back = unit(add(add(ca, n, -0.5), c, -0.5));
+    const side = unit(cross(add(n, ca, -1), add(c, ca, -1)));
+    const turn = residue[0].number % 3;
+    const names = ['CB', 'CG', 'CD', turn === 0 ? 'NE' : turn === 1 ? 'OE' : 'CE'];
+    out.push(...residue.filter((a) => a.name !== 'CB'));
+    names.forEach((name, k) => out.push({ ...residue[0], name, element: name[0], at: add(add(ca, back, 1.3 * (k + 1)), side, k % 2 ? 1 : 0.4) }));
+    i = e;
+  }
+  return out;
+}
+/**
+ * A small scene for drawings: chain A, helices of 8, 14 and 24 residues with loops between them; chain B, a
+ * hairpin that lies partly behind the last helix; a stretch missing from chain A; and one ion.
+ */
+export function smallScene(): MadeFile {
+  const a = helixChain([24, 8, 14], { chain: 'A' });
+  const last = a[a.length - 1].number;
+  const b = hairpin(7, { chain: 'B' }).map((x) => ({ ...x, at: add([x.at[0], x.at[2], x.at[1]], [16, 22, -4]) }));
+  return {
+    atoms: [
+      ...withSideChains(a).filter((x) => x.number !== 28 && x.number !== 29),
+      ...withSideChains(b),
+      { chain: 'A', number: last + 10, residue: 'ZN', name: 'ZN', element: 'ZN', at: [5, 16, 6], hetero: true, ligand: true },
+    ],
+    helices: [['A', 2, 23], ['A', last - 13, last - 1]],
+    strands: [['B', 1, 7], ['B', 10, 16]],
+  };
+}
+/** Six chains of 450 residues, 2,700 in all, packed as two rows of three. */
+export function largeComplex(): MadeFile {
+  const atoms: MadeAtom[] = [];
+  const helices: NonNullable<MadeFile['helices']> = [];
+  'ABCDEF'.split('').forEach((chain, k) => {
+    const lengths = Array.from({ length: 20 }, (_, i) => 14 + ((i * 7 + k * 5) % 17));
+    const made = helixChain(lengths, { chain, across: 4, at: [(k % 3) * 38, Math.floor(k / 3) * 44, (k % 2) * 12] }).filter((a) => a.number <= 450);
+    atoms.push(...withSideChains(made));
+    // the records of the file, worked out here so that reading it is all that a test has to do
+    const letters = secondaryStructure(modelOf(made), 'geometry').fold;
+    for (let i = 0, start = -1; i <= letters.length; i++) {
+      if (letters[i] === 'H' && start < 0) start = i;
+      else if (letters[i] !== 'H' && start >= 0) {
+        helices.push([chain, start + 1, i]);
+        start = -1;
+      }
+    }
+  });
+  return { atoms, helices };
 }

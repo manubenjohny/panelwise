@@ -6,6 +6,7 @@
  *     const view = orientView(model, { upright: true });       // file frame → eye
  *     const screen = projectStructure(model, view);            // u, v, w per atom, Å
  *     const frame = pageFrame(0.4, 40, 40, screenBounds(model, screen)!); // Å → mm
+ *     const { drawing } = drawStructure(model, view, { size: { widthMm: 85 }, groups }); // flat vector art, mm
  *
  * The model itself is described in `model.ts`.
  */
@@ -21,3 +22,4 @@ export * from './membrane.js';
 export * from './match.js';
 export * from './pieces.js';
 export * from './pick.js';
+export * from './draw.js';
