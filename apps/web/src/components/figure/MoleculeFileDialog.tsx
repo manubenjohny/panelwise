@@ -105,6 +105,8 @@ export interface MoleculeFileDialogProps {
   editing?: { workspace: SigCurveWorkspace; illustrationId: string; partId: string };
   /** A file to start from (dropped on the figure). */
   seed?: File;
+  /** The words on the button that makes a new molecule. Default: "Add panel". */
+  addLabel?: string;
   onCancel: () => void;
   onCreate: (made: NewMolecule) => void;
   onApply: (edit: MoleculeEdit) => void;
@@ -235,7 +237,7 @@ function ColorChip({ color, label, onChange, testId }: { color: string; label: s
   );
 }
 
-export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, onApply }: MoleculeFileDialogProps) {
+export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel', onCancel, onCreate, onApply }: MoleculeFileDialogProps) {
   // The dialog is modal: the project it was opened on is the one it works with until it closes.
   const [editing] = useState(given);
   const part = useMemo(() => {
@@ -1186,7 +1188,7 @@ export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, o
               Cancel
             </button>
             <button type="button" className="pw-btn pw-btn-primary" data-testid="molecule-done" disabled={!params || !loaded || needsFile || finishing || busy === 'reading' || Boolean(drawError) || unchanged} onClick={done}>
-              {finishing ? 'Drawing…' : editing ? 'Update' : 'Add panel'}
+              {finishing ? 'Drawing…' : editing ? 'Update' : addLabel}
             </button>
           </div>
         </div>

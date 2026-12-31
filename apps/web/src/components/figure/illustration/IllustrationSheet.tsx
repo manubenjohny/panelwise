@@ -1,0 +1,156 @@
+/**
+ * The sheet of the drawing page: the drawing at the size of its page times the zoom, and over it what shows
+ * the selection (boxes, handles, the ring of a snap).
+ *
+ * The drawing comes from the same scene the figure uses. Each picture of a molecule is a layer of its own,
+ * written once for a drawing and a size and only moved afterward; the other parts are drawn anew each time.
+ */
+import { useMemo, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
+import {
+  buildIllustrationPanelScene,
+  partCorners,
+  renderSceneToSvg,
+  type figureTypography,
+  type Illustration,
+  type PartPlace,
+  type SceneNode,
+  type SceneVectorNode,
+  type SigCurveWorkspace,
+} from '@sigcurve/stat-core';
+import { Drawing } from '../../Drawing';
+import { canTurn, handlePoint, leaderEnd, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type HandleId, type Point2 } from '../../../store/illustrationPage';
+
+/** A handle of the selected part that the mouse went down on. */
+export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' };
+
+/** What is shown only while the mouse is down. Points are mm on the page. */
+export interface SheetExtras {
+  /** What the dragged part would attach to: a ring there, and words beside the pointer. */
+  snap?: { point: Point2; text: string; pointer: Point2 } | null;
+  /** The box a molecule will have, while one of its handles is dragged. */
+  box?: [Point2, Point2, Point2, Point2] | null;
+  /** A line or an arrow that is being drawn. */
+  line?: [Point2, Point2] | null;
+  /** A molecule that is being turned: its picture is turned on the screen until the mouse is let go. */
+  turning?: { partId: string; byDeg: number; place: PartPlace } | null;
+}
+
+export interface IllustrationSheetProps {
+  workspace: Pick<SigCurveWorkspace, 'assets'>;
+  illustration: Illustration;
+  typography: ReturnType<typeof figureTypography>;
+  /** Screen pixels for one mm of the page. */
+  pxPerMm: number;
+  selection: readonly string[];
+  extras: SheetExtras;
+  sheetRef: Ref<HTMLDivElement>;
+  onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
+}
+
+const SVG = { xmlDeclaration: false, pretty: false } as const;
+
+/** The picture of a molecule as SVG text, kept for as long as its drawing lives. */
+const written = new WeakMap<object, Map<string, string>>();
+function pictureMarkup(node: SceneVectorNode, font: string | undefined): string {
+  let byKey = written.get(node.drawing);
+  if (!byKey) written.set(node.drawing, (byKey = new Map()));
+  const key = `${node.id ?? ''}|${node.width}|${node.height}|${font ?? ''}`;
+  let markup = byKey.get(key);
+  if (markup === undefined) {
+    const { opacity: _onTheLayer, ...rest } = node;
+    markup = renderSceneToSvg({ widthMm: node.width, heightMm: node.height, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'picture', nodes: [{ ...rest, x: 0, y: 0 }] }] }, SVG);
+    byKey.set(key, markup);
+  }
+  return markup;
+}
+
+function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heightMm: number; font: string | undefined; nodes: SceneNode[] }) {
+  const markup = useMemo(() => renderSceneToSvg({ widthMm, heightMm, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'parts', nodes }] }, SVG), [widthMm, heightMm, font, nodes]);
+  return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
+}
+
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, sheetRef, onGrab }: IllustrationSheetProps) {
+  const { assets } = workspace;
+  const doc = useMemo(
+    () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
+    [assets, illustration, typography],
+  );
+  const empty = illustration.parts.length === 0;
+  const layers = useMemo(() => (empty ? [] : sheetLayers(doc)), [doc, empty]);
+  const px = (p: Readonly<Point2>): Point2 => [p[0] * pxPerMm, p[1] * pxPerMm];
+  const [width, height] = [illustration.widthMm * pxPerMm, illustration.heightMm * pxPerMm];
+  const paper = typography.backgroundColor && /^#[0-9a-f]{6}$/i.test(typography.backgroundColor) ? typography.backgroundColor : '#ffffff';
+
+  const chosen = illustration.parts.filter((p) => selection.includes(p.id) && !p.hidden);
+  const turning = extras.turning ?? null;
+  const single = chosen.length === 1 && !turning && !extras.box ? chosen[0] : null;
+  const points = single ? pointsOnPage(single) : null;
+  const stem = single && canTurn(single) ? turnHandle(single, 20 / pxPerMm) : null;
+  const end = single ? leaderEnd(single) : null;
+  const grab = (g: HandleGrab) => (e: ReactPointerEvent) => onGrab(g, e);
+
+  return (
+    <div className="ilp-sheet" ref={sheetRef} data-testid="drawing-sheet" style={{ width, height, background: paper }}>
+      {layers.map((layer) => {
+        if (layer.kind === 'drawn') return <DrawnLayer key={layer.key} widthMm={doc.widthMm} heightMm={doc.heightMm} font={doc.defaultFontFamily} nodes={layer.nodes} />;
+        const n = layer.node;
+        const by = turning && turning.partId === layer.partId ? turning.byDeg : 0;
+        return (
+          <Drawing
+            key={layer.key}
+            className="ilp-layer ilp-picture"
+            data-part={layer.partId}
+            markup={pictureMarkup(n, doc.defaultFontFamily)}
+            style={{ left: n.x * pxPerMm, top: n.y * pxPerMm, width: n.width * pxPerMm, height: n.height * pxPerMm, opacity: n.opacity, transform: by ? `rotate(${by}deg)` : undefined }}
+          />
+        );
+      })}
+      {empty && (
+        <div className="ilp-empty" data-testid="drawing-empty-hint">
+          Pick a tool on the left, then click on the page
+        </div>
+      )}
+      <svg className="ilp-overlay" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">
+        {chosen.map((part) => {
+          const corners = partCorners(part, turning && turning.partId === part.id ? turning.place : part.place).map(px);
+          return <polygon key={part.id} className="ilp-chosen" data-testid={`drawing-selected-${part.id}`} points={corners.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ')} />;
+        })}
+        {extras.box && <polygon className="ilp-chosen ilp-ghost" data-testid="drawing-resize-box" points={extras.box.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
+        {extras.line && <line className="ilp-rubber" x1={px(extras.line[0])[0]} y1={px(extras.line[0])[1]} x2={px(extras.line[1])[0]} y2={px(extras.line[1])[1]} />}
+        {single && stem && (
+          <>
+            <line className="ilp-stem" x1={px(stem.foot)[0]} y1={px(stem.foot)[1]} x2={px(stem.knob)[0]} y2={px(stem.knob)[1]} />
+            <circle className="ilp-handle ilp-turn" data-testid="drawing-handle-turn" cx={px(stem.knob)[0]} cy={px(stem.knob)[1]} r={4.5} onPointerDown={grab({ kind: 'turn' })}>
+              <title>Turn. With Shift: in steps of 15 degrees</title>
+            </circle>
+          </>
+        )}
+        {single &&
+          resizeHandles(single).map((h) => {
+            const [x, y] = px(handlePoint(single, h));
+            return <rect key={h} className={`ilp-handle ilp-grip-${h}`} data-testid={`drawing-handle-${h}`} x={x - 4} y={y - 4} width={8} height={8} onPointerDown={grab({ kind: 'resize', handle: h })} />;
+          })}
+        {single &&
+          points?.map((p, i) => {
+            const [x, y] = px(p);
+            return (
+              <rect key={i} className="ilp-handle ilp-point" data-testid={`drawing-point-${i}`} x={x - 3.5} y={y - 3.5} width={7} height={7} onPointerDown={grab({ kind: 'point', index: i })}>
+                <title>Drag to move this point. With Alt, a click takes it away</title>
+              </rect>
+            );
+          })}
+        {single && end && (
+          <circle className="ilp-handle ilp-leader" data-testid="drawing-leader-end" cx={px(end)[0]} cy={px(end)[1]} r={4} onPointerDown={grab({ kind: 'leader' })}>
+            <title>Drag onto a part to point at it</title>
+          </circle>
+        )}
+        {extras.snap && <circle className="ilp-snap-ring" data-testid="drawing-snap-ring" cx={px(extras.snap.point)[0]} cy={px(extras.snap.point)[1]} r={7} />}
+      </svg>
+      {extras.snap && (
+        <div className="ilp-snap-hint" data-testid="drawing-snap-hint" style={{ left: px(extras.snap.pointer)[0] + 14, top: px(extras.snap.pointer)[1] + 16 }}>
+          {extras.snap.text}
+        </div>
+      )}
+    </div>
+  );
+}

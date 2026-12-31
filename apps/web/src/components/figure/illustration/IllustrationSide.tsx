@@ -1,0 +1,734 @@
+/**
+ * The side panel of the drawing page: the settings of the selected part, what several selected parts can do
+ * together, and the list of all parts from front to back.
+ *
+ * Every change is one step that can be undone. Numbers and text are stored on Enter or when their field is
+ * left, not at every key.
+ */
+import { useRef, useState } from 'react';
+import {
+  addMoleculeSite,
+  alignParts,
+  ARROW_LINE_PT,
+  attachPart,
+  changeDrawnPart,
+  findIllustration,
+  LABEL_SIZE_PT,
+  MEMBRANE_COLOR,
+  orderPart,
+  parseResidueList,
+  removeMoleculeSite,
+  SHAPE_FILL,
+  SHAPE_LINE_PT,
+  sitInMembrane,
+  suggestedMembraneBand,
+  type AlignHow,
+  type ArrowEnd,
+  type DrawnPartChange,
+  type Illustration,
+  type IllustrationPart,
+  type PartPlace,
+  type SigCurveWorkspace,
+} from '@sigcurve/stat-core';
+import { Icon } from '../../UI';
+import { mm3 } from '../../../store/moleculePanel';
+import {
+  attachmentText,
+  canFlip,
+  canTurn,
+  CLOUD_AREA,
+  ION_CHOICES,
+  isCloud,
+  kindName,
+  leaderEnd,
+  membraneOf,
+  MOST_IONS,
+  placeTurned,
+  residueListText,
+  round3,
+  sitesOf,
+  sitsTurnedOver,
+} from '../../../store/illustrationPage';
+import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
+import { StepIcon } from './icons';
+
+type Change = (op: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string) => boolean;
+/**
+ * A change to a part: the settings themselves, or worked out from the part as the project has it when the
+ * change is made. What the panel shows can be a moment behind (a text that is still being typed is shown
+ * and not stored), so a change that builds on what is there asks for the part.
+ */
+type Patch = DrawnPartChange | ((now: IllustrationPart) => DrawnPartChange | null);
+const stored = (ws: SigCurveWorkspace, illustrationId: string, partId: string): IllustrationPart | undefined => findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+
+export interface IllustrationSideProps {
+  /** The drawing as it is shown. */
+  illustration: Illustration;
+  selection: readonly string[];
+  /** The ink of the figure: the color of text and lines that have none of their own. */
+  ink: string;
+  onSelect: (ids: string[]) => void;
+  apply: Change;
+  /** Shows a change without storing it (text while it is typed); null ends that. */
+  show: (op: ((ws: SigCurveWorkspace) => SigCurveWorkspace) | null) => void;
+  onDuplicate: () => void;
+  onDelete: () => void;
+  onEditMolecule: (partId: string) => void;
+  /** The label whose next click on the page says what it points at. */
+  pointing: string | null;
+  onPointAt: (labelId: string | null) => void;
+  /** A label whose text field gets the cursor. */
+  focusText: { partId: string; n: number } | null;
+}
+
+const ORDER: ReadonlyArray<{ to: 'front' | 'forward' | 'backward' | 'back'; label: string; title: string }> = [
+  { to: 'front', label: 'To front', title: 'On top of all other parts' },
+  { to: 'forward', label: 'Forward', title: 'One step toward the front (Ctrl+])' },
+  { to: 'backward', label: 'Backward', title: 'One step toward the back (Ctrl+[)' },
+  { to: 'back', label: 'To back', title: 'Behind all other parts' },
+];
+const ALIGN: ReadonlyArray<{ how: AlignHow; label: string; title: string }> = [
+  { how: 'left', label: 'Left', title: 'Left edges in line' },
+  { how: 'center', label: 'Center', title: 'Middles in line, one above the other' },
+  { how: 'right', label: 'Right', title: 'Right edges in line' },
+  { how: 'top', label: 'Top', title: 'Top edges in line' },
+  { how: 'middle', label: 'Middle', title: 'Middles in line, side by side' },
+  { how: 'bottom', label: 'Bottom', title: 'Bottom edges in line' },
+];
+const ENDS: ReadonlyArray<{ id: ArrowEnd; label: string }> = [
+  { id: 'none', label: 'None' },
+  { id: 'arrow', label: 'Arrow' },
+  { id: 'bar', label: 'Bar' },
+  { id: 'dot', label: 'Dot' },
+];
+
+export function IllustrationSide(props: IllustrationSideProps) {
+  const { illustration, selection, onSelect, apply, onDuplicate, onDelete } = props;
+  const chosen = illustration.parts.filter((p) => selection.includes(p.id));
+  return (
+    <aside className="ilp-side" data-testid="drawing-side" aria-label="Settings of the selected part">
+      {chosen.length === 1 && <OnePart key={chosen[0].id} {...props} part={chosen[0]} />}
+      {chosen.length > 1 && (
+        <Section title={`${chosen.length} parts`} testId="drawing-several">
+          <div className="ilp-note">Align</div>
+          <div className="ilp-buttons ilp-buttons-3">
+            {ALIGN.map((a) => (
+              <button key={a.how} type="button" className="sc-btn sc-btn-sm" title={a.title} data-testid={`drawing-align-${a.how}`} onClick={() => apply((ws) => alignParts(ws, illustration.id, chosen.map((p) => p.id), a.how), `Aligned ${chosen.length} parts`)}>
+                {a.label}
+              </button>
+            ))}
+          </div>
+          <div className="ilp-buttons">
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-duplicate" title="A second one of each, a little to the right and down (Ctrl+D)" onClick={onDuplicate}>
+              Duplicate
+            </button>
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-delete" title="Delete (Del)" onClick={onDelete}>
+              Delete
+            </button>
+          </div>
+        </Section>
+      )}
+      <PartsList illustration={illustration} selection={selection} onSelect={onSelect} apply={apply} />
+    </aside>
+  );
+}
+
+// ---- one part ------------------------------------------------------------------------------------------
+
+function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
+  const { illustration, part, apply, onDuplicate, onDelete } = props;
+  const id = illustration.id;
+  const change = (c: Patch, summary = `Changed ${part.name}`): boolean =>
+    apply((ws) => {
+      const now = stored(ws, id, part.id);
+      const patch = now && (typeof c === 'function' ? c(now) : c);
+      return patch ? changeDrawnPart(ws, id, part.id, patch) : ws;
+    }, summary);
+  const flipped = (place: PartPlace, on: boolean): PartPlace => {
+    const { flipped: _was, ...rest } = place;
+    return on ? { ...rest, flipped: true } : rest;
+  };
+  return (
+    <>
+      <Section title={kindName(part)} testId="drawing-part-fields">
+        <Row label="Name">
+          <TextField value={part.name} ariaLabel="Name of the part" testId="drawing-field-name" onCommit={(v) => v.trim() && change({ name: v.trim() }, `Renamed ${part.name}`)} />
+        </Row>
+        <Row label="X">
+          <NumField value={part.place.xMm} unit="mm" ariaLabel="From the left edge of the page to the middle of the part, mm" testId="drawing-x" onCommit={(v) => change((now) => ({ place: { ...now.place, xMm: round3(v) } }), `Moved ${part.name}`)} />
+        </Row>
+        <Row label="Y">
+          <NumField value={part.place.yMm} unit="mm" ariaLabel="From the top edge of the page to the middle of the part, mm" testId="drawing-y" onCommit={(v) => change((now) => ({ place: { ...now.place, yMm: round3(v) } }), `Moved ${part.name}`)} />
+        </Row>
+        {canTurn(part) && (
+          <Row label="Turn">
+            <NumField value={part.place.turnDeg ?? 0} tidy decimals={1} unit="°" ariaLabel="Turn, degrees clockwise" testId="drawing-turn" onCommit={(v) => change((now) => ({ place: placeTurned(now.place, v) }), `Turned ${part.name}`)} />
+          </Row>
+        )}
+        {canFlip(part) && <Check checked={part.place.flipped === true} label="Flip" title="Mirrored left to right" testId="drawing-flip" onChange={(v) => change((now) => ({ place: flipped(now.place, v) }), `Flipped ${part.name}`)} />}
+        <Row label="Opacity">
+          <NumField value={Math.round((part.style?.opacity ?? 1) * 100)} tidy decimals={0} min={5} max={100} unit="%" ariaLabel="Opacity, percent" testId="drawing-opacity" onCommit={(v) => change({ style: { opacity: v >= 100 ? undefined : v / 100 } })} />
+        </Row>
+        <div className="ilp-buttons ilp-buttons-4">
+          {ORDER.map((o) => (
+            <button key={o.to} type="button" className="sc-btn sc-btn-sm" title={o.title} data-testid={`drawing-order-${o.to}`} onClick={() => apply((ws) => orderPart(ws, id, part.id, o.to), `Moved ${part.name} ${o.label.toLowerCase()}`)}>
+              {o.label}
+            </button>
+          ))}
+        </div>
+        <div className="ilp-buttons">
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-duplicate" title="A second one, a little to the right and down (Ctrl+D)" onClick={onDuplicate}>
+            Duplicate
+          </button>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-delete" title="Delete (Del)" onClick={onDelete}>
+            Delete
+          </button>
+        </div>
+      </Section>
+      <KindFields {...props} change={change} />
+      <Attached {...props} />
+    </>
+  );
+}
+
+type KindProps = IllustrationSideProps & { part: IllustrationPart; change: (c: Patch, summary?: string) => boolean };
+
+function KindFields(props: KindProps) {
+  const { part, change, ink, illustration, apply, show, pointing, onPointAt, focusText, onEditMolecule } = props;
+  const id = illustration.id;
+  const style = part.style;
+  const line = (weight: number) => (
+    <>
+      <Row label="Line weight">
+        <NumField value={style?.strokeWidthPt ?? weight} tidy decimals={2} min={0.05} max={20} unit="pt" ariaLabel="Line weight, points" testId="drawing-weight" onCommit={(v) => change({ style: { strokeWidthPt: v === weight ? undefined : v } })} />
+      </Row>
+      <Check checked={style?.dashed === true} label="Dashed" testId="drawing-dashed" onChange={(v) => change({ style: { dashed: v || undefined } })} />
+    </>
+  );
+
+  if (part.type === 'shape') {
+    const p = part.params;
+    const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.closed === true;
+    return (
+      <Section title="Shape" testId="drawing-kind-shape">
+        {(p.shape === 'rect' || p.shape === 'ellipse') && (
+          <>
+            <Row label="Width">
+              <NumField value={p.widthMm} min={0.1} max={2000} unit="mm" ariaLabel="Width, mm" testId="drawing-width" onCommit={(v) => change({ params: { widthMm: round3(v) } }, `Resized ${part.name}`)} />
+            </Row>
+            <Row label="Height">
+              <NumField value={p.heightMm} min={0.1} max={2000} unit="mm" ariaLabel="Height, mm" testId="drawing-height" onCommit={(v) => change({ params: { heightMm: round3(v) } }, `Resized ${part.name}`)} />
+            </Row>
+          </>
+        )}
+        {p.shape === 'rect' && (
+          <Row label="Corner radius">
+            <NumField value={p.cornerMm ?? 0} min={0} max={1000} unit="mm" ariaLabel="Corner radius, mm" testId="drawing-corner" onCommit={(v) => change({ params: { cornerMm: v > 0 ? round3(v) : undefined } })} />
+          </Row>
+        )}
+        {(p.shape === 'line' || p.shape === 'curve') && <Check checked={p.closed === true} label="Closed" title="The last point is joined to the first" testId="drawing-closed" onChange={(v) => change({ params: { closed: v || undefined } })} />}
+        {closed && (
+          <Row label="Fill color">
+            <ColorField value={style?.fill} none fallback={SHAPE_FILL} ariaLabel="Fill color" testId="drawing-fill" onCommit={(v) => change({ style: { fill: v } })} />
+          </Row>
+        )}
+        <Row label="Line color">
+          <ColorField value={style?.stroke} none={closed} fallback={ink} ariaLabel="Line color" testId="drawing-stroke" onCommit={(v) => change({ style: { stroke: v } })} />
+        </Row>
+        {line(SHAPE_LINE_PT)}
+        {(p.shape === 'line' || p.shape === 'curve') && <div className="ilp-note">Double-click the line to add a point. With Alt, a click on a point takes it away.</div>}
+      </Section>
+    );
+  }
+
+  if (part.type === 'label') {
+    const p = part.params;
+    const size = p.sizePt ?? LABEL_SIZE_PT;
+    const sites = sitesOf(illustration);
+    const setText = (v: string) => {
+      const text = v.trim();
+      if (!text) return;
+      change((now) => {
+        if (now.type !== 'label') return null;
+        // a label that was never named goes by its text in the list of parts
+        const named = now.name !== 'Label' && now.name !== now.params.text.trim().slice(0, 40);
+        return { params: { text: v }, ...(named ? {} : { name: text.slice(0, 40) }) };
+      }, `Changed the text of ${part.name}`);
+    };
+    return (
+      <Section title="Text" testId="drawing-kind-label">
+        <Row label="Text">
+          <TextField
+            value={p.text}
+            ariaLabel="Text of the label"
+            testId="drawing-label-text"
+            focus={focusText?.partId === part.id ? focusText.n : undefined}
+            onLive={(v) => show(v === null ? null : (ws) => changeDrawnPart(ws, id, part.id, { params: { text: v } }))}
+            onCommit={setText}
+          />
+        </Row>
+        <Row label="Size">
+          <NumField value={size} tidy decimals={2} min={1} max={200} unit="pt" ariaLabel="Text size, points" testId="drawing-label-size" onCommit={(v) => change({ params: { sizePt: v === LABEL_SIZE_PT ? undefined : v } })} />
+        </Row>
+        {size < 5 && (
+          <div className="ilp-note" data-testid="drawing-label-size-note">
+            Journals ask for at least 5 pt
+          </div>
+        )}
+        <div className="ilp-checks">
+          <Check checked={p.bold === true} label="Bold" testId="drawing-label-bold" onChange={(v) => change({ params: { bold: v || undefined } })} />
+          <Check checked={p.italic === true} label="Italic" testId="drawing-label-italic" onChange={(v) => change({ params: { italic: v || undefined } })} />
+        </div>
+        <Row label="Align">
+          <Choice
+            value={p.align ?? 'center'}
+            ariaLabel="Which side of the text is at its place"
+            testId="drawing-label-align"
+            options={[
+              { id: 'left', label: 'Left' },
+              { id: 'center', label: 'Center' },
+              { id: 'right', label: 'Right' },
+            ]}
+            onChange={(v) => change({ params: { align: v === 'center' ? undefined : v } })}
+          />
+        </Row>
+        <Row label="Color">
+          <ColorField value={p.color} fallback={ink} ariaLabel="Color of the text" testId="drawing-label-color" onCommit={(v) => change({ params: { color: v } })} />
+        </Row>
+        <Check
+          checked={p.leader === true}
+          label="Leader line"
+          title="A thin line from the text to what it names"
+          testId="drawing-label-leader"
+          onChange={(v) => change((now) => (now.type !== 'label' ? null : { params: v ? { leader: true, ...(now.attach || now.params.leaderTo ? {} : { leaderTo: [6, 6] }) } : { leader: undefined } }))}
+        />
+        <button type="button" className={`sc-btn sc-btn-sm${pointing === part.id ? ' sc-btn-active' : ''}`} aria-pressed={pointing === part.id} data-testid="drawing-label-point" title="Then click on the page: the label points at the part there, and follows it" onClick={() => onPointAt(pointing === part.id ? null : part.id)}>
+          Point at…
+        </button>
+        {pointing === part.id && <div className="ilp-note">Click on the part this label names. Esc leaves it as it is.</div>}
+        {sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }), `Pointed ${part.name} at a site`)} />}
+      </Section>
+    );
+  }
+
+  if (part.type === 'arrow') {
+    const p = part.params;
+    return (
+      <Section title="Arrow" testId="drawing-kind-arrow">
+        <Row label="End">
+          <SelectField value={p.head} options={ENDS} ariaLabel="What is at the end of the line" testId="drawing-arrow-head" onChange={(v) => change({ params: { head: v } })} />
+        </Row>
+        <Row label="Start">
+          <SelectField value={p.tail ?? 'none'} options={ENDS} ariaLabel="What is at the start of the line" testId="drawing-arrow-tail" onChange={(v) => change({ params: { tail: v === 'none' ? undefined : v } })} />
+        </Row>
+        <Check checked={p.curved === true} label="Curved" title="Smooth through its points" testId="drawing-arrow-curved" onChange={(v) => change({ params: { curved: v || undefined } })} />
+        <Row label="Color">
+          <ColorField value={style?.stroke} fallback={ink} ariaLabel="Color of the arrow" testId="drawing-stroke" onCommit={(v) => change({ style: { stroke: v } })} />
+        </Row>
+        {line(ARROW_LINE_PT)}
+        <div className="ilp-note">Drag an end onto a part to attach it there. Double-click the line to add a point.</div>
+      </Section>
+    );
+  }
+
+  if (part.type === 'ion') {
+    const p = part.params;
+    const cloud = isCloud(part);
+    const sites = sitesOf(illustration);
+    const area = p.spreadMm ?? CLOUD_AREA;
+    const setCount = (v: number) => {
+      const count = Math.max(1, Math.min(MOST_IONS, Math.round(v)));
+      change(
+        (now) => {
+          if (now.type !== 'ion' || count === (now.params.count ?? 1)) return null;
+          // one ion is an ion again: it has no area and no arrangement
+          if (count === 1) return { params: { count: undefined, spreadMm: undefined, seed: undefined } };
+          return { params: { count, spreadMm: now.params.spreadMm ?? CLOUD_AREA, seed: now.params.seed ?? 1 } };
+        },
+        count === 1 ? `Made ${part.name} one ion` : `Changed the number of ions of ${part.name}`,
+      );
+    };
+    const setArea = (width: number | null, height: number | null) =>
+      change((now) => {
+        if (now.type !== 'ion') return null;
+        const was = now.params.spreadMm ?? CLOUD_AREA;
+        return { params: { spreadMm: [width ?? was[0], height ?? was[1]] } };
+      }, `Resized ${part.name}`);
+    const choose = (c: (typeof ION_CHOICES)[number]) =>
+      change((now) => {
+        // an ion that was never named goes by what it is
+        const plain = /^Ions?$/.test(now.name) || ION_CHOICES.some((other) => other.label === now.name);
+        return { params: { label: c.label, color: c.color }, ...(plain ? { name: c.label } : {}) };
+      });
+    return (
+      <Section title={cloud ? 'Ions' : 'Ion'} testId="drawing-kind-ion">
+        <div className="ilp-buttons ilp-buttons-6">
+          {ION_CHOICES.map((c) => (
+            <button key={c.id} type="button" className="sc-btn sc-btn-sm" data-testid={`drawing-ion-choice-${c.id}`} title={`${c.label}, in its color`} onClick={() => choose(c)}>
+              {c.label}
+            </button>
+          ))}
+        </div>
+        <Row label="Count" title="More than one makes a cloud: that many ions spread over an area">
+          <NumField value={p.count ?? 1} tidy decimals={0} min={1} max={MOST_IONS} ariaLabel={`Number of ions, 1 to ${MOST_IONS}`} testId="drawing-ion-count" onCommit={setCount} />
+        </Row>
+        {cloud && (
+          <>
+            <Row label="Area width">
+              <NumField value={area[0]} min={1} max={2000} unit="mm" ariaLabel="Width of the area, mm" testId="drawing-ion-area-width" onCommit={(v) => setArea(round3(v), null)} />
+            </Row>
+            <Row label="Area height">
+              <NumField value={area[1]} min={1} max={2000} unit="mm" ariaLabel="Height of the area, mm" testId="drawing-ion-area-height" onCommit={(v) => setArea(null, round3(v))} />
+            </Row>
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-ion-shuffle" title="Another arrangement of the same ions" onClick={() => change((now) => (now.type !== 'ion' ? null : { params: { seed: Math.floor(now.params.seed ?? 1) + 1 } }), `Shuffled ${part.name}`)}>
+              Shuffle
+            </button>
+          </>
+        )}
+        <Row label="Radius">
+          <NumField value={p.radiusMm} min={0.1} max={100} unit="mm" ariaLabel="Radius of an ion, mm" testId="drawing-ion-radius" onCommit={(v) => change({ params: { radiusMm: round3(v) } })} />
+        </Row>
+        <Row label="Color">
+          <ColorField value={p.color} hasDefault={false} ariaLabel="Color of the ion" testId="drawing-ion-color" onCommit={(v) => v && v !== 'none' && change({ params: { color: v } })} />
+        </Row>
+        {!cloud && (
+          <Row label="Name" title="Written to the right of the ion">
+            <TextField value={p.label ?? ''} ariaLabel="Name written beside the ion" placeholder="none" testId="drawing-ion-name" onCommit={(v) => change({ params: { label: v.trim() ? v : undefined } })} />
+          </Row>
+        )}
+        {!cloud && sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }, { onto: true }), `Put ${part.name} on a site`)} />}
+      </Section>
+    );
+  }
+
+  if (part.type === 'marker') {
+    const p = part.params;
+    const sites = sitesOf(illustration);
+    return (
+      <Section title="Marker" testId="drawing-kind-marker">
+        <Row label="Mark">
+          <SelectField
+            value={p.mark}
+            ariaLabel="The mark"
+            testId="drawing-marker-mark"
+            options={[
+              { id: 'dot', label: 'Dot' },
+              { id: 'ring', label: 'Ring' },
+              { id: 'star', label: 'Star' },
+              { id: 'triangle', label: 'Triangle' },
+            ]}
+            onChange={(v) => change({ params: { mark: v } })}
+          />
+        </Row>
+        <Row label="Size">
+          <NumField value={p.sizeMm} min={0.2} max={100} unit="mm" ariaLabel="Size, mm" testId="drawing-marker-size" onCommit={(v) => change({ params: { sizeMm: round3(v) } })} />
+        </Row>
+        <Row label="Color">
+          <ColorField value={p.color} hasDefault={false} ariaLabel="Color of the marker" testId="drawing-marker-color" onCommit={(v) => v && v !== 'none' && change({ params: { color: v } })} />
+        </Row>
+        {sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }, { onto: true }), `Put ${part.name} on a site`)} />}
+      </Section>
+    );
+  }
+
+  if (part.type === 'membrane') {
+    const p = part.params;
+    const sheet = p.form === 'sheet';
+    const enough = (p.points?.length ?? 0) > 2;
+    const closed = !sheet || (p.closed === true && enough);
+    return (
+      <Section title="Membrane" testId="drawing-kind-membrane">
+        <Row label="Draw as">
+          <SelectField
+            value={p.draw}
+            ariaLabel="How the membrane is drawn"
+            testId="drawing-membrane-draw"
+            options={[
+              { id: 'lipids', label: 'Lipids' },
+              { id: 'band', label: 'Band' },
+              { id: 'line', label: 'Line' },
+            ]}
+            onChange={(v) => change({ params: { draw: v } })}
+          />
+        </Row>
+        <Row label="Thickness">
+          <NumField value={p.thicknessMm} min={0.2} max={50} unit="mm" ariaLabel="Thickness from head to head, mm" testId="drawing-membrane-thickness" onCommit={(v) => change({ params: { thicknessMm: round3(v) } })} />
+        </Row>
+        {!sheet && (
+          <>
+            <Row label="Width">
+              <NumField value={p.widthMm ?? 20} min={1} max={2000} unit="mm" ariaLabel="Width, mm" testId="drawing-width" onCommit={(v) => change({ params: { widthMm: round3(v) } }, `Resized ${part.name}`)} />
+            </Row>
+            <Row label="Height">
+              <NumField value={p.heightMm ?? 20} min={1} max={2000} unit="mm" ariaLabel="Height, mm" testId="drawing-height" onCommit={(v) => change({ params: { heightMm: round3(v) } }, `Resized ${part.name}`)} />
+            </Row>
+          </>
+        )}
+        <Row label="Color">
+          <ColorField value={p.color} fallback={MEMBRANE_COLOR} ariaLabel="Color of the membrane" testId="drawing-membrane-color" onCommit={(v) => change({ params: { color: v === 'none' ? undefined : v } })} />
+        </Row>
+        {sheet && (
+          <Check
+            checked={p.closed === true}
+            disabled={!enough && p.closed !== true}
+            label="Closed"
+            title={enough ? 'Its ends are joined: a cell of any outline' : 'A closed membrane needs three points or more. Double-click its line to add one'}
+            testId="drawing-membrane-closed"
+            onChange={(v) => change({ params: { closed: v || undefined } })}
+          />
+        )}
+        {closed && (
+          <Row label="Inside color" title="The color of what the membrane encloses">
+            <ColorField value={style?.fill === 'none' ? undefined : style?.fill} none hasDefault={false} ariaLabel="Color of the inside" testId="drawing-membrane-inside" onCommit={(v) => change({ style: { fill: v === 'none' ? undefined : v } })} />
+          </Row>
+        )}
+        {sheet && <div className="ilp-note">Double-click the membrane to add a point. With Alt, a click on a point takes it away.</div>}
+      </Section>
+    );
+  }
+
+  // a molecule
+  return (
+    <>
+      <Section title="Picture" testId="drawing-kind-molecule">
+        <div className="ilp-note" data-testid="drawing-molecule-size">
+          {mm3(part.drawing.widthMm)} × {mm3(part.drawing.heightMm)} mm
+        </div>
+        <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-molecule-edit" title="Turn it, change its groups, Detail, fold layer or size" onClick={() => onEditMolecule(part.id)}>
+          Edit molecule…
+        </button>
+      </Section>
+      <Sites {...props} />
+    </>
+  );
+}
+
+function SiteChoice({ sites, onChoose }: { sites: ReturnType<typeof sitesOf>; onChoose: (hostId: string, siteId: string) => void }) {
+  return (
+    <select
+      className="sc-select"
+      aria-label="Attach to a named site of a molecule"
+      data-testid="drawing-attach-site"
+      value=""
+      onChange={(e) => {
+        const [hostId, siteId] = e.target.value.split('|');
+        if (hostId && siteId) onChoose(hostId, siteId);
+      }}
+    >
+      <option value="">Attach to site…</option>
+      {sites.map((s) => (
+        <option key={`${s.partId}|${s.siteId}`} value={`${s.partId}|${s.siteId}`}>
+          {s.siteName} ({s.partName})
+        </option>
+      ))}
+    </select>
+  );
+}
+
+/** The named sites of a molecule: some residues that labels, markers and ions can be attached to as one place. */
+function Sites({ illustration, part, apply }: KindProps) {
+  const [name, setName] = useState('');
+  const [residues, setResidues] = useState('');
+  // what was typed, also before the screen has caught up with it
+  const typed = useRef({ name: '', residues: '' });
+  if (part.type !== 'molecule') return null;
+  const sites = part.params.sites ?? [];
+  const add = () => {
+    const given = { ...typed.current };
+    const siteName = given.name.trim();
+    const done = apply((ws) => addMoleculeSite(ws, illustration.id, part.id, siteName, parseResidueList(given.residues)).workspace, `Named the site ${siteName} on ${part.name}`);
+    if (!done) return;
+    typed.current = { name: '', residues: '' };
+    setName('');
+    setResidues('');
+  };
+  return (
+    <Section title="Sites" testId="drawing-sites">
+      <div className="ilp-note">A site is a named place on the molecule: some of its residues. Labels, markers and ions can be attached to it.</div>
+      {sites.map((s) => (
+        <div key={s.id} className="ilp-site" data-testid={`drawing-site-${s.id}`}>
+          <span className="ilp-site-name">{s.name}</span>
+          <span className="ilp-site-residues">{residueListText(s.residues)}</span>
+          <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm" data-testid={`drawing-site-remove-${s.id}`} title="Takes the site away. What was attached to it stays where it is" onClick={() => apply((ws) => removeMoleculeSite(ws, illustration.id, part.id, s.id), `Removed the site ${s.name}`)}>
+            Remove
+          </button>
+        </div>
+      ))}
+      <Row label="Name">
+        <input
+          className="sc-input"
+          type="text"
+          aria-label="Name of the new site"
+          data-testid="drawing-site-name"
+          value={name}
+          onChange={(e) => {
+            typed.current.name = e.target.value;
+            setName(e.target.value);
+          }}
+        />
+      </Row>
+      <Row label="Residues" title="A chain and a number or a range, such as A 12-15, A 40">
+        <input
+          className="sc-input"
+          type="text"
+          aria-label="Residues of the new site"
+          placeholder="A 12-15, A 40"
+          data-testid="drawing-site-residues"
+          value={residues}
+          onChange={(e) => {
+            typed.current.residues = e.target.value;
+            setResidues(e.target.value);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') add();
+          }}
+        />
+      </Row>
+      <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-site-add" onClick={add}>
+        Add site
+      </button>
+    </Section>
+  );
+}
+
+/** What the part is attached to, with a way to set it free; for a molecule or a shape, sitting in a membrane. */
+function Attached({ illustration, part, apply }: IllustrationSideProps & { part: IllustrationPart }) {
+  const id = illustration.id;
+  const membranes = illustration.parts.filter((p) => p.type === 'membrane' && p.id !== part.id);
+  const host = membraneOf(illustration, part);
+  const free = (end: boolean) =>
+    apply(
+      (ws) => {
+        const now = stored(ws, id, part.id);
+        if (!now) return ws;
+        // the leader of a label keeps pointing at the place it pointed at
+        const tip = now.type === 'label' ? leaderEnd(now) : null;
+        const next = attachPart(ws, id, part.id, null, end ? { end: true } : {});
+        return tip ? changeDrawnPart(next, id, part.id, { params: { leaderTo: [round3(tip[0] - now.place.xMm), round3(tip[1] - now.place.yMm)] } }) : next;
+      },
+      `Detached ${part.name}`,
+    );
+  const sits = part.type === 'molecule' || part.type === 'shape';
+  const endAttach = part.type === 'arrow' ? part.attachEnd : undefined;
+  if (!part.attach && !endAttach && !(sits && membranes.length)) return null;
+  const words = part.attach ? attachmentText(illustration, part.attach) : '';
+  return (
+    <Section title="Attached" testId="drawing-attachment">
+      {part.attach && (
+        <div className="ilp-attached">
+          <span data-testid={part.type === 'arrow' ? 'drawing-attached-start' : 'drawing-attached'}>
+            {part.type === 'arrow' ? `Start attached to ${words}` : part.type === 'label' ? `Points at ${words}` : host ? `Sits in ${host.name}` : `Attached to ${words}`}
+          </span>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid={part.type === 'arrow' ? 'drawing-detach-start' : 'drawing-detach'} title="Sets it free where it is" onClick={() => free(false)}>
+            Detach
+          </button>
+        </div>
+      )}
+      {endAttach && (
+        <div className="ilp-attached">
+          <span data-testid="drawing-attached-end">End attached to {attachmentText(illustration, endAttach)}</span>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-detach-end" title="Sets it free where it is" onClick={() => free(true)}>
+            Detach
+          </button>
+        </div>
+      )}
+      {host && part.attach && (
+        <button
+          type="button"
+          className="sc-btn sc-btn-sm"
+          data-testid="drawing-turn-over"
+          title="Stands it in the membrane the other way round"
+          onClick={() =>
+            apply((ws) => {
+              const now = stored(ws, id, part.id);
+              if (!now?.attach) return ws;
+              return sitInMembrane(ws, id, part.id, host.id, { ...(now.attach.anchor.kind === 'path' ? { at: now.attach.anchor.at } : {}), otherSide: !sitsTurnedOver(now) });
+            }, `Turned ${part.name} over in ${host.name}`)
+          }
+        >
+          Turn over
+        </button>
+      )}
+      {host && part.attach && part.type === 'molecule' && (
+        <button
+          type="button"
+          className="sc-btn sc-btn-sm"
+          data-testid="drawing-membrane-scale"
+          title="Gives the membrane the thickness a real one has at the size of this molecule (38 Å from head to head)"
+          onClick={() =>
+            apply((ws) => {
+              const now = stored(ws, id, part.id);
+              const thick = now?.type === 'molecule' ? suggestedMembraneBand(ws, now)?.thicknessMm : undefined;
+              const membrane = stored(ws, id, host.id);
+              if (!thick || membrane?.type !== 'membrane' || Math.abs(membrane.params.thicknessMm - thick) < 5e-4) return ws;
+              return changeDrawnPart(ws, id, host.id, { params: { thicknessMm: thick } });
+            }, `Gave ${host.name} the thickness that fits ${part.name}`)
+          }
+        >
+          Membrane to scale
+        </button>
+      )}
+      {sits && !host && membranes.length > 0 && (
+        <select
+          className="sc-select"
+          aria-label="Sit in a membrane"
+          title="Stands it upright in the membrane, at the place nearest to it, and attaches it so that it rides the membrane"
+          data-testid="drawing-sit"
+          value=""
+          onChange={(e) => {
+            const to = membranes.find((m) => m.id === e.target.value);
+            if (to) apply((ws) => sitInMembrane(ws, id, part.id, to.id), `Put ${part.name} in ${to.name}`);
+          }}
+        >
+          <option value="">Sit in membrane…</option>
+          {membranes.map((m) => (
+            <option key={m.id} value={m.id}>
+              {m.name}
+            </option>
+          ))}
+        </select>
+      )}
+    </Section>
+  );
+}
+
+// ---- the list of parts ---------------------------------------------------------------------------------
+
+function PartsList({ illustration, selection, onSelect, apply }: Pick<IllustrationSideProps, 'illustration' | 'selection' | 'onSelect' | 'apply'>) {
+  const id = illustration.id;
+  const parts = [...illustration.parts].reverse();
+  return (
+    <Section title="Parts" testId="drawing-parts">
+      <div className="ilp-note">{parts.length ? 'From front to back' : 'No parts yet.'}</div>
+      <ul className="ilp-parts">
+        {parts.map((p, i) => {
+          const on = selection.includes(p.id);
+          return (
+            <li key={p.id} className={`ilp-part${on ? ' on' : ''}${p.hidden ? ' hidden' : ''}`}>
+              <button
+                type="button"
+                className="ilp-part-name"
+                data-testid={`drawing-part-${p.id}`}
+                aria-pressed={on}
+                title="Select. With Shift: add to the selection, or take out of it"
+                onClick={(e) => onSelect(e.shiftKey ? (on ? selection.filter((s) => s !== p.id) : [...selection, p.id]) : [p.id])}
+              >
+                <span className="ilp-part-title">{p.name}</span>
+                {kindName(p) !== p.name && <span className="ilp-part-kind">{kindName(p)}</span>}
+              </button>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden} aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={p.hidden ? 'Show' : 'Hide'} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
+                <Icon name={p.hidden ? 'eye-off' : 'eye'} size={14} />
+              </button>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-up-${p.id}`} disabled={i === 0} aria-label={`Bring ${p.name} forward`} title="Forward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'forward'), `Moved ${p.name} forward`)}>
+                <StepIcon up />
+              </button>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-down-${p.id}`} disabled={i === parts.length - 1} aria-label={`Send ${p.name} backward`} title="Backward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'backward'), `Moved ${p.name} backward`)}>
+                <StepIcon up={false} />
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </Section>
+  );
+}

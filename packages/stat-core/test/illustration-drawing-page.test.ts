@@ -35,6 +35,7 @@ import {
   ionPlaces,
   partBox,
   partPageBox,
+  partPoints,
   partToPage,
   pictureMask,
   pointOnLine,
@@ -219,6 +220,19 @@ describe('a drawn part', () => {
       expect(node.kind).toBe('path');
       expect(mark === 'ring' ? (node as { stroke: string }).stroke : (node as { fill: string }).fill).toBe('#d1495b');
     }
+  });
+
+  it('makes a line, an arrow, a curve and a sheet of membrane from where a drag began to where it ended', () => {
+    for (const tool of ['line', 'arrow', 'inhibit', 'curve', 'membrane'] as const) {
+      const drawn = defaultPart(tool, [10, 20], [50, 40]);
+      expect(drawn.place).toEqual({ xMm: 30, yMm: 30 });
+      const points = partPoints({ ...drawn, id: 'p', name: 'p' } as DrawnPart)!;
+      expect(partToPage(drawn.place, points[0])).toEqual([10, 20]);
+      expect(partToPage(drawn.place, points[points.length - 1])).toEqual([50, 40]);
+      expect(points).toHaveLength(tool === 'curve' || tool === 'membrane' ? 3 : 2);
+    }
+    // a click alone gives the usual size
+    expect(defaultPart('membrane', [30, 30]).params).toMatchObject({ points: [[-25, 0], [0, 0], [25, 0]] });
   });
 
   it('draws a cloud of ions as one part: evenly spread, the same each time, inside its area', () => {

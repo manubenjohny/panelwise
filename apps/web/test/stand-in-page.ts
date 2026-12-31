@@ -140,8 +140,15 @@ export class StandInNode {
   }
   addEventListener(): void {}
   removeEventListener(): void {}
-  focus(): void {}
+  /** Counted, like `click`: a test can tell that a field was given the cursor. */
+  focus(): void {
+    this.focused = ((this.focused as number | undefined) ?? 0) + 1;
+  }
   blur(): void {}
+  /** Selecting the text of a field, counted. */
+  select(): void {
+    this.textSelected = ((this.textSelected as number | undefined) ?? 0) + 1;
+  }
   click(): void {
     this.clicked = ((this.clicked as number | undefined) ?? 0) + 1;
   }

@@ -1,0 +1,166 @@
+/** The small pictures on the buttons of the drawing page. Drawn here, in the line style of the app's other icons. */
+import type { PartTool } from '@sigcurve/stat-core';
+
+export type PageTool = 'select' | PartTool | 'molecule';
+
+export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
+  { id: 'select', title: 'Select and move' },
+  { id: 'rect', title: 'Rectangle' },
+  { id: 'ellipse', title: 'Ellipse' },
+  { id: 'line', title: 'Line' },
+  { id: 'curve', title: 'Curve' },
+  { id: 'arrow', title: 'Arrow' },
+  { id: 'inhibit', title: 'Blocking line' },
+  { id: 'label', title: 'Label' },
+  { id: 'ion', title: 'Ion' },
+  { id: 'ions', title: 'Ions, many at once' },
+  { id: 'marker', title: 'Marker' },
+  { id: 'membrane', title: 'Membrane' },
+  { id: 'cell', title: 'Cell' },
+  { id: 'vesicle', title: 'Vesicle' },
+  { id: 'molecule', title: 'Molecule from a structure file…' },
+];
+
+const frame = {
+  width: 18,
+  height: 18,
+  viewBox: '0 0 16 16',
+  fill: 'none',
+  stroke: 'currentColor',
+  strokeWidth: 1.3,
+  strokeLinecap: 'round' as const,
+  strokeLinejoin: 'round' as const,
+  'aria-hidden': true,
+};
+
+export function ToolIcon({ tool }: { tool: PageTool }) {
+  switch (tool) {
+    case 'select':
+      return (
+        <svg {...frame}>
+          <path d="M3.5 2.2l8.8 5.4-3.9 1-1.9 3.7z" />
+        </svg>
+      );
+    case 'rect':
+      return (
+        <svg {...frame}>
+          <rect x="2.5" y="4" width="11" height="8" rx="1" />
+        </svg>
+      );
+    case 'ellipse':
+      return (
+        <svg {...frame}>
+          <ellipse cx="8" cy="8" rx="5.8" ry="4.2" />
+        </svg>
+      );
+    case 'line':
+      return (
+        <svg {...frame}>
+          <path d="M3.2 12.8l9.6-9.6" />
+          <rect x="1.9" y="11.5" width="2.6" height="2.6" fill="currentColor" stroke="none" />
+          <rect x="11.5" y="1.9" width="2.6" height="2.6" fill="currentColor" stroke="none" />
+        </svg>
+      );
+    case 'curve':
+      return (
+        <svg {...frame}>
+          <path d="M2 11.5c1.6-7.5 4-7.5 6-3.5s4.4 4 6-3.5" />
+        </svg>
+      );
+    case 'arrow':
+      return (
+        <svg {...frame}>
+          <path d="M3 13l9.5-9.5" />
+          <path d="M7.8 3.2h5v5" />
+        </svg>
+      );
+    case 'inhibit':
+      return (
+        <svg {...frame}>
+          <path d="M3 13l8.2-8.2" />
+          <path d="M8.8 2.4l4.8 4.8" />
+        </svg>
+      );
+    case 'label':
+      return (
+        <svg {...frame}>
+          <path d="M3.5 4.5v-1h9v1" />
+          <path d="M8 3.5v9" />
+          <path d="M6.4 12.5h3.2" />
+        </svg>
+      );
+    case 'ion':
+      return (
+        <svg {...frame}>
+          <circle cx="6.8" cy="9.2" r="3.8" />
+          <path d="M12.2 2.6v3.2" />
+          <path d="M10.6 4.2h3.2" />
+        </svg>
+      );
+    case 'ions':
+      return (
+        <svg {...frame}>
+          <circle cx="4" cy="5" r="1.6" />
+          <circle cx="10.6" cy="3.8" r="1.6" />
+          <circle cx="7.4" cy="8.6" r="1.6" />
+          <circle cx="12.4" cy="10.4" r="1.6" />
+          <circle cx="4.2" cy="12" r="1.6" />
+        </svg>
+      );
+    case 'marker':
+      return (
+        <svg {...frame}>
+          <path d="M8 2.2l1.7 3.7 4 .4-3 2.7.9 4-3.6-2.1-3.6 2.1.9-4-3-2.7 4-.4z" />
+        </svg>
+      );
+    case 'membrane':
+      return (
+        <svg {...frame}>
+          <circle cx="3.5" cy="4.2" r="1.3" />
+          <circle cx="8" cy="4.2" r="1.3" />
+          <circle cx="12.5" cy="4.2" r="1.3" />
+          <circle cx="3.5" cy="11.8" r="1.3" />
+          <circle cx="8" cy="11.8" r="1.3" />
+          <circle cx="12.5" cy="11.8" r="1.3" />
+          <path d="M3.5 5.5v2M8 5.5v2M12.5 5.5v2M3.5 10.5v-2M8 10.5v-2M12.5 10.5v-2" />
+        </svg>
+      );
+    case 'cell':
+      return (
+        <svg {...frame}>
+          <ellipse cx="8" cy="8" rx="6.2" ry="4.8" />
+          <ellipse cx="8" cy="8" rx="4.6" ry="3.2" />
+        </svg>
+      );
+    case 'vesicle':
+      return (
+        <svg {...frame}>
+          <circle cx="8" cy="8" r="4.6" />
+          <circle cx="8" cy="8" r="2.8" />
+        </svg>
+      );
+    case 'molecule':
+      return (
+        <svg {...frame}>
+          <path d="M4.6 3.6c2-1.5 5-1 6.2 1 1.1 2 2.6 2.6 2 5-.6 2.4-3.3 3.5-5.6 2.9-2.3-.6-4.3-1-4.6-3.4-.3-2.3.4-4.2 2-5.5z" />
+          <path d="M6.2 6.4c1.2-.8 2.6-.6 3.3.5" />
+        </svg>
+      );
+  }
+}
+
+export function StepIcon({ up }: { up: boolean }) {
+  return (
+    <svg {...frame} width={14} height={14}>
+      <path d={up ? 'M4 9.8l4-4 4 4' : 'M4 6.2l4 4 4-4'} />
+    </svg>
+  );
+}
+
+export function BackIcon() {
+  return (
+    <svg {...frame} width={14} height={14}>
+      <path d="M9.6 3.4L5 8l4.6 4.6" />
+    </svg>
+  );
+}

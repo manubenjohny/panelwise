@@ -12,6 +12,7 @@ import {
   type WheelEvent,
 } from 'react';
 import {
+  addIllustration,
   addPanelToLayout,
   applyLayoutTemplate,
   addFigurePictures,
@@ -93,6 +94,8 @@ import { EmptyFigureHint } from './figure/EmptyFigureHint';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
+import { IllustrationPage } from './figure/IllustrationPage';
+import { panelGrownForDrawing } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
@@ -265,6 +268,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const [moleculeDialog, setMoleculeDialog] = useState<
     { mode: 'add'; cellIndex?: number | null; atMm?: { x: number; y: number }; seed?: File } | { mode: 'edit'; panelId: string } | null
   >(null);
+  /** The drawing page: the illustration of this panel on a page of its own, over the figure. */
+  const [drawingPage, setDrawingPage] = useState<{ panelId: string } | null>(null);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
   const structureHostRef = useRef<string | null>(null);
@@ -1760,6 +1765,48 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
   };
 
+  /** The drawing the drawing page shows; undefined when its panel or the drawing itself is gone. */
+  const drawnContent = drawingPage ? layout.panels.find((p) => p.id === drawingPage.panelId)?.content : undefined;
+  const drawnIllustration = drawnContent?.kind === 'illustration' ? s.workspace.illustrations?.find((d) => d.id === drawnContent.illustrationId) : undefined;
+  // The drawing went away (its panel was deleted, an undo took it back): the page closes with it.
+  useEffect(() => {
+    if (drawingPage && !drawnIllustration) setDrawingPage(null);
+  }, [drawingPage, drawnIllustration]);
+  const openDrawingPage = (panelId: string) => {
+    setMoleculeDialog(null);
+    setDrawingPage({ panelId });
+  };
+  const closeDrawingPage = () => {
+    const shown = drawingPage;
+    setDrawingPage(null);
+    if (!shown || !drawnIllustration) return;
+    // A drawing that outgrew its panel: the panel grows to hold it. A panel is never made smaller here.
+    const page = { widthMm: drawnIllustration.widthMm, heightMm: drawnIllustration.heightMm };
+    if (panelGrownForDrawing(layout, shown.panelId, page) !== layout) s.updateLayout(layout.id, (l) => panelGrownForDrawing(l, shown.panelId, page), 'Fitted the panel to its drawing');
+  };
+  /** New panel ▸ Drawing: an empty drawing in a panel of its size, and its page opened to draw on. */
+  const createDrawing = () => {
+    const illustrationId = newIllustrationId();
+    const page = { widthMm: 80, heightMm: 60 };
+    try {
+      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), 'Added drawing', {
+        cellIndex: addTargetCell,
+        first: (ws) => addIllustration(ws, { id: illustrationId, name: 'Drawing', ...page }),
+      });
+      setDrawingPage({ panelId });
+    } catch (err) {
+      s.notify(`The drawing could not be added: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
+  /** A double-click on an illustration: a drawing that is one molecule opens that molecule, any other its drawing page. */
+  const openIllustration = (p: LayoutPanel) => {
+    const c = p.content;
+    const d = c?.kind === 'illustration' ? s.workspace.illustrations?.find((i) => i.id === c.illustrationId) : undefined;
+    if (!d) setPropertiesOpen(true);
+    else if (d.parts.length === 1 && d.parts[0].type === 'molecule') setMoleculeDialog({ mode: 'edit', panelId: p.id });
+    else openDrawingPage(p.id);
+  };
+
   return (
     <div
       className="sc-canvas-wrap"
@@ -1773,6 +1820,20 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
           onCancel={() => setMoleculeDialog(null)}
           onCreate={createMolecule}
           onApply={applyMolecule}
+        />
+      )}
+      {drawingPage && drawnIllustration && (
+        <IllustrationPage
+          workspace={s.workspace}
+          layout={layout}
+          illustrationId={drawnIllustration.id}
+          onCommit={(fn, summary) => s.commitWorkspace((prev) => fn(prev), { action: 'edit_layout', targetId: layout.id, summary })}
+          onUndo={s.undo}
+          onRedo={s.redo}
+          canUndo={s.canUndo}
+          canRedo={s.canRedo}
+          onBack={closeDrawingPage}
+          notify={s.notify}
         />
       )}
       {structureDialog && (structureDialog.mode === 'add' || editedStructure?.kind === 'molecule') && (
@@ -2084,6 +2145,16 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     }}
                   >
                     Molecule from a structure file (PDB, mmCIF)…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-btn sc-btn-sm"
+                    data-testid="composer-add-drawing"
+                    title="An empty page to draw on: shapes, labels, arrows, a membrane, ions, and molecules from structure files"
+                    onClick={createDrawing}
+                  >
+                    Drawing (shapes, labels, membrane)…
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text
@@ -2512,7 +2583,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                         if (p.content?.kind === 'image') showPicture(p);
                         else if (p.content?.kind === 'diagram') setEditingDrawing(p.id);
                         else if (p.content?.kind === 'molecule') setStructureDialog({ mode: 'edit', panelId: p.id });
-                        else if (p.content?.kind === 'illustration') setMoleculeDialog({ mode: 'edit', panelId: p.id });
+                        else if (p.content?.kind === 'illustration') openIllustration(p);
                         else if (p.content || !p.plotId) setPropertiesOpen(true);
                         else s.setSelection('graphs', p.plotId);
                       }}
@@ -2964,6 +3035,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               onEditStructure={selectedPanel.content?.kind === 'molecule' ? () => setStructureDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
               illustrations={s.workspace.illustrations}
               onEditMolecule={selectedPanel.content?.kind === 'illustration' ? () => setMoleculeDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
+              onEditDrawing={selectedPanel.content?.kind === 'illustration' ? () => openDrawingPage(selectedPanel.id) : undefined}
               onWorkspace={(fn, summary) => s.commitWorkspace(fn, { action: 'edit_layout', targetId: layout.id, summary })}
               onLayout={(fn, summary) => s.updateLayout(layout.id, fn, summary)}
               onContent={(content, summary) =>

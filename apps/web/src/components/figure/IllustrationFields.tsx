@@ -1,6 +1,8 @@
 /**
- * Properties of an illustration panel that shows a molecule drawn from a structure file: the molecule itself
- * (opens the Molecule dialog), its name, the size of its picture, and whether the project holds its structure.
+ * Properties of an illustration panel. Every drawing has "Edit drawing…", which opens its drawing page. One
+ * that shows a molecule drawn from a structure file also has the molecule itself (opens the Molecule dialog),
+ * its name, the size of its picture, and whether the project holds its structure; one without a molecule shows
+ * the size of its page and how many parts it has.
  */
 import { useState } from 'react';
 import { describePart, keepPictureOnly, type Illustration, type LayoutPanel, type LayoutSpec, type SigCurveWorkspace, type WorkspaceAsset } from '@sigcurve/stat-core';
@@ -22,6 +24,8 @@ export interface IllustrationFieldsProps {
   assets: readonly WorkspaceAsset[];
   /** Open the Molecule dialog on this panel's molecule. */
   onEdit?: () => void;
+  /** Open the drawing page of this panel's drawing. */
+  onEditDrawing?: () => void;
   onLayout?: (fn: (l: LayoutSpec) => LayoutSpec, summary: string) => void;
   /** Change the project (the molecule is kept outside the figure's own record). */
   onWorkspace?: (fn: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string) => void;
@@ -29,30 +33,67 @@ export interface IllustrationFieldsProps {
 
 const quiet = { fontSize: 11, color: 'var(--mute)', lineHeight: 1.4 } as const;
 
-export function IllustrationFields({ layout, panel, illustrations, assets, onEdit, onLayout, onWorkspace }: IllustrationFieldsProps) {
+const countOf = (n: number): string => (n === 0 ? 'no parts yet' : n === 1 ? '1 part' : `${n} parts`);
+
+export function IllustrationFields({ layout, panel, illustrations, assets, onEdit, onEditDrawing, onLayout, onWorkspace }: IllustrationFieldsProps) {
   // The question of "Keep the picture only" belongs to one panel: selecting another panel takes it back.
   const [askingFor, setAskingFor] = useState<string | null>(null);
   const asking = askingFor === panel.id;
   const setAsking = (on: boolean) => setAskingFor(on ? panel.id : null);
-  const found = moleculeOfPanel({ illustrations: [...illustrations] }, panel);
-  if (!found) {
+  const content = panel.content;
+  const drawing = content?.kind === 'illustration' ? illustrations.find((d) => d.id === content.illustrationId) : undefined;
+  if (!drawing) {
     return (
       <div data-testid="illustration-missing" style={{ ...quiet, color: '#8a5a00' }}>
         The drawing of this panel is not in the project.
       </div>
     );
   }
+  const editDrawing = onEditDrawing && (
+    <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-edit" onClick={onEditDrawing} title="Add labels, arrows, a membrane, ions and shapes">
+      Edit drawing…
+    </button>
+  );
+  const found = moleculeOfPanel({ illustrations: [...illustrations] }, panel);
+  if (!found) {
+    // a drawing without a molecule: its page and its parts
+    const room = illustrationPanelSize(layout, drawing, panel.title);
+    const tooSmall = panel.widthMm < room.widthMm - 0.05 || panel.heightMm < room.heightMm - 0.05;
+    return (
+      <>
+        {editDrawing}
+        <div data-testid="drawing-facts" style={quiet}>
+          Page {mm3(drawing.widthMm)} × {mm3(drawing.heightMm)} mm, {countOf(drawing.parts.length)}. The drawing keeps this size when the panel is made larger.
+        </div>
+        {tooSmall && !layout.template && onLayout && (
+          <button
+            type="button"
+            className="sc-btn sc-btn-sm"
+            data-testid="drawing-fit-panel"
+            title={`${mm3(room.widthMm)} × ${mm3(room.heightMm)} mm: the page of the drawing and the panel letter`}
+            onClick={() => onLayout((l) => fitPanelToPicture(l, panel.id, drawing), 'Fitted the panel to its drawing')}
+          >
+            Fit panel to the drawing
+          </button>
+        )}
+      </>
+    );
+  }
   const { illustration, part } = found;
+  // a molecule alone is its drawing; with other parts around it, the panel holds the page they are on
+  const alone = illustration.parts.length === 1;
+  const held = alone ? part.drawing : illustration;
   const at = { illustrationId: illustration.id, partId: part.id };
   const origin = describePart({ assets: [...assets] }, part);
   const { widthMm, heightMm, frame } = part.drawing;
-  const fit = illustrationPanelSize(layout, part.drawing, panel.title);
+  const fit = illustrationPanelSize(layout, held, panel.title);
   const fits = Math.abs(panel.widthMm - fit.widthMm) < 0.05 && Math.abs(panel.heightMm - fit.heightMm) < 0.05;
   const canUpdate = origin.structure === 'ok' && (origin.olderMethod || origin.picture !== 'ok');
   const holds = origin.structure === 'ok' || origin.originalFile === 'kept';
 
   return (
     <>
+      {editDrawing}
       {onEdit && (
         <button type="button" className="sc-btn sc-btn-sm" data-testid="molecule-edit" onClick={onEdit} title="Turn it, change its groups, Detail, fold layer or size">
           Edit molecule…
@@ -70,15 +111,20 @@ export function IllustrationFields({ layout, panel, illustrations, assets, onEdi
       <div data-testid="molecule-picture-size" style={quiet}>
         Picture {mm3(widthMm)} × {mm3(heightMm)} mm{frame ? `, ${scale4(frame.scale)} mm per Å` : ''}. It keeps this size when the panel is made larger.
       </div>
+      {!alone && (
+        <div data-testid="drawing-facts" style={quiet}>
+          Page of the drawing {mm3(illustration.widthMm)} × {mm3(illustration.heightMm)} mm, {countOf(illustration.parts.length)}.
+        </div>
+      )}
       {!fits && !layout.template && onLayout && (
         <button
           type="button"
           className="sc-btn sc-btn-sm"
           data-testid="molecule-fit-panel"
-          title={`${mm3(fit.widthMm)} × ${mm3(fit.heightMm)} mm: the picture and the panel letter, no room to spare`}
-          onClick={() => onLayout((l) => fitPanelToPicture(l, panel.id, part.drawing), 'Fitted the panel to its molecule')}
+          title={`${mm3(fit.widthMm)} × ${mm3(fit.heightMm)} mm: the ${alone ? 'picture' : 'page of the drawing'} and the panel letter, no room to spare`}
+          onClick={() => onLayout((l) => fitPanelToPicture(l, panel.id, held), alone ? 'Fitted the panel to its molecule' : 'Fitted the panel to its drawing')}
         >
-          Fit panel to the picture
+          {alone ? 'Fit panel to the picture' : 'Fit panel to the drawing'}
         </button>
       )}
       {(origin.olderMethod || origin.picture !== 'ok') && (

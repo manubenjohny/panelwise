@@ -40,7 +40,10 @@ const TOOL_NAMES: Record<PartTool, string> = {
   marker: 'Marker',
 };
 
-/** A new part of a usual size with its middle at a point of the page. `to` is the far end of a line or an arrow that was drawn by dragging. */
+/**
+ * A new part of a usual size with its middle at a point of the page. `to` is the far end of a line, an arrow,
+ * a curve or a sheet of membrane that was drawn by dragging: the part then runs from `at` to `to`.
+ */
 export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<Point>): NewDrawnPart {
   const place: PartPlace = { xMm: round3(at[0]), yMm: round3(at[1]) };
   const name = TOOL_NAMES[tool];
@@ -57,8 +60,12 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'shape', name, place, params: { shape: 'ellipse', widthMm: 14, heightMm: 10 } };
     case 'line':
       return { type: 'shape', name, place: middle, params: { shape: 'line', points: span(8) } };
-    case 'curve':
-      return { type: 'shape', name, place, params: { shape: 'curve', points: [[-10, 3], [-3, -3], [4, 3], [10, -2]] } };
+    case 'curve': {
+      if (!to) return { type: 'shape', name, place, params: { shape: 'curve', points: [[-10, 3], [-3, -3], [4, 3], [10, -2]] } };
+      // a shallow bow from the start to the end, with a point in the middle to pull at
+      const [a, b] = span(0);
+      return { type: 'shape', name, place: middle, params: { shape: 'curve', points: [a, [round3(-b[1] * 0.2), round3(b[0] * 0.2)], b] } };
+    }
     case 'arrow':
       return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'arrow' } };
     case 'inhibit':
@@ -69,8 +76,10 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'ion', name, place, params: { radiusMm: 1, color: '#4f9d74' } };
     case 'ions':
       return { type: 'ion', name, place, params: { radiusMm: 0.6, color: '#e07b39', count: 12, spreadMm: [14, 10], seed: 1 } };
-    case 'membrane':
-      return { type: 'membrane', name, place, params: { form: 'sheet', points: [[-25, 0], [0, 0], [25, 0]], thicknessMm: 4, draw: 'lipids' } };
+    case 'membrane': {
+      const [a, b] = span(25);
+      return { type: 'membrane', name, place: middle, params: { form: 'sheet', points: [a, [0, 0], b], thicknessMm: 4, draw: 'lipids' } };
+    }
     case 'cell':
       return { type: 'membrane', name, place, params: { form: 'cell', widthMm: 50, heightMm: 34, thicknessMm: 1.6, draw: 'band' } };
     case 'vesicle':

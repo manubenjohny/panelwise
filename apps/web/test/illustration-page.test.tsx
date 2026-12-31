@@ -1,0 +1,1470 @@
+/**
+ * The drawing page of an illustration: its helpers on their own, the page used as a person would use it
+ * (tools, the mouse on the sheet, the keyboard, the side panel), and its place in the figure page.
+ *
+ * The page is mounted with `react-dom/client` on a stand-in page (`stand-in-page.ts`). At 100% a millimeter
+ * of the drawing is 96 / 25.4 pixels and the sheet starts at the corner of the window, so a point of the
+ * drawing is easy to press. Every structure here is made up.
+ */
+import { createElement, type ReactNode } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { flushSync } from 'react-dom';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import {
+  addDrawnPart,
+  addIllustration,
+  addMolecule,
+  attachPart,
+  changeDrawnPart,
+  changeIllustration,
+  createDefaultLayoutSpec,
+  createEmptyWorkspace,
+  defaultMoleculeParams,
+  defaultPart,
+  figurePanelContentRect,
+  findIllustration,
+  partAt,
+  partBox,
+  partPageBox,
+  readMoleculeFile,
+  type Illustration,
+  type IllustrationPart,
+  type LayoutSpec,
+  type MembranePart,
+  type MoleculePart,
+  type PartTool,
+  type SceneDocument,
+  type SigCurveWorkspace,
+} from '@sigcurve/stat-core';
+import { FigureComposer } from '../src/components/FigureComposer';
+import { IllustrationFields } from '../src/components/figure/IllustrationFields';
+import { IllustrationPage } from '../src/components/figure/IllustrationPage';
+import {
+  fitPageToParts,
+  fitZoom,
+  handlePoint,
+  inkBox,
+  kindName,
+  leaderEnd,
+  MM_TO_PX,
+  moveParts,
+  panelGrownForDrawing,
+  pointsOnPage,
+  residueListText,
+  resizeFromHandle,
+  resizeHandles,
+  sheetLayers,
+  snapForPart,
+  turnedPlace,
+  withDrop,
+  withLabelPointed,
+  withPointAdded,
+  withPointRemoved,
+  withResize,
+  zoomStep,
+  type Point2,
+} from '../src/store/illustrationPage';
+import { illustrationPanelSize } from '../src/store/moleculePanel';
+import { ProjectUiProvider } from '../src/store/projectUi';
+import { StudioProvider, useStudio, type StudioContextValue } from '../src/store/workspaceStore';
+import { SMALL_PDB } from './made-up-molecules';
+import { installStandInPage, type StandInPage } from './stand-in-page';
+
+/** The figure's own drawing needs a browser's HTML parser. Here it is an empty box: what is drawn is tested with the scene. */
+vi.mock('../src/components/Drawing', async () => {
+  const react = await import('react');
+  return {
+    Drawing: (props: Record<string, unknown>) => {
+      const rest = { ...props };
+      delete rest.markup;
+      return react.createElement('div', rest);
+    },
+  };
+});
+
+// ---- projects ------------------------------------------------------------------------------------------
+
+const ID = 'ill';
+/** A project with one figure and one panel that shows an empty drawing of 80 × 60 mm. */
+function project(page = { widthMm: 80, heightMm: 60 }): SigCurveWorkspace {
+  const layout = createDefaultLayoutSpec({ id: 'L', name: 'Figure 1', journalPreset: 'nature-2col', widthMm: 174, heightMm: 120 });
+  layout.panels = [];
+  const ws = addIllustration({ ...createEmptyWorkspace({ id: 'ws', name: 'Paper', now: '2026-01-01T00:00:00Z' }), layouts: [layout] }, { id: ID, name: 'Drawing', ...page });
+  const size = illustrationPanelSize(layout, page);
+  return { ...ws, layouts: [{ ...layout, panels: [{ id: 'pan', plotId: '', xMm: 10, yMm: 10, ...size, content: { kind: 'illustration', illustrationId: ID } }] }] };
+}
+/** The project with one more part, made by a tool at a place. */
+function put(ws: SigCurveWorkspace, tool: PartTool, at: Point2, to?: Point2): SigCurveWorkspace {
+  return addDrawnPart(ws, ID, defaultPart(tool, at, to)).workspace;
+}
+const drawingOf = (ws: SigCurveWorkspace): Illustration => findIllustration(ws, ID)!;
+const part = (ws: SigCurveWorkspace, id: string): IllustrationPart => drawingOf(ws).parts.find((p) => p.id === id)!;
+const places = (ws: SigCurveWorkspace): [number, number][] => drawingOf(ws).parts.map((p) => [p.place.xMm, p.place.yMm]);
+const close = (a: readonly number[], b: readonly number[], digits = 2): void => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], digits));
+
+// ---- the helpers ---------------------------------------------------------------------------------------
+
+describe('drawing page: handles', () => {
+  it('gives a box eight handles, a part that keeps its shape four, and text and lines none', () => {
+    const ws = (['rect', 'ellipse', 'cell', 'vesicle', 'ions', 'ion', 'marker', 'label', 'line', 'arrow', 'membrane'] as PartTool[]).reduce((w, tool) => put(w, tool, [40, 30]), project());
+    const count = Object.fromEntries(drawingOf(ws).parts.map((p) => [p.name, resizeHandles(p).length]));
+    expect(count).toEqual({ Rectangle: 8, Ellipse: 8, Cell: 8, Vesicle: 8, Ions: 8, Ion: 4, Marker: 4, Label: 0, Line: 0, Arrow: 0, Membrane: 0 });
+    expect(drawingOf(ws).parts.map(kindName)).toEqual(['Rectangle', 'Ellipse', 'Cell', 'Vesicle', 'Ions', 'Ion', 'Marker', 'Label', 'Line', 'Arrow', 'Membrane']);
+  });
+
+  it('keeps the side across from a handle where it is, also for a part that is turned', () => {
+    let ws = put(project(), 'rect', [20, 20]);
+    ws = changeDrawnPart(ws, ID, 'part-1', { place: { xMm: 20, yMm: 20, turnDeg: 90 } });
+    const before = part(ws, 'part-1');
+    // turned a quarter, the right side of the box looks down the page
+    close(handlePoint(before, 'e'), [20, 28]);
+    const asked = resizeFromHandle(before, 'e', [20, 40]);
+    expect(asked.sx).toBeCloseTo(1.75, 6);
+    expect(asked.sy).toBe(1);
+    const after = part(withResize(ws, ID, 'part-1', 'e', [20, 40]), 'part-1');
+    expect(after.type === 'shape' && after.params.shape === 'rect' && [after.params.widthMm, after.params.heightMm]).toEqual([28, 10]);
+    close(handlePoint(after, 'w'), handlePoint(before, 'w'));
+    close(handlePoint(after, 'e'), [20, 40]);
+  });
+
+  it('stops at a smallest size and does not turn a part inside out', () => {
+    const ws = put(project(), 'rect', [20, 20]);
+    const asked = resizeFromHandle(part(ws, 'part-1'), 'se', [0, 0]);
+    expect(asked.sx).toBeGreaterThan(0);
+    expect(asked.sy).toBeGreaterThan(0);
+    // the corner at the upper left stays
+    close(asked.corners[0], [12, 15]);
+  });
+
+  it('makes an ion larger as a whole, and gives a cloud of ions a wider area with ions of the same size', () => {
+    let ws = put(put(project(), 'ion', [20, 20]), 'ions', [50, 30]);
+    const ion = resizeFromHandle(part(ws, 'part-1'), 'se', [25, 22]);
+    expect(ion.sx).toBe(ion.sy);
+    ws = withResize(ws, ID, 'part-2', 'e', [64, 30]);
+    const cloud = part(ws, 'part-2');
+    expect(cloud.type === 'ion' && cloud.params).toMatchObject({ radiusMm: 0.6, count: 12, spreadMm: [21, 10] });
+    // the left side stayed at 43
+    expect(partPageBox(cloud).x0).toBeCloseTo(43, 3);
+  });
+
+  it('turns a part by the angle the handle was dragged through, in steps of 15 degrees with Shift', () => {
+    const ws = put(project(), 'rect', [20, 20]);
+    const rect = part(ws, 'part-1');
+    expect(turnedPlace(rect, [20, 10], [30, 20]).turnDeg).toBe(90);
+    expect(turnedPlace(rect, [20, 10], [29, 12], true).turnDeg).toBe(45);
+    // back where it began: no turn is written at all
+    expect('turnDeg' in turnedPlace(rect, [20, 10], [20, 5])).toBe(false);
+  });
+});
+
+describe('drawing page: moving, points and the page', () => {
+  it('moves a part and what rides on it once, and an arrow between two parts with them', () => {
+    let ws = put(put(put(project(), 'rect', [20, 20]), 'ion', [50, 50]), 'rect', [60, 20]);
+    ws = attachPart(ws, ID, 'part-2', { hostId: 'part-1', anchor: { kind: 'box', x: 0.5, y: 0.5 } }, { onto: true });
+    ws = put(ws, 'arrow', [30, 20], [50, 20]);
+    ws = attachPart(ws, ID, 'part-4', { hostId: 'part-1', anchor: { kind: 'path', at: 0 } }, { onto: true });
+    ws = attachPart(ws, ID, 'part-4', { hostId: 'part-3', anchor: { kind: 'path', at: 0 } }, { onto: true, end: true });
+    const before = places(ws);
+    const points = pointsOnPage(part(ws, 'part-4'))!;
+    const moved = moveParts(ws, ID, ['part-1', 'part-2', 'part-3', 'part-4'], 5, -3);
+    places(moved).forEach((p, i) => close(p, [before[i][0] + 5, before[i][1] - 3]));
+    pointsOnPage(part(moved, 'part-4'))!.forEach((p, i) => close(p, [points[i][0] + 5, points[i][1] - 3]));
+    // the ion alone: it stays attached, at its new distance
+    const alone = moveParts(ws, ID, ['part-2'], 2, 0);
+    expect(part(alone, 'part-2').attach).toMatchObject({ to: 'part-1', offsetMm: [2, 0] });
+    expect(moveParts(ws, ID, ['part-1'], 0, 0)).toBe(ws);
+  });
+
+  it('adds a point to a line between its neighbors, and takes one away while two stay', () => {
+    const ws = put(project(), 'line', [10, 10], [30, 10]);
+    const added = withPointAdded(ws, ID, 'part-1', [21, 13])!;
+    expect(added.index).toBe(1);
+    const three = pointsOnPage(part(added.workspace, 'part-1'))!;
+    expect(three).toHaveLength(3);
+    close(three[0], [10, 10]);
+    close(three[1], [21, 10], 0);
+    close(three[2], [30, 10]);
+    const two = withPointRemoved(added.workspace, ID, 'part-1', 1);
+    expect(pointsOnPage(part(two, 'part-1'))).toHaveLength(2);
+    expect(withPointRemoved(two, ID, 'part-1', 0)).toBe(two);
+    expect(withPointAdded(put(ws, 'rect', [40, 40]), ID, 'part-2', [40, 40])).toBeNull();
+  });
+
+  it('fits the page to the parts with a margin and moves nothing against anything else', () => {
+    let ws = put(put(project(), 'rect', [20, 20]), 'ion', [50, 40]);
+    ws = changeDrawnPart(ws, ID, 'part-2', { params: { label: 'Ca²⁺' } });
+    const box = inkBox(drawingOf(ws))!;
+    expect([box.x0, box.y0]).toEqual([12, 15]);
+    // the name of the ion counts: it is drawn to its right
+    expect(box.x1).toBeGreaterThan(51);
+    const fitted = fitPageToParts(ws, ID);
+    const d = drawingOf(fitted);
+    const round = (v: number): number => Math.round(v * 1000) / 1000;
+    expect([d.widthMm, d.heightMm]).toEqual([round(box.x1 - box.x0 + 2), round(box.y1 - box.y0 + 2)]);
+    expect(d.heightMm).toBeGreaterThanOrEqual(28);
+    expect(places(fitted)).toEqual([[9, 6], [39, 26]]);
+    expect(fitPageToParts(fitted, ID)).toBe(fitted);
+    expect(fitPageToParts(project(), ID)).toEqual(project());
+  });
+
+  it('points a label at a part, or lets its leader end free on the page', () => {
+    const ws = put(put(project(), 'rect', [20, 20]), 'label', [50, 15]);
+    const free = withLabelPointed(ws, ID, 'part-2', [60, 30]);
+    expect(free.target).toBeNull();
+    expect(part(free.workspace, 'part-2')).toMatchObject({ params: { leader: true, leaderTo: [10, 15] } });
+    close(leaderEnd(part(free.workspace, 'part-2'))!, [60, 30]);
+    const onto = withLabelPointed(ws, ID, 'part-2', [20, 20]);
+    expect(onto.target?.hostId).toBe('part-1');
+    expect(part(onto.workspace, 'part-2')).toMatchObject({ attach: { to: 'part-1' }, params: { leader: true } });
+    close(leaderEnd(part(onto.workspace, 'part-2'))!, [20, 20]);
+    expect(leaderEnd(part(ws, 'part-2'))).toBeNull();
+  });
+
+  it('drops an ion onto what is under it, and sits a shape down in a membrane only', () => {
+    let ws = put(put(put(project(), 'membrane', [40, 30]), 'ion', [20, 10]), 'rect', [20, 50]);
+    const d = drawingOf(ws);
+    const target = snapForPart(ws, d, part(ws, 'part-2'), [40, 29])!;
+    expect(target).toMatchObject({ hostId: 'part-1', what: 'the membrane Membrane' });
+    ws = withDrop(ws, ID, 'part-2', target, [20, 19]);
+    expect(part(ws, 'part-2')).toMatchObject({ attach: { to: 'part-1', offsetMm: [0, 0] } });
+    close([part(ws, 'part-2').place.xMm, part(ws, 'part-2').place.yMm], [40, 30]);
+    // a shape looks through the ion that lies on the membrane, and takes the membrane
+    const forShape = snapForPart(ws, drawingOf(ws), part(ws, 'part-3'), [40, 30])!;
+    expect(forShape.hostId).toBe('part-1');
+    const sat = withDrop(ws, ID, 'part-3', forShape, [20, -20]);
+    expect(part(sat, 'part-3').attach).toMatchObject({ to: 'part-1', anchor: { kind: 'path' }, turnDeg: 0 });
+    // away from every membrane there is nothing for it, though the other rectangle would hold an ion
+    const other = put(sat, 'rect', [65, 50]);
+    expect(snapForPart(other, drawingOf(other), part(other, 'part-3'), [65, 50])).toBeNull();
+    expect(snapForPart(other, drawingOf(other), part(other, 'part-2'), [65, 50])?.hostId).toBe('part-4');
+  });
+
+  it('grows a panel for a drawing that outgrew it, never makes one smaller, and leaves a layout grid alone', () => {
+    const layout = project().layouts[0];
+    expect(panelGrownForDrawing(layout, 'pan', { widthMm: 80, heightMm: 60 })).toBe(layout);
+    expect(panelGrownForDrawing(layout, 'pan', { widthMm: 30, heightMm: 20 })).toBe(layout);
+    const grown = panelGrownForDrawing(layout, 'pan', { widthMm: 120, heightMm: 60 });
+    const panel = grown.panels[0];
+    expect({ widthMm: panel.widthMm, heightMm: panel.heightMm }).toEqual({ widthMm: illustrationPanelSize(layout, { widthMm: 120, heightMm: 60 }).widthMm, heightMm: layout.panels[0].heightMm });
+    expect(figurePanelContentRect(grown, panel).w).toBeGreaterThanOrEqual(120);
+    // a page that became taller than the figure: the figure grows with the panel
+    const tall = panelGrownForDrawing(layout, 'pan', { widthMm: 80, heightMm: 150 });
+    expect(tall.heightMm).toBeGreaterThan(layout.heightMm);
+    const grid = { ...layout, template: { id: 'grid', name: 'Grid', rows: 1, cols: 1, cells: [] } } as unknown as LayoutSpec;
+    expect(panelGrownForDrawing(grid, 'pan', { widthMm: 120, heightMm: 60 })).toBe(grid);
+  });
+
+  it('steps the zoom, fits a page into a room, and writes residues as they are typed', () => {
+    expect([zoomStep(1, 1), zoomStep(1, -1), zoomStep(8, 1), zoomStep(0.25, -1), zoomStep(1.2, 1)]).toEqual([1.5, 0.75, 8, 0.25, 1.5]);
+    expect(fitZoom({ widthMm: 80, heightMm: 60 }, { width: 640, height: 480 })).toBeCloseTo(1.76, 2);
+    expect(fitZoom({ widthMm: 80, heightMm: 60 }, { width: 0, height: 0 })).toBe(1);
+    expect(MM_TO_PX).toBeCloseTo(3.7795, 4);
+    expect(residueListText([{ chainId: 'A', number: 12 }, { chainId: 'A', number: 13 }, { chainId: 'A', number: 14 }, { chainId: 'A', number: 40 }, { chainId: 'B', number: 41 }])).toBe('A 12-14, A 40, B 41');
+  });
+
+  it('draws the picture of a molecule as a layer of its own, and everything between two pictures as one', () => {
+    const picture = (id: string) => ({ kind: 'vector', id, x: 1, y: 2, width: 10, height: 8, drawing: { viewBox: { x: 0, y: 0, width: 10, height: 8 } }, dataAttr: { partId: id } });
+    const line = { kind: 'line', x1: 0, y1: 0, x2: 1, y2: 1 };
+    const doc = { widthMm: 80, heightMm: 60, layers: [{ id: 'data-points', nodes: [line, line, picture('a'), line, picture('b')] }, { id: 'annotations', nodes: [line] }, { id: 'empty', nodes: [] }] } as unknown as SceneDocument;
+    expect(sheetLayers(doc).map((l) => (l.kind === 'picture' ? `picture ${l.partId}` : `${l.key} ${l.nodes.length}`))).toEqual(['data-points-0 2', 'picture a', 'data-points-1 1', 'picture b', 'annotations-0 1']);
+  });
+});
+
+// ---- the page, mounted ---------------------------------------------------------------------------------
+
+let root: Root | null = null;
+afterEach(async () => {
+  if (root) {
+    flushSync(() => root!.unmount());
+    // what React still has to tidy up needs the page
+    await new Promise((done) => setTimeout(done, 20));
+  }
+  root = null;
+  vi.unstubAllGlobals();
+});
+const pause = (ms: number): Promise<void> => new Promise((done) => setTimeout(done, ms));
+
+interface Opened extends StandInPage {
+  ws: () => SigCurveWorkspace;
+  ill: () => Illustration;
+  part: (id: string) => IllustrationPart;
+  /** The names of the steps that were stored, in order. */
+  commits: string[];
+  notes: string[];
+  backs: () => number;
+  /** Steps that can be undone now. */
+  steps: () => number;
+  /** A point of the drawing, as the mouse says it at 100%. */
+  down: (x: number, y: number, more?: Record<string, unknown>) => void;
+  move: (x: number, y: number, more?: Record<string, unknown>) => void;
+  up: (x: number, y: number, more?: Record<string, unknown>) => void;
+  click: (x: number, y: number, more?: Record<string, unknown>) => void;
+  double: (x: number, y: number) => void;
+  /** Presses on a handle of the selected part. */
+  grab: (testId: string, x: number, y: number, more?: Record<string, unknown>) => void;
+  key: (key: string, more?: Record<string, unknown>) => { prevented: boolean };
+  /** Types into a field and leaves it. */
+  type: (testId: string, text: string) => void;
+  tool: (id: string) => Promise<void>;
+  /** The parts that are selected, by the boxes drawn around them. */
+  chosen: () => string[];
+  selected: (...ids: string[]) => Promise<void>;
+  pressed: (testId: string) => string | null;
+}
+
+/** Opens the drawing page on a project, at 100%. A change goes into a history of its own, as the program keeps one. */
+async function open(start: SigCurveWorkspace): Promise<Opened> {
+  const page = installStandInPage();
+  const state = { ws: start, past: [] as SigCurveWorkspace[], future: [] as SigCurveWorkspace[] };
+  const commits: string[] = [];
+  const notes: string[] = [];
+  let backs = 0;
+  root = createRoot(page.container as never);
+  const draw = (): void =>
+    root!.render(
+      createElement(IllustrationPage, {
+        workspace: state.ws,
+        layout: state.ws.layouts[0],
+        illustrationId: ID,
+        onCommit: (fn, summary) => {
+          const next = fn(state.ws);
+          if (next === state.ws) return;
+          state.past.push(state.ws);
+          state.future = [];
+          state.ws = next;
+          commits.push(summary);
+          draw();
+        },
+        onUndo: () => {
+          const before = state.past.pop();
+          if (!before) return;
+          state.future.push(state.ws);
+          state.ws = before;
+          draw();
+        },
+        onRedo: () => {
+          const after = state.future.pop();
+          if (!after) return;
+          state.past.push(state.ws);
+          state.ws = after;
+          draw();
+        },
+        canUndo: state.past.length > 0,
+        canRedo: state.future.length > 0,
+        onBack: () => void backs++,
+        notify: (m) => void notes.push(m),
+      }),
+    );
+  draw();
+  const mouse = (x: number, y: number, more: Record<string, unknown> = {}) => ({ clientX: x * MM_TO_PX, clientY: y * MM_TO_PX, button: 0, pointerId: 1, ...more });
+  const chosen = (): string[] => page.findAll('drawing-selected-').map((n) => n.getAttribute('data-testid')!.slice('drawing-selected-'.length));
+  const opened: Opened = {
+    ...page,
+    ws: () => state.ws,
+    ill: () => drawingOf(state.ws),
+    part: (id) => part(state.ws, id),
+    commits,
+    notes,
+    backs: () => backs,
+    steps: () => state.past.length,
+    down: (x, y, more) => page.fire('drawing-canvas', 'onPointerDown', mouse(x, y, more)),
+    move: (x, y, more) => page.fire('drawing-canvas', 'onPointerMove', mouse(x, y, more)),
+    up: (x, y, more) => page.fire('drawing-canvas', 'onPointerUp', mouse(x, y, more)),
+    click: (x, y, more) => {
+      page.fire('drawing-canvas', 'onPointerDown', mouse(x, y, more));
+      page.fire('drawing-canvas', 'onPointerUp', mouse(x, y, more));
+    },
+    double: (x, y) => page.fire('drawing-canvas', 'onDoubleClick', mouse(x, y)),
+    grab: (testId, x, y, more) => page.fire(testId, 'onPointerDown', mouse(x, y, more)),
+    key: (key, more = {}) => {
+      const told = { prevented: false };
+      (window as unknown as { dispatchEvent: (e: unknown) => void }).dispatchEvent({
+        type: 'keydown',
+        key,
+        ctrlKey: false,
+        metaKey: false,
+        shiftKey: false,
+        altKey: false,
+        target: { tagName: 'BODY' },
+        preventDefault: () => void (told.prevented = true),
+        stopPropagation: () => {},
+        stopImmediatePropagation: () => {},
+        ...more,
+      });
+      return told;
+    },
+    type: (testId, text) => {
+      page.fire(testId, 'onChange', { target: { value: text } });
+      page.fire(testId, 'onBlur');
+    },
+    tool: async (id) => {
+      page.fire(`drawing-tool-${id}`, 'onClick');
+      await page.until(() => page.find(`drawing-tool-${id}`)?.getAttribute('aria-pressed') === 'true', `the tool ${id}`);
+    },
+    chosen,
+    selected: async (...ids) => {
+      await page.until(() => chosen().join() === ids.join(), `the selection ${ids.join()} (it is ${chosen().join()})`);
+    },
+    pressed: (testId) => page.find(testId)?.getAttribute('aria-pressed') ?? null,
+  };
+  await page.until(() => page.find('drawing-page'), 'the drawing page');
+  page.fire('drawing-zoom-100', 'onClick');
+  await page.until(() => page.text('drawing-zoom-value') === '100%', 'the zoom of 100%');
+  return opened;
+}
+
+describe('the drawing page: tools', () => {
+  it('shows an empty drawing with its name, its page and a hint, and has every tool', async () => {
+    const page = await open(project());
+    expect(page.find('drawing-page')!.getAttribute('aria-label')).toBe('Drawing: Drawing');
+    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page');
+    expect(page.find('drawing-name')!.value).toBe('Drawing');
+    expect([page.find('drawing-page-width')!.value, page.find('drawing-page-height')!.value]).toEqual(['80.000', '60.000']);
+    expect(page.text('drawing-back')).toBe('Back to figure');
+    const tools = page.findAll('drawing-tool-').map((n) => [n.getAttribute('data-testid')!.slice('drawing-tool-'.length), n.getAttribute('title')]);
+    expect(tools).toEqual([
+      ['select', 'Select and move'],
+      ['rect', 'Rectangle'],
+      ['ellipse', 'Ellipse'],
+      ['line', 'Line'],
+      ['curve', 'Curve'],
+      ['arrow', 'Arrow'],
+      ['inhibit', 'Blocking line'],
+      ['label', 'Label'],
+      ['ion', 'Ion'],
+      ['ions', 'Ions, many at once'],
+      ['marker', 'Marker'],
+      ['membrane', 'Membrane'],
+      ['cell', 'Cell'],
+      ['vesicle', 'Vesicle'],
+      ['molecule', 'Molecule from a structure file…'],
+    ]);
+    expect(page.pressed('drawing-tool-select')).toBe('true');
+    expect(page.pressed('drawing-snap')).toBe('true');
+    expect(page.pressed('drawing-look-flat')).toBe('true');
+    expect(page.text('drawing-parts')).toContain('No parts yet.');
+    expect([page.find('drawing-undo')!.hasAttribute('disabled'), page.find('drawing-redo')!.hasAttribute('disabled')]).toEqual([true, true]);
+    // the sheet is the page at 96 pixels to the inch
+    const sheet = page.find('drawing-sheet')!.style as { width?: number; height?: number };
+    expect(sheet.width).toBe(`${80 * MM_TO_PX}px`);
+    page.fire('drawing-zoom-in', 'onClick');
+    await page.until(() => page.text('drawing-zoom-value') === '150%');
+    page.fire('drawing-zoom-fit', 'onClick');
+    await page.until(() => page.text('drawing-zoom-value') === '176%');
+    page.fire('drawing-back', 'onClick');
+    expect(page.backs()).toBe(1);
+  });
+
+  it('adds a part of each kind with its tool by one click: one step each, the new part selected, the tool put back', async () => {
+    const page = await open(project());
+    const kinds: [PartTool, string, Record<string, unknown>][] = [
+      ['rect', 'Rectangle', { type: 'shape', params: { shape: 'rect', widthMm: 16, heightMm: 10 } }],
+      ['ellipse', 'Ellipse', { type: 'shape', params: { shape: 'ellipse' } }],
+      ['line', 'Line', { type: 'shape', params: { shape: 'line' } }],
+      ['curve', 'Curve', { type: 'shape', params: { shape: 'curve' } }],
+      ['arrow', 'Arrow', { type: 'arrow', params: { head: 'arrow' } }],
+      ['inhibit', 'Blocking line', { type: 'arrow', params: { head: 'bar' } }],
+      ['label', 'Label', { type: 'label', params: { text: 'Label' } }],
+      ['ion', 'Ion', { type: 'ion', params: { radiusMm: 1 } }],
+      ['ions', 'Ions', { type: 'ion', params: { count: 12, spreadMm: [14, 10], seed: 1 } }],
+      ['marker', 'Marker', { type: 'marker', params: { mark: 'dot' } }],
+      ['membrane', 'Membrane', { type: 'membrane', params: { form: 'sheet' } }],
+      ['cell', 'Cell', { type: 'membrane', params: { form: 'cell' } }],
+      ['vesicle', 'Vesicle', { type: 'membrane', params: { form: 'vesicle' } }],
+    ];
+    for (const [i, [tool, name, like]] of kinds.entries()) {
+      const id = `part-${i + 1}`;
+      await page.tool(tool);
+      expect(page.find('drawing-canvas')!.getAttribute('data-tool')).toBe(tool);
+      page.click(40, 30);
+      expect(page.ill().parts).toHaveLength(i + 1);
+      expect(page.part(id)).toMatchObject({ id, name, place: { xMm: 40, yMm: 30 }, ...like });
+      await page.selected(id);
+      await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
+      expect(page.text('drawing-part-fields')).toContain(name === 'Blocking line' ? 'Blocking line' : name);
+    }
+    expect(page.commits).toHaveLength(kinds.length);
+    expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added an ion', 'Added ions']);
+    expect(page.find('drawing-empty-hint')).toBeUndefined();
+    // the list has them from front to back
+    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Vesicle', 'Cell', 'Membrane']);
+  });
+
+  it('puts the cursor into the text of a new label, with the text selected', async () => {
+    const page = await open(project());
+    await page.tool('label');
+    page.click(30, 20);
+    await page.until(() => (page.find('drawing-label-text')?.focused as number | undefined) === 1, 'the cursor in the text field');
+    expect(page.find('drawing-label-text')!.textSelected).toBe(1);
+    expect(page.find('drawing-label-text')!.value).toBe('Label');
+    // a double-click on a label does the same
+    page.double(30, 20);
+    await page.until(() => (page.find('drawing-label-text')?.focused as number | undefined) === 2, 'the cursor again');
+  });
+
+  it('draws an arrow from where the mouse went down to where it was let go', async () => {
+    const page = await open(project());
+    await page.tool('arrow');
+    page.down(10, 10);
+    page.move(20, 15);
+    page.move(30, 20);
+    expect(page.ill().parts).toHaveLength(0);
+    page.up(30, 20);
+    expect(page.commits).toEqual(['Added an arrow']);
+    const arrow = page.part('part-1');
+    expect(arrow).toMatchObject({ type: 'arrow', place: { xMm: 20, yMm: 15 }, params: { head: 'arrow' } });
+    const [from, to] = pointsOnPage(arrow)!;
+    close(from, [10, 10]);
+    close(to, [30, 20]);
+    await page.selected('part-1');
+    // both ends have a handle
+    expect(page.findAll('drawing-point-')).toHaveLength(2);
+    // a rectangle is not drawn by dragging: it has its usual size where the mouse went down
+    await page.tool('rect');
+    page.down(50, 40);
+    page.move(60, 50);
+    page.up(60, 50);
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 50, yMm: 40 }, params: { widthMm: 16, heightMm: 10 } });
+    // Esc leaves a tool without adding anything
+    await page.tool('ellipse');
+    expect(page.key('Escape').prevented).toBe(true);
+    await page.until(() => page.pressed('drawing-tool-select') === 'true');
+    expect(page.ill().parts).toHaveLength(2);
+  });
+});
+
+describe('the drawing page: drawing by a drag', () => {
+  it('draws a sheet of membrane and a curve from where the mouse went down to where it was let go', async () => {
+    const page = await open(project());
+    await page.tool('membrane');
+    page.down(10, 30);
+    page.move(40, 32);
+    page.up(70, 34);
+    expect(page.commits).toEqual(['Added a membrane']);
+    const sheet = page.part('part-1');
+    expect(sheet).toMatchObject({ type: 'membrane', place: { xMm: 40, yMm: 32 }, params: { form: 'sheet' } });
+    const ends = pointsOnPage(sheet)!;
+    expect(ends).toHaveLength(3);
+    close(ends[0], [10, 30]);
+    close(ends[2], [70, 34]);
+    // a click alone still gives one of the usual length
+    await page.tool('membrane');
+    page.down(40, 50);
+    page.up(40, 50);
+    expect(pointsOnPage(page.part('part-2'))!.map((p) => p[0])).toEqual([15, 40, 65]);
+    await page.tool('curve');
+    page.down(10, 10);
+    page.move(30, 10);
+    page.up(50, 10);
+    const curve = pointsOnPage(page.part('part-3'))!;
+    close(curve[0], [10, 10]);
+    close(curve[2], [50, 10]);
+    expect(page.steps()).toBe(3);
+  });
+
+  it('sits a shape down in a membrane that it lies on, wherever it was held', async () => {
+    // a wide rectangle, held near its left end: the pointer never comes near the membrane
+    let ws = put(put(project(), 'membrane', [40, 30]), 'rect', [40, 50]);
+    ws = changeDrawnPart(ws, ID, 'part-2', { params: { widthMm: 10, heightMm: 30 } });
+    const page = await open(ws);
+    page.down(40, 63);
+    page.move(40, 50);
+    page.move(41, 44);
+    await page.until(() => page.find('drawing-snap-hint'), 'the hint of the snap');
+    expect(page.text('drawing-snap-hint')).toBe('Sit in the membrane Membrane');
+    page.up(41, 44);
+    expect(page.commits).toEqual(['Put Rectangle in the membrane Membrane']);
+    const sat = page.part('part-2');
+    expect(sat.attach).toMatchObject({ to: 'part-1', anchor: { kind: 'path' } });
+    // its middle is on the membrane, and it stayed where it was along it
+    close([sat.place.xMm, sat.place.yMm], [41, 30]);
+    // far from the membrane it is only moved
+    const far = await open(ws);
+    far.down(40, 63);
+    far.move(40, 60);
+    far.up(40, 58);
+    expect(far.part('part-2').attach).toBeUndefined();
+    expect(far.commits).toEqual(['Moved Rectangle']);
+  });
+});
+
+describe('the drawing page: selecting and moving', () => {
+  const two = (): SigCurveWorkspace => put(put(project(), 'rect', [20, 20]), 'rect', [50, 40]);
+
+  it('selects the part under a click, adds and takes away with Shift, and lets go on a click beside everything', async () => {
+    const page = await open(two());
+    expect(page.chosen()).toEqual([]);
+    page.click(20, 20);
+    await page.selected('part-1');
+    expect(page.find('drawing-x')!.value).toBe('20.000');
+    expect(page.findAll('drawing-handle-').map((n) => n.getAttribute('data-testid')!.slice('drawing-handle-'.length)).sort()).toEqual(['e', 'n', 'ne', 'nw', 's', 'se', 'sw', 'turn', 'w']);
+    page.click(50, 40, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    // two parts: no handles, and what two parts can do together
+    expect(page.findAll('drawing-handle-')).toHaveLength(0);
+    expect(page.text('drawing-several')).toContain('2 parts');
+    page.click(20, 20, { shiftKey: true });
+    await page.selected('part-2');
+    page.click(70, 10);
+    await page.selected();
+    expect(page.commits).toEqual([]);
+    // from the list of parts, too
+    page.fire('drawing-part-part-1', 'onClick', { shiftKey: false });
+    await page.selected('part-1');
+    page.fire('drawing-part-part-2', 'onClick', { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    // a click on one of them leaves that one
+    page.click(50, 40);
+    await page.selected('part-2');
+    // Ctrl+A takes all, Esc lets go
+    page.key('a', { ctrlKey: true });
+    await page.selected('part-1', 'part-2');
+    page.key('Escape');
+    await page.selected();
+  });
+
+  it('moves a part by a drag as one step: shown while the mouse is down, stored when it is let go', async () => {
+    const page = await open(two());
+    page.down(20, 20);
+    page.move(25, 22);
+    page.move(30, 26);
+    // the page shows where it would be; the project has not changed
+    await page.until(() => page.find('drawing-x')?.value === '30.000', 'the part shown at its new place');
+    expect(page.find('drawing-y')!.value).toBe('26.000');
+    expect(page.commits).toEqual([]);
+    expect(page.part('part-1').place).toEqual({ xMm: 20, yMm: 20 });
+    page.up(30, 26);
+    expect(page.commits).toEqual(['Moved Rectangle']);
+    expect(page.steps()).toBe(1);
+    expect(page.part('part-1').place).toEqual({ xMm: 30, yMm: 26 });
+    await page.until(() => !page.find('drawing-undo')!.hasAttribute('disabled'));
+    // one undo takes the whole drag back
+    page.fire('drawing-undo', 'onClick');
+    expect(page.part('part-1').place).toEqual({ xMm: 20, yMm: 20 });
+    expect(page.steps()).toBe(0);
+    page.fire('drawing-redo', 'onClick');
+    expect(page.part('part-1').place).toEqual({ xMm: 30, yMm: 26 });
+    // a press that does not move is a click, not a move
+    await page.until(() => page.find('drawing-x')?.value === '30.000');
+    page.down(30, 26);
+    page.move(30.2, 26.1);
+    page.up(30.2, 26.1);
+    expect(page.commits).toEqual(['Moved Rectangle']);
+  });
+
+  it('moves all selected parts together in one step, and by the arrow keys', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.selected('part-1');
+    page.click(50, 40, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    page.down(50, 40);
+    page.move(55, 45);
+    page.up(60, 45);
+    expect(page.commits).toEqual(['Moved 2 parts']);
+    expect(places(page.ws())).toEqual([[30, 25], [60, 45]]);
+    await page.until(() => page.steps() === 1 && page.chosen().length === 2);
+    expect(page.key('ArrowRight').prevented).toBe(true);
+    page.key('ArrowDown', { shiftKey: true });
+    expect(places(page.ws())).toEqual([[30.1, 26], [60.1, 46]]);
+    expect(page.commits).toHaveLength(3);
+    // a key typed into a field belongs to the field
+    expect(page.key('ArrowLeft', { target: { tagName: 'INPUT' } }).prevented).toBe(false);
+    expect(page.key('Delete', { target: { tagName: 'INPUT' } }).prevented).toBe(false);
+    expect(places(page.ws())).toEqual([[30.1, 26], [60.1, 46]]);
+    // Ctrl+Z and Ctrl+Shift+Z are the program's undo and redo
+    page.key('z', { ctrlKey: true });
+    expect(places(page.ws())).toEqual([[30.1, 25], [60.1, 45]]);
+    page.key('z', { ctrlKey: true, shiftKey: true });
+    expect(places(page.ws())).toEqual([[30.1, 26], [60.1, 46]]);
+    page.key('z', { ctrlKey: true });
+    page.key('y', { ctrlKey: true });
+    expect(places(page.ws())).toEqual([[30.1, 26], [60.1, 46]]);
+  });
+
+  it('resizes a rectangle by a handle: the corner across stays, one step', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-handle-se'));
+    page.grab('drawing-handle-se', 28, 25);
+    page.move(32, 28);
+    page.move(36, 31);
+    await page.until(() => page.find('drawing-width')?.value === '24.000', 'the rectangle shown at its new size');
+    expect(page.commits).toEqual([]);
+    page.up(36, 31);
+    expect(page.commits).toEqual(['Resized Rectangle']);
+    expect(page.part('part-1')).toMatchObject({ place: { xMm: 24, yMm: 23 }, params: { widthMm: 24, heightMm: 16 } });
+    const box = partPageBox(page.part('part-1'));
+    close([box.x0, box.y0, box.x1, box.y1], [12, 15, 36, 31]);
+    // a side handle changes one of the two
+    await page.until(() => page.find('drawing-width')?.value === '24.000' && page.steps() === 1);
+    page.grab('drawing-handle-n', 24, 15);
+    page.move(24, 12);
+    page.up(24, 11);
+    expect(page.part('part-1')).toMatchObject({ place: { xMm: 24, yMm: 21 }, params: { widthMm: 24, heightMm: 20 } });
+    expect(page.commits).toHaveLength(2);
+  });
+
+  it('turns a part by its turn handle, in steps of 15 degrees with Shift, and by the Turn field', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-handle-turn'));
+    page.grab('drawing-handle-turn', 20, 10);
+    page.move(26, 12, { shiftKey: true });
+    page.up(29, 12, { shiftKey: true });
+    expect(page.commits).toEqual(['Turned Rectangle']);
+    expect(page.part('part-1').place).toEqual({ xMm: 20, yMm: 20, turnDeg: 45 });
+    await page.until(() => page.find('drawing-turn')?.value === '45');
+    page.type('drawing-turn', '0');
+    expect(page.part('part-1').place).toEqual({ xMm: 20, yMm: 20 });
+    // an ion looks the same from every side: it has no turn handle
+    page.fire('drawing-tool-ion', 'onClick');
+    await page.until(() => page.pressed('drawing-tool-ion') === 'true');
+    page.click(60, 15);
+    await page.selected('part-3');
+    expect(page.find('drawing-handle-turn')).toBeUndefined();
+    expect(page.find('drawing-turn')).toBeUndefined();
+    expect(page.findAll('drawing-handle-')).toHaveLength(4);
+  });
+
+  it('moves a point of a line by its handle, adds one by a double-click and takes one away with Alt', async () => {
+    const page = await open(put(project(), 'line', [12, 20], [28, 20]));
+    page.click(20, 20);
+    await page.until(() => page.findAll('drawing-point-').length === 2, 'a handle on each point');
+    expect(page.findAll('drawing-handle-').map((n) => n.getAttribute('data-testid'))).toEqual(['drawing-handle-turn']);
+    page.grab('drawing-point-1', 28, 20);
+    page.move(29, 26);
+    page.up(30, 30);
+    expect(page.commits).toEqual(['Changed Line']);
+    let points = pointsOnPage(page.part('part-1'))!;
+    close(points[0], [12, 20]);
+    close(points[1], [30, 30]);
+    await page.until(() => page.steps() === 1 && page.find('drawing-y')?.value === '25.000');
+    // a double-click on the line: a point there, between the two
+    page.double(21, 25);
+    points = pointsOnPage(page.part('part-1'))!;
+    expect(points).toHaveLength(3);
+    close(points[1], [21, 25], 0);
+    expect(page.commits[1]).toBe('Added a point to Line');
+    await page.until(() => page.findAll('drawing-point-').length === 3);
+    // with Alt, a click on a point takes it away
+    page.grab('drawing-point-1', points[1][0], points[1][1], { altKey: true });
+    expect(pointsOnPage(page.part('part-1'))).toHaveLength(2);
+    expect(page.commits[2]).toBe('Took a point out of Line');
+    await page.until(() => page.findAll('drawing-point-').length === 2);
+    page.grab('drawing-point-0', 12, 20, { altKey: true });
+    expect(pointsOnPage(page.part('part-1'))).toHaveLength(2);
+    expect(page.commits).toHaveLength(3);
+  });
+});
+
+describe('the drawing page: what the selection can do', () => {
+  const two = (): SigCurveWorkspace => put(put(project(), 'rect', [20, 20]), 'rect', [50, 40]);
+
+  it('deletes, duplicates, orders and aligns', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.selected('part-1');
+    expect(page.key('Delete').prevented).toBe(true);
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-2']);
+    expect(page.commits).toEqual(['Deleted Rectangle']);
+    await page.selected();
+    // a second one, a little to the right and down, selected
+    page.click(50, 40);
+    await page.selected('part-2');
+    page.fire('drawing-duplicate', 'onClick');
+    expect(page.ill().parts.map((p) => [p.id, p.name, p.place.xMm, p.place.yMm])).toEqual([
+      ['part-2', 'Rectangle', 50, 40],
+      ['part-3', 'Rectangle copy', 53, 43],
+    ]);
+    await page.selected('part-3');
+    page.key('d', { ctrlKey: true });
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-2', 'part-3', 'part-4']);
+    await page.selected('part-4');
+    // order: all the way back, one step forward, and by the keys
+    page.fire('drawing-order-back', 'onClick');
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-4', 'part-2', 'part-3']);
+    await page.until(() => page.findAll('drawing-part-part-')[2]?.getAttribute('data-testid') === 'drawing-part-part-4');
+    page.fire('drawing-order-forward', 'onClick');
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-2', 'part-4', 'part-3']);
+    page.key(']', { ctrlKey: true });
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-2', 'part-3', 'part-4']);
+    page.key('[', { ctrlKey: true, shiftKey: true });
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-4', 'part-2', 'part-3']);
+    // from the list: one step
+    await page.until(() => page.findAll('drawing-part-part-')[2]?.getAttribute('data-testid') === 'drawing-part-part-4');
+    page.fire('drawing-up-part-4', 'onClick');
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-2', 'part-4', 'part-3']);
+    // align the left edges of two of them
+    page.fire('drawing-part-part-2', 'onClick', {});
+    await page.selected('part-2');
+    page.fire('drawing-part-part-3', 'onClick', { shiftKey: true });
+    await page.selected('part-2', 'part-3');
+    page.fire('drawing-align-left', 'onClick');
+    expect([page.part('part-2').place.xMm, page.part('part-3').place.xMm, page.part('part-4').place.xMm]).toEqual([50, 50, 56]);
+    page.fire('drawing-align-bottom', 'onClick');
+    expect([page.part('part-2').place.yMm, page.part('part-3').place.yMm]).toEqual([43, 43]);
+    expect(page.commits.slice(-2)).toEqual(['Aligned 2 parts', 'Aligned 2 parts']);
+    page.fire('drawing-delete', 'onClick');
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-4']);
+    expect(page.commits[page.commits.length - 1]).toBe('Deleted 2 parts');
+  });
+
+  it('changes the look of the drawn parts, and hides a part from the list', async () => {
+    const page = await open(two());
+    page.fire('drawing-look-line', 'onClick');
+    expect(page.ill().look).toBe('line');
+    await page.until(() => page.pressed('drawing-look-line') === 'true');
+    expect(page.pressed('drawing-look-flat')).toBe('false');
+    page.fire('drawing-look-soft', 'onClick');
+    expect(page.ill().look).toBe('soft');
+    expect(page.commits).toEqual(['Changed the look to line', 'Changed the look to soft']);
+    // hidden: not drawn, not picked by a click, still in the list
+    page.fire('drawing-eye-part-1', 'onClick');
+    expect(page.part('part-1').hidden).toBe(true);
+    await page.until(() => page.find('drawing-eye-part-1')?.getAttribute('aria-label') === 'Show Rectangle');
+    page.click(20, 20);
+    await pause(20);
+    expect(page.chosen()).toEqual([]);
+    page.fire('drawing-eye-part-1', 'onClick');
+    expect(page.part('part-1').hidden).toBe(false);
+    expect(page.commits.slice(2)).toEqual(['Hid Rectangle', 'Showed Rectangle']);
+  });
+
+  it('sets a shape from the side panel: place, size, corners, colors, line, opacity, name', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-width'));
+    page.type('drawing-x', '25.5');
+    page.type('drawing-y', '18');
+    page.type('drawing-width', '30');
+    page.type('drawing-height', '12.25');
+    page.type('drawing-corner', '2');
+    page.type('drawing-fill-hex', '#D1495B');
+    page.type('drawing-stroke-hex', '62626b');
+    page.type('drawing-weight', '1.5');
+    page.fire('drawing-dashed', 'onChange', { target: { checked: true } });
+    page.type('drawing-opacity', '50');
+    page.fire('drawing-flip', 'onChange', { target: { checked: true } });
+    page.type('drawing-field-name', 'Receptor');
+    expect(page.part('part-1')).toEqual({
+      id: 'part-1',
+      type: 'shape',
+      name: 'Receptor',
+      place: { xMm: 25.5, yMm: 18, flipped: true },
+      params: { shape: 'rect', widthMm: 30, heightMm: 12.25, cornerMm: 2 },
+      style: { fill: '#d1495b', stroke: '#62626b', strokeWidthPt: 1.5, dashed: true, opacity: 0.5 },
+    });
+    expect(page.commits).toHaveLength(12);
+    // a number that was not changed, or is not one, stores nothing
+    await page.until(() => page.find('drawing-width')?.value === '30.000');
+    page.type('drawing-width', '30');
+    page.type('drawing-width', 'wide');
+    expect(page.commits).toHaveLength(12);
+    // no fill, from the choices under the swatch
+    await page.until(() => page.find('drawing-fill-hex')?.value === '#d1495b');
+    page.fire('drawing-fill', 'onClick');
+    await page.until(() => page.find('drawing-fill-none'));
+    page.fire('drawing-fill-none', 'onClick');
+    expect(page.part('part-1').style?.fill).toBe('none');
+    page.fire('drawing-fill-swatch-dfe6ee', 'onClick');
+    expect(page.part('part-1').style?.fill).toBe('#dfe6ee');
+    page.fire('drawing-fill-default', 'onClick');
+    expect(page.part('part-1').style && 'fill' in page.part('part-1').style!).toBe(false);
+  });
+});
+
+describe('the drawing page: labels, ions, membranes', () => {
+  it('sets the text and the size of a label, and warns quietly under 5 pt', async () => {
+    const page = await open(put(project(), 'label', [40, 20]));
+    page.click(40, 20);
+    await page.until(() => page.find('drawing-label-text'));
+    // the text is shown while it is typed, and stored when the field is left
+    page.fire('drawing-label-text', 'onChange', { target: { value: 'Pore' } });
+    await page.until(() => page.findAll('drawing-part-part-')[0]?.textContent === 'Label' && page.find('drawing-label-text')?.value === 'Pore');
+    expect(page.commits).toEqual([]);
+    page.fire('drawing-label-text', 'onBlur');
+    expect(page.commits).toEqual(['Changed the text of Label']);
+    // a label that was never named goes by its text
+    expect(page.part('part-1')).toMatchObject({ name: 'Pore', params: { text: 'Pore' } });
+    expect(page.find('drawing-label-size-note')).toBeUndefined();
+    await page.until(() => page.find('drawing-label-size')?.value === '8');
+    page.type('drawing-label-size', '4');
+    expect(page.part('part-1')).toMatchObject({ params: { text: 'Pore', sizePt: 4 } });
+    await page.until(() => page.find('drawing-label-size-note'));
+    expect(page.text('drawing-label-size-note')).toBe('Journals ask for at least 5 pt');
+    page.type('drawing-label-size', '8');
+    expect('sizePt' in (page.part('part-1').params as object)).toBe(false);
+    page.fire('drawing-label-bold', 'onChange', { target: { checked: true } });
+    page.fire('drawing-label-italic', 'onChange', { target: { checked: true } });
+    page.fire('drawing-label-align-left', 'onClick');
+    page.type('drawing-label-color-hex', '#1d4ed8');
+    expect(page.part('part-1').params).toEqual({ text: 'Pore', bold: true, italic: true, align: 'left', color: '#1d4ed8' });
+    // an empty text is not stored
+    await page.until(() => page.find('drawing-label-text')?.value === 'Pore');
+    page.type('drawing-label-text', '  ');
+    expect(page.part('part-1').params).toMatchObject({ text: 'Pore' });
+    // a leader of its own, free on the page
+    page.fire('drawing-label-leader', 'onChange', { target: { checked: true } });
+    expect(page.part('part-1').params).toMatchObject({ leader: true, leaderTo: [6, 6] });
+    await page.until(() => page.find('drawing-leader-end'));
+    page.grab('drawing-leader-end', 46, 26);
+    page.move(50, 40);
+    page.up(55, 45);
+    expect(page.part('part-1').params).toMatchObject({ leader: true, leaderTo: [15, 25] });
+    expect(page.commits[page.commits.length - 1]).toBe('Moved the leader of Pore');
+  });
+
+  it('points a label at a shape with "Point at…": the leader follows the shape, and Detach sets it free', async () => {
+    const page = await open(put(put(project(), 'rect', [20, 20]), 'label', [50, 15]));
+    page.click(50, 15);
+    await page.until(() => page.find('drawing-label-point'));
+    page.fire('drawing-label-point', 'onClick');
+    await page.until(() => page.pressed('drawing-label-point') === 'true');
+    expect(page.find('drawing-canvas')!.getAttribute('class')).toContain('adding');
+    // the next click on the page says what it points at
+    page.click(20, 20);
+    expect(page.commits).toEqual(['Pointed Label at a place']);
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 50, yMm: 15 }, attach: { to: 'part-1', anchor: { kind: 'box', x: 0.5, y: 0.5 } }, params: { leader: true } });
+    close(leaderEnd(page.part('part-2'))!, [20, 20]);
+    await page.until(() => page.text('drawing-attached') === 'Points at Rectangle');
+    expect(page.pressed('drawing-label-point')).toBe('false');
+    await page.selected('part-2');
+    // the shape is moved: the label rides with it, and its leader still ends on the shape
+    page.down(22, 22);
+    page.move(28, 28);
+    page.up(32, 32);
+    expect(page.part('part-1').place).toEqual({ xMm: 30, yMm: 30 });
+    expect(page.part('part-2').place).toEqual({ xMm: 60, yMm: 25 });
+    close(leaderEnd(page.part('part-2'))!, [30, 30]);
+    expect(page.commits).toHaveLength(2);
+    // Detach: the label is free, and its leader ends where it ended
+    page.click(60, 25);
+    await page.until(() => page.find('drawing-detach') && page.chosen().join() === 'part-2');
+    page.fire('drawing-detach', 'onClick');
+    expect(page.part('part-2').attach).toBeUndefined();
+    expect(page.part('part-2').params).toMatchObject({ leader: true, leaderTo: [-30, 5] });
+    expect(page.commits[2]).toBe('Detached Label');
+    // its end dragged onto the shape attaches it again
+    await page.until(() => page.find('drawing-leader-end') && !page.find('drawing-detach'));
+    page.grab('drawing-leader-end', 30, 30);
+    page.move(31, 31);
+    page.move(33, 31);
+    await page.until(() => page.find('drawing-snap-hint'), 'the hint of the snap');
+    expect(page.text('drawing-snap-hint')).toBe('Point at a place in Rectangle');
+    page.up(33, 31);
+    expect(page.part('part-2').attach).toMatchObject({ to: 'part-1' });
+    close(leaderEnd(page.part('part-2'))!, [33, 31], 1);
+    // Esc leaves "Point at…" without a change
+    await page.until(() => page.find('drawing-detach'));
+    page.fire('drawing-label-point', 'onClick');
+    await page.until(() => page.pressed('drawing-label-point') === 'true');
+    page.key('Escape');
+    await page.until(() => page.pressed('drawing-label-point') === 'false');
+    expect(page.commits).toHaveLength(4);
+  });
+
+  it('snaps an ion that is dropped on a membrane onto it, in one step; Alt and Snap off leave it free; Detach', async () => {
+    const page = await open(put(put(project(), 'membrane', [40, 30]), 'ion', [20, 10]));
+    page.down(20, 10);
+    page.move(30, 20);
+    await pause(20);
+    expect(page.find('drawing-snap-ring')).toBeUndefined();
+    page.move(40, 29);
+    // over the membrane: a ring where it would sit, and words beside the pointer
+    await page.until(() => page.find('drawing-snap-ring'), 'the ring of the snap');
+    expect(page.text('drawing-snap-hint')).toBe('Attach to the membrane Membrane');
+    expect(Number(page.find('drawing-snap-ring')!.getAttribute('cy'))).toBeCloseTo(30 * MM_TO_PX, 0);
+    expect(page.commits).toEqual([]);
+    page.up(40, 29);
+    expect(page.commits).toEqual(['Attached Ion to the membrane Membrane']);
+    expect(page.steps()).toBe(1);
+    const ion = page.part('part-2');
+    expect(ion.attach).toMatchObject({ to: 'part-1', anchor: { kind: 'path' }, offsetMm: [0, 0] });
+    close([ion.place.xMm, ion.place.yMm], [40, 30]);
+    await page.until(() => !page.find('drawing-snap-ring') && page.text('drawing-attached') === 'Attached to Membrane', 'the ring gone');
+    expect(page.find('drawing-snap-hint')).toBeUndefined();
+    // the membrane is moved by the keys: the ion rides it
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.selected('part-1');
+    page.key('ArrowDown', { shiftKey: true });
+    close([page.part('part-2').place.xMm, page.part('part-2').place.yMm], [40, 31]);
+    // Detach sets it free where it is
+    page.fire('drawing-part-part-2', 'onClick', {});
+    await page.until(() => page.find('drawing-detach'));
+    page.fire('drawing-detach', 'onClick');
+    expect(page.part('part-2').attach).toBeUndefined();
+    close([page.part('part-2').place.xMm, page.part('part-2').place.yMm], [40, 31]);
+    expect(page.commits[2]).toBe('Detached Ion');
+    await page.until(() => !page.find('drawing-detach'));
+    // with Alt held, a drag does not snap
+    page.down(40, 31);
+    page.move(30, 20);
+    page.up(20, 10);
+    expect(page.part('part-2').place).toEqual({ xMm: 20, yMm: 10 });
+    await page.until(() => page.find('drawing-x')?.value === '20.000');
+    page.down(20, 10);
+    page.move(30, 20, { altKey: true });
+    page.up(40, 31, { altKey: true });
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 40, yMm: 31 } });
+    expect(page.part('part-2').attach).toBeUndefined();
+    // and with Snap switched off
+    page.fire('drawing-snap', 'onClick');
+    await page.until(() => page.pressed('drawing-snap') === 'false');
+    page.down(40, 31);
+    page.move(41, 31);
+    page.up(42, 31);
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 42, yMm: 31 } });
+    expect(page.part('part-2').attach).toBeUndefined();
+  });
+
+  it('attaches the end of an arrow to the part it is dragged onto', async () => {
+    const page = await open(put(put(project(), 'rect', [60, 40]), 'arrow', [10, 10], [30, 10]));
+    page.click(20, 10);
+    await page.until(() => page.findAll('drawing-point-').length === 2);
+    page.grab('drawing-point-1', 30, 10);
+    page.move(45, 30);
+    page.move(52, 39);
+    await page.until(() => page.find('drawing-snap-hint'));
+    expect(page.text('drawing-snap-hint')).toBe('Attach to the outline of Rectangle');
+    page.up(52, 39);
+    const arrow = page.part('part-2');
+    expect(arrow.type === 'arrow' && arrow.attachEnd).toMatchObject({ to: 'part-1', anchor: { kind: 'path' } });
+    expect(arrow.attach).toBeUndefined();
+    const end = pointsOnPage(arrow)![1];
+    expect(end[0]).toBeCloseTo(52, 1);
+    await page.until(() => page.text('drawing-attached-end') === 'End attached to Rectangle');
+    // the rectangle is moved: the end of the arrow goes with it, its start stays
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.selected('part-1');
+    page.key('ArrowRight', { shiftKey: true });
+    const moved = pointsOnPage(page.part('part-2'))!;
+    close(moved[0], [10, 10]);
+    expect(moved[1][0]).toBeCloseTo(end[0] + 1, 1);
+    page.fire('drawing-part-part-2', 'onClick', {});
+    await page.until(() => page.find('drawing-detach-end'));
+    // its head and its line
+    page.fire('drawing-arrow-head', 'onChange', { target: { value: 'bar' } });
+    page.fire('drawing-arrow-tail', 'onChange', { target: { value: 'dot' } });
+    page.fire('drawing-arrow-curved', 'onChange', { target: { checked: true } });
+    expect(page.part('part-2').params).toMatchObject({ head: 'bar', tail: 'dot', curved: true });
+    page.fire('drawing-detach-end', 'onClick');
+    const free = page.part('part-2');
+    expect(free.type === 'arrow' && free.attachEnd).toBeUndefined();
+  });
+
+  it('makes a cloud of ions with the Ions tool, and changes its count, its area and its arrangement', async () => {
+    const page = await open(project());
+    await page.tool('ions');
+    page.click(40, 30);
+    await page.selected('part-1');
+    await page.until(() => page.find('drawing-ion-count'));
+    expect(page.find('drawing-ion-count')!.value).toBe('12');
+    expect(page.find('drawing-ion-name')).toBeUndefined();
+    // a cloud is resized like a box: eight handles
+    expect(page.findAll('drawing-handle-')).toHaveLength(8);
+    page.fire('drawing-ion-shuffle', 'onClick');
+    expect(page.part('part-1').params).toMatchObject({ count: 12, seed: 2, spreadMm: [14, 10] });
+    page.type('drawing-ion-count', '30');
+    page.type('drawing-ion-area-width', '20');
+    page.type('drawing-ion-area-height', '8');
+    expect(page.part('part-1').params).toMatchObject({ count: 30, seed: 2, spreadMm: [20, 8], radiusMm: 0.6 });
+    page.fire('drawing-ion-choice-K', 'onClick');
+    expect(page.part('part-1')).toMatchObject({ name: 'K⁺', params: { color: '#d3a45c', label: 'K⁺' } });
+    expect(page.commits.slice(1)).toEqual(['Shuffled Ions', 'Changed the number of ions of Ions', 'Resized Ions', 'Resized Ions', 'Changed Ions']);
+    // one ion is an ion again: no area, no arrangement, and a name beside it
+    await page.until(() => page.find('drawing-ion-count')?.value === '30');
+    page.type('drawing-ion-count', '1');
+    const one = page.part('part-1').params as Record<string, unknown>;
+    expect(['count' in one, 'spreadMm' in one, 'seed' in one]).toEqual([false, false, false]);
+    await page.until(() => page.find('drawing-ion-name'));
+    expect(page.find('drawing-ion-shuffle')).toBeUndefined();
+    expect(page.findAll('drawing-handle-')).toHaveLength(4);
+    page.type('drawing-ion-count', '900');
+    expect(page.part('part-1').params).toMatchObject({ count: 500, spreadMm: [14, 10], seed: 1 });
+  });
+
+  it('sets a membrane: how it is drawn, its thickness, closed with a colored inside', async () => {
+    const page = await open(put(project(), 'membrane', [40, 30]));
+    page.click(40, 30);
+    await page.until(() => page.find('drawing-membrane-draw'));
+    expect(page.findAll('drawing-point-')).toHaveLength(3);
+    page.fire('drawing-membrane-draw', 'onChange', { target: { value: 'band' } });
+    page.type('drawing-membrane-thickness', '3');
+    page.type('drawing-membrane-color-hex', '#a08c78');
+    expect(page.part('part-1').params).toMatchObject({ form: 'sheet', draw: 'band', thicknessMm: 3, color: '#a08c78' });
+    // an open sheet has no inside to color
+    expect(page.find('drawing-membrane-inside')).toBeUndefined();
+    page.fire('drawing-membrane-closed', 'onChange', { target: { checked: true } });
+    expect(page.part('part-1').params).toMatchObject({ closed: true });
+    await page.until(() => page.find('drawing-membrane-inside-hex'));
+    page.type('drawing-membrane-inside-hex', '#dfe6ee');
+    expect(page.part('part-1').style).toEqual({ fill: '#dfe6ee' });
+    await page.until(() => page.find('drawing-membrane-inside-hex')?.value === '#dfe6ee');
+    page.fire('drawing-membrane-inside', 'onClick');
+    await page.until(() => page.find('drawing-membrane-inside-none'));
+    page.fire('drawing-membrane-inside-none', 'onClick');
+    expect(page.part('part-1').style).toBeUndefined();
+    // a cell has a width and a height, and always an inside
+    await page.tool('cell');
+    page.click(40, 30);
+    await page.selected('part-2');
+    await page.until(() => page.find('drawing-membrane-inside'));
+    expect(page.find('drawing-membrane-closed')).toBeUndefined();
+    page.type('drawing-width', '40');
+    expect(page.part('part-2').params).toMatchObject({ form: 'cell', widthMm: 40, heightMm: 34 });
+  });
+});
+
+describe('the drawing page: the page itself', () => {
+  it('changes the name and the size of the page, fits the page to its parts, and scales the drawing', async () => {
+    const page = await open(put(project(), 'rect', [20, 20]));
+    page.type('drawing-name', 'Signaling');
+    page.type('drawing-page-width', '100');
+    page.type('drawing-page-height', '70.5');
+    expect(page.ill()).toMatchObject({ name: 'Signaling', widthMm: 100, heightMm: 70.5 });
+    expect(page.commits).toEqual(['Renamed the drawing', 'Changed the size of the page', 'Changed the size of the page']);
+    // the box around the parts and 1 mm: one step, and the part keeps its size
+    page.fire('drawing-fit-page', 'onClick');
+    expect(page.ill()).toMatchObject({ widthMm: 18, heightMm: 12 });
+    expect(page.part('part-1')).toMatchObject({ place: { xMm: 9, yMm: 6 }, params: { widthMm: 16, heightMm: 10 } });
+    expect(page.commits).toHaveLength(4);
+    expect(page.commits[3]).toBe('Fitted the page to its parts');
+    page.fire('drawing-fit-page', 'onClick');
+    expect(page.commits).toHaveLength(4);
+    expect(page.notes).toEqual(['The page fits its parts already']);
+    await page.until(() => page.find('drawing-page-width')?.value === '18.000');
+    expect(page.text('drawing-status')).toContain('Page 18.000 × 12.000 mm');
+    // twice the size: the page and the part; one step
+    page.fire('drawing-scale', 'onChange', { target: { value: '200' } });
+    page.fire('drawing-scale-apply', 'onClick');
+    expect(page.ill()).toMatchObject({ widthMm: 36, heightMm: 24 });
+    expect(page.part('part-1')).toMatchObject({ place: { xMm: 18, yMm: 12 }, params: { widthMm: 32, heightMm: 20 } });
+    expect(page.commits[4]).toBe('Scaled the drawing to 200%');
+    await page.until(() => page.find('drawing-scale')?.value === '100');
+    page.fire('drawing-scale', 'onChange', { target: { value: 'big' } });
+    page.fire('drawing-scale-apply', 'onClick');
+    expect(page.commits).toHaveLength(5);
+    expect(page.notes[1]).toBe('Give the scale in percent, such as 150');
+  });
+
+  it('tells in plain words why something could not be done, and stores nothing', async () => {
+    const page = await open(project());
+    page.fire('drawing-fit-page', 'onClick');
+    expect(page.notes).toEqual(['There are no parts to fit the page to']);
+    expect(page.commits).toEqual([]);
+    expect(page.key('Delete').prevented).toBe(true);
+    expect(page.commits).toEqual([]);
+  });
+});
+
+// ---- molecules on the page ------------------------------------------------------------------------------
+
+describe('the drawing page: molecules', () => {
+  const file = (): ReturnType<typeof readMoleculeFile> => readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
+  /** A larger page with a molecule above a membrane. */
+  function withMolecule(): SigCurveWorkspace {
+    const read = file();
+    let ws = changeIllustration(project(), ID, { widthMm: 140, heightMm: 120 });
+    ws = addMolecule(ws, ID, read, defaultMoleculeParams(read), { place: { xMm: 70, yMm: 30 } }).workspace;
+    return put(ws, 'membrane', [70, 95]);
+  }
+  /** A point of the page that the picture of a part covers. */
+  function inkOf(ws: SigCurveWorkspace, id: string): Point2 {
+    const p = part(ws, id);
+    const b = partPageBox(p);
+    for (let y = b.y0 + 1; y < b.y1; y += 1) for (let x = b.x0 + 1; x < b.x1; x += 1) if (partAt(ws, drawingOf(ws), [x, y]) === id) return [x, y];
+    throw new Error('The part is nowhere to be pressed');
+  }
+
+  it('adds a molecule from a structure file to this drawing, not to a panel of its own, and opens it again on a double-click', async () => {
+    const page = await open(project());
+    page.fire('drawing-tool-molecule', 'onClick');
+    await page.until(() => page.find('molecule-file-dialog'), 'the Molecule dialog');
+    expect(page.text('molecule-done')).toBe('Add to drawing');
+    // while the dialog is open, the keys are its own
+    expect(page.key('Delete').prevented).toBe(false);
+    page.fire('molecule-file-input', 'onChange', { target: { files: [new File([SMALL_PDB], 'made-up.pdb')], value: '' } });
+    await page.until(() => page.find('molecule-preview')?.getAttribute('data-state') === 'drawn', 'the picture');
+    page.fire('molecule-done', 'onClick');
+    await page.until(() => page.ill().parts.length === 1, 'the molecule in the drawing');
+    await page.until(() => !page.find('molecule-file-dialog'));
+    expect(page.commits).toEqual(['Added molecule made-up']);
+    const molecule = page.part('part-1');
+    expect(molecule).toMatchObject({ type: 'molecule', name: 'made-up', place: { xMm: 40, yMm: 30 } });
+    expect(page.ws().layouts[0].panels).toHaveLength(1);
+    expect(page.ws().illustrations).toHaveLength(1);
+    await page.selected('part-1');
+    // its picture has a size, and four handles that keep its shape
+    const size = molecule.type === 'molecule' ? molecule.drawing : { widthMm: 0, heightMm: 0 };
+    expect(page.text('drawing-molecule-size')).toBe(`${size.widthMm.toFixed(3)} × ${size.heightMm.toFixed(3)} mm`);
+    expect(page.findAll('drawing-handle-').map((n) => n.getAttribute('data-testid')!.slice('drawing-handle-'.length)).sort()).toEqual(['ne', 'nw', 'se', 'sw', 'turn']);
+    const [x, y] = inkOf(page.ws(), 'part-1');
+    page.double(x, y);
+    await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up', 'the dialog on the molecule');
+    page.fire('molecule-cancel', 'onClick');
+    await page.until(() => !page.find('molecule-file-dialog'));
+    page.fire('drawing-molecule-edit', 'onClick');
+    await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up');
+    page.fire('molecule-cancel', 'onClick');
+    await page.until(() => !page.find('molecule-file-dialog'));
+    expect(page.commits).toHaveLength(1);
+  });
+
+  it('sits a molecule that is dropped on a membrane down in it; Turn over, Detach, and "Sit in membrane"', async () => {
+    const start = withMolecule();
+    const page = await open(start);
+    const [x, y] = inkOf(start, 'part-1');
+    page.down(x, y);
+    page.move(x, y + 30);
+    page.move(70, 94);
+    await page.until(() => page.find('drawing-snap-hint'), 'the hint of the snap');
+    expect(page.text('drawing-snap-hint')).toBe('Sit in the membrane Membrane');
+    page.up(70, 94);
+    expect(page.commits).toEqual(['Put made-up in the membrane Membrane']);
+    expect(page.steps()).toBe(1);
+    const sat = page.part('part-1');
+    expect(sat.attach).toMatchObject({ to: 'part-2', anchor: { kind: 'path' }, turnDeg: 0 });
+    // the membrane is straight and level here: the molecule stands upright, at the place that was pointed at
+    expect(sat.place.turnDeg ?? 0).toBe(0);
+    expect(sat.place.xMm).toBeCloseTo(70, 0);
+    await page.until(() => page.text('drawing-attached') === 'Sits in Membrane');
+    page.fire('drawing-turn-over', 'onClick');
+    expect(page.part('part-1')).toMatchObject({ attach: { to: 'part-2', turnDeg: 180 }, place: { turnDeg: 180 } });
+    expect(page.commits[1]).toBe('Turned made-up over in Membrane');
+    page.fire('drawing-detach', 'onClick');
+    expect(page.part('part-1').attach).toBeUndefined();
+    // from the side panel: the membrane is chosen by its name
+    await page.until(() => page.find('drawing-sit'));
+    page.fire('drawing-sit', 'onChange', { target: { value: 'part-2' } });
+    expect(page.part('part-1').attach).toMatchObject({ to: 'part-2', turnDeg: 0 });
+    expect(page.commits[3]).toBe('Put made-up in Membrane');
+    // the membrane takes the thickness a real one has at the size of the molecule, as one step
+    await page.until(() => page.find('drawing-membrane-scale'));
+    page.fire('drawing-membrane-scale', 'onClick');
+    const scale = (page.part('part-1') as MoleculePart).drawing.frame!.scale;
+    expect((page.part('part-2') as MembranePart).params.thicknessMm).toBeCloseTo(38 * scale, 2);
+    expect(page.commits[4]).toBe('Gave Membrane the thickness that fits made-up');
+    page.fire('drawing-membrane-scale', 'onClick');
+    expect(page.commits).toHaveLength(5);
+    // the molecule turned by its handle: its picture is turned on the screen, and drawn again once
+    await page.until(() => page.find('drawing-handle-turn') && page.text('drawing-attached') === 'Sits in Membrane');
+    const at = page.part('part-1').place;
+    page.grab('drawing-handle-turn', at.xMm, at.yMm - 30);
+    page.move(at.xMm + 30, at.yMm, { shiftKey: true });
+    await page.until(() => /rotate\(90deg\)/.test(String((page.container.all().find((n) => n.getAttribute('data-part') === 'part-1')?.style as { transform?: string }).transform)), 'the picture turned on the screen');
+    expect(page.commits).toHaveLength(5);
+    page.up(at.xMm + 30, at.yMm, { shiftKey: true });
+    expect(page.part('part-1').place.turnDeg).toBe(90);
+    expect(page.commits[5]).toBe('Turned made-up');
+  });
+
+  it('names a site on a molecule, attaches a marker to it, and takes the site away again', async () => {
+    const read = file();
+    const first = read.model.residues[0];
+    const start = put(withMolecule(), 'marker', [20, 20]);
+    const page = await open(start);
+    const [x, y] = inkOf(start, 'part-1');
+    page.click(x, y);
+    await page.until(() => page.find('drawing-site-add'));
+    // what cannot be read is told, and nothing is stored
+    page.fire('drawing-site-name', 'onChange', { target: { value: 'Gate' } });
+    page.fire('drawing-site-residues', 'onChange', { target: { value: 'somewhere' } });
+    page.fire('drawing-site-add', 'onClick');
+    expect(page.commits).toEqual([]);
+    expect(page.notes[0]).toContain('is not a residue');
+    page.fire('drawing-site-residues', 'onChange', { target: { value: `${first.chainId} ${first.number}-${first.number + 2}` } });
+    page.fire('drawing-site-add', 'onClick');
+    expect(page.commits).toEqual(['Named the site Gate on made-up']);
+    const molecule = page.part('part-1');
+    expect(molecule.type === 'molecule' && molecule.params.sites).toEqual([
+      { id: 'site-1', name: 'Gate', residues: [0, 1, 2].map((i) => ({ chainId: first.chainId, number: first.number + i })) },
+    ]);
+    await page.until(() => page.find('drawing-site-site-1'));
+    expect(page.text('drawing-site-site-1')).toContain(`Gate${first.chainId} ${first.number}-${first.number + 2}`);
+    // the marker goes onto the site
+    page.fire('drawing-part-part-3', 'onClick', {});
+    await page.until(() => page.find('drawing-attach-site'));
+    expect(page.find('drawing-attach-site')!.textContent).toContain('Gate (made-up)');
+    page.fire('drawing-attach-site', 'onChange', { target: { value: 'part-1|site-1' } });
+    const marker = page.part('part-3');
+    expect(marker.attach).toMatchObject({ to: 'part-1', anchor: { kind: 'site', siteId: 'site-1' }, offsetMm: [0, 0] });
+    expect(partAt(page.ws(), page.ill(), [marker.place.xMm, marker.place.yMm])).toBe('part-3');
+    expect(partBox(molecule).x0 + molecule.place.xMm).toBeLessThan(marker.place.xMm);
+    await page.until(() => page.text('drawing-attached') === 'Attached to the site Gate of made-up');
+    // without the site, the marker is free where it is
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-site-remove-site-1'));
+    page.fire('drawing-site-remove-site-1', 'onClick');
+    const bare = page.part('part-1');
+    expect(bare.type === 'molecule' && bare.params.sites).toBeUndefined();
+    expect(page.part('part-3').attach).toBeUndefined();
+    expect(page.part('part-3').place).toEqual(marker.place);
+  });
+});
+
+// ---- in the figure page ---------------------------------------------------------------------------------
+
+describe('the drawing page in the figure', () => {
+  async function figure(start: SigCurveWorkspace): Promise<{ page: StandInPage; s: () => StudioContextValue }> {
+    const page = installStandInPage();
+    let studio: StudioContextValue | null = null;
+    function Page(): ReactNode {
+      studio = useStudio();
+      const layout = studio.workspace.layouts[0];
+      return layout ? <FigureComposer layout={layout} /> : null;
+    }
+    root = createRoot(page.container as never);
+    root.render(
+      <StudioProvider initialWorkspace={start}>
+        <ProjectUiProvider disableStartupWelcome>
+          <Page />
+        </ProjectUiProvider>
+      </StudioProvider>,
+    );
+    await page.until(() => page.find('figure-composer') && studio, 'the figure page');
+    return { page, s: () => studio! };
+  }
+  const last = (ws: SigCurveWorkspace): string => ws.provenance[ws.provenance.length - 1].summary;
+
+  it('has New panel ▸ Drawing: an empty drawing in a panel of its size, one step, and its page open to draw on', async () => {
+    const begin = project();
+    const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
+    const { page, s } = await figure(empty);
+    page.fire('composer-add-panel-btn', 'onClick');
+    await page.until(() => page.find('composer-add-drawing'), 'the entry in the New panel menu');
+    expect(page.text('composer-add-drawing')).toBe('Drawing (shapes, labels, membrane)…');
+    // right after the molecule
+    const entries = page.findAll('composer-add-').map((n) => n.getAttribute('data-testid'));
+    expect(entries.indexOf('composer-add-drawing')).toBe(entries.indexOf('composer-add-illustration') + 1);
+    page.fire('composer-add-drawing', 'onClick');
+    await page.until(() => page.find('drawing-page'), 'the drawing page');
+    const added = s().workspace;
+    expect(added.illustrations).toHaveLength(1);
+    expect(added.illustrations![0]).toMatchObject({ name: 'Drawing', widthMm: 80, heightMm: 60, parts: [] });
+    const panel = added.layouts[0].panels[0];
+    expect(panel.content).toEqual({ kind: 'illustration', illustrationId: added.illustrations![0].id });
+    expect({ widthMm: panel.widthMm, heightMm: panel.heightMm }).toEqual(illustrationPanelSize(added.layouts[0], { widthMm: 80, heightMm: 60 }));
+    expect(last(added)).toBe('Added drawing');
+    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page');
+    // a part drawn on the page is a step of the project
+    page.fire('drawing-zoom-100', 'onClick');
+    await page.until(() => page.text('drawing-zoom-value') === '100%');
+    page.fire('drawing-tool-rect', 'onClick');
+    await page.until(() => page.find('drawing-tool-rect')?.getAttribute('aria-pressed') === 'true');
+    const press = { clientX: 30 * MM_TO_PX, clientY: 20 * MM_TO_PX, button: 0 };
+    page.fire('drawing-canvas', 'onPointerDown', press);
+    page.fire('drawing-canvas', 'onPointerUp', press);
+    await page.until(() => s().workspace.illustrations?.[0].parts.length === 1, 'the rectangle');
+    expect(last(s().workspace)).toBe('Added a rectangle');
+    await page.until(() => !page.find('drawing-undo')!.hasAttribute('disabled'));
+    // Back shows the figure again; the drawing is in the project as it was left
+    page.fire('drawing-back', 'onClick');
+    await page.until(() => !page.find('drawing-page'), 'the figure again');
+    expect(s().workspace.illustrations![0].parts).toHaveLength(1);
+    expect(last(s().workspace)).toBe('Added a rectangle');
+    // undo takes the rectangle, then the drawing with its panel
+    s().undo();
+    await page.until(() => s().workspace.illustrations?.[0].parts.length === 0);
+    s().undo();
+    await page.until(() => s().workspace.layouts[0].panels.length === 0);
+    expect(s().workspace.illustrations ?? []).toEqual([]);
+  });
+
+  it('opens the drawing page on a double-click and from the properties, and on Back grows a panel that became too small', async () => {
+    const { page, s } = await figure(put(project(), 'rect', [20, 20]));
+    page.fire('composer-panel-pan', 'onDoubleClick');
+    await page.until(() => page.find('drawing-page'), 'the drawing page');
+    expect(page.find('molecule-file-dialog')).toBeUndefined();
+    // the page of the drawing is made wider than its panel
+    page.fire('drawing-page-width', 'onChange', { target: { value: '120' } });
+    page.fire('drawing-page-width', 'onBlur');
+    await page.until(() => s().workspace.illustrations![0].widthMm === 120, 'the wider page');
+    const before = s().workspace.layouts[0].panels[0];
+    expect(figurePanelContentRect(s().workspace.layouts[0], before).w).toBeLessThan(120);
+    page.fire('drawing-back', 'onClick');
+    await page.until(() => !page.find('drawing-page') && s().workspace.layouts[0].panels[0].widthMm > before.widthMm, 'the panel grown');
+    const grown = s().workspace.layouts[0].panels[0];
+    expect({ widthMm: grown.widthMm, heightMm: grown.heightMm }).toEqual({ widthMm: illustrationPanelSize(s().workspace.layouts[0], { widthMm: 120, heightMm: 60 }).widthMm, heightMm: before.heightMm });
+    expect(last(s().workspace)).toBe('Fitted the panel to its drawing');
+    // a step of its own: one undo gives the panel its size back, and leaves the page of the drawing
+    s().undo();
+    await page.until(() => s().workspace.layouts[0].panels[0].widthMm === before.widthMm);
+    expect(s().workspace.illustrations![0].widthMm).toBe(120);
+    s().redo();
+    await page.until(() => s().workspace.layouts[0].panels[0].widthMm === grown.widthMm);
+    // from the properties of the panel: "Edit drawing…"
+    s().setSelectedElement({ kind: 'panel', id: 'pan' });
+    await page.until(() => page.find('composer-panel-properties'), 'the panel selected');
+    if (!page.find('drawing-edit')) page.fire('composer-panel-properties', 'onClick');
+    await page.until(() => page.find('drawing-edit'), 'the properties of the panel');
+    expect(page.text('drawing-edit')).toBe('Edit drawing…');
+    expect(page.text('drawing-facts')).toBe('Page 120.000 × 60.000 mm, 1 part. The drawing keeps this size when the panel is made larger.');
+    page.fire('drawing-edit', 'onClick');
+    await page.until(() => page.find('drawing-page'));
+    // a smaller page never makes the panel smaller
+    page.fire('drawing-page-width', 'onChange', { target: { value: '40' } });
+    page.fire('drawing-page-width', 'onBlur');
+    await page.until(() => s().workspace.illustrations![0].widthMm === 40);
+    page.fire('drawing-back', 'onClick');
+    await page.until(() => !page.find('drawing-page'));
+    await pause(30);
+    expect(s().workspace.layouts[0].panels[0].widthMm).toBe(grown.widthMm);
+    expect(last(s().workspace)).toBe('Changed the size of the page');
+  });
+
+  it('still opens the Molecule dialog for a drawing that is one molecule', async () => {
+    const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
+    const one = addMolecule(project(), ID, read, defaultMoleculeParams(read)).workspace;
+    const { page } = await figure(one);
+    page.fire('composer-panel-pan', 'onDoubleClick');
+    await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up', 'the Molecule dialog');
+    expect(page.find('drawing-page')).toBeUndefined();
+    page.fire('molecule-cancel', 'onClick');
+    await page.until(() => !page.find('molecule-file-dialog'));
+    // with a second part beside the molecule, the double-click opens the drawing
+  });
+});
+
+describe('properties of an illustration panel: a drawing', () => {
+  const fields = (ws: SigCurveWorkspace, more: Record<string, unknown> = {}): string =>
+    renderToStaticMarkup(<IllustrationFields layout={ws.layouts[0]} panel={ws.layouts[0].panels[0]} illustrations={ws.illustrations ?? []} assets={ws.assets ?? []} onEditDrawing={() => {}} onEdit={() => {}} onLayout={() => {}} onWorkspace={() => {}} {...more} />);
+
+  it('shows the page and the number of parts of a drawing without a molecule, and "Edit drawing…"', () => {
+    const html = fields(put(put(project(), 'rect', [20, 20]), 'label', [40, 10]));
+    expect(html).toContain('data-testid="drawing-edit"');
+    expect(html).toContain('title="Add labels, arrows, a membrane, ions and shapes"');
+    expect(html).toContain('Edit drawing…');
+    expect(html).toContain('Page 80.000 × 60.000 mm, 2 parts. The drawing keeps this size when the panel is made larger.');
+    expect(html).not.toContain('not in the project');
+    expect(html).not.toContain('molecule-edit');
+    expect(html).not.toContain('drawing-fit-panel');
+    expect(fields(project())).toContain('Page 80.000 × 60.000 mm, no parts yet.');
+    // a page that outgrew the panel: the panel can be fitted to it
+    expect(fields(changeIllustration(project(), ID, { widthMm: 120 }))).toContain('Fit panel to the drawing');
+  });
+
+  it('says that the drawing is missing only when it is', () => {
+    const ws = project();
+    const html = fields({ ...ws, illustrations: [] });
+    expect(html).toContain('data-testid="illustration-missing"');
+    expect(html).toContain('The drawing of this panel is not in the project.');
+    expect(html).not.toContain('drawing-edit');
+  });
+
+  it('keeps the molecule fields for a drawing with a molecule, beside "Edit drawing…"', () => {
+    const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
+    const one = addMolecule(project(), ID, read, defaultMoleculeParams(read)).workspace;
+    const alone = fields(one);
+    expect(alone).toContain('data-testid="drawing-edit"');
+    expect(alone).toContain('data-testid="molecule-edit"');
+    expect(alone).toContain('data-testid="molecule-picture-size"');
+    expect(alone).not.toContain('drawing-facts');
+    const more = fields(put(one, 'label', [10, 10]));
+    expect(more).toContain('data-testid="molecule-edit"');
+    expect(more).toContain('Page of the drawing 80.000 × 60.000 mm, 2 parts.');
+    // without a way to open the page, the button is not there
+    expect(fields(one, { onEditDrawing: undefined })).not.toContain('drawing-edit');
+  });
+});

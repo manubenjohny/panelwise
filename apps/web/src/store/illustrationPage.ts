@@ -1,0 +1,571 @@
+/**
+ * The drawing page of an illustration, without the screen: where the handles of a part are, what a drag of a
+ * handle means, moving several parts at once, what a dragged part snaps to, fitting the page to its parts, and
+ * the layers the page is drawn in.
+ *
+ * Nothing here touches the screen. Every change takes a project and returns a new one, so that the page can
+ * show it while the mouse is still down and store it once when the mouse is let go.
+ */
+import {
+  anchorPlace,
+  attachPart,
+  changeDrawnPart,
+  changeIllustration,
+  figurePanelContentRect,
+  findIllustration,
+  labelSize,
+  lineThrough,
+  pageToPart,
+  partBox,
+  partPageBox,
+  partPoints,
+  partToPage,
+  pieceAt,
+  PT_TO_MM,
+  resizePart,
+  sitInMembrane,
+  snapAt,
+  suggestedMembraneBand,
+  type Illustration,
+  type IllustrationPart,
+  type LayoutSpec,
+  type PartAttachment,
+  type PartPlace,
+  type SceneDocument,
+  type SceneNode,
+  type SceneVectorNode,
+  type SigCurveWorkspace,
+  type SnapTarget,
+} from '@sigcurve/stat-core';
+import { illustrationPanelSize, pageHoldingPanel } from './moleculePanel';
+
+export type Point2 = [number, number];
+
+/** Screen pixels for one millimeter at 100%. */
+export const MM_TO_PX = 96 / 25.4;
+export const round3 = (v: number): number => Math.round(v * 1000) / 1000;
+const near = (a: number, b: number): boolean => Math.abs(a - b) < 5e-4;
+
+// ---- zoom ----------------------------------------------------------------------------------------------
+
+export const ZOOM_STEPS = [0.25, 0.5, 0.75, 1, 1.5, 2, 3, 4, 6, 8] as const;
+/** The next step of the zoom, larger or smaller. */
+export function zoomStep(zoom: number, direction: 1 | -1): number {
+  if (direction > 0) return ZOOM_STEPS.find((z) => z > zoom + 1e-6) ?? ZOOM_STEPS[ZOOM_STEPS.length - 1];
+  return [...ZOOM_STEPS].reverse().find((z) => z < zoom - 1e-6) ?? ZOOM_STEPS[0];
+}
+/** The zoom at which the whole page is seen in a room of this many pixels, with some air around it. */
+export function fitZoom(page: { widthMm: number; heightMm: number }, room: { width: number; height: number }, air = 40): number {
+  const z = Math.min((room.width - 2 * air) / (page.widthMm * MM_TO_PX), (room.height - 2 * air) / (page.heightMm * MM_TO_PX));
+  return Number.isFinite(z) && z > 0 ? Math.max(0.1, Math.min(8, Math.round(z * 100) / 100)) : 1;
+}
+
+// ---- kinds ---------------------------------------------------------------------------------------------
+
+/** An ion part with more than one ion: a cloud spread over an area. */
+export const isCloud = (part: IllustrationPart): boolean => part.type === 'ion' && (part.params.count ?? 1) > 1;
+/** The area of a cloud of ions when none was set, mm. */
+export const CLOUD_AREA: [number, number] = [14, 10];
+/** The most ions one cloud holds. */
+export const MOST_IONS = 500;
+
+/** The kind of a part in a word, for the list of parts. */
+export function kindName(part: IllustrationPart): string {
+  switch (part.type) {
+    case 'molecule':
+      return 'Molecule';
+    case 'shape':
+      return { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', curve: 'Curve' }[part.params.shape];
+    case 'label':
+      return 'Label';
+    case 'arrow':
+      return part.params.head === 'bar' ? 'Blocking line' : 'Arrow';
+    case 'ion':
+      return isCloud(part) ? 'Ions' : 'Ion';
+    case 'marker':
+      return 'Marker';
+    case 'membrane':
+      return { sheet: 'Membrane', cell: 'Cell', vesicle: 'Vesicle' }[part.params.form];
+  }
+}
+
+/** Quick choices for an ion: its name and its color. */
+export const ION_CHOICES: ReadonlyArray<{ id: string; label: string; color: string }> = [
+  { id: 'Ca', label: 'Ca²⁺', color: '#4f9d74' },
+  { id: 'Na', label: 'Na⁺', color: '#8a78b4' },
+  { id: 'K', label: 'K⁺', color: '#d3a45c' },
+  { id: 'Cl', label: 'Cl⁻', color: '#6aa7c8' },
+  { id: 'Mg', label: 'Mg²⁺', color: '#7fa895' },
+  { id: 'Zn', label: 'Zn²⁺', color: '#8c8c8c' },
+];
+
+// ---- handles -------------------------------------------------------------------------------------------
+
+export type HandleId = 'nw' | 'n' | 'ne' | 'e' | 'se' | 's' | 'sw' | 'w';
+/** Which side of the box a handle is on: -1 left or top, 1 right or bottom, 0 the middle of that side. */
+export const HANDLE_SIDES: Record<HandleId, readonly [number, number]> = {
+  nw: [-1, -1],
+  n: [0, -1],
+  ne: [1, -1],
+  e: [1, 0],
+  se: [1, 1],
+  s: [0, 1],
+  sw: [-1, 1],
+  w: [-1, 0],
+};
+const ALL_HANDLES: HandleId[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
+const CORNER_HANDLES: HandleId[] = ['nw', 'ne', 'se', 'sw'];
+
+/** A part that keeps its shape when it is resized: a molecule, one ion, a marker. */
+export const keepsShape = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'marker' || (part.type === 'ion' && !isCloud(part));
+
+/** The resize handles of a part: eight for a box, an oval or a cloud of ions, four corners for a part that keeps its shape, none for text and lines. */
+export function resizeHandles(part: IllustrationPart): HandleId[] {
+  if (keepsShape(part)) return CORNER_HANDLES;
+  if (isCloud(part)) return ALL_HANDLES;
+  if (part.type === 'shape' && (part.params.shape === 'rect' || part.params.shape === 'ellipse')) return ALL_HANDLES;
+  if (part.type === 'membrane' && part.params.form !== 'sheet') return ALL_HANDLES;
+  return [];
+}
+/** Whether a part has a turn handle. An ion and a marker look the same from every side. */
+export const canTurn = (part: IllustrationPart): boolean => part.type !== 'ion' && part.type !== 'marker';
+/** Whether a part can be mirrored. */
+export const canFlip = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape';
+
+/** Where a resize handle is on the page. */
+export function handlePoint(part: IllustrationPart, handle: HandleId, place: PartPlace = part.place): Point2 {
+  const b = partBox(part);
+  const [hx, hy] = HANDLE_SIDES[handle];
+  return partToPage(place, [hx < 0 ? b.x0 : hx > 0 ? b.x1 : (b.x0 + b.x1) / 2, hy < 0 ? b.y0 : hy > 0 ? b.y1 : (b.y0 + b.y1) / 2]);
+}
+/** Where the turn handle is: above the middle of the top side, `stemMm` away. Also the foot of its stem. */
+export function turnHandle(part: IllustrationPart, stemMm: number, place: PartPlace = part.place): { foot: Point2; knob: Point2 } {
+  const b = partBox(part);
+  const x = (b.x0 + b.x1) / 2;
+  return { foot: partToPage(place, [x, b.y0]), knob: partToPage(place, [x, b.y0 - stemMm]) };
+}
+
+/** The part of a box that grows with the part, and the rest (half the thickness of a membrane on each side). */
+function boxParts(part: IllustrationPart): { coreW: number; coreH: number; padX: number; padY: number } {
+  const b = partBox(part);
+  const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];
+  if (part.type === 'membrane' && part.params.form !== 'sheet') {
+    const [coreW, coreH] = [part.params.widthMm ?? 20, part.params.heightMm ?? 20];
+    return { coreW, coreH, padX: Math.max(0, (w - coreW) / 2), padY: Math.max(0, (h - coreH) / 2) };
+  }
+  return { coreW: w, coreH: h, padX: 0, padY: 0 };
+}
+/** The smallest a part is made by its handles, mm. */
+function smallest(part: IllustrationPart): number {
+  return part.type === 'molecule' ? 5 : isCloud(part) ? 1 : part.type === 'ion' || part.type === 'marker' ? 0.4 : 0.5;
+}
+
+export interface Resize {
+  /** How much wider and higher the part gets. */
+  sx: number;
+  sy: number;
+  /** Where the part is afterward, so that the side across from the handle stays. */
+  place: PartPlace;
+  /** The corners of its box afterward, on the page. */
+  corners: [Point2, Point2, Point2, Point2];
+}
+/**
+ * What a resize handle dragged to a point of the page asks for. The side or corner across from the handle
+ * stays where it is. A part is not turned inside out: it stops at a smallest size.
+ */
+export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: Readonly<Point2>): Resize {
+  const b = partBox(part);
+  const { coreW, coreH, padX, padY } = boxParts(part);
+  const [hx, hy] = HANDLE_SIDES[handle];
+  const p = pageToPart(part.place, to);
+  const least = smallest(part);
+  // the side that stays, and the factor that brings the dragged side to the pointer
+  const stayX = hx > 0 ? b.x0 : b.x1;
+  const stayY = hy > 0 ? b.y0 : b.y1;
+  let sx = hx ? Math.max(least, hx * (p[0] - stayX) - 2 * padX) / (coreW || 1) : 1;
+  let sy = hy ? Math.max(least, hy * (p[1] - stayY) - 2 * padY) / (coreH || 1) : 1;
+  if (keepsShape(part)) {
+    const s = Math.max(hx ? sx : 0, hy ? sy : 0, least / Math.max(coreW, 1e-6));
+    sx = s;
+    sy = s;
+  }
+  const [w, h] = [coreW * sx + 2 * padX, coreH * sy + 2 * padY];
+  const x0 = hx > 0 ? stayX : hx < 0 ? stayX - w : (b.x0 + b.x1) / 2 - w / 2;
+  const y0 = hy > 0 ? stayY : hy < 0 ? stayY - h : (b.y0 + b.y1) / 2 - h / 2;
+  const middle = partToPage(part.place, [x0 + w / 2, y0 + h / 2]);
+  const corner = (x: number, y: number): Point2 => partToPage(part.place, [x, y]);
+  return {
+    sx,
+    sy,
+    place: { ...part.place, xMm: round3(middle[0]), yMm: round3(middle[1]) },
+    corners: [corner(x0, y0), corner(x0 + w, y0), corner(x0 + w, y0 + h), corner(x0, y0 + h)],
+  };
+}
+
+/**
+ * The project with a part resized by a handle. A molecule is drawn again at its new size (up to a second); its
+ * picture may come out a little wider or narrower than asked, so it is placed by the corner that stays.
+ */
+export function withResize(ws: SigCurveWorkspace, illustrationId: string, partId: string, handle: HandleId, to: Readonly<Point2>): SigCurveWorkspace {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  if (!part) return ws;
+  const asked = resizeFromHandle(part, handle, to);
+  if (Math.abs(asked.sx - 1) < 1e-6 && Math.abs(asked.sy - 1) < 1e-6) return ws;
+  if (part.type !== 'molecule') return resizePart(ws, illustrationId, partId, asked.sx, asked.sy, asked.place);
+  const b = partBox(part);
+  const [hx, hy] = HANDLE_SIDES[handle];
+  const stay: Point2 = [hx > 0 ? b.x0 : b.x1, hy > 0 ? b.y0 : b.y1];
+  const sized = resizePart(ws, illustrationId, partId, asked.sx, asked.sy);
+  const now = findIllustration(sized, illustrationId)!.parts.find((p) => p.id === partId)!;
+  const nb = partBox(now);
+  const middle = partToPage(part.place, [stay[0] + (hx * (nb.x1 - nb.x0)) / 2, stay[1] + (hy * (nb.y1 - nb.y0)) / 2]);
+  return changeDrawnPart(sized, illustrationId, partId, { place: { ...now.place, xMm: round3(middle[0]), yMm: round3(middle[1]) } });
+}
+
+const turn360 = (deg: number): number => round3(((deg % 360) + 360) % 360) % 360;
+/** A place with this turn; a turn of zero is left out. */
+export function placeTurned(place: PartPlace, turnDeg: number): PartPlace {
+  const { turnDeg: _was, ...rest } = place;
+  const turn = turn360(turnDeg);
+  return turn ? { ...rest, turnDeg: turn } : rest;
+}
+/**
+ * The place of a part whose turn handle was dragged from one point of the page to another: it turns about its
+ * place by the angle between the two, seen from there. With `steps`, in steps of 15 degrees.
+ */
+export function turnedPlace(part: IllustrationPart, from: Readonly<Point2>, to: Readonly<Point2>, steps = false): PartPlace {
+  const angle = (p: Readonly<Point2>): number => (Math.atan2(p[1] - part.place.yMm, p[0] - part.place.xMm) * 180) / Math.PI;
+  const turn = (part.place.turnDeg ?? 0) + angle(to) - angle(from);
+  return placeTurned(part.place, steps ? Math.round(turn / 15) * 15 : Math.round(turn * 10) / 10);
+}
+
+// ---- moving --------------------------------------------------------------------------------------------
+
+const hostsOf = (p: IllustrationPart): string[] => [p.attach?.to, p.type === 'arrow' ? p.attachEnd?.to : undefined].filter((id): id is string => id !== undefined);
+
+/** The parts that ride on a part, directly or on something that rides on it. */
+export function ridersOf(illustration: Illustration, partId: string): string[] {
+  const out = new Set<string>();
+  let grew = true;
+  while (grew) {
+    grew = false;
+    for (const p of illustration.parts) {
+      if (out.has(p.id) || p.id === partId) continue;
+      if (hostsOf(p).some((id) => id === partId || out.has(id))) {
+        out.add(p.id);
+        grew = true;
+      }
+    }
+  }
+  return [...out];
+}
+
+const pagePoints = (part: IllustrationPart): Point2[] | null => partPoints(part)?.map((p) => partToPage(part.place, p)) ?? null;
+/** The points of a line, an arrow or a sheet of membrane on the page, or null for a part without points. */
+export const pointsOnPage = pagePoints;
+
+/**
+ * Moves parts by the same distance, as one change. A part that rides on another part of the set is carried
+ * by it and not moved twice; a part that rides on something else stays attached to it, at its new distance.
+ */
+export function moveParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], dx: number, dy: number): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  if (!d || (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9)) return ws;
+  const byId = new Map(d.parts.map((p) => [p.id, p]));
+  const depth = (id: string, seen = 0): number => {
+    const p = byId.get(id);
+    if (!p || seen > d.parts.length) return 0;
+    return hostsOf(p).reduce((most, host) => Math.max(most, 1 + depth(host, seen + 1)), 0);
+  };
+  // hosts first, so that what rides on them is where they brought it when its own turn comes
+  const order = d.parts.filter((p) => partIds.includes(p.id)).sort((a, b) => depth(a.id) - depth(b.id));
+  let next = ws;
+  for (const was of order) {
+    const now = findIllustration(next, illustrationId)!.parts.find((p) => p.id === was.id)!;
+    const points = was.type === 'arrow' && (was.attach || was.attachEnd) ? pagePoints(was) : null;
+    if (points) {
+      const asked = points.map(([x, y]): Point2 => [round3(x + dx), round3(y + dy)]);
+      const have = pagePoints(now) ?? [];
+      if (have.length === asked.length && have.every((p, i) => near(p[0], asked[i][0]) && near(p[1], asked[i][1]))) continue;
+      next = changeDrawnPart(next, illustrationId, was.id, { pagePoints: asked });
+      continue;
+    }
+    const [x, y] = [round3(was.place.xMm + dx), round3(was.place.yMm + dy)];
+    if (near(now.place.xMm, x) && near(now.place.yMm, y)) continue;
+    next = changeDrawnPart(next, illustrationId, was.id, { place: { ...now.place, xMm: x, yMm: y } });
+  }
+  return next;
+}
+
+// ---- snapping ------------------------------------------------------------------------------------------
+
+/** What a part snaps to when it is dragged: one ion or a marker to anything, a molecule or a shape to a membrane. */
+export function snapKind(part: IllustrationPart): 'any' | 'membrane' | null {
+  if (isCloud(part)) return null;
+  if (part.type === 'ion' || part.type === 'marker') return 'any';
+  if (part.type === 'molecule' || part.type === 'shape') return 'membrane';
+  return null;
+}
+/** Where a molecule or a shape meets a membrane it sits in: the oily band of a molecule, the middle of a shape. On the page. */
+export function bandPoint(ws: SigCurveWorkspace, part: IllustrationPart, place: PartPlace = part.place): Point2 {
+  const below = part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : 0;
+  return partToPage(place, [0, below]);
+}
+/**
+ * What a dragged part would attach to, or null. Never itself, and nothing that rides on it. An ion or a marker
+ * takes what is under the pointer. A molecule or a shape takes a membrane that it lies on itself, wherever it
+ * was held (`by` is how far it was dragged), and otherwise one under the pointer.
+ */
+export function snapForPart(ws: SigCurveWorkspace, illustration: Illustration, part: IllustrationPart, at: Readonly<Point2>, reachMm?: number, by?: Readonly<Point2>): SnapTarget | null {
+  const kind = snapKind(part);
+  if (!kind) return null;
+  const own = [part.id, ...ridersOf(illustration, part.id)];
+  if (kind === 'any') return snapAt(ws, illustration, at, { except: own, ...(reachMm ? { reachMm } : {}) });
+  const others = illustration.parts.filter((p) => p.type !== 'membrane').map((p) => p.id);
+  const options = { except: [...own, ...others], outlineOnly: true };
+  if (by) {
+    const lies = snapAt(ws, illustration, bandPoint(ws, part, { ...part.place, xMm: part.place.xMm + by[0], yMm: part.place.yMm + by[1] }), { ...options, reachMm: Math.max(reachMm ?? 0, 3) });
+    if (lies) return lies;
+  }
+  return snapAt(ws, illustration, at, { ...options, ...(reachMm ? { reachMm } : {}) });
+}
+/** What the end of an arrow or of a leader would attach to at a point of the page. */
+export function snapForEnd(ws: SigCurveWorkspace, illustration: Illustration, partId: string, at: Readonly<Point2>, reachMm?: number): SnapTarget | null {
+  return snapAt(ws, illustration, at, { except: [partId, ...ridersOf(illustration, partId)], ...(reachMm ? { reachMm } : {}) });
+}
+
+const degrees = (v: Readonly<Point2>): number => (Math.atan2(v[1], v[0]) * 180) / Math.PI;
+
+/**
+ * A part that was dragged by a distance and let go over a snap target. An ion or a marker goes onto the target
+ * and is attached there. A molecule or a shape sits down in the membrane, at the place that was pointed at;
+ * one that sits in this membrane already is only moved, and keeps the way it stands to the membrane.
+ * `quick` leaves out what draws a molecule turned anew, for the picture shown while the mouse is down.
+ */
+export function withDrop(ws: SigCurveWorkspace, illustrationId: string, partId: string, target: SnapTarget, by: Readonly<Point2>, quick = false): SigCurveWorkspace {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  if (!part) return ws;
+  if (part.type === 'ion' || part.type === 'marker') return attachPart(ws, illustrationId, partId, target, { onto: true });
+  const moved = moveParts(ws, illustrationId, [partId], by[0], by[1]);
+  if (part.type !== 'molecule' && part.type !== 'shape') return moved;
+  if (quick && part.type === 'molecule') return moved;
+  if (part.attach?.to === target.hostId && part.attach.anchor.kind === 'path') {
+    // it rides this membrane already: it keeps its side and its turn to the membrane where it is now
+    const now = findIllustration(moved, illustrationId)!.parts.find((p) => p.id === partId)!;
+    const host = findIllustration(moved, illustrationId)!.parts.find((p) => p.id === target.hostId);
+    const along = host && now.attach ? anchorPlace(moved, host, now.attach.anchor)?.along : undefined;
+    if (!along || part.attach.turnDeg === undefined) return moved;
+    const place = placeTurned(now.place, degrees(along) + part.attach.turnDeg);
+    return near(place.turnDeg ?? 0, now.place.turnDeg ?? 0) ? moved : changeDrawnPart(moved, illustrationId, partId, { place });
+  }
+  return sitInMembrane(moved, illustrationId, partId, target.hostId, target.anchor.kind === 'path' ? { at: target.anchor.at } : {});
+}
+
+/** Whether a part that sits in a membrane stands the other way round (its top to the right of the way the membrane runs). */
+export function sitsTurnedOver(part: IllustrationPart): boolean {
+  const t = part.attach?.turnDeg;
+  return t !== undefined && t > 90 && t < 270;
+}
+/** The membrane a molecule or a shape sits in, or null. */
+export function membraneOf(illustration: Illustration, part: IllustrationPart): IllustrationPart | null {
+  if (part.type !== 'molecule' && part.type !== 'shape') return null;
+  const host = part.attach ? illustration.parts.find((p) => p.id === part.attach!.to) : undefined;
+  return host?.type === 'membrane' ? host : null;
+}
+
+// ---- points --------------------------------------------------------------------------------------------
+
+/** One point of a line, an arrow or a sheet of membrane moved to a place on the page. */
+export function withPointMoved(ws: SigCurveWorkspace, illustrationId: string, partId: string, index: number, to: Readonly<Point2>): SigCurveWorkspace {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  const points = part && pagePoints(part);
+  if (!points || index < 0 || index >= points.length) return ws;
+  if (near(points[index][0], to[0]) && near(points[index][1], to[1])) return ws;
+  return changeDrawnPart(ws, illustrationId, partId, { pagePoints: points.map((p, i): Point2 => (i === index ? [round3(to[0]), round3(to[1])] : p)) });
+}
+
+/** Whether the line of a part is smooth through its points, and whether it is closed. */
+function lineKind(part: IllustrationPart): { curved: boolean; closed: boolean } {
+  if (part.type === 'arrow') return { curved: part.params.curved === true, closed: false };
+  if (part.type === 'membrane') return { curved: true, closed: part.params.closed === true && (part.params.points?.length ?? 0) > 2 };
+  if (part.type === 'shape' && (part.params.shape === 'line' || part.params.shape === 'curve')) return { curved: part.params.shape === 'curve', closed: part.params.closed === true };
+  return { curved: false, closed: false };
+}
+
+/**
+ * A new point on the line of a part, at the place of the line nearest to a point of the page, between its two
+ * neighbors. Returns the project and the number of the new point, or null for a part without points.
+ */
+export function withPointAdded(ws: SigCurveWorkspace, illustrationId: string, partId: string, at: Readonly<Point2>): { workspace: SigCurveWorkspace; index: number } | null {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  const own = part && partPoints(part);
+  if (!part || !own || own.length < 2) return null;
+  // the line leaves out a point that repeats the one before it: `kept` says which points its pieces run between
+  const kept = own.map((_, i) => i).filter((i) => i === 0 || own[i][0] !== own[i - 1][0] || own[i][1] !== own[i - 1][1]);
+  const { curved, closed } = lineKind(part);
+  const line = lineThrough(own, curved, closed);
+  const local = pageToPart(part.place, at);
+  let best = { piece: -1, point: local as Point2, distance: Infinity };
+  line.pieces.forEach((piece, i) => {
+    for (let k = 1; k < 24; k++) {
+      const p = pieceAt(piece, k / 24);
+      const distance = Math.hypot(p[0] - local[0], p[1] - local[1]);
+      if (distance < best.distance) best = { piece: i, point: [p[0], p[1]], distance };
+    }
+  });
+  if (best.piece < 0) return null;
+  const index = (kept[best.piece] ?? own.length - 1) + 1;
+  const points = [...own.slice(0, index), best.point, ...own.slice(index)].map((p): Point2 => partToPage(part.place, p));
+  return { workspace: changeDrawnPart(ws, illustrationId, partId, { pagePoints: points }), index };
+}
+
+/** Takes a point of a line away. Two points always stay. */
+export function withPointRemoved(ws: SigCurveWorkspace, illustrationId: string, partId: string, index: number): SigCurveWorkspace {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  const points = part && pagePoints(part);
+  if (!points || points.length <= 2 || index < 0 || index >= points.length) return ws;
+  return changeDrawnPart(ws, illustrationId, partId, { pagePoints: points.filter((_, i) => i !== index) });
+}
+
+// ---- labels and what parts are attached to ---------------------------------------------------------------
+
+/** Where the leader of a label ends on the page, or null for a label without one. */
+export function leaderEnd(part: IllustrationPart): Point2 | null {
+  if (part.type !== 'label' || !part.params.leader) return null;
+  if (part.attach) return [part.place.xMm - (part.attach.offsetMm?.[0] ?? 0), part.place.yMm - (part.attach.offsetMm?.[1] ?? 0)];
+  return part.params.leaderTo ? [part.place.xMm + part.params.leaderTo[0], part.place.yMm + part.params.leaderTo[1]] : null;
+}
+
+/**
+ * Points the leader of a label at a place of the page. With a part there (and `snap`), the label is attached
+ * to it and its leader follows that part from then on; without one the leader ends at the point, free.
+ */
+export function withLabelPointed(ws: SigCurveWorkspace, illustrationId: string, labelId: string, at: Readonly<Point2>, snap = true, reachMm?: number): { workspace: SigCurveWorkspace; target: SnapTarget | null } {
+  const d = findIllustration(ws, illustrationId);
+  const label = d?.parts.find((p) => p.id === labelId);
+  if (!d || label?.type !== 'label') return { workspace: ws, target: null };
+  const target = snap ? snapForEnd(ws, d, labelId, at, reachMm) : null;
+  if (target) {
+    const attached = attachPart(ws, illustrationId, labelId, target);
+    // a leader that was switched off comes back: pointing at something asks for it
+    return { workspace: label.params.leader === false ? changeDrawnPart(attached, illustrationId, labelId, { params: { leader: true } }) : attached, target };
+  }
+  const free = label.attach ? attachPart(ws, illustrationId, labelId, null) : ws;
+  const to: Point2 = [round3(at[0] - label.place.xMm), round3(at[1] - label.place.yMm)];
+  return { workspace: changeDrawnPart(free, illustrationId, labelId, { params: { leader: true, leaderTo: to } }), target: null };
+}
+
+/** What a part is attached to, in words: "residue 12 of chain A in Channel", "the site Gate of Channel", "Cell". */
+export function attachmentText(illustration: Illustration, attach: PartAttachment): string {
+  const host = illustration.parts.find((p) => p.id === attach.to);
+  if (!host) return 'a part that is gone';
+  const a = attach.anchor;
+  if (a.kind === 'residue') return `residue ${a.number}${a.insertion ?? ''}${a.chainId ? ` of chain ${a.chainId}` : ''} in ${host.name}`;
+  if (a.kind === 'site') {
+    const site = host.type === 'molecule' ? host.params.sites?.find((s) => s.id === a.siteId) : undefined;
+    return site ? `the site ${site.name} of ${host.name}` : host.name;
+  }
+  return host.name;
+}
+
+/** The named sites of the molecules of a drawing. */
+export function sitesOf(illustration: Illustration): { partId: string; partName: string; siteId: string; siteName: string }[] {
+  return illustration.parts.flatMap((p) => (p.type === 'molecule' ? (p.params.sites ?? []).map((s) => ({ partId: p.id, partName: p.name, siteId: s.id, siteName: s.name })) : []));
+}
+
+/** Residues as they are typed: "A 12-15, A 40". */
+export function residueListText(residues: readonly { chainId: string; number: number }[]): string {
+  const runs: { chainId: string; first: number; last: number }[] = [];
+  for (const r of residues) {
+    const run = runs[runs.length - 1];
+    if (run && run.chainId === r.chainId && r.number === run.last + 1) run.last = r.number;
+    else runs.push({ chainId: r.chainId, first: r.number, last: r.number });
+  }
+  return runs.map((r) => `${r.chainId} ${r.first}${r.last > r.first ? `-${r.last}` : ''}`).join(', ');
+}
+
+// ---- the page ------------------------------------------------------------------------------------------
+
+/** The box on the page that holds everything a drawing draws: its parts, the ends of free leaders, the names of ions. */
+export function inkBox(illustration: Illustration): { x0: number; y0: number; x1: number; y1: number } | null {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const take = (x: number, y: number): void => {
+    b.x0 = Math.min(b.x0, x);
+    b.y0 = Math.min(b.y0, y);
+    b.x1 = Math.max(b.x1, x);
+    b.y1 = Math.max(b.y1, y);
+  };
+  for (const p of illustration.parts) {
+    const box = partPageBox(p);
+    // the ends of an arrow are wider than its line
+    const pad = p.type === 'arrow' ? ((4.5 + 3 * (p.style?.strokeWidthPt ?? 0.75)) * PT_TO_MM) / 2 : 0;
+    take(box.x0 - pad, box.y0 - pad);
+    take(box.x1 + pad, box.y1 + pad);
+    const end = !p.attach ? leaderEnd(p) : null;
+    if (end) take(end[0], end[1]);
+    if (p.type === 'ion' && !isCloud(p) && p.params.label?.trim()) {
+      const text = labelSize({ text: p.params.label });
+      take(p.place.xMm + p.params.radiusMm + 0.6 + text.widthMm, p.place.yMm + text.heightMm / 2);
+      take(p.place.xMm, p.place.yMm - text.heightMm / 2);
+    }
+  }
+  return Number.isFinite(b.x0) ? b : null;
+}
+
+/**
+ * The page made to fit the parts with a margin around them. All parts move together, so nothing moves against
+ * anything else. The same project for a drawing without parts.
+ */
+export function fitPageToParts(ws: SigCurveWorkspace, illustrationId: string, marginMm = 1): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  const box = d && inkBox(d);
+  if (!d || !box) return ws;
+  const moved = moveParts(ws, illustrationId, d.parts.map((p) => p.id), round3(marginMm - box.x0), round3(marginMm - box.y0));
+  return changeIllustration(moved, illustrationId, { widthMm: round3(box.x1 - box.x0 + 2 * marginMm), heightMm: round3(box.y1 - box.y0 + 2 * marginMm) });
+}
+
+/**
+ * The figure with a panel made large enough for its drawing, when the page of the drawing no longer fits in
+ * it. A panel is never made smaller, and a panel in a layout grid keeps its cell.
+ */
+export function panelGrownForDrawing(layout: LayoutSpec, panelId: string, page: { widthMm: number; heightMm: number }): LayoutSpec {
+  const panel = layout.panels.find((p) => p.id === panelId);
+  if (!panel || panel.unplaced || layout.template) return layout;
+  const room = figurePanelContentRect(layout, panel);
+  if (room.w + 1e-6 >= page.widthMm && room.h + 1e-6 >= page.heightMm) return layout;
+  const needed = illustrationPanelSize(layout, page, panel.title);
+  const [w, h] = [Math.max(panel.widthMm, needed.widthMm), Math.max(panel.heightMm, needed.heightMm)];
+  if (w === panel.widthMm && h === panel.heightMm) return layout;
+  // a panel that got wider stays on the page when it can
+  const x = Math.max(0, Math.min(panel.xMm, layout.widthMm - w));
+  return pageHoldingPanel({ ...layout, panels: layout.panels.map((p) => (p.id === panelId ? { ...p, xMm: Math.round(x * 10) / 10, widthMm: w, heightMm: h } : p)) }, panelId);
+}
+
+// ---- the layers the page is drawn in ------------------------------------------------------------------------
+
+/**
+ * One layer of the page. The picture of a molecule is a layer of its own: its drawing can be large, so it is
+ * written once and only moved afterward. Everything else is drawn anew each time.
+ */
+export type SheetLayer = { kind: 'picture'; key: string; partId: string; node: SceneVectorNode } | { kind: 'drawn'; key: string; nodes: SceneNode[] };
+
+export function sheetLayers(doc: SceneDocument): SheetLayer[] {
+  const out: SheetLayer[] = [];
+  for (const layer of doc.layers) {
+    let run: SceneNode[] | null = null;
+    let runs = 0;
+    for (const node of layer.nodes) {
+      if (node.kind === 'vector') {
+        run = null;
+        out.push({ kind: 'picture', key: node.id ?? `${layer.id}-picture-${out.length}`, partId: node.dataAttr?.partId ?? '', node });
+        continue;
+      }
+      if (!run) {
+        run = [];
+        out.push({ kind: 'drawn', key: `${layer.id}-${runs++}`, nodes: run });
+      }
+      run.push(node);
+    }
+  }
+  return out;
+}
