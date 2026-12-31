@@ -866,6 +866,42 @@ describe('the drawing page: what the selection can do', () => {
     expect(page.commits.slice(2)).toEqual(['Hid Rectangle', 'Showed Rectangle']);
   });
 
+  it('gives a shape a fill of two colors, a shadow and a glow from one section of the side panel', async () => {
+    const page = await open(two());
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-shape-look'));
+    // one color at first: no direction to choose, no settings of a shadow or a glow
+    for (const id of ['drawing-fill', 'drawing-fill-to', 'drawing-stroke', 'drawing-weight', 'drawing-dashed', 'drawing-shadow', 'drawing-glow']) expect(page.find(id), id).toBeDefined();
+    for (const id of ['drawing-fill-run', 'drawing-shadow-dx', 'drawing-glow-size']) expect(page.find(id), id).toBeUndefined();
+    page.type('drawing-fill-hex', '#aaccee');
+    page.type('drawing-fill-to-hex', '#224466');
+    await page.until(() => page.find('drawing-fill-run'), 'the direction of the fill');
+    page.fire('drawing-fill-run', 'onChange', { target: { value: 'right' } });
+    page.fire('drawing-shadow', 'onChange', { target: { checked: true } });
+    await page.until(() => page.find('drawing-shadow-dx'), 'the settings of the shadow');
+    page.type('drawing-shadow-blur', '1.5');
+    page.type('drawing-shadow-strength', '45');
+    page.fire('drawing-glow', 'onChange', { target: { checked: true } });
+    await page.until(() => page.find('drawing-glow-size'), 'the settings of the glow');
+    page.type('drawing-glow-size', '2');
+    page.type('drawing-glow-color-hex', '#ff8800');
+    await page.until(() => (page.part('part-1') as { style?: { glow?: { color: string } } }).style?.glow?.color === '#ff8800', 'the glow colored');
+    expect((page.part('part-1') as { style: unknown }).style).toEqual({
+      fill: '#aaccee',
+      fillTo: '#224466',
+      fillRun: 'right',
+      shadow: { dxMm: 0.6, dyMm: 0.6, blurMm: 1.5, color: '#000000', strength: 0.45 },
+      glow: { sizeMm: 2, color: '#ff8800', strength: 0.6 },
+    });
+    expect(page.commits.slice(-3)).toEqual(['Glow added', 'Size of the glow changed', 'Glow colored']);
+    // each can be taken away again, and the fill is of one color when its second color is emptied
+    page.fire('drawing-shadow', 'onChange', { target: { checked: false } });
+    page.fire('drawing-glow', 'onChange', { target: { checked: false } });
+    page.type('drawing-fill-to-hex', 'none');
+    await page.until(() => (page.part('part-1') as { style?: { fillTo?: string } }).style?.fillTo === undefined, 'one color again');
+    expect((page.part('part-1') as { style: unknown }).style).toEqual({ fill: '#aaccee', fillRun: 'right' });
+  });
+
   it('sets a shape from the side panel: place, size, corners, colors, line, opacity, name', async () => {
     const page = await open(two());
     page.click(20, 20);

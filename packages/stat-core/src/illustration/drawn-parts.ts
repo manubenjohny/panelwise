@@ -8,8 +8,8 @@
  */
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
-import type { VectorDrawing } from '../scene/vector.js';
-import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
+import type { VectorDrawing, VectorLinearGradient, VectorPaint } from '../scene/vector.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
 import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
@@ -78,6 +78,79 @@ function pathNode(commands: PathCommand[], paint: { fill?: string; stroke?: stri
     },
   ];
 }
+/** The box of an outline on the page, with the handles of its curves. */
+function commandBox(commands: PathCommand[]): { x0: number; y0: number; x1: number; y1: number } {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const take = (x: number, y: number): void => {
+    [b.x0, b.y0, b.x1, b.y1] = [Math.min(b.x0, x), Math.min(b.y0, y), Math.max(b.x1, x), Math.max(b.y1, y)];
+  };
+  for (const c of commands) {
+    if (c.op === 'Z') continue;
+    take(c.x, c.y);
+    if (c.op === 'C') take(c.x2, c.y2);
+    if (c.op === 'C' || c.op === 'Q') take(c.x1, c.y1);
+  }
+  return Number.isFinite(b.x0) ? b : { x0: 0, y0: 0, x1: 0, y1: 0 };
+}
+/**
+ * The fill of a shape that runs from its color to a second one: straight down, up, right or left on the page,
+ * across the box of the shape. Kept to these four ways because every kind of export draws them as they are.
+ * Null when the style asks for one color only.
+ */
+function runningFill(style: PartStyle | undefined, fill: string, commands: PathCommand[]): VectorLinearGradient | null {
+  const to = style?.fillTo;
+  if (!to || to === 'none' || fill === 'none' || to.toLowerCase() === fill.toLowerCase()) return null;
+  const b = commandBox(commands);
+  const run = style?.fillRun ?? 'down';
+  const [x1, y1, x2, y2] = run === 'down' ? [b.x0, b.y0, b.x0, b.y1] : run === 'up' ? [b.x0, b.y1, b.x0, b.y0] : run === 'right' ? [b.x0, b.y0, b.x1, b.y0] : [b.x1, b.y0, b.x0, b.y0];
+  return { type: 'linear', x1: round3(x1), y1: round3(y1), x2: round3(x2), y2: round3(y2), stops: [{ offset: 0, color: fill }, { offset: 1, color: to }] };
+}
+/** The inside of an outline with a paint that is more than one color, as a small drawing of one path. */
+function fillNode(commands: PathCommand[], paint: VectorPaint, opacity?: number): SceneNode {
+  const b = commandBox(commands);
+  const pad = 0.2;
+  const drawing: VectorDrawing = { viewBox: { x: b.x0 - pad, y: b.y0 - pad, width: b.x1 - b.x0 + 2 * pad, height: b.y1 - b.y0 + 2 * pad }, warnings: [], items: [{ type: 'path', commands, fill: paint, stroke: null }] };
+  return { kind: 'vector', x: round3(b.x0 - pad), y: round3(b.y0 - pad), width: round3(b.x1 - b.x0 + 2 * pad), height: round3(b.y1 - b.y0 + 2 * pad), drawing, ...(opacity !== undefined && opacity < 1 ? { opacity } : {}) };
+}
+/** What a shadow and a glow are when they are first switched on. */
+export const DEFAULT_SHADOW: PartShadow = { dxMm: 0.6, dyMm: 0.6, blurMm: 0.8, color: '#000000', strength: 0.3 };
+export const DEFAULT_GLOW: PartGlow = { sizeMm: 1, color: '#f2c14e', strength: 0.6 };
+/** How many copies of an outline make a soft edge. */
+const SOFT_LAYERS = 6;
+/**
+ * A soft copy of an outline: the outline again and again, each time with a wider line and all of them faint, so
+ * that together they are `strength` dark at the outline and fade out over `spreadMm`. No filter is used, so every
+ * kind of export draws it the same.
+ */
+function softLayers(commands: PathCommand[], filled: boolean, look: { color: string; strength: number; spreadMm: number; lineMm: number; dxMm?: number; dyMm?: number }, opacity?: number): ScenePathNode[] {
+  const strength = Math.max(0, Math.min(0.98, look.strength * (opacity ?? 1)));
+  if (strength <= 0 || commands.length < 2) return [];
+  const [dx, dy] = [look.dxMm ?? 0, look.dyMm ?? 0];
+  const moved = !dx && !dy ? commands : commands.map((c): PathCommand => {
+    if (c.op === 'Z') return c;
+    const at = { x: round3(c.x + dx), y: round3(c.y + dy) };
+    if (c.op === 'C') return { op: 'C', x1: round3(c.x1 + dx), y1: round3(c.y1 + dy), x2: round3(c.x2 + dx), y2: round3(c.y2 + dy), ...at };
+    if (c.op === 'Q') return { op: 'Q', x1: round3(c.x1 + dx), y1: round3(c.y1 + dy), ...at };
+    return { op: c.op, ...at };
+  });
+  const n = look.spreadMm > 0.02 ? SOFT_LAYERS : 1;
+  const each = Math.round((1 - Math.pow(1 - strength, 1 / n)) * 10000) / 10000;
+  const out: ScenePathNode[] = [];
+  for (let i = n; i >= 1; i--) {
+    const width = look.lineMm + (n === 1 ? 0 : (2 * look.spreadMm * i) / n);
+    out.push({ kind: 'path', commands: moved, fill: filled ? look.color : 'none', ...(width > 0 ? { stroke: look.color, strokeWidth: round3(width), strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const } : { stroke: 'none' }), opacity: each });
+  }
+  return out;
+}
+/** What lies behind a shape: its shadow, then its glow. */
+function effectsBehind(commands: PathCommand[], style: PartStyle | undefined, filled: boolean, lineMm: number): ScenePathNode[] {
+  const out: ScenePathNode[] = [];
+  const { shadow, glow } = style ?? {};
+  if (shadow) out.push(...softLayers(commands, filled, { color: shadow.color, strength: shadow.strength, spreadMm: shadow.blurMm, lineMm, dxMm: shadow.dxMm, dyMm: shadow.dyMm }, style?.opacity));
+  // a glow is around the outline only, so that a shape one can see through is not tinted by it
+  if (glow && glow.sizeMm > 0) out.push(...softLayers(commands, false, { color: glow.color, strength: glow.strength, spreadMm: glow.sizeMm, lineMm }, style?.opacity));
+  return out;
+}
 const circleCommands = (x: number, y: number, r: number): PathCommand[] => linePath(ovalLine(2 * r, 2 * r), (p) => [p[0] + x, p[1] + y]);
 
 /**
@@ -111,13 +184,13 @@ function drawPathShape(part: ShapePart & { params: { shape: 'path' } }, place: P
       {
         type: 'path',
         commands,
-        fill: paint.fill === 'none' ? null : { type: 'solid', color: paint.fill },
+        fill: paint.fill === 'none' ? null : ((ctx.look !== 'line' ? runningFill(part.style, paint.fill, commands) : null) ?? { type: 'solid', color: paint.fill }),
         ...(p.evenOdd ? { fillRule: 'evenodd' as const } : {}),
         stroke: stroked ? { paint: { type: 'solid', color: paint.stroke }, width: mm(paint.weight), lineJoin: 'round', lineCap: 'round', ...(paint.dashed ? { dash: dashes(paint.weight) } : {}) } : null,
       },
     ],
   };
-  return [{ kind: 'vector', x: round3(x0), y: round3(y0), width: round3(x1 - x0), height: round3(y1 - y0), drawing, ...(part.style?.opacity !== undefined && part.style.opacity < 1 ? { opacity: part.style.opacity } : {}) }];
+  return [...effectsBehind(commands, part.style, filled && paint.fill !== 'none', stroked ? mm(paint.weight) : 0), { kind: 'vector', x: round3(x0), y: round3(y0), width: round3(x1 - x0), height: round3(y1 - y0), drawing, ...(part.style?.opacity !== undefined && part.style.opacity < 1 ? { opacity: part.style.opacity } : {}) }];
 }
 
 function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
@@ -126,8 +199,14 @@ function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): Sce
   const open = !line.closed;
   const paint = paintOf(part.style, ctx.look, { fill: open ? 'none' : SHAPE_FILL, stroke: ctx.ink, weight: SHAPE_LINE_PT }, ctx.paper);
   const to = (p: Readonly<Point>): Point => partToPage(place, p);
-  const out: SceneNode[] = pathNode(linePath(line, to), { ...paint, fill: open ? 'none' : paint.fill }, part.style?.opacity);
-  if (ctx.look === 'soft' && !open && paint.fill !== 'none') {
+  const outline = linePath(line, to);
+  const lineMm = paint.stroke !== 'none' && paint.weight > 0 ? mm(paint.weight) : 0;
+  const out: SceneNode[] = effectsBehind(outline, part.style, !open && paint.fill !== 'none', lineMm);
+  // a fill of two colors is drawn as a small drawing under the line of the shape
+  const run = !open && ctx.look !== 'line' ? runningFill(part.style, paint.fill, outline) : null;
+  if (run) out.push(fillNode(outline, run, part.style?.opacity));
+  out.push(...pathNode(outline, { ...paint, fill: open || run ? 'none' : paint.fill }, part.style?.opacity));
+  if (ctx.look === 'soft' && !open && paint.fill !== 'none' && !run) {
     // a paler shape inside, toward the upper left: a little depth without a gradient
     const b = partBox(part);
     const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];

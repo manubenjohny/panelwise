@@ -72,6 +72,35 @@ export interface PartStyle {
   strokeWidthPt?: number;
   /** The line is dashed. */
   dashed?: boolean;
+  /** A second color of the fill (`#rrggbb`): the fill of a closed shape runs from `fill` to this color. */
+  fillTo?: string;
+  /** The way the fill runs to its second color, on the page. Absent: down. */
+  fillRun?: 'down' | 'up' | 'right' | 'left';
+  /** A shadow behind a shape. */
+  shadow?: PartShadow;
+  /** A glow around a shape. */
+  glow?: PartGlow;
+}
+/** A shadow: the shape again, behind it, moved aside and softened. */
+export interface PartShadow {
+  /** How far it is moved, mm: to the right and down. */
+  dxMm: number;
+  dyMm: number;
+  /** How far its edge fades out, mm. 0: a sharp edge. */
+  blurMm: number;
+  /** `#rrggbb`. */
+  color: string;
+  /** 0 to 1: how dark it is where it is darkest. */
+  strength: number;
+}
+/** A glow: a soft band of color around the outline of a shape. */
+export interface PartGlow {
+  /** How far it reaches from the outline, mm. */
+  sizeMm: number;
+  /** `#rrggbb`. */
+  color: string;
+  /** 0 to 1: how strong it is at the outline. */
+  strength: number;
 }
 
 /** A part that rides on another part of the same drawing. */

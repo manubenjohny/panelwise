@@ -169,7 +169,17 @@ const base = {
   place: PartPlaceSchema,
   hidden: z.boolean().optional(),
   style: z
-    .object({ opacity: Num.min(0).max(1).optional(), fill: Color.optional(), stroke: Color.optional(), strokeWidthPt: Positive.optional(), dashed: z.boolean().optional() })
+    .object({
+      opacity: Num.min(0).max(1).optional(),
+      fill: Color.optional(),
+      stroke: Color.optional(),
+      strokeWidthPt: Positive.optional(),
+      dashed: z.boolean().optional(),
+      fillTo: Color.optional(),
+      fillRun: z.enum(['down', 'up', 'right', 'left']).optional(),
+      shadow: z.object({ dxMm: Num, dyMm: Num, blurMm: Num.min(0), color: Color, strength: Num.min(0).max(1) }).optional(),
+      glow: z.object({ sizeMm: Num.min(0), color: Color, strength: Num.min(0).max(1) }).optional(),
+    })
     .optional(),
   attach: Attach,
   libraryRef: z.object({ id: z.string().min(1), name: z.string(), source: z.string().optional(), license: z.string().optional(), credit: z.string().optional(), fileName: z.string().optional(), author: z.string().optional() }).optional(),
