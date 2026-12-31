@@ -294,7 +294,7 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 
 /** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
-  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map']];
+  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map'], ['strand', 'strand'], ['organelle', 'organelle']];
   // art from a file is not drawn here: it is listed with its source
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {

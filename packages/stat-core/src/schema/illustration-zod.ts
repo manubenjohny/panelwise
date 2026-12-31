@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, ArtworkPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -246,6 +246,7 @@ const IonPartSchema = z.object({
     count: z.number().int().min(1).max(500).optional(),
     spreadMm: z.tuple([Positive, Positive]).optional(),
     seed: z.number().int().optional(),
+    thins: z.enum(['left', 'right', 'up', 'down']).optional(),
   }),
 }) satisfies z.ZodType<IonPart>;
 
@@ -269,6 +270,25 @@ const MarkerPartSchema = z.object({
   ...base,
   params: z.object({ mark: z.enum(['dot', 'ring', 'star', 'triangle']), sizeMm: Positive, color: Color }),
 }) satisfies z.ZodType<MarkerPart>;
+
+const StrandPartSchema = z.object({
+  type: z.literal('strand'),
+  ...base,
+  params: z.object({
+    kind: z.enum(['dna', 'rna', 'actin', 'microtubule']),
+    points: Points,
+    widthMm: Positive,
+    pitchMm: Positive.optional(),
+    color: Color.optional(),
+    color2: Color.optional(),
+  }),
+}) satisfies z.ZodType<StrandPart>;
+
+const OrganellePartSchema = z.object({
+  type: z.literal('organelle'),
+  ...base,
+  params: z.object({ kind: z.enum(['nucleus', 'mitochondrion', 'er', 'golgi']), widthMm: Positive, heightMm: Positive, color: Color.optional() }),
+}) satisfies z.ZodType<OrganellePart>;
 
 const UniProtSourceSchema = z.object({
   database: z.literal('UniProt'),
@@ -348,7 +368,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema])),
+  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema])),
   look: z.enum(['flat', 'line', 'soft']).optional(),
   stateName: z.string().optional(),
   states: z

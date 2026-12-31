@@ -6,6 +6,7 @@
  * `partToPage` goes from there to the page of the illustration, `pageToPart` back.
  */
 
+import { strandBox } from './biology.js';
 import { layoutDomainMap } from './domain-map.js';
 import { layoutTopology } from './topology.js';
 import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint } from '../schema/illustration-types.js';
@@ -263,6 +264,8 @@ export function insideLoop(loop: readonly Readonly<Point>[], x: number, y: numbe
   return inside;
 }
 
+/** For a cloud that thins out: how even it still is. 1 is even; near 0 nearly all ions lie at one side. */
+const THIN_EVEN = 0.3;
 /** The most ions in one cloud. */
 export const MOST_IONS = 500;
 const isCloud = (params: IonPart['params']): boolean => (params.count ?? 1) > 1;
@@ -274,8 +277,8 @@ const cloudShares = new Map<string, Point[]>();
  * narrow strip; the same seed and area always give the same places, and one more ion leaves the earlier ones
  * where they are.
  */
-function cloudSpread(count: number, seed: number, wide: number, high: number): Point[] {
-  const key = `${count}|${seed}|${round3(wide)}|${round3(high)}`;
+function cloudSpread(count: number, seed: number, wide: number, high: number, thins?: IonPart['params']['thins']): Point[] {
+  const key = `${count}|${seed}|${round3(wide)}|${round3(high)}|${thins ?? ''}`;
   const known = cloudShares.get(key);
   if (known) return known;
   let s = (seed >>> 0) || 1;
@@ -292,9 +295,19 @@ function cloudSpread(count: number, seed: number, wide: number, high: number): P
     let far = -1;
     for (let k = 0; k < 14; k++) {
       const c: Point = [next(), next()];
+      // a cloud that thins out: the share along that way is bent, so that most ions lie near where it begins,
+      // and an ion may be the nearer to its neighbors the denser the cloud is there
+      let room = 1;
+      if (thins) {
+        const u = THIN_EVEN * c[0] + (1 - THIN_EVEN) * c[0] * c[0];
+        room = Math.sqrt(THIN_EVEN + 2 * (1 - THIN_EVEN) * c[0]);
+        if (thins === 'right') c[0] = u;
+        else if (thins === 'left') c[0] = 1 - u;
+        else [c[0], c[1]] = [c[1], thins === 'down' ? u : 1 - u];
+      }
       let near = Infinity;
       for (const p of out) near = Math.min(near, Math.hypot((p[0] - c[0]) * wide, (p[1] - c[1]) * high));
-      if (near > far) [best, far] = [c, near];
+      if (near / room > far) [best, far] = [c, near / room];
     }
     out.push(best);
   }
@@ -308,7 +321,7 @@ export function ionPlaces(params: IonPart['params']): Point[] {
   const count = Math.min(MOST_IONS, Math.floor(params.count!));
   const [w, h] = cloudArea(params);
   const [rx, ry] = [Math.max(0, w - 2 * params.radiusMm), Math.max(0, h - 2 * params.radiusMm)];
-  return cloudSpread(count, Math.floor(params.seed ?? 1), rx, ry).map(([u, v]) => [round3((u - 0.5) * rx), round3((v - 0.5) * ry)]);
+  return cloudSpread(count, Math.floor(params.seed ?? 1), rx, ry, params.thins).map(([u, v]) => [round3((u - 0.5) * rx), round3((v - 0.5) * ry)]);
 }
 
 /** The middle line of a membrane in its own frame. */
@@ -382,6 +395,10 @@ export function partLine(part: IllustrationPart): Line | null {
       return membraneLine(part.params);
     case 'arrow':
       return lineThrough(part.params.points, part.params.curved === true);
+    case 'strand':
+      return lineThrough(part.params.points, true);
+    case 'organelle':
+      return part.params.kind === 'mitochondrion' ? boxLine(part.params.widthMm, part.params.heightMm, Math.min(part.params.widthMm, part.params.heightMm) / 2) : part.params.kind === 'nucleus' ? ovalLine(part.params.widthMm, part.params.heightMm) : null;
     case 'shape': {
       const p = part.params;
       if (p.shape === 'rect') return boxLine(p.widthMm, p.heightMm, p.cornerMm);
@@ -442,6 +459,10 @@ export function partBox(part: IllustrationPart): PartBox {
       return layoutTopology(part.params).box;
     case 'domains':
       return layoutDomainMap(part.params).box;
+    case 'strand':
+      return strandBox(part.params);
+    case 'organelle':
+      return around(part.params.widthMm, part.params.heightMm);
     case 'artwork':
       return around(part.params.widthMm, part.params.widthMm * part.art.ratio);
     case 'membrane': {
@@ -473,7 +494,7 @@ export function partPageBox(part: IllustrationPart, place: PartPlace = part.plac
 
 /** The points of a part that can be moved one by one (a line, a curve, an arrow, a sheet of membrane), or null. */
 export function partPoints(part: IllustrationPart): PartPoint[] | null {
-  if (part.type === 'arrow') return part.params.points;
+  if (part.type === 'arrow' || part.type === 'strand') return part.params.points;
   if (part.type === 'membrane') return part.params.form === 'sheet' ? (part.params.points ?? []) : null;
   if (part.type === 'shape' && (part.params.shape === 'line' || part.params.shape === 'curve')) return part.params.points;
   return null;

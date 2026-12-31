@@ -10,6 +10,7 @@
  * A part that was changed by hand stays attached to its host at its new distance; what rides on it follows.
  */
 
+import { ORGANELLE_DEFAULTS, STRAND_DEFAULTS } from './biology.js';
 import { defaultDomainMap } from './domain-map.js';
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, MoleculePart, MoleculePartParams, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
@@ -28,7 +29,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'wedge';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -45,6 +46,9 @@ const TOOL_NAMES: Record<PartTool, string> = {
   marker: 'Marker',
   topology: 'Topology',
   domains: 'Domain map',
+  strand: 'DNA',
+  organelle: 'Nucleus',
+  wedge: 'Gradient wedge',
 };
 
 /**
@@ -97,6 +101,13 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'topology', name, place, params: topologyFromNumbers(TOPOLOGY_STARTS[0]!.numbers) };
     case 'domains':
       return { type: 'domains', name, place, params: defaultDomainMap() };
+    case 'strand':
+      return { type: 'strand', name, place: middle, params: { kind: 'dna', points: span(15), widthMm: STRAND_DEFAULTS.dna.widthMm } };
+    case 'organelle':
+      return { type: 'organelle', name, place, params: { kind: 'nucleus', widthMm: ORGANELLE_DEFAULTS.nucleus.widthMm, heightMm: ORGANELLE_DEFAULTS.nucleus.heightMm } };
+    case 'wedge':
+      // high at its left end and down to a point at its right: more there, less here
+      return { type: 'shape', name, place, params: { shape: 'line', points: [[-10, -2], [10, 2], [-10, 2]], closed: true }, style: { fill: '#c9ced6' } };
   }
 }
 
@@ -309,6 +320,12 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
       const k = Math.abs(Math.abs(sy) - 1) < 1e-9 ? Math.abs(sx) : Math.abs(Math.abs(sx) - 1) < 1e-9 ? Math.abs(sy) : both;
       return { ...p, widthMm: round3(p.widthMm * k) };
     }
+    case 'strand': {
+      const p = part.params;
+      return { ...p, points: scaledPoints(p.points, sx, sy), widthMm: round3(p.widthMm * thickness), ...(p.pitchMm ? { pitchMm: round3(p.pitchMm * thickness) } : {}) };
+    }
+    case 'organelle':
+      return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };
     case 'domains':
       // the bar gets longer and its domains higher; names and numbers keep their size
       return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };

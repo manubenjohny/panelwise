@@ -9,7 +9,8 @@
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
 import type { VectorDrawing } from '../scene/vector.js';
-import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
+import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
@@ -597,8 +598,49 @@ function drawArtwork(part: ArtworkPart, place: PartPlace, ctx: DrawPartContext):
 }
 
 /** One part as scene nodes on the page of its illustration (mm), at `place`. */
+/** A strand along a line or an organelle: the pieces of its layout, put on the page. */
+function drawBiology(part: StrandPart | OrganellePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const paint = { look: ctx.look, ink: ctx.ink, paper: ctx.paper };
+  const pieces: BioPiece[] = part.type === 'strand' ? layoutStrand(part.params, paint) : layoutOrganelle(part.params, paint);
+  const opacity = part.style?.opacity;
+  const out: SceneNode[] = [];
+  for (const piece of pieces) {
+    const commands = piece.commands.map((c): PathCommand => {
+      if (c.op === 'Z') return c;
+      const [x, y] = partToPage(place, [c.x, c.y]);
+      if (c.op === 'C') {
+        const [a, b] = [partToPage(place, [c.x1, c.y1]), partToPage(place, [c.x2, c.y2])];
+        return { op: 'C', x1: round3(a[0]), y1: round3(a[1]), x2: round3(b[0]), y2: round3(b[1]), x: round3(x), y: round3(y) };
+      }
+      if (c.op === 'Q') {
+        const a = partToPage(place, [c.x1, c.y1]);
+        return { op: 'Q', x1: round3(a[0]), y1: round3(a[1]), x: round3(x), y: round3(y) };
+      }
+      return { op: c.op, x: round3(x), y: round3(y) };
+    });
+    const line = (stroke: string, widthMm: number): ScenePathNode => ({
+      kind: 'path',
+      commands,
+      fill: 'none',
+      stroke,
+      strokeWidth: round3(widthMm),
+      strokeLinejoin: 'round',
+      strokeLinecap: piece.butt ? 'butt' : 'round',
+      ...(opacity !== undefined && opacity < 1 ? { opacity } : {}),
+    });
+    if (piece.widthMm !== undefined && piece.stroke) {
+      if (piece.rim) out.push(line(piece.rim, piece.widthMm + 2 * mm(piece.rimPt ?? 0.35)));
+      out.push(line(piece.stroke, piece.widthMm));
+    } else out.push(...pathNode(commands, { fill: piece.fill ?? 'none', stroke: piece.stroke, weight: piece.pt }, opacity));
+  }
+  return out;
+}
+
 export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
   switch (part.type) {
+    case 'strand':
+    case 'organelle':
+      return { art: drawBiology(part, place, ctx), top: [] };
     case 'shape':
       return { art: drawShape(part, place, ctx), top: [] };
     case 'arrow':

@@ -465,6 +465,8 @@ export interface IonPart extends PartBase {
     spreadMm?: [number, number];
     /** For a cloud: which arrangement, a whole number. The same number always gives the same arrangement. */
     seed?: number;
+    /** For a cloud: it thins out toward this side of its area, which shows a gradient. Absent: even. */
+    thins?: 'left' | 'right' | 'up' | 'down';
   };
 }
 
@@ -501,6 +503,41 @@ export interface MarkerPart extends PartBase {
     sizeMm: number;
     /** `#rrggbb`. */
     color: string;
+  };
+}
+
+export type StrandKind = 'dna' | 'rna' | 'actin' | 'microtubule';
+/**
+ * A strand along a line, as a schematic: DNA as a double helix with its base pairs, RNA as one strand with its
+ * bases, an actin filament as two twisted rows of subunits, a microtubule as rows of paired subunits.
+ */
+export interface StrandPart extends PartBase {
+  type: 'strand';
+  params: {
+    kind: StrandKind;
+    /** Its middle line, two or more points, smooth through them. */
+    points: PartPoint[];
+    /** Across, mm. */
+    widthMm: number;
+    /** DNA and RNA: the length of one turn or wave, mm. Actin: of one crossover. Absent: what suits the width. */
+    pitchMm?: number;
+    /** `#rrggbb`. Absent: the usual color of its kind. */
+    color?: string;
+    /** The second strand of DNA, and every second subunit of a microtubule. Absent: a darker shade of the first. */
+    color2?: string;
+  };
+}
+
+export type OrganelleKind = 'nucleus' | 'mitochondrion' | 'er' | 'golgi';
+/** An organelle as a schematic of a width and a height: a nucleus, a mitochondrion, a stack of ER or a Golgi. */
+export interface OrganellePart extends PartBase {
+  type: 'organelle';
+  params: {
+    kind: OrganelleKind;
+    widthMm: number;
+    heightMm: number;
+    /** `#rrggbb`. Absent: the usual color of its kind. */
+    color?: string;
   };
 }
 
@@ -663,7 +700,7 @@ export interface ArtworkPart extends PartBase {
 }
 
 /** The parts that are drawn from their inputs each time. */
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart | DomainMapPart | ArtworkPart;
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | StrandPart | OrganellePart | TopologyPart | DomainMapPart | ArtworkPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

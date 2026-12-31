@@ -450,7 +450,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
       if (inBox(reachMm) && pathCovers(part.params.commands, local, reachMm * 0.6 + weight / 2, (part.style?.fill ?? '') !== 'none')) return part.id;
       continue;
     }
-    if (part.type === 'topology' || part.type === 'domains') {
+    if (part.type === 'topology' || part.type === 'domains' || part.type === 'organelle') {
       // the whole diagram is one thing to take hold of
       if (inBox(0.3)) return part.id;
       continue;
@@ -459,7 +459,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
     const line = partLine(part);
     if (!line) continue;
     const on = nearestOnLine(line, local);
-    const width = part.type === 'membrane' && part.params.draw !== 'line' ? part.params.thicknessMm / 2 : 0;
+    const width = part.type === 'membrane' && part.params.draw !== 'line' ? part.params.thicknessMm / 2 : part.type === 'strand' ? part.params.widthMm / 2 : 0;
     if (on && on.distance <= reachMm + width) return part.id;
     const filled = part.type === 'shape' && line.closed && (part.style?.fill ?? '') !== 'none';
     if (filled && insideLoop(lineLoop(line), local[0], local[1])) return part.id;

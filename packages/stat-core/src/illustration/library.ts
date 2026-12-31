@@ -243,6 +243,8 @@ const KIND_WORDS: Record<IllustrationPart['type'], [string, string]> = {
   marker: ['marker', 'markers'],
   topology: ['topology diagram', 'topology diagrams'],
   domains: ['domain map', 'domain maps'],
+  strand: ['strand', 'strands'],
+  organelle: ['organelle', 'organelles'],
   artwork: ['artwork', 'artworks'],
 };
 
