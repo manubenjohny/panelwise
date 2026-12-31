@@ -19,6 +19,7 @@ import {
   defaultPart,
   addPanelToLayout,
   editInState,
+  illustrationInState,
   stateWorld,
   statesOf,
   applyLayoutTemplate,
@@ -103,7 +104,7 @@ import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
 import { ReadySceneDialog } from './figure/illustration/ReadySceneDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
-import { fitPageToParts, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
+import { fitPageToParts, outgrewPage, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
@@ -1783,11 +1784,18 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const change = (ws: SigCurveWorkspace): SigCurveWorkspace => editInState(ws, at.illustrationId, editedState, (world) => withMoleculeEdit(world, at, edit).workspace);
       const done = change(s.workspace);
       if (done === s.workspace) return;
+      // the page of the drawing and the panel stay as they are: a molecule that got larger than its page is told
+      const seen = (ws: SigCurveWorkspace) => {
+        const d = ws.illustrations?.find((i) => i.id === at.illustrationId);
+        return d ? illustrationInState(ws, d, editedState) : undefined;
+      };
+      const over = outgrewPage(seen(s.workspace), seen(done));
       s.commitWorkspace((prev) => (prev === s.workspace ? done : change(prev)), {
         action: 'edit_layout',
         targetId: layout.id,
         summary: `Changed molecule ${edit.name.trim() || editedMolecule.part.name}`,
       });
+      if (over) s.notify(`${over} is now larger than the page of its drawing. The page and the panel are as they were: open the drawing to resize the molecule or its page`);
     } catch (err) {
       s.notify(`The molecule could not be changed: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1810,7 +1818,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const shown = drawingPage;
     setDrawingPage(null);
     if (!shown || !drawnIllustration) return;
-    // A drawing that outgrew its panel: the panel grows to hold it. A panel is never made smaller here.
+    // A page the user made larger than its panel (the page never changes by itself): the panel grows to hold
+    // it. A panel is never made smaller here.
     const page = { widthMm: drawnIllustration.widthMm, heightMm: drawnIllustration.heightMm };
     if (panelGrownForDrawing(layout, shown.panelId, page) !== layout) s.updateLayout(layout.id, (l) => panelGrownForDrawing(l, shown.panelId, page), 'Fitted the panel to its drawing');
   };

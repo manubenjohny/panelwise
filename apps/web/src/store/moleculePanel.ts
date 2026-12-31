@@ -615,39 +615,6 @@ export interface MoleculeAt {
   partId: string;
 }
 
-/**
- * After a picture changed its size: a drawing that holds only this molecule gets the picture's size as its
- * page, and a panel that just held the old picture just holds the new one. A panel the user made larger stays,
- * unless the picture no longer fits in it. Panels in a layout grid keep their cells.
- */
-function fitToPicture(ws: SigCurveWorkspace, at: MoleculeAt, before: { widthMm: number; heightMm: number }): SigCurveWorkspace {
-  const d = findIllustration(ws, at.illustrationId);
-  const part = d?.parts.find((p) => p.id === at.partId);
-  if (!d || part?.type !== 'molecule' || d.parts.length !== 1) return ws;
-  const { widthMm, heightMm } = part.drawing;
-  let next = changeIllustration(ws, d.id, { widthMm, heightMm });
-  if (part.place.xMm !== widthMm / 2 || part.place.yMm !== heightMm / 2) next = changePart(next, d.id, part.id, { place: { ...part.place, xMm: widthMm / 2, yMm: heightMm / 2 } });
-  if (widthMm === before.widthMm && heightMm === before.heightMm) return next;
-  const layouts = next.layouts.map((l) => {
-    if (l.template || !l.panels.some((p) => p.content?.kind === 'illustration' && p.content.illustrationId === d.id)) return l;
-    const sized = {
-      ...l,
-      panels: l.panels.map((p) => {
-        if (p.content?.kind !== 'illustration' || p.content.illustrationId !== d.id || p.unplaced) return p;
-        const was = illustrationPanelSize(l, before, p.title);
-        const now = illustrationPanelSize(l, { widthMm, heightMm }, p.title);
-        const exact = Math.abs(p.widthMm - was.widthMm) < 0.11 && Math.abs(p.heightMm - was.heightMm) < 0.11;
-        const w = exact ? now.widthMm : Math.max(p.widthMm, now.widthMm);
-        const h = exact ? now.heightMm : Math.max(p.heightMm, now.heightMm);
-        return w === p.widthMm && h === p.heightMm ? p : { ...p, widthMm: w, heightMm: h };
-      }),
-    };
-    // a picture that became taller may reach under the page: the page grows with it
-    return sized.panels.reduce((page, p, i) => (p !== l.panels[i] ? pageHoldingPanel(page, p.id) : page), sized);
-  });
-  return layouts.some((l, i) => l !== next.layouts[i]) ? { ...next, layouts } : next;
-}
-
 export interface MoleculeEdit {
   params: MoleculePartParams;
   name: string;
@@ -662,7 +629,9 @@ export interface MoleculeEdit {
 }
 /**
  * The settings of the Molecule dialog, put into the project. The picture is drawn again only when something it
- * depends on changed. `changed` is false, and the project the same object, when nothing changed at all.
+ * depends on changed. `changed` is false, and the project the same object, when nothing changed at all. The
+ * page of the drawing and the panel that shows it stay as they are, also when the picture gets another size:
+ * the page never changes by itself.
  */
 export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: MoleculeEdit): { workspace: SigCurveWorkspace; changed: boolean; redrawn: boolean } {
   const before = findIllustration(ws, at.illustrationId)?.parts.find((p) => p.id === at.partId);
@@ -679,7 +648,6 @@ export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: Mo
     next = changePart(next, at.illustrationId, at.partId, { name });
     if (findIllustration(next, at.illustrationId)!.parts.length === 1) next = changeIllustration(next, at.illustrationId, { name });
   }
-  next = fitToPicture(next, at, before.drawing);
   if (edit.pictureOnly) next = keepPictureOnly(next, at.illustrationId, at.partId);
   const key = (w: SigCurveWorkspace): string => JSON.stringify([w.illustrations, (w.assets ?? []).map((a) => a.id)]);
   return key(next) === key(ws) ? { workspace: ws, changed: false, redrawn: false } : { workspace: next, changed: true, redrawn: made.redrawn };
@@ -689,7 +657,7 @@ export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: Mo
 export function withUpdatedDrawing(ws: SigCurveWorkspace, at: MoleculeAt): SigCurveWorkspace {
   const before = findIllustration(ws, at.illustrationId)?.parts.find((p) => p.id === at.partId);
   if (before?.type !== 'molecule') return ws;
-  return fitToPicture(updateMolecule(ws, at.illustrationId, at.partId), at, before.drawing);
+  return updateMolecule(ws, at.illustrationId, at.partId);
 }
 
 /** A new name for a molecule, and for its drawing when it is the only part. */

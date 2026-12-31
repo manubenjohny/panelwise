@@ -121,7 +121,7 @@ import {
   withGroupScale,
   round3,
   snapForEnd,
-  pageGrownForChanges,
+  outgrewPage,
   placedOnPage,
   sceneOnPage,
   snapForPart,
@@ -393,14 +393,22 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
    * conformation a molecule shows and what is hidden then go to that state, everything else to the drawing.
    */
   const apply = useCallback(
-    (op: Op, summary: string): boolean => {
+    (op: Op, summary: string, how?: { byHand?: boolean }): boolean => {
       const at = live.current.stateId;
-      // a molecule or a topology diagram that the change made larger than the page: the page grows with it
-      const grown: Op = (w) => pageGrownForChanges(w, op(w), illustrationId);
+      // The page never changes by itself. A part that a change made larger than the page is told, once, when it
+      // first reaches over the edge; not after a drag on the page, where it is seen as it happens.
+      const told: { over: string | null } = { over: null };
+      const seen = (w: SigCurveWorkspace): Illustration | undefined => findIllustration(worldOf(w, illustrationId, at), illustrationId);
       // also without a state: what the states hold of their own goes along when the whole page moves
-      return applyStored((ws) => editInState(ws, illustrationId, at, grown, { own: ownRef.current }), summary);
+      const done = applyStored((ws) => {
+        const next = editInState(ws, illustrationId, at, op, { own: ownRef.current });
+        told.over = how?.byHand ? null : outgrewPage(seen(ws), seen(next));
+        return next;
+      }, summary);
+      if (done && told.over) notify(`${told.over} is now larger than the page. The page is as it was: resize it by its handles, or use Fit page to parts`);
+      return done;
     },
-    [applyStored, illustrationId],
+    [applyStored, illustrationId, notify],
   );
   const show = useCallback((op: Op | null) => {
     if (!op) return setPreview(null);
@@ -633,7 +641,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       notify(told(err));
       return;
     }
-    if (!out || !apply(out.op, out.summary)) return;
+    if (!out || !apply(out.op, out.summary, { byHand: true })) return;
     // a chain that was moved for the first time is a piece now
     const piece = out.piece?.();
     if (piece && (g.kind === 'piece' || g.kind === 'piece-turn')) setPiecesNow({ partId: g.partId, chosen: { pieceId: piece }, moving: live.current.pieces?.moving ?? true });
@@ -964,14 +972,20 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!ill) return;
     const name = made.name.trim() || moleculeNameFromFile(made.file.source.fileName);
     const partId = `part-${ill.nextPart}`;
+    let fitted = false;
     const done = apply((w) => {
       const d = findIllustration(w, illustrationId)!;
       const added = addMolecule(w, illustrationId, made.file, made.params, { name, drawn: made.drawn, place: { xMm: round3(d.widthMm / 2), yMm: round3(d.heightMm / 2) } });
-      return made.pictureOnly ? keepPictureOnly(added.workspace, illustrationId, added.partId) : added.workspace;
+      // a molecule larger than the page is made to fit on it (while its structure is at hand to draw it again):
+      // the page, and the figure with it, stay as they are
+      const onPage = placedOnPage(added.workspace, illustrationId, [added.partId]);
+      fitted = onPage !== added.workspace;
+      return made.pictureOnly ? keepPictureOnly(onPage, illustrationId, added.partId) : onPage;
     }, `Added molecule ${name}`);
     if (!done) return;
     select([partId]);
     setTool('select');
+    if (fitted) notify(`${name} is larger than this page, so it was made to fit on it. The page is as it was: resize it by its handles, or use Fit page to parts`);
   };
   const changeMoleculeHere = (edit: MoleculeEdit) => {
     const at = dialog?.mode === 'edit' ? { illustrationId, partId: dialog.partId } : null;

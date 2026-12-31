@@ -1103,7 +1103,8 @@ export function inkBox(illustration: Illustration): { x0: number; y0: number; x1
 
 /**
  * The page made to fit the parts with a margin around them. All parts move together, so nothing moves against
- * anything else. The same project for a drawing without parts.
+ * anything else. The same project for a drawing without parts. Only on the user's own word (Fit page to parts,
+ * or a new drawing that begins with a diagram): the page of a drawing never changes by itself.
  */
 export function fitPageToParts(ws: SigCurveWorkspace, illustrationId: string, marginMm = 1): SigCurveWorkspace {
   const d = findIllustration(ws, illustrationId);
@@ -1111,21 +1112,6 @@ export function fitPageToParts(ws: SigCurveWorkspace, illustrationId: string, ma
   if (!d || !box) return ws;
   const moved = moveParts(ws, illustrationId, d.parts.map((p) => p.id), round3(marginMm - box.x0), round3(marginMm - box.y0));
   return changeIllustration(moved, illustrationId, { widthMm: round3(box.x1 - box.x0 + 2 * marginMm), heightMm: round3(box.y1 - box.y0 + 2 * marginMm) });
-}
-
-/**
- * A part that no longer fits on its page (a topology diagram that got more helices): the page is made to fit
- * everything on it, with a little room. The same project when the part fits.
- */
-export function pageGrownForPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, marginMm = 2, alsoSmaller = false): SigCurveWorkspace {
-  const d = findIllustration(ws, illustrationId);
-  const part = d?.parts.find((p) => p.id === partId);
-  if (!d || !part) return ws;
-  // with `alsoSmaller`, a part that is alone on its page gets a page of its size, smaller too
-  if (alsoSmaller && d.parts.length === 1) return fitPageToParts(ws, illustrationId, marginMm);
-  const b = partPageBox(part);
-  if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return ws;
-  return fitPageToParts(ws, illustrationId, marginMm);
 }
 
 /**
@@ -1218,31 +1204,38 @@ export function sceneOnPage(ws: SigCurveWorkspace, illustrationId: string, width
   return editInState(next, illustrationId, undefined, (w) => changeIllustration(moveParts(w, illustrationId, all, dx, dy), illustrationId, { widthMm, heightMm }));
 }
 
+/** Whether these parts reach over an edge of the page. */
+export function overPage(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[]): boolean {
+  const d = findIllustration(ws, illustrationId);
+  const box = d && inkBox({ ...d, parts: d.parts.filter((p) => partIds.includes(p.id)) });
+  return !!d && !!box && (box.x0 < -0.05 || box.y0 < -0.05 || box.x1 > d.widthMm + 0.05 || box.y1 > d.heightMm + 0.05);
+}
+
 /**
- * After a change: a molecule or a topology diagram that got larger and no longer fits on its page (another
- * conformation, a tail added by hand, a piece moved out, more helices, a longer loop) has the page made to fit
- * everything, with a little room. A part that was only moved, or that kept its size, leaves the page as it is.
+ * The page of a drawing never changes by itself, and the panel that shows it with it. After a change, the name
+ * of a part that lay on the page and now reaches over its edge because it got larger (another conformation of a
+ * molecule, a tail added by hand, more helices, a longer map), so that it can be told: the user resizes the part
+ * or the page. Null when there is none, and when the page itself was changed in the same step.
  */
-export function pageGrownForChanges(before: SigCurveWorkspace, after: SigCurveWorkspace, illustrationId: string, marginMm = 2): SigCurveWorkspace {
-  if (before === after) return after;
-  const [was, d] = [findIllustration(before, illustrationId), findIllustration(after, illustrationId)];
-  if (!was || !d || was === d) return after;
+export function outgrewPage(was: Illustration | undefined, now: Illustration | undefined): string | null {
+  if (!was || !now || was === now) return null;
+  if (was.widthMm !== now.widthMm || was.heightMm !== now.heightMm) return null;
   const old = new Map(was.parts.map((p) => [p.id, p]));
+  const on = (p: IllustrationPart): boolean => {
+    const b = partPageBox(p);
+    return b.x0 >= -0.05 && b.y0 >= -0.05 && b.x1 <= now.widthMm + 0.05 && b.y1 <= now.heightMm + 0.05;
+  };
   const size = (p: IllustrationPart): [number, number] => {
     const b = partBox(p);
     return [b.x1 - b.x0, b.y1 - b.y0];
   };
-  const outgrew = d.parts.some((p) => {
-    // a domain map never takes the page along: it is resized by its handles, and the figure stays as it is
-    if (p.type !== 'molecule' && p.type !== 'topology') return false;
-    const b = partPageBox(p);
-    if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return false;
+  const found = now.parts.find((p) => {
     const before = old.get(p.id);
-    if (!before || before === p) return false;
-    const [now, then] = [size(p), size(before)];
-    return now[0] > then[0] + 1e-6 || now[1] > then[1] + 1e-6;
+    if (!before || before === p || p.hidden || on(p) || !on(before)) return false;
+    const [a, b] = [size(p), size(before)];
+    return a[0] > b[0] + 1e-6 || a[1] > b[1] + 1e-6;
   });
-  return outgrew ? fitPageToParts(after, illustrationId, marginMm) : after;
+  return found ? found.name?.trim() || 'A part' : null;
 }
 
 /**

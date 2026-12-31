@@ -94,7 +94,7 @@ import {
   sitesOf,
   sitsTurnedOver,
   type PieceRef,
-  pageGrownForPart,
+  overPage,
   bendOfPart,
   fittedOnPage,
   MOST_BEND_DEG,
@@ -960,33 +960,35 @@ function KindFields(props: KindProps) {
     );
   }
 
-  // a diagram that gets more helices than its page holds takes the page along
+  /**
+   * Stores the settings of a diagram. The page stays as it is: a diagram that was replaced as a whole (a ready
+   * example, an entry that was read) is made to fit on it, which is told, and is resized by its handles from
+   * then on.
+   */
+  const storeOnPage = (change: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string, fresh?: boolean): void => {
+    let fitted = false;
+    const done = apply((ws) => {
+      const next = change(ws);
+      if (!fresh) return next;
+      const on = fittedOnPage(next, id, part.id);
+      fitted = on !== next;
+      return on;
+    }, summary);
+    if (done && fitted) props.onTell?.(`${part.name} was made to fit on the page. The page is as it was: resize it by its handles, or use Fit page to parts`);
+  };
+
   if (part.type === 'topology') {
-    // a diagram that was replaced as a whole and is alone on its page gets a page of its size
-    const store = (params: TopologyParams, summary: string, fresh?: boolean) => void apply((ws) => {
-        const next = changeDrawnPart(ws, id, part.id, { params: topologyPatch(params) });
-        return fresh ? pageGrownForPart(next, id, part.id, 2, true) : next;
-      }, summary);
+    const store = (params: TopologyParams, summary: string, fresh?: boolean) => storeOnPage((ws) => changeDrawnPart(ws, id, part.id, { params: topologyPatch(params) }), summary, fresh);
     return props.onTopologyPiece ? <TopologySection part={part} set={store} chosen={props.topologyPiece ?? null} onChoose={props.onTopologyPiece} /> : <TopologyFields key={part.id} part={part} store={store} />;
   }
 
   if (part.type === 'domains') {
-    // the page stays as it is: a map that was read from an entry is made to fit on it, and is resized by its handles from then on
-    const store = (params: DomainMapParams, summary: string, fresh?: boolean) =>
-      void apply((ws) => {
-        const next = changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) });
-        return fresh ? fittedOnPage(next, id, part.id) : next;
-      }, summary);
+    const store = (params: DomainMapParams, summary: string, fresh?: boolean) => storeOnPage((ws) => changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) }), summary, fresh);
     return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} />;
   }
 
   if (part.type === 'timeline') {
-    // the page stays as it is: a ready timeline is made to fit on it, and is resized by its handles from then on
-    const store = (params: TimelineParams, summary: string, fresh?: boolean) =>
-      void apply((ws) => {
-        const next = changeDrawnPart(ws, id, part.id, { params: timelinePatch(params) });
-        return fresh ? fittedOnPage(next, id, part.id) : next;
-      }, summary);
+    const store = (params: TimelineParams, summary: string, fresh?: boolean) => storeOnPage((ws) => changeDrawnPart(ws, id, part.id, { params: timelinePatch(params) }), summary, fresh);
     return <TimelineSection key={part.id} part={part} recordings={recordingsWithProtocol(props.workspace)} store={store} />;
   }
 
@@ -1029,11 +1031,15 @@ function OtherView({ part, illustration, apply, onSelect, onTell }: { part: Mole
     // the three new parts get the next numbers of the drawing
     const made = [0, 1, 2].map((k) => `part-${illustration.nextPart + k}`);
     try {
+      // the page stays as it is: a second picture that has no room beside the first reaches over the edge, and that is told
+      let over = false;
       const done = apply((ws) => {
-        const next = addMoleculeView(ws, illustration.id, part.id, side);
-        return pageGrownForPart(next.workspace, illustration.id, next.partId, 2);
+        const next = addMoleculeView(ws, illustration.id, part.id, side).workspace;
+        over = overPage(next, illustration.id, made);
+        return next;
       }, `Added ${part.name} ${name}`);
       if (done) onSelect(made);
+      if (done && over) onTell?.('The second picture reaches over the page. The page is as it was: move or resize it, or use Fit page to parts');
     } catch (e) {
       onTell?.(e instanceof Error ? e.message : 'The second picture could not be drawn.');
     }

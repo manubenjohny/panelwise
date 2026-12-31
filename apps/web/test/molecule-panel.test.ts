@@ -76,6 +76,7 @@ import {
   withNewMolecule,
   withUpdatedDrawing,
 } from '../src/store/moleculePanel';
+import { outgrewPage, overPage } from '../src/store/illustrationPage';
 import { BARREL_PDB, PAIR_PDB, PORE_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
 
 /** The drawing method, counted, and made to fail where nothing may be drawn. */
@@ -496,7 +497,7 @@ describe('a molecule changed in the dialog', () => {
     expect(withMoleculeName(ws, AT, ' Channel ').illustrations![0]).toMatchObject({ name: 'Channel', parts: [{ name: 'Channel' }] });
     expect(withMoleculeName(ws, AT, '  ')).toBe(ws);
   });
-  it('is drawn again when a setting of the picture changed, and its page and panel follow the new size', () => {
+  it('is drawn again when a setting of the picture changed, and its page and panel stay as they are', () => {
     const { ws } = project();
     const params = turned(changeAllGroups(partOf(ws).params, { detail: 16, foldLayer: 'cylinders' }), { right: 1.3, down: 0.4 });
     method.draws = 0;
@@ -504,14 +505,17 @@ describe('a molecule changed in the dialog', () => {
     expect(out).toMatchObject({ changed: true, redrawn: true });
     expect(method.draws).toBe(1);
     const next = out.workspace;
-    const { widthMm, heightMm } = partOf(next).drawing;
-    expect(heightMm).not.toBe(partOf(ws).drawing.heightMm);
-    expect(next.illustrations![0]).toMatchObject({ widthMm, heightMm });
-    expect(partOf(next).place).toMatchObject({ xMm: widthMm / 2, yMm: heightMm / 2 });
-    expect([panelOf(next).widthMm, panelOf(next).heightMm]).toEqual(Object.values(illustrationPanelSize(next.layouts[0], { widthMm, heightMm })));
-    expect([panelOf(next).xMm, panelOf(next).yMm]).toEqual([10, 10]);
+    // the picture has another size now; the page never changes by itself, and the panel and the figure with it
+    expect(partOf(next).drawing.heightMm).not.toBe(partOf(ws).drawing.heightMm);
+    const [page, was] = [next.illustrations![0], ws.illustrations![0]];
+    expect([page.widthMm, page.heightMm]).toEqual([was.widthMm, was.heightMm]);
+    // (a turned molecule turns about its own middle, so the middle of its picture is not where it was)
+    expect(Math.hypot(partOf(next).place.xMm - partOf(ws).place.xMm, partOf(next).place.yMm - partOf(ws).place.yMm)).toBeLessThan(3);
+    expect(panelOf(next)).toEqual(panelOf(ws));
+    expect(next.layouts).toBe(ws.layouts);
     expect(kinds(next)).toEqual(['drawing', 'file', 'structure']);
-    expect(checkFigure(next, 'L').filter((i) => i.severity !== 'note')).toEqual([]);
+    // the turned picture reaches a little over its page and panel now: Check Project says so, nothing else
+    expect(checkFigure(next, 'L').filter((i) => i.severity !== 'note').map((i) => i.code)).toEqual(['outside_panel']);
     // the picture the preview drew is taken as it is
     method.draws = 0;
     const drawn = drawMolecule(readMoleculeFile({ name: 'made-up.pdb', text: TEXT }).model, params);
@@ -519,34 +523,48 @@ describe('a molecule changed in the dialog', () => {
     expect(sceneOf(withMoleculeEdit(ws, AT, { params, name: 'made-up', drawn, pictureOnly: false }).workspace)).toBe(sceneOf(next));
     expect(method.draws).toBe(0);
   });
-  it('leaves a panel the user made larger as it is, and makes one that is too small larger', () => {
+  it('leaves a panel as it is whatever size the picture gets: larger than it needs, or too small for it', () => {
     const { ws } = project();
     const sized = (w: number, h: number): SigCurveWorkspace => ({ ...ws, layouts: ws.layouts.map((l) => ({ ...l, panels: l.panels.map((p) => ({ ...p, widthMm: w, heightMm: h })) })) });
     const wider: MoleculePartParams = { ...partOf(ws).params, size: { widthMm: 60 } };
     const roomy = withMoleculeEdit(sized(90, 70), AT, { params: wider, name: 'made-up', pictureOnly: false }).workspace;
     expect([panelOf(roomy).widthMm, panelOf(roomy).heightMm]).toEqual([90, 70]);
     const tight = withMoleculeEdit(sized(45, 70), AT, { params: wider, name: 'made-up', pictureOnly: false }).workspace;
-    expect([panelOf(tight).widthMm, panelOf(tight).heightMm]).toEqual([60, 70]);
-    // "Fit panel to the picture" brings it back to the picture's size
+    expect([panelOf(tight).widthMm, panelOf(tight).heightMm]).toEqual([45, 70]);
+    expect(partOf(tight).drawing.widthMm).toBeCloseTo(60, 3);
+    // the page of the drawing is as it was, and the molecule where it was
+    const [page, was] = [tight.illustrations![0], ws.illustrations![0]];
+    expect([page.widthMm, page.heightMm]).toEqual([was.widthMm, was.heightMm]);
+    expect(partOf(tight).place).toEqual(partOf(ws).place);
+    // the larger picture reaches over the page, which is told once
+    expect(outgrewPage(was, page)).toBe('made-up');
+    expect(overPage(tight, 'ill', ['part-1'])).toBe(true);
+    expect(overPage(ws, 'ill', ['part-1'])).toBe(false);
+    // not again for a change that leaves it over the edge, nor when it gets smaller, nor when the user changed the page with it
+    const still = withMoleculeEdit(tight, AT, { params: { ...wider, size: { widthMm: 70 } }, name: 'made-up', pictureOnly: false }).workspace;
+    expect(outgrewPage(page, still.illustrations![0])).toBeNull();
+    expect(outgrewPage(page, was)).toBeNull();
+    expect(outgrewPage(was, { ...page, widthMm: 200, heightMm: 200 })).toBeNull();
+    expect(outgrewPage(was, was)).toBeNull();
+    // "Fit panel to the picture" brings it to the picture's size, on the user's word
     const fitted = fitPanelToPicture(roomy.layouts[0], 'mol', partOf(roomy).drawing);
     expect(fitted.panels[0]).toMatchObject(illustrationPanelSize(roomy.layouts[0], partOf(roomy).drawing));
   });
-  it('makes the page taller when the picture becomes taller than the page, and never shorter', () => {
+  it('leaves the figure as it is when the picture becomes much larger; "Fit panel to the picture" makes the figure taller', () => {
     const { ws } = project();
     const page = ws.layouts[0];
     expect(page.heightMm).toBe(120);
-    // a picture much larger than the page: the panel keeps the picture's real size, so the page grows under it
+    // a picture much larger than the panel and the figure: neither changes by itself
     const large: MoleculePartParams = { ...partOf(ws).params, size: { widthMm: 170 } };
     const next = withMoleculeEdit(ws, AT, { params: large, name: 'made-up', pictureOnly: false }).workspace;
-    const panel = panelOf(next);
-    expect(panel.yMm + panel.heightMm).toBeGreaterThan(120 - page.marginMm.bottom);
-    expect(next.layouts[0].heightMm).toBeGreaterThan(120);
-    expect(next.layouts[0].heightMm).toBeCloseTo(panel.yMm + panel.heightMm + page.marginMm.bottom, 1);
-    expect(next.layouts[0].heightMm).toBeGreaterThanOrEqual(panel.yMm + panel.heightMm + page.marginMm.bottom);
-    // back to a small picture: the page stays as tall as it became
-    const small = withMoleculeEdit(next, AT, { params: partOf(ws).params, name: 'made-up', pictureOnly: false }).workspace;
-    expect(small.layouts[0].heightMm).toBe(next.layouts[0].heightMm);
-    // "Fit panel to the picture" on a short page grows the page too; a panel that is not on the page does nothing
+    expect(partOf(next).drawing.widthMm).toBeCloseTo(170, 3);
+    expect(next.layouts).toBe(ws.layouts);
+    // "Fit panel to the picture", on the user's word, makes the panel hold the picture and the figure hold the panel
+    const held = fitPanelToPicture(next.layouts[0], 'mol', partOf(next).drawing);
+    expect(held.panels[0].yMm + held.panels[0].heightMm).toBeGreaterThan(120 - page.marginMm.bottom);
+    expect(held.heightMm).toBeGreaterThan(120);
+    expect(held.heightMm).toBeGreaterThanOrEqual(held.panels[0].yMm + held.panels[0].heightMm + page.marginMm.bottom);
+    // on a short figure too; a panel that is not on the page does nothing
     const short = { ...next.layouts[0], heightMm: 40, panels: next.layouts[0].panels.map((p) => ({ ...p, heightMm: 20 })) };
     const fitted = fitPanelToPicture(short, 'mol', partOf(next).drawing);
     expect(fitted.heightMm).toBeGreaterThanOrEqual(fitted.panels[0].yMm + fitted.panels[0].heightMm + page.marginMm.bottom);

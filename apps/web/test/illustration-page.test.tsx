@@ -1407,6 +1407,37 @@ describe('the drawing page: molecules', () => {
     expect(page.commits).toHaveLength(1);
   });
 
+  it('makes a new molecule that is larger than the page fit on it and tells it; the page stays', async () => {
+    const page = await open(project({ widthMm: 24, heightMm: 20 }));
+    page.fire('drawing-tool-molecule', 'onClick');
+    await page.until(() => page.find('molecule-file-dialog'), 'the Molecule dialog');
+    page.fire('molecule-file-input', 'onChange', { target: { files: [new File([SMALL_PDB], 'made-up.pdb')], value: '' } });
+    await page.until(() => page.find('molecule-preview')?.getAttribute('data-state') === 'drawn', 'the picture');
+    page.fire('molecule-done', 'onClick');
+    await page.until(() => page.ill().parts.length === 1, 'the molecule in the drawing');
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([24, 20]);
+    const b = partPageBox(page.part('part-1'));
+    expect(b.x0).toBeGreaterThanOrEqual(1 - 0.06);
+    expect(b.y0).toBeGreaterThanOrEqual(1 - 0.06);
+    expect(b.x1).toBeLessThanOrEqual(23 + 0.06);
+    expect(b.y1).toBeLessThanOrEqual(19 + 0.06);
+    // as large as the page lets it be
+    expect(Math.max((b.x1 - b.x0) / 22, (b.y1 - b.y0) / 18)).toBeGreaterThan(0.9);
+    await page.until(() => page.notes.length === 1, 'the note');
+    expect(page.notes).toEqual(['made-up is larger than this page, so it was made to fit on it. The page is as it was: resize it by its handles, or use Fit page to parts']);
+    // on a page with room for it, it comes at its own size and nothing is told
+    const roomy = await open(project());
+    roomy.fire('drawing-tool-molecule', 'onClick');
+    await roomy.until(() => roomy.find('molecule-file-dialog'), 'the Molecule dialog');
+    roomy.fire('molecule-file-input', 'onChange', { target: { files: [new File([SMALL_PDB], 'made-up.pdb')], value: '' } });
+    await roomy.until(() => roomy.find('molecule-preview')?.getAttribute('data-state') === 'drawn', 'the picture');
+    roomy.fire('molecule-done', 'onClick');
+    await roomy.until(() => roomy.ill().parts.length === 1, 'the molecule in the drawing');
+    const full = partPageBox(roomy.part('part-1'));
+    expect(full.x1 - full.x0).toBeGreaterThan(b.x1 - b.x0 + 5);
+    expect(roomy.notes).toEqual([]);
+  });
+
   it('sits a molecule that is dropped on a membrane down in it; Turn over, Detach, and "Sit in membrane"', async () => {
     const start = withMolecule();
     const page = await open(start);
@@ -1562,30 +1593,55 @@ describe('the drawing page: a topology diagram', () => {
     await page.until(() => topologyLinkSize(topology(page).params, loop.id) === before, 'the loop as it was');
   });
 
-  it('lets the page grow with the diagram: more repeats, a ready diagram, and a loop dragged past the edge', async () => {
-    const page = await open(put(project({ widthMm: 70, heightMm: 40 }), 'topology', [35, 20]));
-    page.click(35, 20);
+  it('never changes the page for the diagram: more repeats reach over the edge and are told once, a ready diagram is made to fit, a move says nothing', async () => {
+    const page = await open(put(project({ widthMm: 90, heightMm: 50 }), 'topology', [45, 25]));
+    const size = (): number[] => [page.ill().widthMm, page.ill().heightMm];
+    const first = partPageBox(topology(page));
+    expect(first.x0).toBeGreaterThan(0);
+    expect(first.x1).toBeLessThan(90);
+    page.click(45, 25);
     await page.until(() => page.find('topology-repeats'), 'the Topology section');
     page.type('topology-repeats', '4');
     await page.until(() => topologyNumbers(topology(page).params).repeats === 4, 'four repeats');
-    const d = page.ill();
-    expect(d.widthMm).toBeGreaterThan(120);
-    const box = partPageBox(topology(page));
-    expect(box.x0).toBeCloseTo(2, 3);
-    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
+    // the diagram is much wider than the page now; the page is as it was, and that is told
+    const wide = partPageBox(topology(page));
+    expect(wide.x1 - wide.x0).toBeGreaterThan(90);
+    expect(size()).toEqual([90, 50]);
     expect(page.commits).toHaveLength(1);
-    // a ready diagram, alone on its page: the page gets its size, smaller too
+    await page.until(() => page.notes.length === 1, 'the note');
+    expect(page.notes).toEqual(['Topology is now larger than the page. The page is as it was: resize it by its handles, or use Fit page to parts']);
+    // one more change while it is over the edge already: not told again
+    page.type('topology-repeats', '3');
+    await page.until(() => topologyNumbers(topology(page).params).repeats === 3, 'three repeats');
+    expect(size()).toEqual([90, 50]);
+    expect(page.notes).toHaveLength(1);
+    // a ready diagram is made to fit on the page, which stays
     page.fire('topology-start', 'onChange', { target: { value: 'seven' } });
     await page.until(() => topology(page).params.elements.length === 7, 'the seven-helix diagram');
-    expect(page.ill().widthMm).toBeLessThan(80);
-    expect(partPageBox(topology(page)).x1).toBeCloseTo(page.ill().widthMm - 2, 3);
-    // a part that is only moved past the edge leaves the page alone
-    const size = [page.ill().widthMm, page.ill().heightMm];
-    page.down(30, 16);
-    page.move(50, 16);
-    page.up(50, 16);
+    expect(size()).toEqual([90, 50]);
+    const ready = partPageBox(topology(page));
+    expect(ready.x0).toBeGreaterThanOrEqual(1 - 0.06);
+    expect(ready.y0).toBeGreaterThanOrEqual(1 - 0.06);
+    expect(ready.x1).toBeLessThanOrEqual(89 + 0.06);
+    expect(ready.y1).toBeLessThanOrEqual(49 + 0.06);
+    // a ready diagram that is too large for the page is made smaller to fit on it, which is told
+    page.fire('topology-start', 'onChange', { target: { value: 'four-by-six' } });
+    await page.until(() => topologyNumbers(topology(page).params).repeats === 4 && page.notes.length === 2, 'four repeats of six helices, and the note');
+    expect(size()).toEqual([90, 50]);
+    const large = partPageBox(topology(page));
+    expect(large.x0).toBeGreaterThanOrEqual(1 - 0.06);
+    expect(large.x1).toBeLessThanOrEqual(89 + 0.06);
+    expect(large.x1 - large.x0).toBeGreaterThan(80);
+    expect(page.notes[1]).toBe('Topology was made to fit on the page. The page is as it was: resize it by its handles, or use Fit page to parts');
+    // a part that is moved past the edge by hand leaves the page alone, and nothing is told
+    const [x, y] = [(large.x0 + large.x1) / 2, (large.y0 + large.y1) / 2];
+    page.down(x, y - 4);
+    page.move(x + 60, y - 4);
+    page.up(x + 60, y - 4);
     expect(page.commits[page.commits.length - 1]).toBe('Moved Topology');
-    expect([page.ill().widthMm, page.ill().heightMm]).toEqual(size);
+    expect(partPageBox(topology(page)).x1).toBeGreaterThan(90);
+    expect(size()).toEqual([90, 50]);
+    expect(page.notes).toHaveLength(2);
   });
 });
 
@@ -2180,7 +2236,7 @@ describe('the drawing page: two shapes combined', () => {
 });
 
 describe('the drawing page: a molecule from another side', () => {
-  it('adds a second picture to the right with a turn mark, selects the three new parts, and lets the page grow', async () => {
+  it('adds a second picture to the right with a turn mark and selects the three new parts; the page stays, and a picture without room on it is told', async () => {
     const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
     const start = addMolecule(project(), ID, read, defaultMoleculeParams(read), { place: { xMm: 40, yMm: 30 } }).workspace;
     const page = await open(start);
@@ -2201,13 +2257,18 @@ describe('the drawing page: a molecule from another side', () => {
     expect(second.drawing.frame!.scale).toBe(first.drawing.frame!.scale);
     expect(page.part('part-4')).toMatchObject({ type: 'label', params: { text: '180°' } });
     await page.selected('part-2', 'part-3', 'part-4');
-    // the second picture lies to the right, and the page holds it
+    // the second picture lies to the right; the first is as it was, and so is the page
     const now = page.part('part-1') as MoleculePart;
     expect(second.place.xMm).toBeGreaterThan(now.place.xMm + now.drawing.widthMm / 2);
-    expect(partPageBox(second).x1).toBeLessThanOrEqual(page.ill().widthMm + 1e-6);
-    // the first picture is as it was; the page grew around both
     expect([now.params, now.drawing]).toEqual([first.params, first.drawing]);
-    expect(page.ill().widthMm).toBeGreaterThan(80);
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([80, 60]);
+    // it has no room beside the first on this page and reaches over the edge, which is told
+    expect(partPageBox(second).x1).toBeGreaterThan(80);
+    expect(page.notes).toEqual(['The second picture reaches over the page. The page is as it was: move or resize it, or use Fit page to parts']);
+    // Fit page to parts, on the user's word, makes room for both
+    page.fire('drawing-fit-page', 'onClick');
+    await page.until(() => page.ill().widthMm > 80, 'the page fitted to its parts');
+    expect(partPageBox(page.part('part-2')).x1).toBeLessThanOrEqual(page.ill().widthMm + 1e-6);
   });
 });
 
