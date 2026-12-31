@@ -923,7 +923,7 @@ describe('the drawing page: what the selection can do', () => {
     expect((page.part('part-1') as { style: unknown }).style).toEqual({
       fill: '#aaccee',
       fillTo: '#224466',
-      fillRun: 'right',
+      fillAngleDeg: 0,
       shadow: { dxMm: 0.6, dyMm: 0.6, blurMm: 1.5, color: '#000000', strength: 0.45 },
       glow: { sizeMm: 2, color: '#ff8800', strength: 0.6 },
     });
@@ -933,7 +933,54 @@ describe('the drawing page: what the selection can do', () => {
     page.fire('drawing-glow', 'onChange', { target: { checked: false } });
     page.type('drawing-fill-to-hex', 'none');
     await page.until(() => (page.part('part-1') as { style?: { fillTo?: string } }).style?.fillTo === undefined, 'one color again');
-    expect((page.part('part-1') as { style: unknown }).style).toEqual({ fill: '#aaccee', fillRun: 'right' });
+    expect((page.part('part-1') as { style: unknown }).style).toEqual({ fill: '#aaccee', fillAngleDeg: 0 });
+  });
+
+  it('lets the fill of a shape run at an angle, round from its middle, and by way of a third color', async () => {
+    const page = await open(two());
+    const style = (): Record<string, unknown> => (page.part('part-1') as { style?: Record<string, unknown> }).style ?? {};
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-shape-look'));
+    page.type('drawing-fill-hex', '#aaccee');
+    page.type('drawing-fill-to-hex', '#224466');
+    await page.until(() => page.find('drawing-fill-run'), 'the direction of the fill');
+    // the angle is asked for only when the fill is to run at one
+    expect(page.find('drawing-fill-angle')).toBeUndefined();
+    page.fire('drawing-fill-run', 'onChange', { target: { value: 'angle' } });
+    await page.until(() => page.find('drawing-fill-angle'), 'the angle of the fill');
+    expect(style().fillAngleDeg).toBe(45);
+    page.type('drawing-fill-angle', '30');
+    page.type('drawing-fill-via-hex', '#ffffff');
+    page.type('drawing-fill-middle', '30');
+    await page.until(() => style().fillMiddle === 0.3, 'the middle moved');
+    expect(style()).toEqual({ fill: '#aaccee', fillTo: '#224466', fillAngleDeg: 30, fillVia: '#ffffff', fillMiddle: 0.3 });
+    // round: no angle to set, and the other settings stay
+    page.fire('drawing-fill-run', 'onChange', { target: { value: 'round' } });
+    await page.until(() => style().fillKind === 'radial', 'a round fill');
+    await page.until(() => !page.find('drawing-fill-angle'), 'no angle for a round fill');
+    expect(style()).toEqual({ fill: '#aaccee', fillTo: '#224466', fillKind: 'radial', fillVia: '#ffffff', fillMiddle: 0.3 });
+    page.fire('drawing-fill-run', 'onChange', { target: { value: 'down' } });
+    await page.until(() => style().fillAngleDeg === 90, 'straight down again');
+    expect(style().fillKind).toBeUndefined();
+  });
+
+  it('offers a shadow and a glow for a part that is not a shape', async () => {
+    const page = await open(put(project(), 'organelle', [30, 20]));
+    const style = (): Record<string, unknown> | undefined => (page.part('part-1') as { style?: Record<string, unknown> }).style;
+    page.click(30, 20);
+    await page.until(() => page.find('drawing-effects'), 'the section of the shadow and the glow');
+    expect(page.find('drawing-shape-look')).toBeUndefined();
+    expect(page.find('drawing-shadow-dx')).toBeUndefined();
+    page.fire('drawing-shadow', 'onChange', { target: { checked: true } });
+    await page.until(() => page.find('drawing-shadow-dx'), 'the settings of the shadow');
+    page.fire('drawing-glow', 'onChange', { target: { checked: true } });
+    await page.until(() => page.find('drawing-glow-size'), 'the settings of the glow');
+    page.type('drawing-glow-size', '1.5');
+    await page.until(() => (style()?.glow as { sizeMm?: number } | undefined)?.sizeMm === 1.5, 'the size of the glow');
+    expect(style()).toEqual({ shadow: { dxMm: 0.6, dyMm: 0.6, blurMm: 0.8, color: '#000000', strength: 0.3 }, glow: { sizeMm: 1.5, color: '#f2c14e', strength: 0.6 } });
+    page.fire('drawing-shadow', 'onChange', { target: { checked: false } });
+    page.fire('drawing-glow', 'onChange', { target: { checked: false } });
+    await page.until(() => !style()?.glow && !style()?.shadow, 'both taken away');
   });
 
   it('sets a shape from the side panel: place, size, corners, colors, line, opacity, name', async () => {

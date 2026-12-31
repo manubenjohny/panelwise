@@ -20,6 +20,7 @@ export * from './molecule.js';
 export * from './project.js';
 export * from './part-geometry.js';
 export * from './drawn-parts.js';
+export * from './silhouette.js';
 export * from './cover.js';
 export * from './attach.js';
 export * from './drawing-page.js';

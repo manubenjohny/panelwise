@@ -14,7 +14,8 @@ import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
-import { darker, lighter } from '../structure/draw-colors.js';
+import { darker, lighter, mixColors } from '../structure/draw-colors.js';
+import { movedCommands, silhouetteOfNodes } from './silhouette.js';
 import { round3 } from '../structure/draw-paths.js';
 import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
 
@@ -92,18 +93,53 @@ function commandBox(commands: PathCommand[]): { x0: number; y0: number; x1: numb
   }
   return Number.isFinite(b.x0) ? b : { x0: 0, y0: 0, x1: 0, y1: 0 };
 }
+/** A shape in its own frame and where it lies, for a fill that turns with it. */
+interface FillFrame {
+  place: PartPlace;
+  box: { x0: number; y0: number; x1: number; y1: number };
+}
 /**
- * The fill of a shape that runs from its color to a second one: straight down, up, right or left on the page,
- * across the box of the shape. Kept to these four ways because every kind of export draws them as they are.
- * Null when the style asks for one color only.
+ * The fill of a shape that runs from its color to a second one, perhaps by way of a third. Straight: along
+ * `fillAngleDeg` in the frame of the shape, from one end of the shape to the other (or, for a drawing made
+ * before there was an angle, down, up, right or left on the page). Round: from the middle of the shape out to
+ * its edge, as an oval of the shape's own width and height. Null when the style asks for one color only.
  */
-function runningFill(style: PartStyle | undefined, fill: string, commands: PathCommand[]): VectorLinearGradient | null {
+function runningFill(style: PartStyle | undefined, fill: string, commands: PathCommand[], frame?: FillFrame): VectorPaint | null {
   const to = style?.fillTo;
-  if (!to || to === 'none' || fill === 'none' || to.toLowerCase() === fill.toLowerCase()) return null;
+  if (!to || to === 'none' || fill === 'none') return null;
+  const via = style?.fillVia && style.fillVia !== 'none' ? style.fillVia : undefined;
+  if (!via && to.toLowerCase() === fill.toLowerCase()) return null;
+  const middle = Math.max(0.05, Math.min(0.95, style?.fillMiddle ?? 0.5));
+  const stops = via || Math.abs(middle - 0.5) > 1e-6 ? [{ offset: 0, color: fill }, { offset: round3(middle), color: via ?? mixColors(fill, to, 0.5) }, { offset: 1, color: to }] : [{ offset: 0, color: fill }, { offset: 1, color: to }];
   const b = commandBox(commands);
-  const run = style?.fillRun ?? 'down';
-  const [x1, y1, x2, y2] = run === 'down' ? [b.x0, b.y0, b.x0, b.y1] : run === 'up' ? [b.x0, b.y1, b.x0, b.y0] : run === 'right' ? [b.x0, b.y0, b.x1, b.y0] : [b.x1, b.y0, b.x0, b.y0];
-  return { type: 'linear', x1: round3(x1), y1: round3(y1), x2: round3(x2), y2: round3(y2), stops: [{ offset: 0, color: fill }, { offset: 1, color: to }] };
+  if (style?.fillKind === 'radial') {
+    if (!frame) {
+      const [rx, ry] = [Math.max(0.01, (b.x1 - b.x0) / 2), Math.max(0.01, (b.y1 - b.y0) / 2)];
+      return { type: 'radial', cx: 0, cy: 0, r: 1, stops, transform: [round3(rx), 0, 0, round3(ry), round3((b.x0 + b.x1) / 2), round3((b.y0 + b.y1) / 2)] };
+    }
+    // a circle of radius 1 is made as wide and as high as the shape, then turned and put where the shape is
+    const { place, box } = frame;
+    const [rx, ry] = [Math.max(0.01, (box.x1 - box.x0) / 2), Math.max(0.01, (box.y1 - box.y0) / 2)];
+    const middleAt = partToPage(place, [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2]);
+    const turn = ((place.turnDeg ?? 0) * Math.PI) / 180;
+    const [c, s] = [Math.cos(turn), Math.sin(turn)];
+    const flip = place.flipped ? -1 : 1;
+    const six = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+    return { type: 'radial', cx: 0, cy: 0, r: 1, stops, transform: [six(flip * c * rx), six(flip * s * rx), six(-s * ry), six(c * ry), round3(middleAt[0]), round3(middleAt[1])] };
+  }
+  if (style?.fillAngleDeg === undefined || !frame) {
+    const run = style?.fillRun ?? 'down';
+    const [x1, y1, x2, y2] = run === 'down' ? [b.x0, b.y0, b.x0, b.y1] : run === 'up' ? [b.x0, b.y1, b.x0, b.y0] : run === 'right' ? [b.x0, b.y0, b.x1, b.y0] : [b.x1, b.y0, b.x0, b.y0];
+    return { type: 'linear', x1: round3(x1), y1: round3(y1), x2: round3(x2), y2: round3(y2), stops };
+  }
+  // from the corner of the shape's box that lies farthest back along the direction to the one farthest ahead
+  const { place, box } = frame;
+  const angle = (style.fillAngleDeg * Math.PI) / 180;
+  const [ux, uy] = [Math.cos(angle), Math.sin(angle)];
+  const [mx, my] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+  const reach = (Math.abs(ux) * (box.x1 - box.x0)) / 2 + (Math.abs(uy) * (box.y1 - box.y0)) / 2;
+  const [from, end] = [partToPage(place, [mx - ux * reach, my - uy * reach]), partToPage(place, [mx + ux * reach, my + uy * reach])];
+  return { type: 'linear', x1: round3(from[0]), y1: round3(from[1]), x2: round3(end[0]), y2: round3(end[1]), stops };
 }
 /** The inside of an outline with a paint that is more than one color, as a small drawing of one path. */
 function fillNode(commands: PathCommand[], paint: VectorPaint, opacity?: number): SceneNode {
@@ -142,8 +178,8 @@ function softLayers(commands: PathCommand[], filled: boolean, look: { color: str
   }
   return out;
 }
-/** What lies behind a shape: its shadow, then its glow. */
-function effectsBehind(commands: PathCommand[], style: PartStyle | undefined, filled: boolean, lineMm: number): ScenePathNode[] {
+/** What lies behind a shape: its shadow, then its glow. `commands` is its outline on the page. */
+export function effectsBehind(commands: PathCommand[], style: PartStyle | undefined, filled: boolean, lineMm: number): ScenePathNode[] {
   const out: ScenePathNode[] = [];
   const { shadow, glow } = style ?? {};
   if (shadow) out.push(...softLayers(commands, filled, { color: shadow.color, strength: shadow.strength, spreadMm: shadow.blurMm, lineMm, dxMm: shadow.dxMm, dyMm: shadow.dyMm }, style?.opacity));
@@ -184,7 +220,7 @@ function drawPathShape(part: ShapePart & { params: { shape: 'path' } }, place: P
       {
         type: 'path',
         commands,
-        fill: paint.fill === 'none' ? null : ((ctx.look !== 'line' ? runningFill(part.style, paint.fill, commands) : null) ?? { type: 'solid', color: paint.fill }),
+        fill: paint.fill === 'none' ? null : ((ctx.look !== 'line' ? runningFill(part.style, paint.fill, commands, { place, box: partBox(part) }) : null) ?? { type: 'solid', color: paint.fill }),
         ...(p.evenOdd ? { fillRule: 'evenodd' as const } : {}),
         stroke: stroked ? { paint: { type: 'solid', color: paint.stroke }, width: mm(paint.weight), lineJoin: 'round', lineCap: 'round', ...(paint.dashed ? { dash: dashes(paint.weight) } : {}) } : null,
       },
@@ -203,7 +239,7 @@ function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): Sce
   const lineMm = paint.stroke !== 'none' && paint.weight > 0 ? mm(paint.weight) : 0;
   const out: SceneNode[] = effectsBehind(outline, part.style, !open && paint.fill !== 'none', lineMm);
   // a fill of two colors is drawn as a small drawing under the line of the shape
-  const run = !open && ctx.look !== 'line' ? runningFill(part.style, paint.fill, outline) : null;
+  const run = !open && ctx.look !== 'line' ? runningFill(part.style, paint.fill, outline, { place, box: partBox(part) }) : null;
   if (run) out.push(fillNode(outline, run, part.style?.opacity));
   out.push(...pathNode(outline, { ...paint, fill: open || run ? 'none' : paint.fill }, part.style?.opacity));
   if (ctx.look === 'soft' && !open && paint.fill !== 'none' && !run) {
@@ -722,7 +758,34 @@ function drawBiology(part: StrandPart | OrganellePart, place: PartPlace, ctx: Dr
   return out;
 }
 
+/** The outlines of whole parts that were asked for, each as it is with the part at (0, 0). A part that is only moved needs no new one. */
+const outlines = new Map<string, PathCommand[]>();
+/**
+ * The shadow and the glow of a part of many shapes (an organelle, art, a strand, a membrane, a diagram): they
+ * are made from the outline of all the part draws. A shape has its own outline and is done where it is drawn;
+ * a label has none.
+ */
+function partEffects(part: DrawnPart, place: PartPlace, ctx: DrawPartContext, art: SceneNode[]): SceneNode[] {
+  const { shadow: _shadow, glow: _glow, opacity: _opacity, ...look } = part.style ?? {};
+  const key = JSON.stringify([part.type, part.params, part.type === 'artwork' ? part.art : null, place.turnDeg ?? 0, place.flipped === true, ctx.look, look]);
+  let outline = outlines.get(key);
+  if (!outline) {
+    outline = movedCommands(silhouetteOfNodes(art), -place.xMm, -place.yMm);
+    if (outlines.size > 80) outlines.clear();
+    outlines.set(key, outline);
+  }
+  return outline.length ? effectsBehind(movedCommands(outline, place.xMm, place.yMm), part.style, true, 0) : [];
+}
+
+/** One part as scene nodes on the page of its illustration (mm), at `place`, with its shadow and its glow behind it. */
 export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
+  const drawn = drawPartAlone(part, place, ctx);
+  if (part.type === 'shape' || part.type === 'label' || !(part.style?.shadow || part.style?.glow) || drawn.art.length === 0) return drawn;
+  const behind = partEffects(part, place, ctx, drawn.art);
+  return behind.length ? { art: [...behind, ...drawn.art], top: drawn.top } : drawn;
+}
+
+function drawPartAlone(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
   switch (part.type) {
     case 'strand':
     case 'organelle':

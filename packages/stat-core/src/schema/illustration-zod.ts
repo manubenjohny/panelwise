@@ -177,6 +177,10 @@ const base = {
       dashed: z.boolean().optional(),
       fillTo: Color.optional(),
       fillRun: z.enum(['down', 'up', 'right', 'left']).optional(),
+      fillKind: z.enum(['linear', 'radial']).optional(),
+      fillAngleDeg: Num.optional(),
+      fillVia: Color.optional(),
+      fillMiddle: Num.min(0).max(1).optional(),
       shadow: z.object({ dxMm: Num, dyMm: Num, blurMm: Num.min(0), color: Color, strength: Num.min(0).max(1) }).optional(),
       glow: z.object({ sizeMm: Num.min(0), color: Color, strength: Num.min(0).max(1) }).optional(),
     })

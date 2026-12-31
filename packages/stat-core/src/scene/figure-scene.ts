@@ -63,7 +63,8 @@ import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
 import { shownParts, storedDrawing, turnedDrawing } from './stored-drawing.js';
 import { maskCovers, pictureMask } from '../illustration/cover.js';
-import { drawPart } from '../illustration/drawn-parts.js';
+import { movedCommands, silhouetteOfDrawing } from '../illustration/silhouette.js';
+import { drawPart, effectsBehind } from '../illustration/drawn-parts.js';
 import { illustrationInState } from '../illustration/states.js';
 import { insideLoop, lineLoop, partLine, partToPage } from '../illustration/part-geometry.js';
 import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
@@ -663,6 +664,12 @@ export function buildIllustrationPanelScene(
       continue;
     }
     const { width, height } = picture.drawing.viewBox;
+    if (part.style?.shadow || part.style?.glow) {
+      // the shadow and the glow of a molecule: made from the outline of its whole picture, and drawn behind it
+      const outline = silhouetteOfDrawing(picture.drawing);
+      const behind = outline.length ? effectsBehind(movedCommands(outline, picture.x, picture.y), part.style, true, 0) : [];
+      if (behind.length) getOrCreateLayer(doc, 'data-points').nodes.push({ kind: 'group', id: `${panelId}-${part.id}-behind`, translateX: left, translateY: top, children: behind, dataAttr: { role: 'illustration-part-effect', partId: part.id } });
+    }
     getOrCreateLayer(doc, 'data-points').nodes.push({
       kind: 'vector',
       id: `${panelId}-${part.id}`,

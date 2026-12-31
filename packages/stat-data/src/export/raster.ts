@@ -1195,6 +1195,36 @@ class SoftwareCanvas {
     });
   }
 
+  /**
+   * As `fillPolygons`, for a fill of several colours: `colorAt` gives the colour at the middle of a pixel
+   * (in canvas pixels), and `alpha` scales how much of it is laid down.
+   */
+  fillPolygonsShaded(
+    outlines: ReadonlyArray<ReadonlyArray<readonly [number, number]>>,
+    colorAt: (x: number, y: number) => { r: number; g: number; b: number; alpha: number },
+    alpha: number,
+    clip?: ClipBoxPx,
+    evenOdd = false,
+  ): void {
+    let yStart = 0;
+    let yEnd = this.height - 1;
+    if (clip) {
+      yStart = Math.max(yStart, Math.floor(clip.y0));
+      yEnd = Math.min(yEnd, Math.ceil(clip.y1));
+    }
+    const last = this.width - 1;
+    scanOutlines(outlines, evenOdd, yStart, yEnd, (py, from, to) => {
+      const x0 = Math.max(0, Math.floor(from));
+      const x1 = Math.min(last, Math.ceil(to));
+      for (let px = x0; px <= x1; px++) {
+        const cov = Math.min(px + 1, to) - Math.max(px, from);
+        if (!(cov > 0)) continue;
+        const c = colorAt(px + 0.5, py + 0.5);
+        this.blendPixel(px, py, c.r, c.g, c.b, alpha * c.alpha * Math.min(1, cov), clip);
+      }
+    });
+  }
+
   /** Scanline polygon fill (even-odd rule). */
   fillPolygon(
     pts: ReadonlyArray<readonly [number, number]>,
@@ -1798,7 +1828,19 @@ export function rasterizeScene(
       case 'path': {
         const st = resolveStyle(node, undefined, parentOp);
         const subpaths = flattenPathCommands(node.commands, ox, oy, pxPerMm);
-        if (st.fillRgb && st.fillAlpha > 0) {
+        const shade = (node as FilledPathNode).shade;
+        if (shade && st.fillRgb && st.fillAlpha > 0) {
+          // A slanted or round fill: the colour is asked for at every pixel, in mm of the page. The alpha of
+          // the fill is in the colours already, so only what lies above it (the opacity) is applied here.
+          const above = st.fillAlpha / Math.max(1e-6, node.fillOpacity ?? 1);
+          canvas.fillPolygonsShaded(
+            subpaths.map((sp) => sp.points),
+            (x, y) => shade(x / pxPerMm - ox, y / pxPerMm - oy),
+            above,
+            clip,
+            (node as FilledPathNode).fillRule === 'evenodd',
+          );
+        } else if (st.fillRgb && st.fillAlpha > 0) {
           // All outlines together, so the hole of a ring or of an outlined letter stays a hole.
           canvas.fillPolygons(
             subpaths.map((sp) => sp.points),

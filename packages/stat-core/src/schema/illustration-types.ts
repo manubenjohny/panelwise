@@ -74,8 +74,19 @@ export interface PartStyle {
   dashed?: boolean;
   /** A second color of the fill (`#rrggbb`): the fill of a closed shape runs from `fill` to this color. */
   fillTo?: string;
-  /** The way the fill runs to its second color, on the page. Absent: down. */
+  /** The way the fill runs to its second color, on the page. Absent: down. Not used when `fillAngleDeg` is given or the fill is round. */
   fillRun?: 'down' | 'up' | 'right' | 'left';
+  /** `linear`: the fill runs straight, along one direction. `radial`: it is round, from the middle of the shape out to its edge. Absent: `linear`. */
+  fillKind?: 'linear' | 'radial';
+  /**
+   * The direction a straight fill runs, degrees clockwise from "to the right" (90 is down), in the frame of the
+   * shape, so that the fill turns with the shape. It runs across the whole shape. Absent: `fillRun`.
+   */
+  fillAngleDeg?: number;
+  /** A third color (`#rrggbb`), between the two. */
+  fillVia?: string;
+  /** Where the middle of the run lies, 0 to 1: below 0.5 the first color gives way early, above it late. Absent: 0.5. */
+  fillMiddle?: number;
   /** A shadow behind a shape. */
   shadow?: PartShadow;
   /** A glow around a shape. */

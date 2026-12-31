@@ -269,6 +269,11 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
         </div>
       </Section>
       <KindFields {...props} change={change} />
+      {part.type !== 'shape' && part.type !== 'label' && (
+        <Section title="Shadow and glow" testId="drawing-effects">
+          <EffectRows style={part.style} change={change} />
+        </Section>
+      )}
       <OriginNote part={part} illustration={props.illustration} onSelect={props.onSelect} />
       <Attached {...props} />
     </>
@@ -276,6 +281,54 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
 }
 
 type KindProps = IllustrationSideProps & { part: IllustrationPart; change: (c: Patch, summary?: string) => boolean };
+
+/** The shadow and the glow of a part: each a switch, and its settings while it is on. For every kind of part that draws something. */
+function EffectRows({ style, change }: { style: IllustrationPart['style']; change: KindProps['change'] }) {
+  const shadow = style?.shadow;
+  const glow = style?.glow;
+  const percent = (v: number): number => Math.round(v * 100);
+  // from what the part holds at that moment, so that two fields changed one after the other both count
+  const setShadow = (c: Partial<NonNullable<typeof shadow>>, summary: string) => change((now) => (now.style?.shadow ? { style: { shadow: { ...now.style.shadow, ...c } } } : null), summary);
+  const setGlow = (c: Partial<NonNullable<typeof glow>>, summary: string) => change((now) => (now.style?.glow ? { style: { glow: { ...now.style.glow, ...c } } } : null), summary);
+  return (
+    <>
+      <Check checked={!!shadow} label="Shadow" testId="drawing-shadow" onChange={(v) => change({ style: { shadow: v ? DEFAULT_SHADOW : undefined } }, v ? 'Shadow added' : 'Shadow removed')} />
+      {shadow && (
+        <>
+          <Row label="To the right">
+            <NumField value={shadow.dxMm} min={-20} max={20} unit="mm" ariaLabel="Shadow moved to the right, mm" testId="drawing-shadow-dx" onCommit={(v) => setShadow({ dxMm: round3(v) }, 'Shadow moved')} />
+          </Row>
+          <Row label="Down">
+            <NumField value={shadow.dyMm} min={-20} max={20} unit="mm" ariaLabel="Shadow moved down, mm" testId="drawing-shadow-dy" onCommit={(v) => setShadow({ dyMm: round3(v) }, 'Shadow moved')} />
+          </Row>
+          <Row label="Softness" title="How far the edge of the shadow fades out. 0: a sharp edge">
+            <NumField value={shadow.blurMm} min={0} max={10} unit="mm" ariaLabel="Softness of the shadow, mm" testId="drawing-shadow-blur" onCommit={(v) => setShadow({ blurMm: round3(v) }, 'Softness of the shadow changed')} />
+          </Row>
+          <Row label="Strength">
+            <NumField value={percent(shadow.strength)} decimals={0} tidy min={1} max={100} unit="%" ariaLabel="Strength of the shadow, percent" testId="drawing-shadow-strength" onCommit={(v) => setShadow({ strength: round3(v / 100) }, 'Strength of the shadow changed')} />
+          </Row>
+          <Row label="Color">
+            <ColorField value={shadow.color} hasDefault={false} ariaLabel="Color of the shadow" testId="drawing-shadow-color" onCommit={(v) => v && v !== 'none' && setShadow({ color: v }, 'Shadow colored')} />
+          </Row>
+        </>
+      )}
+      <Check checked={!!glow} label="Glow" testId="drawing-glow" onChange={(v) => change({ style: { glow: v ? DEFAULT_GLOW : undefined } }, v ? 'Glow added' : 'Glow removed')} />
+      {glow && (
+        <>
+          <Row label="Size" title="How far the glow reaches from the outline">
+            <NumField value={glow.sizeMm} min={0.1} max={10} unit="mm" ariaLabel="Size of the glow, mm" testId="drawing-glow-size" onCommit={(v) => setGlow({ sizeMm: round3(v) }, 'Size of the glow changed')} />
+          </Row>
+          <Row label="Strength">
+            <NumField value={percent(glow.strength)} decimals={0} tidy min={1} max={100} unit="%" ariaLabel="Strength of the glow, percent" testId="drawing-glow-strength" onCommit={(v) => setGlow({ strength: round3(v / 100) }, 'Strength of the glow changed')} />
+          </Row>
+          <Row label="Color">
+            <ColorField value={glow.color} hasDefault={false} ariaLabel="Color of the glow" testId="drawing-glow-color" onCommit={(v) => v && v !== 'none' && setGlow({ color: v }, 'Glow colored')} />
+          </Row>
+        </>
+      )}
+    </>
+  );
+}
 
 function KindFields(props: KindProps) {
   const { part, change, ink, illustration, apply, show, pointing, onPointAt, focusText, onEditMolecule } = props;
@@ -293,12 +346,14 @@ function KindFields(props: KindProps) {
   if (part.type === 'shape') {
     const p = part.params;
     const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.shape === 'path' || p.closed === true;
-    const shadow = style?.shadow;
-    const glow = style?.glow;
-    const percent = (v: number): number => Math.round(v * 100);
-    // from what the part holds at that moment, so that two fields changed one after the other both count
-    const setShadow = (c: Partial<NonNullable<typeof shadow>>, summary: string) => change((now) => (now.style?.shadow ? { style: { shadow: { ...now.style.shadow, ...c } } } : null), summary);
-    const setGlow = (c: Partial<NonNullable<typeof glow>>, summary: string) => change((now) => (now.style?.glow ? { style: { glow: { ...now.style.glow, ...c } } } : null), summary);
+    // the way a straight fill runs: one of the four plain ways, or an angle of its own
+    const angle = style?.fillAngleDeg ?? { down: 90, up: 270, right: 0, left: 180 }[style?.fillRun ?? 'down'];
+    const way = style?.fillKind === 'radial' ? 'round' : angle === 90 ? 'down' : angle === 270 ? 'up' : angle === 0 ? 'right' : angle === 180 ? 'left' : 'angle';
+    const setWay = (v: typeof way) =>
+      change(
+        { style: v === 'round' ? { fillKind: 'radial', fillAngleDeg: undefined, fillRun: undefined } : { fillKind: undefined, fillRun: undefined, fillAngleDeg: v === 'angle' ? (way === 'angle' ? angle : 45) : { down: 90, up: 270, right: 0, left: 180 }[v] } },
+        'Direction of the fill changed',
+      );
     return (
       <>
       <Section title="Shape" testId="drawing-kind-shape">
@@ -331,20 +386,35 @@ function KindFields(props: KindProps) {
               <ColorField value={style?.fillTo} none ariaLabel="Second color of the fill" testId="drawing-fill-to" onCommit={(v) => change({ style: { fillTo: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of two colors' : 'Fill of one color')} />
             </Row>
             {style?.fillTo && (
-              <Row label="Direction" title="The way the fill runs from the first color to the second, on the page">
-                <SelectField
-                  value={style.fillRun ?? 'down'}
-                  ariaLabel="Direction of the fill"
-                  testId="drawing-fill-run"
-                  options={[
-                    { id: 'down', label: 'Down' },
-                    { id: 'up', label: 'Up' },
-                    { id: 'right', label: 'To the right' },
-                    { id: 'left', label: 'To the left' },
-                  ]}
-                  onChange={(v) => change({ style: { fillRun: v === 'down' ? undefined : v } }, 'Direction of the fill changed')}
-                />
-              </Row>
+              <>
+                <Row label="Direction" title="The way the fill runs from the first color to the second. It turns with the shape. Round: from the middle of the shape out to its edge">
+                  <SelectField
+                    value={way}
+                    ariaLabel="Direction of the fill"
+                    testId="drawing-fill-run"
+                    options={[
+                      { id: 'down', label: 'Down' },
+                      { id: 'up', label: 'Up' },
+                      { id: 'right', label: 'To the right' },
+                      { id: 'left', label: 'To the left' },
+                      { id: 'angle', label: 'At an angle' },
+                      { id: 'round', label: 'Round, from the middle' },
+                    ]}
+                    onChange={setWay}
+                  />
+                </Row>
+                {way === 'angle' && (
+                  <Row label="Angle" title="Clockwise from to the right: 45 runs down to the right, 135 down to the left">
+                    <NumField value={angle} decimals={0} tidy min={0} max={359} unit="°" ariaLabel="Angle of the fill, degrees" testId="drawing-fill-angle" onCommit={(v) => change({ style: { fillAngleDeg: Math.round(v) % 360, fillRun: undefined } }, 'Angle of the fill changed')} />
+                  </Row>
+                )}
+                <Row label="By way of" title="A third color between the two. None: the two colors only">
+                  <ColorField value={style.fillVia} none ariaLabel="Third color of the fill, between the two" testId="drawing-fill-via" onCommit={(v) => change({ style: { fillVia: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of three colors' : 'Fill of two colors')} />
+                </Row>
+                <Row label="Middle at" title="Where the middle of the run lies: below 50 the first color gives way early, above 50 late">
+                  <NumField value={Math.round((style.fillMiddle ?? 0.5) * 100)} decimals={0} tidy min={5} max={95} unit="%" ariaLabel="Place of the middle of the fill, percent" testId="drawing-fill-middle" onCommit={(v) => change({ style: { fillMiddle: Math.round(v) === 50 ? undefined : round3(v / 100) } }, 'Middle of the fill moved')} />
+                </Row>
+              </>
             )}
           </>
         )}
@@ -352,40 +422,7 @@ function KindFields(props: KindProps) {
           <ColorField value={style?.stroke} none={closed} fallback={ink} ariaLabel="Line color" testId="drawing-stroke" onCommit={(v) => change({ style: { stroke: v } })} />
         </Row>
         {line(SHAPE_LINE_PT)}
-        <Check checked={!!shadow} label="Shadow" testId="drawing-shadow" onChange={(v) => change({ style: { shadow: v ? DEFAULT_SHADOW : undefined } }, v ? 'Shadow added' : 'Shadow removed')} />
-        {shadow && (
-          <>
-            <Row label="To the right">
-              <NumField value={shadow.dxMm} min={-20} max={20} unit="mm" ariaLabel="Shadow moved to the right, mm" testId="drawing-shadow-dx" onCommit={(v) => setShadow({ dxMm: round3(v) }, 'Shadow moved')} />
-            </Row>
-            <Row label="Down">
-              <NumField value={shadow.dyMm} min={-20} max={20} unit="mm" ariaLabel="Shadow moved down, mm" testId="drawing-shadow-dy" onCommit={(v) => setShadow({ dyMm: round3(v) }, 'Shadow moved')} />
-            </Row>
-            <Row label="Softness" title="How far the edge of the shadow fades out. 0: a sharp edge">
-              <NumField value={shadow.blurMm} min={0} max={10} unit="mm" ariaLabel="Softness of the shadow, mm" testId="drawing-shadow-blur" onCommit={(v) => setShadow({ blurMm: round3(v) }, 'Softness of the shadow changed')} />
-            </Row>
-            <Row label="Strength">
-              <NumField value={percent(shadow.strength)} decimals={0} tidy min={1} max={100} unit="%" ariaLabel="Strength of the shadow, percent" testId="drawing-shadow-strength" onCommit={(v) => setShadow({ strength: round3(v / 100) }, 'Strength of the shadow changed')} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={shadow.color} hasDefault={false} ariaLabel="Color of the shadow" testId="drawing-shadow-color" onCommit={(v) => v && v !== 'none' && setShadow({ color: v }, 'Shadow colored')} />
-            </Row>
-          </>
-        )}
-        <Check checked={!!glow} label="Glow" testId="drawing-glow" onChange={(v) => change({ style: { glow: v ? DEFAULT_GLOW : undefined } }, v ? 'Glow added' : 'Glow removed')} />
-        {glow && (
-          <>
-            <Row label="Size" title="How far the glow reaches from the outline">
-              <NumField value={glow.sizeMm} min={0.1} max={10} unit="mm" ariaLabel="Size of the glow, mm" testId="drawing-glow-size" onCommit={(v) => setGlow({ sizeMm: round3(v) }, 'Size of the glow changed')} />
-            </Row>
-            <Row label="Strength">
-              <NumField value={percent(glow.strength)} decimals={0} tidy min={1} max={100} unit="%" ariaLabel="Strength of the glow, percent" testId="drawing-glow-strength" onCommit={(v) => setGlow({ strength: round3(v / 100) }, 'Strength of the glow changed')} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={glow.color} hasDefault={false} ariaLabel="Color of the glow" testId="drawing-glow-color" onCommit={(v) => v && v !== 'none' && setGlow({ color: v }, 'Glow colored')} />
-            </Row>
-          </>
-        )}
+        <EffectRows style={style} change={change} />
       </Section>
       </>
     );

@@ -16,7 +16,9 @@
  * - Fills: solid colours as-is. Linear gradients whose colour varies along one mm axis only
  *   (the usual horizontal / vertical gradient, after all transforms) are drawn as up to 64
  *   colour bands, each the same path clipped to a strip; spread pad / reflect / repeat are
- *   honoured. Radial gradients and oblique linear gradients use the mean stop colour.
+ *   honoured. Slanted linear gradients and radial gradients (with a focal point where the
+ *   drawing has one) are drawn point by point: the flattened node carries `shade`, the colour
+ *   at a point of the page, and the rasterizer asks it for every pixel it fills.
  * - A shape's outlines are filled together, so holes stay holes (the counter of an outlined
  *   "4" or "o", a ring): by winding, as SVG does, or even-odd where the drawing says so
  *   (`fillRule` on the flattened node).
@@ -443,6 +445,7 @@ function flattenPath(ctx: FlatCtx, item: VectorPathItem, m: Matrix2D, clip: Box,
   const fillAlphaBase = clamp01(item.fillOpacity ?? 1);
   let fillHex = 'none';
   let fillOpacity = 0;
+  let shade: FilledPathNode['shade'] | null = null;
   if (fill.kind === 'solid') {
     fillHex = rgbUnitToHex(fill.rgb);
     fillOpacity = fillAlphaBase * fill.alpha;
@@ -451,6 +454,7 @@ function flattenPath(ctx: FlatCtx, item: VectorPathItem, m: Matrix2D, clip: Box,
     if (!banded) {
       fillHex = rgbUnitToHex(fill.mean.rgb);
       fillOpacity = fillAlphaBase * fill.mean.alpha;
+      shade = gradientShade(fill, m, fillAlphaBase);
     }
   }
   const hasFill = fillHex !== 'none' && fillOpacity > 0;
@@ -465,6 +469,7 @@ function flattenPath(ctx: FlatCtx, item: VectorPathItem, m: Matrix2D, clip: Box,
   };
   if (item.fillRule === 'evenodd') node.fillRule = 'evenodd';
   if (hasFill) node.fillOpacity = fillOpacity;
+  if (hasFill && shade) node.shade = shade;
   if (hasStroke && stroke && strokeFlat) {
     node.stroke = rgbUnitToHex(strokeFlat.rgb);
     node.strokeWidth = strokeWidth;
@@ -518,9 +523,64 @@ function flattenText(ctx: FlatCtx, item: VectorTextItem, m: Matrix2D, clip: Box,
   ctx.nodes.push(group);
 }
 
+/** A colour and how much of it, as the rasterizer blends it: red, green, blue 0 to 255, alpha 0 to 1. */
+export interface ShadeColor {
+  r: number;
+  g: number;
+  b: number;
+  alpha: number;
+}
 /** A shape as the rasterizer fills it: by winding unless the drawing asks for even-odd. */
 export interface FilledPathNode extends ScenePathNode {
   fillRule?: 'evenodd';
+  /**
+   * A fill of several colours that no strip of bands can draw (a slanted or a round gradient): the colour at
+   * a point of the page, mm. `fill` is then the mean colour, for a reader that does not ask.
+   */
+  shade?: (xMm: number, yMm: number) => ShadeColor;
+}
+
+/**
+ * The colour of a gradient at every point of the page: the point is taken back into the space of the
+ * gradient, and its place along the gradient gives the colour between the stops. Null when the gradient
+ * cannot be taken back (a matrix that flattens it).
+ */
+function gradientShade(paint: Extract<ResolvedVectorPaint, { kind: 'gradient' }>, local: Matrix2D, fillAlpha: number): ((xMm: number, yMm: number) => ShadeColor) | null {
+  const inv = invertMatrix2D(multiplyMatrix2D(local, paint.matrix));
+  if (!inv) return null;
+  const g = paint.source;
+  const colorAt = (t: number): ShadeColor => {
+    const c = sampleGradientStops(paint.stops, applySpread(t, g.spread));
+    return { r: Math.round(clamp01(c.rgb[0]) * 255), g: Math.round(clamp01(c.rgb[1]) * 255), b: Math.round(clamp01(c.rgb[2]) * 255), alpha: fillAlpha * c.alpha };
+  };
+  if (g.type === 'linear') {
+    const [dx, dy] = [g.x2 - g.x1, g.y2 - g.y1];
+    const len2 = dx * dx + dy * dy;
+    if (!(len2 > 0)) return null;
+    return (x, y) => {
+      const [qx, qy] = applyMatrix2D(inv, x, y);
+      return colorAt(((qx - g.x1) * dx + (qy - g.y1) * dy) / len2);
+    };
+  }
+  if (!(g.r > 0)) return null;
+  const [fx, fy] = [g.fx ?? g.cx, g.fy ?? g.cy];
+  const [cfx, cfy] = [g.cx - fx, g.cy - fy];
+  // the focal point is kept inside the circle, as SVG does
+  const off = Math.hypot(cfx, cfy);
+  const k = off > g.r * 0.999 ? (g.r * 0.999) / off : 1;
+  const [ax, ay] = [cfx * k, cfy * k];
+  const [px, py] = [g.cx - ax, g.cy - ay];
+  const A = ax * ax + ay * ay - g.r * g.r;
+  return (x, y) => {
+    const [qx, qy] = applyMatrix2D(inv, x, y);
+    const [ex, ey] = [qx - px, qy - py];
+    const C = ex * ex + ey * ey;
+    if (C <= 0) return colorAt(0);
+    const B = ex * ax + ey * ay;
+    // the circle of the family through this point: its centre has gone the share t from the focal point to the centre
+    const root = Math.sqrt(Math.max(0, B * B - A * C));
+    return colorAt(C / (B + root));
+  };
 }
 
 /**
