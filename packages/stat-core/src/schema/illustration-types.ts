@@ -338,6 +338,23 @@ export interface MoleculePartParams {
   conformation?: string;
   /** Absent: the conformation is shown alone. */
   compare?: MoleculeCompare;
+  /** Set when the molecule was placed on another by matching. A record: the picture does not depend on it. */
+  placed?: MoleculePlaced;
+}
+
+/** How a molecule was placed on another of the same drawing: a composite model, not one experimental structure. */
+export interface MoleculePlaced {
+  /** The part it was placed on. */
+  on: string;
+  /** The structure of that part, as its source names it: an entry id or a file name. */
+  onStructure: string;
+  /** The part of the host that was matched on, by the host's names and numbers. Empty: everything both have. */
+  matchedOn: MoleculeRange[];
+  /** Chain names of this molecule that differ: its own name → the name in the host. */
+  chains?: Record<string, string>;
+  /** Added to this molecule's residue numbers to get those of the host. */
+  numberShift?: number;
+  fit: { pairs: number; rmsd: number };
 }
 
 export interface MoleculePart extends PartBase {

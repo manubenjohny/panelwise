@@ -54,7 +54,7 @@ export interface AddedShape {
 const COLORS: Record<AddedPieceType, string> = { tail: '#2a3140', loop: '#2a3140', lipid: '#5b6068', phosphate: '#f2c14e', motif: '#d9dfeb' };
 /** Å along the chain for one residue of a tail or a loop that is drawn loosely, not stretched out. */
 const PER_RESIDUE = 3.3;
-const WAVE = { length: 16, height: 4.5 };
+const WAVE = { length: 34, height: 5.5 };
 const LIPID = { steps: 7, step: 4.2, degrees: 32 };
 const PHOSPHATE = { stalk: 3.5, radius: 3.6 };
 const MOTIF = { stalk: 3, long: 15, wide: 7.5 };

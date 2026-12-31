@@ -10,6 +10,7 @@
  * - a molecule beyond its settings (`molecule-edit.ts`): pieces (`addPiece`, `movePiece`, `changePiece`,
  *   `piecesBackToStructure`), pieces added by hand (`addAddedPiece`), conformations (`addConformation`,
  *   `previewConformation`, `removeConformation`)
+ * - one molecule on another by matching (`place-on.ts`): `placeOnMolecule`, `previewPlacing`, `unplaceMolecule`
  * - states (`states.ts`): `addState`, `setStateConformation`, `setStateHidden`, `illustrationInState`, and for
  *   a screen that edits a drawing in a state `stateWorld` and `editInState`
  */
@@ -24,4 +25,5 @@ export * from './attach.js';
 export * from './drawing-page.js';
 export * from './molecule-edit.js';
 export * from './states.js';
+export * from './place-on.js';
 export * from './sources.js';

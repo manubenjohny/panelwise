@@ -19,8 +19,8 @@ import { CLOSE, lineMm, lineTo, moveTo } from '../structure/draw-paths.js';
 import { DEFAULT_LINE_WEIGHTS, drawStructure, pageForBox, structureBox, STRUCTURE_DRAWING_METHOD, STRUCTURE_DRAWING_VERSION, type DrawingGroup, type DrawingSize, type ScreenBox, type StructureDrawing } from '../structure/draw.js';
 import { secondaryStructure } from '../structure/fold.js';
 import { residueMovement } from '../structure/match.js';
-import { moveStructure, type StructureModel } from '../structure/model.js';
-import { applyPieces, pieceMiddle, type PieceCord } from '../structure/pieces.js';
+import { atomPosition, moveStructure, type StructureModel } from '../structure/model.js';
+import { applyPieces, type PieceCord } from '../structure/pieces.js';
 import { inRange } from '../structure/ranges.js';
 import { projectPoint, toPage } from '../structure/view.js';
 import { readStructure } from '../structure/read.js';
@@ -110,7 +110,7 @@ export function defaultMoleculeParams(file: Pick<MoleculeFile, 'model' | 'struct
  * share one page, so there every conformation counts for every picture.
  */
 export function moleculeInputsHash(params: MoleculePartParams): string {
-  const { sites: _sites, conformations, conformation, compare, groups, pieces, model: _model, ...rest } = params;
+  const { sites: _sites, placed: _placed, conformations, conformation, compare, groups, pieces, model: _model, ...rest } = params;
   const others = conformations?.length ? conformations : undefined;
   const inputs = {
     ...rest,
@@ -317,19 +317,33 @@ function movementGroups(shown: StructureModel, other: StructureModel, groups: re
   return { groups: out, alone };
 }
 
-const ARROW = { color: '#2a3140', points: 0.75, headMm: 1.3, shortestMm: 1.5 };
-/** An arrow for each piece (each chain, when there are no pieces) from its middle in `other` to its middle in `shown`. */
+const ARROW = { color: '#2a3140', points: 0.75, headMm: 1.3, shortestMm: 1.5, leastAngstrom: 2 };
+/**
+ * An arrow for each piece, and for each chain that is in no piece, from where it is in `other` to where it is
+ * in `shown`. Of a body that moved only in part (a chain with one domain that swings), the arrow is for the
+ * part that moved: the residues that went at least half as far as the one that went farthest.
+ */
 function movementArrows(shown: ShownMolecule, other: ShownMolecule, page: (point: [number, number, number]) => [number, number]): VectorPathItem[] {
-  const named = shown.pieces.filter((p) => !p.hidden).map((p) => ({ name: p.name, part: p.part }));
-  const ranges = named.length ? named : [...new Set(shown.structure.chains.map((c) => c.id))].map((chainId) => ({ name: chainId, part: { chainId } }));
+  const pieces = shown.pieces.filter((p) => !p.hidden).map((p) => p.part);
+  const chains = [...new Set(shown.structure.chains.map((c) => c.id))].map((chainId): MoleculeRange => ({ chainId }));
+  const moves = residueMovement(shown.structure, other.structure);
+  const taken = new Uint8Array(shown.structure.residues.length);
   const items: VectorPathItem[] = [];
-  for (const r of ranges) {
-    let [a, b]: [number, number][] = [];
-    try {
-      [a, b] = [page(pieceMiddle(other.structure, { id: '', ...r })), page(pieceMiddle(shown.structure, { id: '', ...r }))];
-    } catch {
-      continue; // one of the two does not have this piece
-    }
+  for (const range of [...pieces, ...chains]) {
+    const own = moves.filter((m) => !taken[m.moving] && inRange(range, shown.structure.residues[m.moving]));
+    for (const m of own) taken[m.moving] = 1;
+    const most = Math.max(0, ...own.map((m) => m.distance));
+    if (most < ARROW.leastAngstrom) continue;
+    const moved = own.filter((m) => m.distance >= Math.max(ARROW.leastAngstrom, most / 2));
+    const middle = (model: StructureModel, residues: readonly number[]): [number, number, number] => {
+      const sum: [number, number, number] = [0, 0, 0];
+      for (const i of residues) {
+        const at = atomPosition(model, model.residues[i].ca);
+        for (let k = 0; k < 3; k++) sum[k] += at[k] / residues.length;
+      }
+      return sum;
+    };
+    const [a, b] = [page(middle(other.structure, moved.map((m) => m.fixed))), page(middle(shown.structure, moved.map((m) => m.moving)))];
     const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
     if (long < ARROW.shortestMm) continue;
     const [dx, dy] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];

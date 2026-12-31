@@ -133,6 +133,16 @@ const MoleculePartParamsSchema = z.object({
     .optional(),
   conformation: z.string().optional(),
   compare: z.object({ with: z.string(), outline: z.boolean().optional(), arrows: z.boolean().optional(), color: z.boolean().optional() }).optional(),
+  placed: z
+    .object({
+      on: Id,
+      onStructure: z.string(),
+      matchedOn: z.array(Range),
+      chains: z.record(z.string(), z.string()).optional(),
+      numberShift: z.number().int().optional(),
+      fit: z.object({ pairs: z.number().int().nonnegative(), rmsd: Num }),
+    })
+    .optional(),
 });
 
 const Attach = z

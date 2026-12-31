@@ -196,6 +196,8 @@ export function changeMolecule(ws: SigCurveWorkspace, illustrationId: string, pa
   const part = moleculeOf(ws, illustrationId, partId);
   let from = ws;
   const params: MoleculePartParams = { ...part.params, ...change, structureAssetId: part.params.structureAssetId };
+  // turned or resized by hand, a molecule is no longer where matching put it on another
+  if (params.placed && !('placed' in change) && ('view' in change || 'size' in change || 'assembly' in change)) delete params.placed;
   if (params.model !== part.params.model) {
     const file = read ?? readMoleculeFile(originalFile(ws, part.source), { model: params.model });
     if (file.source.fileHash !== part.source.fileHash) throw new Error(`This is not the file the molecule was made from (${part.source.fileName}), or it was changed since`);

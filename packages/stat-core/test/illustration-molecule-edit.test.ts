@@ -31,6 +31,11 @@ import {
   piecePlace,
   piecesBackToStructure,
   pieceWith,
+  placeOnMolecule,
+  previewPlacing,
+  stillPlaced,
+  suggestPlacing,
+  unplaceMolecule,
   previewConformation,
   readMoleculeFile,
   readStructure,
@@ -56,7 +61,7 @@ import {
   type SigCurveWorkspace,
   type VectorItem,
 } from '../src/index.js';
-import { pdbText, smallScene, type MadeFile } from './support/made-up-structures.js';
+import { idealHelix, pdbText, smallScene, type MadeFile } from './support/made-up-structures.js';
 
 const FILE = { name: 'made-up.pdb', text: pdbText(smallScene()) };
 
@@ -81,14 +86,14 @@ const OTHER = { name: 'made-up-open.pdb', text: pdbText(otherConformation()) };
 
 const ID = 'ill';
 /** A project with a figure of two panels that show one drawing, and one molecule in the drawing. */
-function project(): SigCurveWorkspace {
+function project(file = FILE): SigCurveWorkspace {
   const layout = createDefaultLayoutSpec({ id: 'L', name: 'Figure 1', journalPreset: 'nature-2col', widthMm: 174, heightMm: 80 });
   layout.panels = [
     { id: 'one', plotId: '', xMm: 5, yMm: 5, widthMm: 80, heightMm: 70, content: { kind: 'illustration', illustrationId: ID } },
     { id: 'two', plotId: '', xMm: 90, yMm: 5, widthMm: 80, heightMm: 70, content: { kind: 'illustration', illustrationId: ID } },
   ];
   const empty = addIllustration({ ...createEmptyWorkspace({ id: 'ws', name: 'Paper' }), layouts: [layout] }, { id: ID, name: 'Scheme', widthMm: 80, heightMm: 70 });
-  const read = readMoleculeFile(FILE);
+  const read = readMoleculeFile(file);
   return addMolecule(empty, ID, read, defaultMoleculeParams(read, { widthMm: 40 })).workspace;
 }
 const drawing = (ws: SigCurveWorkspace): Illustration => ws.illustrations![0];
@@ -364,6 +369,101 @@ describe('conformations of a molecule', () => {
     expect(drawing(gone).states).toEqual([{ id: 'state-1', name: 'Open', overrides: [] }]);
     expect(kinds(gone)).toEqual(['drawing', 'file', 'structure']);
     expect(picture(gone)).toBe(picture(project()));
+  });
+});
+
+describe('one molecule placed on another by matching', () => {
+  /**
+   * A second structure, somewhere else in space: a copy of the hairpin of the small scene, called chain P and
+   * numbered from 101, with a helix G beside it. The hairpin is what both structures have.
+   */
+  const NAMES = ['GLY', 'SER', 'LEU', 'LYS', 'ASP', 'PHE', 'THR', 'GLU', 'VAL', 'ARG', 'TYR'];
+  /** The small scene with a sequence of its own in the hairpin, so that it can be told from every other stretch. */
+  function hostScene(): MadeFile {
+    const scene = smallScene();
+    return { ...scene, atoms: scene.atoms.map((a) => (a.chain === 'B' && !a.ligand ? { ...a, residue: NAMES[(a.number * 7) % NAMES.length] } : a)) };
+  }
+  function guestFile(): { name: string; text: string } {
+    const hairpin = hostScene().atoms.filter((a) => a.chain === 'B' && !a.ligand);
+    const mid = [0, 1, 2].map((k) => hairpin.reduce((s, a) => s + a.at[k], 0) / hairpin.length);
+    const helix = idealHelix(12, { chain: 'G', at: [mid[0] + 12, mid[1], mid[2] + 4] });
+    const [c, s] = [Math.cos(1.1), Math.sin(1.1)];
+    const moved = (p: [number, number, number]): [number, number, number] => [p[0] * c - p[2] * s + 40, p[1] - 25, p[0] * s + p[2] * c + 7];
+    return {
+      name: 'made-up-guest.pdb',
+      text: pdbText({ atoms: [...hairpin.map((a) => ({ ...a, chain: 'P', number: a.number + 100, at: moved(a.at) })), ...helix.map((a) => ({ ...a, at: moved(a.at) }))] }),
+    };
+  }
+  /** The host at one place of the page and the guest at another, as it was read. */
+  function two(): SigCurveWorkspace {
+    const read = readMoleculeFile(guestFile());
+    return addMolecule(project({ name: 'made-up.pdb', text: pdbText(hostScene()) }), ID, read, defaultMoleculeParams(read, { widthMm: 20 }), { name: 'Guest', place: { xMm: 65, yMm: 55 } }).workspace;
+  }
+  const guest = (ws: SigCurveWorkspace): MoleculePart => drawing(ws).parts[1] as MoleculePart;
+  const where = (ws: SigCurveWorkspace, part: MoleculePart, chainId: string, number: number): [number, number] => {
+    const found = anchorPlace(ws, part, { kind: 'residue', chainId, number })!;
+    return [found.point[0], found.point[1]];
+  };
+  const choice = { on: [{ chainId: 'B' }], chains: { P: 'B' }, numberShift: -100 };
+
+  it('tells how well it would fit, and puts every matched residue on its partner', () => {
+    const ws = two();
+    const fit = previewPlacing(ws, ID, 'part-2', 'part-1', choice);
+    expect(fit.pairs).toBe(16);
+    expect(fit.rmsd).toBeLessThan(0.01);
+    expect(() => previewPlacing(ws, ID, 'part-2', 'part-1', { on: [{ chainId: 'B' }] })).toThrow('at least three residues');
+    expect(() => previewPlacing(ws, ID, 'part-1', 'part-1')).toThrow('on itself');
+    // what the two have in common is found, whatever the files call and number it
+    expect(suggestPlacing(ws, ID, 'part-2', 'part-1')[0]).toEqual({
+      chainId: 'P',
+      hostChainId: 'B',
+      numberShift: -100,
+      on: { chainId: 'B', first: { number: 1 }, last: { number: 16 } },
+      same: 16,
+      choice: { on: [{ chainId: 'B', first: { number: 1 }, last: { number: 16 } }], chains: { P: 'B' }, numberShift: -100 },
+    });
+    const placed = placeOnMolecule(ws, ID, 'part-2', 'part-1', choice).workspace;
+    for (const n of [2, 9, 15]) close(where(placed, guest(placed), 'P', n + 100), where(placed, mol(placed), 'B', n), 2);
+    // at the scale of its host, and following a residue it was matched on
+    expect(guest(placed).drawing.frame!.scale).toBe(mol(placed).drawing.frame!.scale);
+    expect(guest(placed).attach).toMatchObject({ to: 'part-1', anchor: { kind: 'residue', chainId: 'B' } });
+    expect(guest(placed).params.placed).toEqual({ on: 'part-1', onStructure: 'made-up.pdb', matchedOn: [{ chainId: 'B' }], chains: { P: 'B' }, numberShift: -100, fit: { pairs: 16, rmsd: fit.rmsd } });
+    expect(stillPlaced(drawing(placed), guest(placed))).toBe('placed');
+    expect(stillPlaced(drawing(placed), mol(placed))).toBeNull();
+    // saved and read back
+    expect(parseWorkspace(JSON.parse(JSON.stringify(placed))).illustrations![0].parts[1]).toEqual(JSON.parse(JSON.stringify(guest(placed))));
+  });
+
+  it('works for a host that is turned and mirrored on the page, and the guest follows its host', () => {
+    let ws = two();
+    ws = changePart(ws, ID, 'part-1', { place: { ...mol(ws).place, turnDeg: 35, flipped: true } });
+    const placed = placeOnMolecule(ws, ID, 'part-2', 'part-1', choice).workspace;
+    expect(guest(placed).place).toMatchObject({ turnDeg: 35, flipped: true });
+    for (const n of [2, 9, 15]) close(where(placed, guest(placed), 'P', n + 100), where(placed, mol(placed), 'B', n), 2);
+    const moved = changePart(placed, ID, 'part-1', { place: { ...mol(placed).place, xMm: mol(placed).place.xMm + 7, yMm: mol(placed).place.yMm - 3 } });
+    close(where(moved, guest(moved), 'P', 109), where(moved, mol(moved), 'B', 9), 2);
+    expect(stillPlaced(drawing(moved), guest(moved))).toBe('placed');
+  });
+
+  it('says in the Source part that this is a composite model, and when it was moved by hand since', () => {
+    const placed = placeOnMolecule(two(), ID, 'part-2', 'part-1', choice).workspace;
+    const origin = describeIllustration(placed, drawing(placed))[1];
+    expect(origin.changes).toContain('Placed on made-up.pdb by matching chain B (16 residues, r.m.s.d. 0.00 Å): a composite model, not one experimental structure');
+    expect(origin.credit).toContain('placed on made-up.pdb by matching, a composite model');
+    // dragged away: the record stays, and says so
+    const dragged = changePart(placed, ID, 'part-2', { place: { ...guest(placed).place, xMm: guest(placed).place.xMm + 4 } });
+    expect(stillPlaced(drawing(dragged), guest(dragged))).toBe('moved');
+    expect(describeIllustration(dragged, drawing(dragged))[1].changes.join()).toContain('a composite model, not one experimental structure; moved, turned or resized by hand since');
+    // turned by hand in its own settings: it is a molecule of its own again
+    const turned = changeMolecule(placed, ID, 'part-2', { view: mol(placed).params.view }).workspace;
+    expect(guest(turned).params.placed).toBeUndefined();
+    // set free: it stays where it is
+    const free = unplaceMolecule(placed, ID, 'part-2');
+    expect(guest(free).params.placed).toBeUndefined();
+    expect(guest(free).attach).toBeUndefined();
+    expect(guest(free).place).toEqual(guest(placed).place);
+    expect(guest(free).drawing).toEqual(guest(placed).drawing);
+    expect(unplaceMolecule(free, ID, 'part-2')).toBe(free);
   });
 });
 

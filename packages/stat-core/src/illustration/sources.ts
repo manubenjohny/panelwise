@@ -7,6 +7,7 @@ import { whatChanged } from '../structure/pieces.js';
 import { rangeText } from '../structure/ranges.js';
 import { citationAuthors, citationText } from '../structure/references.js';
 import { isDrawnByOlderMethod } from './molecule.js';
+import { stillPlaced } from './place-on.js';
 import { illustrationInState } from './states.js';
 
 /** Whether an ID has the form of a Protein Data Bank entry: `9XYZ`, `pdb_00009xyz`. */
@@ -124,6 +125,10 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
   const other = compared ? params.conformations!.find((c) => c.id === compared.with) : undefined;
   const otherName = compared ? (other ? `${other.name}${other.structureAssetId !== params.structureAssetId ? ` (${sourceName(other.source)})` : ''}` : `the first structure (${sourceName(part.source)})`) : '';
   const comparedHow = compared ? [compared.outline ? 'shown as a pale shape behind' : '', compared.arrows ? 'arrows show how the pieces moved from it' : '', compared.color ? 'colors show how far each residue is from its place in it' : ''].filter(Boolean) : [];
+  const placed = params.placed;
+  const placedHow = placed
+    ? `Placed on ${placed.onStructure} by matching ${placed.matchedOn.length ? placed.matchedOn.map(rangeText).join(', ') : 'every residue both structures have'} (${placed.fit.pairs} residues, r.m.s.d. ${placed.fit.rmsd.toFixed(2)} Å): a composite model, not one experimental structure`
+    : '';
   const chains = moleculeChains(params);
   const named = sourceName(source);
   // "Smith et al., 2020": enough to find the paper, which the Source record gives in full
@@ -148,11 +153,12 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
     reference: source.citation ? citationText(source.citation) : '',
     entryDoi: structureEntryDoi(source),
     emdbId: source.emdbId ?? '',
-    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}${compared ? `; compared with ${otherName}` : ''}`,
+    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}${compared ? `; compared with ${otherName}` : ''}${placed ? `; placed on ${placed.onStructure} by matching, a composite model` : ''}`,
     changes: [
       ...((ownFile ? ownFile.assembly : params.assembly) !== undefined ? [`Biological assembly ${ownFile ? ownFile.assembly : params.assembly} built from the operators in the file`] : []),
       ...(conformation ? [`Conformation shown: ${conformation.name}`] : []),
       ...(matched ? [matched] : []),
+      ...(placedHow ? [placedHow] : []),
       ...(moved ? [moved] : []),
       ...(hiddenPieces.length ? [`Not shown: ${listed(hiddenPieces)}`] : []),
       ...(params.added ?? []).map((a) => `${a.name} added by hand, not in the structure`),
@@ -169,9 +175,18 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
 
 /** What the visible parts of a drawing came from, from back to front. */
 export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illustration: Illustration, stateId?: string): PartOrigin[] {
-  return illustrationInState(ws, illustration, stateId)
-    .parts.filter((p) => !p.hidden)
-    .flatMap((p) => (p.type === 'molecule' ? [describePart(ws, p)] : []));
+  const shown = illustrationInState(ws, illustration, stateId);
+  return shown.parts
+    .filter((p) => !p.hidden)
+    .flatMap((p) => {
+      if (p.type !== 'molecule') return [];
+      const origin = describePart(ws, p);
+      // a molecule that was placed on another by matching and then moved: the drawing knows, the part alone does not
+      const still = stillPlaced(shown, p);
+      if (still !== 'moved' && still !== 'lost') return [origin];
+      const since = still === 'moved' ? '; moved, turned or resized by hand since' : '; the molecule it was placed on is no longer in the drawing';
+      return [{ ...origin, changes: origin.changes.map((c) => (c.startsWith('Placed on ') ? `${c}${since}` : c)) }];
+    });
 }
 
 /** "Cut open to show the inside: chain A, the front 60% of the depth, in an oval window (30% to 70% of the width, 20% to 80% of the height)". */
