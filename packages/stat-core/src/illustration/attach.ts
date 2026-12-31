@@ -171,7 +171,12 @@ export function anchorPlace(ws: Assets, host: IllustrationPart, anchor: PartAnch
 
 const degrees = (v: Readonly<Point>): number => (Math.atan2(v[1], v[0]) * 180) / Math.PI;
 /** The kinds that turn with the path they sit on. Text, ions and markers stay upright. */
-const turnsWithPath = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape' || part.type === 'membrane';
+const turnsWithPath = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape' || part.type === 'membrane' || part.type === 'protein' || part.type === 'ptm';
+/**
+ * A modification stands on the outline of its host and points away from it. On a host that is mirrored the
+ * outline runs the other way round, so the mark is turned over to stay outside.
+ */
+const mirroredTurn = (part: IllustrationPart, host: IllustrationPart | undefined): number => (part.type === 'ptm' && host?.place.flipped ? 180 : 0);
 
 /** A part that sits on the path it is attached to: its distance is measured along and across the path. A label points at its place from where it is on the page. */
 const sitsOnPath = (part: IllustrationPart): boolean => part.type !== 'label';
@@ -224,6 +229,18 @@ export function heldAttachments<T extends IllustrationPart>(ws: Assets, illustra
   const hostOf = (a: PartAttachment | undefined): IllustrationPart | undefined => (a ? illustration.parts.find((p) => p.id === a.to) : undefined);
   let next = part;
   const host = hostOf(part.attach);
+  if (part.type === 'ptm' && part.attach && host && part.attach.anchor.kind === 'path') {
+    const line = partLine(host);
+    const found = anchorPlace(ws, host, part.attach.anchor);
+    const here: Point = [part.place.xMm, part.place.yMm];
+    const moved = !found || Math.hypot(here[0] - found.point[0], here[1] - found.point[1]) > 2e-3;
+    if (moved) {
+      const near = line && nearestOnLine(line, pageToPart(host.place, here));
+      return near ? { ...part, attach: { ...part.attach, anchor: { kind: 'path', at: fine(near.share) }, offsetMm: [0, 0] } } : part;
+    }
+    const turn = (part.place.turnDeg ?? 0) - (found.along ? degrees(found.along) : 0) - mirroredTurn(part, host);
+    return { ...part, attach: { ...part.attach, offsetMm: [0, 0], turnDeg: round3(((turn % 360) + 360) % 360) } };
+  }
   if (part.attach && host) {
     const at: Point = part.type === 'arrow' ? firstPoint(part) : [part.place.xMm, part.place.yMm];
     next = { ...next, attach: heldAt(ws, host, part.attach, at, turnsWithPath(part) ? (part.place.turnDeg ?? 0) : undefined, sitsOnPath(part)) };
@@ -275,7 +292,10 @@ function settled(ws: Assets, parts: ReadonlyMap<string, IllustrationPart>, part:
   const at = find(part.attach);
   if (!at) return part;
   const [x, y] = askedPoint(at.found, at.attach, sitsOnPath(part));
-  const turn = at.attach.anchor.kind === 'path' && at.found.along && at.attach.turnDeg !== undefined && turnsWithPath(part) ? round3((((degrees(at.found.along) + at.attach.turnDeg) % 360) + 360) % 360) : part.place.turnDeg;
+  const turn =
+    at.attach.anchor.kind === 'path' && at.found.along && at.attach.turnDeg !== undefined && turnsWithPath(part)
+      ? round3((((degrees(at.found.along) + at.attach.turnDeg + mirroredTurn(part, parts.get(at.attach.to))) % 360) + 360) % 360)
+      : part.place.turnDeg;
   const far = at.found.far === true;
   const sameTurn = near(turn ?? 0, part.place.turnDeg ?? 0);
   if (near(x, part.place.xMm) && near(y, part.place.yMm) && sameTurn && far === (part.attach!.far === true)) return part;
@@ -363,7 +383,7 @@ export function snapAt(ws: Assets, illustration: Illustration, point: Readonly<P
   const reach = options.reachMm ?? 1.5;
   for (let i = illustration.parts.length - 1; i >= 0; i--) {
     const host = illustration.parts[i];
-    if (host.hidden || options.except?.includes(host.id) || host.type === 'label' || host.type === 'marker') continue;
+    if (host.hidden || options.except?.includes(host.id) || host.type === 'label' || host.type === 'marker' || host.type === 'ptm') continue;
     const local = pageToPart(host.place, point);
     if (host.type === 'molecule') {
       const b = partBox(host);
@@ -436,7 +456,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
       if (inBox(reachMm) && ionPlaces(part.params).some((p) => Math.hypot(p[0] - local[0], p[1] - local[1]) <= near)) return part.id;
       continue;
     }
-    if (part.type === 'label' || part.type === 'marker' || part.type === 'ion') {
+    if (part.type === 'label' || part.type === 'marker' || part.type === 'ion' || part.type === 'ptm') {
       if (inBox(part.type === 'label' ? 0.4 : reachMm * 0.6)) return part.id;
       continue;
     }
@@ -450,7 +470,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
       if (inBox(reachMm) && pathCovers(part.params.commands, local, reachMm * 0.6 + weight / 2, (part.style?.fill ?? '') !== 'none')) return part.id;
       continue;
     }
-    if (part.type === 'topology' || part.type === 'domains' || part.type === 'organelle') {
+    if (part.type === 'topology' || part.type === 'domains' || part.type === 'organelle' || part.type === 'protein') {
       // the whole diagram is one thing to take hold of
       if (inBox(0.3)) return part.id;
       continue;

@@ -11,6 +11,8 @@
  */
 
 import { ORGANELLE_DEFAULTS, STRAND_DEFAULTS } from './biology.js';
+import { PROTEIN_DEFAULTS, PROTEIN_KINDS, proteinBand } from './proteins.js';
+import { PTM_DEFAULTS, ptmName } from './ptm.js';
 import { defaultDomainMap } from './domain-map.js';
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, MoleculePart, MoleculePartParams, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
@@ -29,7 +31,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'wedge';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -48,6 +50,8 @@ const TOOL_NAMES: Record<PartTool, string> = {
   domains: 'Domain map',
   strand: 'DNA',
   organelle: 'Nucleus',
+  protein: 'Seven-helix receptor',
+  ptm: 'Phosphate',
   wedge: 'Gradient wedge',
 };
 
@@ -105,6 +109,10 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'strand', name, place: middle, params: { kind: 'dna', points: span(15), widthMm: STRAND_DEFAULTS.dna.widthMm } };
     case 'organelle':
       return { type: 'organelle', name, place, params: { kind: 'nucleus', widthMm: ORGANELLE_DEFAULTS.nucleus.widthMm, heightMm: ORGANELLE_DEFAULTS.nucleus.heightMm } };
+    case 'protein':
+      return { type: 'protein', name, place, params: { kind: 'gpcr', widthMm: PROTEIN_DEFAULTS.gpcr.widthMm, heightMm: PROTEIN_DEFAULTS.gpcr.heightMm } };
+    case 'ptm':
+      return { type: 'ptm', name, place, params: { kind: 'phosphate', sizeMm: PTM_DEFAULTS.phosphate.sizeMm } };
     case 'wedge':
       // high at its left end and down to a point at its right: more there, less here
       return { type: 'shape', name, place, params: { shape: 'line', points: [[-10, -2], [10, 2], [-10, 2]], closed: true }, style: { fill: '#c9ced6' } };
@@ -115,7 +123,7 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
 export function addDrawnPart(ws: SigCurveWorkspace, illustrationId: string, part: NewDrawnPart): { workspace: SigCurveWorkspace; partId: string } {
   const d = illustrationOf(ws, illustrationId);
   const partId = `part-${d.nextPart}`;
-  const kind = part.type === 'shape' ? (part.params.shape === 'path' ? 'Shape' : TOOL_NAMES[part.params.shape]) : part.type === 'membrane' ? TOOL_NAMES[part.params.form === 'sheet' ? 'membrane' : part.params.form] : part.type === 'artwork' ? 'Artwork' : TOOL_NAMES[part.type];
+  const kind = part.type === 'shape' ? (part.params.shape === 'path' ? 'Shape' : TOOL_NAMES[part.params.shape]) : part.type === 'membrane' ? TOOL_NAMES[part.params.form === 'sheet' ? 'membrane' : part.params.form] : part.type === 'artwork' ? 'Artwork' : part.type === 'protein' ? PROTEIN_KINDS.find((k) => k.id === part.params.kind)!.name : part.type === 'ptm' ? ptmName(part.params) : TOOL_NAMES[part.type];
   const made = { ...part, id: partId, name: part.name?.trim() || kind } as DrawnPart;
   return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId };
 }
@@ -182,7 +190,13 @@ export function duplicatePart(ws: SigCurveWorkspace, illustrationId: string, par
   delete copy.attachEnd;
   const id = `part-${d.nextPart}`;
   const made = { ...copy, id, name: `${part.name} copy`, place: { ...copy.place, xMm: round3(part.place.xMm + by[0]), yMm: round3(part.place.yMm + by[1]) } } as IllustrationPart;
-  return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId: id };
+  // the modifications of a part are copied with it, each on the copy where it was on the part
+  let next = d.nextPart + 1;
+  const marks = part.type === 'ptm' ? [] : d.parts.filter((p) => p.type === 'ptm' && p.attach?.to === part.id).map((p): IllustrationPart => {
+    const mark = JSON.parse(JSON.stringify(p)) as IllustrationPart;
+    return { ...mark, id: `part-${next++}`, place: { ...mark.place, xMm: round3(p.place.xMm + by[0]), yMm: round3(p.place.yMm + by[1]) }, attach: { ...p.attach!, to: id } } as IllustrationPart;
+  });
+  return { workspace: withIllustration(ws, { ...d, nextPart: next, parts: [...d.parts, made, ...marks] }), partId: id };
 }
 
 /** The other sides a molecule can be shown from. */
@@ -351,7 +365,10 @@ export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness:
       return { ...p, points: scaledPoints(p.points, sx, sy), widthMm: round3(p.widthMm * thickness), ...(p.pitchMm ? { pitchMm: round3(p.pitchMm * thickness) } : {}) };
     }
     case 'organelle':
+    case 'protein':
       return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };
+    case 'ptm':
+      return { ...part.params, sizeMm: round3(part.params.sizeMm * both) };
     case 'domains':
       // the bar gets longer and its domains higher; names and numbers keep their size
       return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };
@@ -476,13 +493,13 @@ export function sitInMembrane(ws: SigCurveWorkspace, illustrationId: string, par
   const part = partOf(ws, illustrationId, partId);
   const membrane = d.parts.find((p) => p.id === membraneId);
   if (membrane?.type !== 'membrane') throw new Error('The part to sit in is not a membrane');
-  if (part.type !== 'molecule' && part.type !== 'shape') throw new Error('Only a molecule or a shape can sit in a membrane');
+  if (part.type !== 'molecule' && part.type !== 'shape' && part.type !== 'protein') throw new Error('Only a molecule, a protein shape or a shape can sit in a membrane');
   if (wouldCircle(d, partId, membraneId)) throw new Error(`${membrane.name} is attached to ${part.name}, so ${part.name} cannot sit in it`);
   const line = partLine(membrane)!;
   const at = options.at ?? nearestOnLine(line, pageToPart(membrane.place, [part.place.xMm, part.place.yMm]))?.share ?? 0.5;
-  const below = options.belowMiddleMm ?? (part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : 0);
+  const below = options.belowMiddleMm ?? (part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : part.type === 'protein' ? (proteinBand(part.params) ?? 0) : 0);
   const over = options.otherSide === true;
-  const attach: PartAttachment = { to: membraneId, anchor: { kind: 'path', at: Math.round(at * 1e6) / 1e6 }, offsetMm: [0, over ? below : -below], turnDeg: over ? 180 : 0 };
+  const attach: PartAttachment = { to: membraneId, anchor: { kind: 'path', at: Math.round(at * 1e6) / 1e6 }, offsetMm: [0, (over ? below : -below) + 0], turnDeg: over ? 180 : 0 };
   const next = { ...part, attach } as IllustrationPart;
   return withIllustration(ws, settleAttachments(ws, { ...d, parts: d.parts.map((p) => (p.id === partId ? next : p)) }));
 }

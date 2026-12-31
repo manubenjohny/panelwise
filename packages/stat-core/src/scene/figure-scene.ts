@@ -639,7 +639,7 @@ export function buildIllustrationPanelScene(
           const mask = pictureMask(picture.drawing);
           return [(x, y, reach) => maskCovers(mask, x - picture.x, y - picture.y, reach)];
         }
-        const line = r.part.type === 'shape' ? partLine(r.part) : null;
+        const line = r.part.type === 'shape' || r.part.type === 'protein' ? partLine(r.part) : null;
         if (!line?.closed) return [];
         const loop = lineLoop(line, (p) => partToPage(r.place, p));
         return [(x, y) => insideLoop(loop, x, y)];

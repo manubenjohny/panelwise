@@ -245,6 +245,8 @@ const KIND_WORDS: Record<IllustrationPart['type'], [string, string]> = {
   domains: ['domain map', 'domain maps'],
   strand: ['strand', 'strands'],
   organelle: ['organelle', 'organelles'],
+  protein: ['protein shape', 'protein shapes'],
+  ptm: ['modification', 'modifications'],
   artwork: ['artwork', 'artworks'],
 };
 

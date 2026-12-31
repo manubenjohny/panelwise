@@ -616,7 +616,7 @@ describe('parts that ride on other parts', () => {
     expect(part(over, 'part-1').place.xMm).toBeCloseTo(27.5, 0);
     expect(() => sitInMembrane(ws, 'ill', sheet.partId, 'part-1')).toThrow('The part to sit in is not a membrane');
     const label = addDrawnPart(ws, 'ill', defaultPart('label', [5, 5]));
-    expect(() => sitInMembrane(label.workspace, 'ill', label.partId, sheet.partId)).toThrow('Only a molecule or a shape can sit in a membrane');
+    expect(() => sitInMembrane(label.workspace, 'ill', label.partId, sheet.partId)).toThrow('Only a molecule, a protein shape or a shape can sit in a membrane');
   });
 
   it('closes a sheet of membrane into a cell of any outline', () => {

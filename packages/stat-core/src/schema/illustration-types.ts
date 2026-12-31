@@ -568,6 +568,51 @@ export interface StrandPart extends PartBase {
   };
 }
 
+export type ProteinKind = 'gpcr' | 'g-protein' | 'receptor' | 'ligand-channel' | 'transporter' | 'pump' | 'igg' | 'fab' | 'nanobody' | 'barrel';
+/**
+ * A ready protein shape, as a schematic of a width and a height: a seven-helix receptor, a G protein of three
+ * subunits, a receptor with one helix, a ligand-gated channel, a transporter, a pump, an antibody (IgG), a Fab,
+ * a nanobody, the barrel of a fluorescent protein. A shape that sits in a membrane has the outside at its top.
+ * Its place is the middle of its box.
+ */
+export interface ProteinPart extends PartBase {
+  type: 'protein';
+  params: {
+    kind: ProteinKind;
+    widthMm: number;
+    heightMm: number;
+    /** `#rrggbb`. Absent: the usual color of its kind. */
+    color?: string;
+    /** Its conformation. A transporter: open to the outside (absent) or to the inside. A ligand-gated channel: closed (absent) or open. */
+    form?: 'outward' | 'inward' | 'closed' | 'open';
+  };
+}
+
+export type PtmKind = 'phosphate' | 'ubiquitin' | 'sumo' | 'acetyl' | 'methyl' | 'palmitoyl' | 'myristoyl' | 'prenyl' | 'gpi' | 'n-glycan' | 'o-glycan' | 'other';
+/**
+ * A modification of a protein: a phosphate, ubiquitin (one or a chain), SUMO, an acetyl or methyl group, a
+ * lipid anchor, a glycan, or a mark of the user's own letters. It stands on the edge of the part it is
+ * attached to, with its foot at its place, and goes, is copied and is deleted with that part.
+ */
+export interface PtmPart extends PartBase {
+  type: 'ptm';
+  params: {
+    kind: PtmKind;
+    /** The size of one symbol, mm: the circle of a phosphate, one ubiquitin, one sugar. A lipid tail is as wide. */
+    sizeMm: number;
+    /** Ubiquitin and SUMO: how many in the chain; 1 is one alone. Methyl: one to three groups. Absent: 1. */
+    count?: number;
+    /** A glycan: its core, the core with more mannose, or the core with two full arms. Absent: `core`. */
+    form?: 'core' | 'high-mannose' | 'complex';
+    /** Letters in the symbol in place of the usual ones. */
+    text?: string;
+    /** The site, written beside it: `S845`. */
+    site?: string;
+    /** `#rrggbb`. Absent: the usual color of its kind. A glycan keeps the usual colors of its sugars. */
+    color?: string;
+  };
+}
+
 export type OrganelleKind = 'nucleus' | 'mitochondrion' | 'er' | 'golgi';
 /** An organelle as a schematic of a width and a height: a nucleus, a mitochondrion, a stack of ER or a Golgi. */
 export interface OrganellePart extends PartBase {
@@ -754,7 +799,7 @@ export interface ArtworkPart extends PartBase {
 }
 
 /** The parts that are drawn from their inputs each time. */
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | StrandPart | OrganellePart | TopologyPart | DomainMapPart | ArtworkPart;
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | StrandPart | OrganellePart | ProteinPart | PtmPart | TopologyPart | DomainMapPart | ArtworkPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

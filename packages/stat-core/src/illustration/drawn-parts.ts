@@ -9,8 +9,11 @@
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
 import type { VectorDrawing, VectorLinearGradient, VectorPaint } from '../scene/vector.js';
-import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, ProteinPart, PtmPart, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
 import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
+import { layoutProtein } from './proteins.js';
+import { layoutPtm } from './ptm.js';
+import { estimateTextWidthMm } from '../scene/layout.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
@@ -720,11 +723,52 @@ function drawArtwork(part: ArtworkPart, place: PartPlace, ctx: DrawPartContext):
 }
 
 /** One part as scene nodes on the page of its illustration (mm), at `place`. */
-/** A strand along a line or an organelle: the pieces of its layout, put on the page. */
-function drawBiology(part: StrandPart | OrganellePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+/** A strand along a line, an organelle or a protein shape: the pieces of its layout, put on the page. */
+function drawBiology(part: StrandPart | OrganellePart | ProteinPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const paint = { look: ctx.look, ink: ctx.ink, paper: ctx.paper };
-  const pieces: BioPiece[] = part.type === 'strand' ? layoutStrand(part.params, paint) : layoutOrganelle(part.params, paint);
+  const pieces: BioPiece[] = part.type === 'strand' ? layoutStrand(part.params, paint) : part.type === 'protein' ? layoutProtein(part.params, paint) : layoutOrganelle(part.params, paint);
+  return piecesOnPage(pieces, place, part.style?.opacity);
+}
+
+/**
+ * A modification of a protein: its mark, turned with its part, and its letters, which stay upright. The name
+ * of its site is written beyond its far end.
+ */
+function drawPtm(part: PtmPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const layout = layoutPtm(part.params, { look: ctx.look, ink: ctx.ink, paper: ctx.paper });
   const opacity = part.style?.opacity;
+  const out: SceneNode[] = [];
+  const text = (at: Readonly<Point>, value: string, sizePt: number, fill: string, bold: boolean): SceneNode => ({
+    kind: 'text',
+    x: round3(at[0]),
+    y: round3(at[1]),
+    text: value,
+    fontSizePt: sizePt,
+    ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+    ...(bold ? { fontWeight: 'bold' as const } : {}),
+    fill,
+    textAnchor: 'middle',
+    dominantBaseline: 'central',
+    ...(opacity !== undefined && opacity < 1 ? { opacity } : {}),
+  });
+  layout.pieces.forEach((piece, i) => {
+    out.push(...piecesOnPage([piece], place, opacity));
+    for (const l of layout.letters) if (l.on === i) out.push(text(partToPage(place, l.at), l.text, l.sizePt, l.color, true));
+  });
+  const site = part.params.site?.trim();
+  if (site) {
+    const [foot, tip] = [partToPage(place, [0, 0]), partToPage(place, [0, -layout.reachMm])];
+    const length = Math.hypot(tip[0] - foot[0], tip[1] - foot[1]) || 1;
+    const [ux, uy] = [(tip[0] - foot[0]) / length, (tip[1] - foot[1]) / length];
+    // far enough for the text to clear the mark, whichever way the mark points
+    const far = 0.45 + (Math.abs(ux) * estimateTextWidthMm(site, LABEL_SIZE_PT, false)) / 2 + (Math.abs(uy) * LABEL_SIZE_PT * PT_TO_MM) / 2;
+    out.push(text([tip[0] + ux * far, tip[1] + uy * far], site, LABEL_SIZE_PT, ctx.ink, false));
+  }
+  return out;
+}
+
+/** Pieces in the frame of a part as nodes on the page. */
+function piecesOnPage(pieces: readonly BioPiece[], place: PartPlace, opacity: number | undefined): SceneNode[] {
   const out: SceneNode[] = [];
   for (const piece of pieces) {
     const commands = piece.commands.map((c): PathCommand => {
@@ -789,7 +833,10 @@ function drawPartAlone(part: DrawnPart, place: PartPlace, ctx: DrawPartContext):
   switch (part.type) {
     case 'strand':
     case 'organelle':
+    case 'protein':
       return { art: drawBiology(part, place, ctx), top: [] };
+    case 'ptm':
+      return { art: drawPtm(part, place, ctx), top: [] };
     case 'shape':
       return { art: drawShape(part, place, ctx), top: [] };
     case 'arrow':

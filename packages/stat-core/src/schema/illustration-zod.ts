@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ProteinPart, PtmPart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -304,6 +304,32 @@ const OrganellePartSchema = z.object({
   params: z.object({ kind: z.enum(['nucleus', 'mitochondrion', 'er', 'golgi']), widthMm: Positive, heightMm: Positive, color: Color.optional() }),
 }) satisfies z.ZodType<OrganellePart>;
 
+const ProteinPartSchema = z.object({
+  type: z.literal('protein'),
+  ...base,
+  params: z.object({
+    kind: z.enum(['gpcr', 'g-protein', 'receptor', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'barrel']),
+    widthMm: Positive,
+    heightMm: Positive,
+    color: Color.optional(),
+    form: z.enum(['outward', 'inward', 'closed', 'open']).optional(),
+  }),
+}) satisfies z.ZodType<ProteinPart>;
+
+const PtmPartSchema = z.object({
+  type: z.literal('ptm'),
+  ...base,
+  params: z.object({
+    kind: z.enum(['phosphate', 'ubiquitin', 'sumo', 'acetyl', 'methyl', 'palmitoyl', 'myristoyl', 'prenyl', 'gpi', 'n-glycan', 'o-glycan', 'other']),
+    sizeMm: Positive,
+    count: z.number().int().min(1).max(12).optional(),
+    form: z.enum(['core', 'high-mannose', 'complex']).optional(),
+    text: z.string().max(12).optional(),
+    site: z.string().max(40).optional(),
+    color: Color.optional(),
+  }),
+}) satisfies z.ZodType<PtmPart>;
+
 const UniProtSourceSchema = z.object({
   database: z.literal('UniProt'),
   accession: z.string(),
@@ -377,7 +403,7 @@ const ArtworkPartSchema = z.object({
   params: z.object({ widthMm: Positive, source: z.string().optional(), author: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }),
 }) satisfies z.ZodType<ArtworkPart>;
 
-const AnyPartSchema = z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema]);
+const AnyPartSchema = z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, ProteinPartSchema, PtmPartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema]);
 
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({

@@ -7,6 +7,8 @@
  */
 
 import { strandBox } from './biology.js';
+import { proteinOutline } from './proteins.js';
+import { ptmBox } from './ptm.js';
 import { layoutDomainMap } from './domain-map.js';
 import { layoutTopology } from './topology.js';
 import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint } from '../schema/illustration-types.js';
@@ -397,6 +399,8 @@ export function partLine(part: IllustrationPart): Line | null {
       return lineThrough(part.params.points, part.params.curved === true);
     case 'strand':
       return lineThrough(part.params.points, true);
+    case 'protein':
+      return proteinOutline(part.params);
     case 'organelle':
       return part.params.kind === 'mitochondrion' ? boxLine(part.params.widthMm, part.params.heightMm, Math.min(part.params.widthMm, part.params.heightMm) / 2) : part.params.kind === 'nucleus' ? ovalLine(part.params.widthMm, part.params.heightMm) : null;
     case 'shape': {
@@ -462,7 +466,10 @@ export function partBox(part: IllustrationPart): PartBox {
     case 'strand':
       return strandBox(part.params);
     case 'organelle':
+    case 'protein':
       return around(part.params.widthMm, part.params.heightMm);
+    case 'ptm':
+      return ptmBox(part.params);
     case 'artwork':
       return around(part.params.widthMm, part.params.widthMm * part.art.ratio);
     case 'membrane': {

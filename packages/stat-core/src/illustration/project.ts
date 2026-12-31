@@ -163,10 +163,12 @@ export function changePart(ws: SigCurveWorkspace, illustrationId: string, partId
 export function removePart(ws: SigCurveWorkspace, illustrationId: string, partId: string): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
   const part = partOf(ws, illustrationId, partId);
+  // the modifications of a part go with it
+  const gone = new Set([partId, ...d.parts.filter((p) => p.type === 'ptm' && p.attach?.to === partId).map((p) => p.id)]);
   const next: Illustration = {
     ...d,
-    parts: d.parts.filter((p) => p !== part).map((p) => withoutHost(p, partId)),
-    ...(d.states ? { states: d.states.map((s) => ({ ...s, overrides: s.overrides.filter((o) => o.partId !== partId) })) } : {}),
+    parts: d.parts.filter((p) => !gone.has(p.id)).map((p) => withoutHost(p, partId)),
+    ...(d.states ? { states: d.states.map((s) => ({ ...s, overrides: s.overrides.filter((o) => !gone.has(o.partId)) })) } : {}),
   };
   return withoutUnusedAssets(withIllustration(ws, next), assetIdsOf(d, part));
 }
