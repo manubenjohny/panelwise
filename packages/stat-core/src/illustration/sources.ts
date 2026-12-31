@@ -156,7 +156,7 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
     credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}${compared ? `; compared with ${otherName}` : ''}${placed ? `; placed on ${placed.onStructure} by matching, a composite model` : ''}`,
     changes: [
       ...((ownFile ? ownFile.assembly : params.assembly) !== undefined ? [`Biological assembly ${ownFile ? ownFile.assembly : params.assembly} built from the operators in the file`] : []),
-      ...(conformation ? [`Conformation shown: ${conformation.name}`] : []),
+      ...(conformation ? [`Conformation shown: ${conformation.name}${conformation.model !== undefined && conformation.name !== `Model ${conformation.model}` ? ` (model ${conformation.model} of the file)` : ''}`] : []),
       ...(matched ? [matched] : []),
       ...(placedHow ? [placedHow] : []),
       ...(moved ? [moved] : []),

@@ -117,7 +117,7 @@ export function moleculeInputsHash(params: MoleculePartParams): string {
     groups: groups.map(({ name: _name, ...g }) => g),
     pieces: pieces?.length ? pieces.map(({ name: _name, ...p }) => p) : undefined,
     added: rest.added?.length ? rest.added.map(({ name: _name, ...a }) => a) : undefined,
-    conformations: others?.map(({ name: _name, source: _source, matchedOn: _on, fit: _fit, ...c }) => c),
+    conformations: others?.map(({ name: _name, source: _source, model: _model, matchedOn: _on, fit: _fit, ...c }) => c),
     conformation: others && conformation ? conformation : undefined,
     compare: others && compare && (compare.outline || compare.arrows || compare.color) ? compare : undefined,
   };

@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   addAddedPiece,
   addConformation,
+  addModelConformation,
+  otherModels,
   addDrawnPart,
   addIllustration,
   addMolecule,
@@ -41,6 +43,7 @@ import {
   readStructure,
   removeAddedPiece,
   removeConformation,
+  renameConformation,
   removePiece,
   removeState,
   residueAt,
@@ -356,6 +359,28 @@ describe('conformations of a molecule', () => {
     const colored = changePiece(more, ID, 'part-1', 'piece-1', { color: '#336699' }).workspace;
     expect(mol(colored).params.pieces![0]).toEqual({ id: 'piece-1', name: 'Sensor', part: { chainId: 'B' }, color: '#336699' });
     expect(piecesBackToStructure(colored, ID, 'part-1').workspace.illustrations![0].parts[0]).toMatchObject({ params: { conformations: [{ id: 'conformation-1' }] } });
+  });
+
+  it('adds another model of the same file as a conformation', () => {
+    // one file with two models: the small scene, and the same with its hairpin swung out
+    const lines = (file: MadeFile): string[] => pdbText(file).split('\n');
+    const head = lines(smallScene()).filter((l) => /^(HELIX|SHEET)/.test(l));
+    const atoms = (file: MadeFile): string[] => lines(file).filter((l) => /^(ATOM|HETATM|TER)/.test(l));
+    const text = [...head, 'MODEL        1', ...atoms(smallScene()), 'ENDMDL', 'MODEL        2', ...atoms(otherConformation()), 'ENDMDL', 'END'].join('\n');
+    const ws = project({ name: 'made-up-two.pdb', text });
+    expect(otherModels(ws, ID, 'part-1')).toEqual([2]);
+    expect(otherModels(project(), ID, 'part-1')).toEqual([]);
+    const added = addModelConformation(ws, ID, 'part-1', 2, { on: [{ chainId: 'A' }] });
+    expect(added.fit!.rmsd).toBeLessThan(0.01);
+    expect(mol(added.workspace).params.conformations).toMatchObject([{ id: 'conformation-1', name: 'Model 2', model: 2, source: { fileName: 'made-up-two.pdb' } }]);
+    // one file, two structures read from it
+    expect(kinds(added.workspace)).toEqual(['drawing', 'file', 'structure', 'structure']);
+    expect(otherModels(added.workspace, ID, 'part-1')).toEqual([]);
+    const shown = changeMolecule(added.workspace, ID, 'part-1', { conformation: 'conformation-1' }).workspace;
+    expect(far(at(shown, 'B', 4), at(added.workspace, 'B', 4))).toBeGreaterThan(1);
+    expect(describePart(shown, mol(shown)).changes).toContain('Conformation shown: Model 2');
+    const named = renameConformation(shown, ID, 'part-1', 'conformation-1', 'Open');
+    expect(describePart(named, mol(named)).changes).toContain('Conformation shown: Open (model 2 of the file)');
   });
 
   it('takes a conformation away with its files, wherever it was shown', () => {

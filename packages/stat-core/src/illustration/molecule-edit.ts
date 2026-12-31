@@ -25,7 +25,7 @@ import { inRange, rangeText, resolveRange } from '../structure/ranges.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { renamedStructure, type MoleculeDrawing, type MoleculeFile } from './molecule.js';
 import { pageToPart } from './part-geometry.js';
-import { changeMolecule, illustrationOf, isMolecule, moleculeStructure, partOf, withIllustration } from './project.js';
+import { changeMolecule, illustrationOf, isMolecule, moleculeStructure, partOf, readModelOfFile, withIllustration } from './project.js';
 
 type Changed = { workspace: SigCurveWorkspace; redrawn: boolean };
 
@@ -390,6 +390,7 @@ export function addConformation(ws: SigCurveWorkspace, illustrationId: string, p
       name,
       structureAssetId: from.structure.id,
       source: from.source,
+      ...(from.model.modelNumbers.length > 1 ? { model: from.model.modelNumber } : {}),
       ...(options.assembly !== undefined ? { assembly: options.assembly } : {}),
       ...(chains ? { chains } : {}),
       ...(options.numberShift ? { numberShift: options.numberShift } : {}),
@@ -399,6 +400,23 @@ export function addConformation(ws: SigCurveWorkspace, illustrationId: string, p
     };
   }
   return { workspace: changeMolecule(stored, illustrationId, partId, { conformations: [...list, made], ...scaleKept(part) }).workspace, conformationId, ...(fit ? { fit } : {}) };
+}
+
+/** The models of a molecule's file that it does not show yet: each can be added as a conformation. Empty for a file with one model. */
+export function otherModels(ws: SigCurveWorkspace, illustrationId: string, partId: string): number[] {
+  const part = molecule(ws, illustrationId, partId);
+  const used = new Set([part.params.model, ...(part.params.conformations ?? []).filter((c) => c.source.fileHash === part.source.fileHash && c.model !== undefined).map((c) => c.model!)]);
+  return moleculeStructure(ws, part).modelNumbers.filter((n) => !used.has(n));
+}
+/**
+ * Adds another model of the molecule's own file as a conformation (an ensemble from NMR, or a file with
+ * several states). Needs the original file in the project. Named "Model 5" unless a name is given; it gets
+ * the assembly of the first structure.
+ */
+export function addModelConformation(ws: SigCurveWorkspace, illustrationId: string, partId: string, model: number, options: AddConformationOptions = {}): { workspace: SigCurveWorkspace; conformationId: string; fit?: ConformationFit } {
+  const part = molecule(ws, illustrationId, partId);
+  const file = readModelOfFile(ws, part.source, model);
+  return addConformation(ws, illustrationId, partId, file, { name: `Model ${model}`, ...(part.params.assembly !== undefined ? { assembly: part.params.assembly } : {}), ...options });
 }
 
 export function renameConformation(ws: SigCurveWorkspace, illustrationId: string, partId: string, conformationId: string, name: string): SigCurveWorkspace {

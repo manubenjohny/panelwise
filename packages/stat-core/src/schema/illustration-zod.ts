@@ -122,6 +122,7 @@ const MoleculePartParamsSchema = z.object({
         structureAssetId: Id,
         source: StructureSourceSchema,
         assembly: z.string().optional(),
+        model: z.number().int().optional(),
         chains: z.record(z.string(), z.string()).optional(),
         numberShift: z.number().int().optional(),
         matchedOn: z.array(Range),

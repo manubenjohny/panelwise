@@ -295,6 +295,8 @@ export interface MoleculeConformation {
   /** The same asset as the first structure for a conformation that only moves pieces. */
   structureAssetId: string;
   source: StructureSource;
+  /** The model of its file, when the file has several (an ensemble). */
+  model?: number;
   assembly?: string;
   /** Chain names of this structure that differ from the first: its own name → the name in the first. Absent: the same names. */
   chains?: Record<string, string>;
