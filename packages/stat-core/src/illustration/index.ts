@@ -29,6 +29,7 @@ export * from './place-on.js';
 export * from './topology.js';
 export * from './domain-map.js';
 export * from './biology.js';
+export * from './combine.js';
 export * from './uniprot.js';
 export * from './library.js';
 export * from './artwork.js';
