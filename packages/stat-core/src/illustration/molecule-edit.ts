@@ -36,7 +36,7 @@ type Changed = { workspace: SigCurveWorkspace; redrawn: boolean };
  */
 export function pieceWith(ws: SigCurveWorkspace, illustrationId: string, partId: string, residue: { chainId: string; number: number; insertion?: string }): { workspace: SigCurveWorkspace; pieceId: string; made: boolean } {
   const part = molecule(ws, illustrationId, partId);
-  const held = part.params.pieces?.find((p) => inRange(p.part, residue));
+  const held = part.params.pieces?.find((p) => inRange(p.part, { chain: 0, insertion: '', ...residue }));
   if (held) return { workspace: ws, pieceId: held.id, made: false };
   return { ...addPiece(ws, illustrationId, partId, { part: { chainId: residue.chainId } }), made: true };
 }

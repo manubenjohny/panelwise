@@ -30,6 +30,7 @@ import {
   pieceBox,
   piecePlace,
   piecesBackToStructure,
+  pieceWith,
   previewConformation,
   readMoleculeFile,
   readStructure,
@@ -199,6 +200,14 @@ describe('pieces of a molecule', () => {
     expect(mol(shown).params.pieces).toEqual([{ id: 'piece-1', name: 'Hairpin', part: { chainId: 'B' } }]);
     expect(picture(shown)).toBe(picture(ws));
     expect(() => addPiece(ws, ID, 'part-1', { part: { chainId: 'Z' } })).toThrow();
+    // a click picks the piece under the pointer: the one that holds the residue, or its chain as a new piece
+    expect(pieceWith(ws, ID, 'part-1', { chainId: 'B', number: 4 })).toMatchObject({ pieceId: 'piece-1', made: false, workspace: ws });
+    const made = pieceWith(ws, ID, 'part-1', { chainId: 'A', number: 10 });
+    expect(made).toMatchObject({ pieceId: 'piece-2', made: true });
+    expect(mol(made.workspace).params.pieces![1]).toEqual({ id: 'piece-2', name: 'Chain A', part: { chainId: 'A' } });
+    expect(picture(made.workspace)).toBe(picture(ws));
+    // the box of a chain that is not a piece yet is the box its piece will have
+    expect(pieceBox(ws, mol(ws), { chainId: 'A' })).toEqual(pieceBox(made.workspace, mol(made.workspace), 'piece-2'));
   });
 });
 
