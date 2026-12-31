@@ -20,6 +20,8 @@ import {
   isArrangeablePanel,
   labelSize,
   lineThrough,
+  ORGANELLE_KINDS,
+  STRAND_KINDS,
   movePiece,
   pageToPart,
   partBox,
@@ -109,6 +111,10 @@ export function kindName(part: IllustrationPart): string {
       return 'Topology';
     case 'domains':
       return 'Domain map';
+    case 'strand':
+      return STRAND_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Strand';
+    case 'organelle':
+      return ORGANELLE_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Organelle';
     case 'artwork':
       return 'Art';
     case 'membrane':
@@ -415,6 +421,7 @@ export function withPointMoved(ws: SigCurveWorkspace, illustrationId: string, pa
 function lineKind(part: IllustrationPart): { curved: boolean; closed: boolean } {
   if (part.type === 'arrow') return { curved: part.params.curved === true, closed: false };
   if (part.type === 'membrane') return { curved: true, closed: part.params.closed === true && (part.params.points?.length ?? 0) > 2 };
+  if (part.type === 'strand') return { curved: true, closed: false };
   if (part.type === 'shape' && (part.params.shape === 'line' || part.params.shape === 'curve')) return { curved: part.params.shape === 'curve', closed: part.params.closed === true };
   return { curved: false, closed: false };
 }

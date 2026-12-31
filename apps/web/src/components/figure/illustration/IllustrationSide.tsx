@@ -12,6 +12,17 @@ import { useRef, useState } from 'react';
 import {
   addMoleculeSite,
   alignParts,
+  canCombine,
+  combineShapes,
+  COMBINE_NAMES,
+  ORGANELLE_DEFAULTS,
+  ORGANELLE_KINDS,
+  STRAND_DEFAULTS,
+  STRAND_KINDS,
+  strandPitch,
+  withOrganelleKind,
+  withStrandKind,
+  type CombineHow,
   ARROW_LINE_PT,
   attachPart,
   changeDrawnPart,
@@ -135,6 +146,16 @@ const ENDS: ReadonlyArray<{ id: ArrowEnd; label: string }> = [
 export function IllustrationSide(props: IllustrationSideProps) {
   const { illustration, selection, onSelect, apply, onDuplicate, onDelete } = props;
   const chosen = illustration.parts.filter((p) => selection.includes(p.id));
+  // two closed shapes can be made into one: the one that lies behind is the first
+  const pair = chosen.length === 2 && chosen.every(canCombine);
+  const combine = (how: CombineHow) => {
+    const made = `part-${illustration.nextPart}`;
+    try {
+      if (apply((ws) => combineShapes(ws, illustration.id, chosen[0].id, chosen[1].id, how).workspace, COMBINE_NAMES[how].step)) onSelect([made]);
+    } catch (e) {
+      props.onTell?.(e instanceof Error ? e.message : 'These two shapes could not be combined.');
+    }
+  };
   return (
     <aside className="ilp-side" data-testid="drawing-side" aria-label="Settings of the selected part">
       {chosen.length === 1 && <OnePart key={chosen[0].id} {...props} part={chosen[0]} />}
@@ -156,6 +177,22 @@ export function IllustrationSide(props: IllustrationSideProps) {
               Delete
             </button>
           </div>
+          {pair && (
+            <>
+              <div className="ilp-note">Combine into one shape</div>
+              <div className="ilp-buttons ilp-buttons-3" data-testid="drawing-combine">
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-join" title="One outline around both shapes" onClick={() => combine('join')}>
+                  {COMBINE_NAMES.join.button}
+                </button>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-cut" title="The shape in front is cut out of the shape behind it" onClick={() => combine('cut')}>
+                  {COMBINE_NAMES.cut.button}
+                </button>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-overlap" title="Only where the two shapes overlap" onClick={() => combine('overlap')}>
+                  {COMBINE_NAMES.overlap.button}
+                </button>
+              </div>
+            </>
+          )}
         </Section>
       )}
       <PartsList illustration={illustration} selection={selection} onSelect={onSelect} apply={apply} inState={props.inState === true} />
@@ -412,6 +449,21 @@ function KindFields(props: KindProps) {
             <Row label="Area height">
               <NumField value={area[1]} min={1} max={2000} unit="mm" ariaLabel="Height of the area, mm" testId="drawing-ion-area-height" onCommit={(v) => setArea(null, round3(v))} />
             </Row>
+            <Row label="Thins out" title="The cloud is dense at one side of its area and thins out toward the other: a gradient">
+              <SelectField
+                value={p.thins ?? 'even'}
+                ariaLabel="The side the cloud thins out toward"
+                testId="drawing-ion-thins"
+                options={[
+                  { id: 'even', label: 'No, even' },
+                  { id: 'right', label: 'Toward the right' },
+                  { id: 'left', label: 'Toward the left' },
+                  { id: 'down', label: 'Downward' },
+                  { id: 'up', label: 'Upward' },
+                ]}
+                onChange={(v) => change({ params: { thins: v === 'even' ? undefined : v } }, v === 'even' ? `${part.name} spread evenly` : `${part.name} thins out`)}
+              />
+            </Row>
             <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-ion-shuffle" title="Another arrangement of the same ions" onClick={() => change((now) => (now.type !== 'ion' ? null : { params: { seed: Math.floor(now.params.seed ?? 1) + 1 } }), `Shuffled ${part.name}`)}>
               Shuffle
             </button>
@@ -429,6 +481,82 @@ function KindFields(props: KindProps) {
           </Row>
         )}
         {!cloud && sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }, { onto: true }), `Put ${part.name} on a site`)} />}
+      </Section>
+    );
+  }
+
+  if (part.type === 'strand') {
+    const p = part.params;
+    const kindName = (k: typeof p.kind): string => STRAND_KINDS.find((s) => s.id === k)!.name;
+    const turn = p.kind === 'dna' ? 'Turn' : p.kind === 'rna' ? 'Wave' : 'Crossover';
+    return (
+      <Section title={kindName(p.kind)} testId="drawing-kind-strand">
+        <Row label="Kind">
+          <SelectField
+            value={p.kind}
+            ariaLabel="What the strand is"
+            testId="drawing-strand-kind"
+            options={STRAND_KINDS.map((k) => ({ id: k.id, label: k.name }))}
+            onChange={(v) =>
+              // from the part as it is now, not as it was when this was last drawn
+              change((now) => {
+                if (now.type !== 'strand') return null;
+                const next = withStrandKind(now, v);
+                return { name: next.name, params: { ...next.params, pitchMm: undefined } };
+              }, `${part.name} as ${kindName(v)}`)
+            }
+          />
+        </Row>
+        <Row label="Width">
+          <NumField value={p.widthMm} min={0.3} max={100} unit="mm" ariaLabel="Width of the strand, mm" testId="drawing-strand-width" onCommit={(v) => change({ params: { widthMm: round3(v) } })} />
+        </Row>
+        {p.kind !== 'microtubule' && (
+          <Row label={turn} title={p.kind === 'dna' ? 'The length of one turn of the double helix' : p.kind === 'rna' ? 'The length of one wave of the strand' : 'The length after which the two rows have changed sides'}>
+            <NumField value={strandPitch(p)} min={0.4} max={500} unit="mm" ariaLabel={`${turn}, mm`} testId="drawing-strand-pitch" onCommit={(v) => change({ params: { pitchMm: round3(v) } })} />
+          </Row>
+        )}
+        <Row label="Color">
+          <ColorField value={p.color} fallback={STRAND_DEFAULTS[p.kind].color} ariaLabel="Color of the strand" testId="drawing-strand-color" onCommit={(v) => v !== 'none' && change({ params: { color: v } })} />
+        </Row>
+        {(p.kind === 'dna' || p.kind === 'microtubule') && (
+          <Row label={p.kind === 'dna' ? 'Other strand' : 'Every second'} title={p.kind === 'dna' ? 'The color of the second strand. Without one it is a darker shade of the first.' : 'The color of every second subunit. Without one it is a darker shade of the first.'}>
+            <ColorField value={p.color2} ariaLabel={p.kind === 'dna' ? 'Color of the second strand' : 'Color of every second subunit'} testId="drawing-strand-color2" onCommit={(v) => v !== 'none' && change({ params: { color2: v } })} />
+          </Row>
+        )}
+        <div className="ilp-note">It runs through its points: drag one on the page to bend it.</div>
+      </Section>
+    );
+  }
+
+  if (part.type === 'organelle') {
+    const p = part.params;
+    const kindName = (k: typeof p.kind): string => ORGANELLE_KINDS.find((s) => s.id === k)!.name;
+    return (
+      <Section title={kindName(p.kind)} testId="drawing-kind-organelle">
+        <Row label="Kind">
+          <SelectField
+            value={p.kind}
+            ariaLabel="Which organelle"
+            testId="drawing-organelle-kind"
+            options={ORGANELLE_KINDS.map((k) => ({ id: k.id, label: k.name }))}
+            onChange={(v) =>
+              change((now) => {
+                if (now.type !== 'organelle') return null;
+                const next = withOrganelleKind(now, v);
+                return { name: next.name, params: next.params };
+              }, `${part.name} as ${kindName(v)}`)
+            }
+          />
+        </Row>
+        <Row label="Width">
+          <NumField value={p.widthMm} min={1} max={2000} unit="mm" ariaLabel="Width, mm" testId="drawing-organelle-width" onCommit={(v) => change({ params: { widthMm: round3(v) } })} />
+        </Row>
+        <Row label="Height">
+          <NumField value={p.heightMm} min={1} max={2000} unit="mm" ariaLabel="Height, mm" testId="drawing-organelle-height" onCommit={(v) => change({ params: { heightMm: round3(v) } })} />
+        </Row>
+        <Row label="Color">
+          <ColorField value={p.color} fallback={ORGANELLE_DEFAULTS[p.kind].color} ariaLabel="Color of the organelle" testId="drawing-organelle-color" onCommit={(v) => v !== 'none' && change({ params: { color: v } })} />
+        </Row>
       </Section>
     );
   }

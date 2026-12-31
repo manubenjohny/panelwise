@@ -178,10 +178,10 @@ const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string 
   { id: 'soft', label: 'Soft', title: 'Fills with a paler tone inside, for a little depth' },
 ];
 /** Tools that also draw from where the mouse went down to where it is let go. */
-const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'curve', 'membrane'];
+const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'curve', 'membrane', 'strand'];
 const told = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 /** "a rectangle", "an ion", "ions". */
-const withArticle = (name: string): string => (name === 'Ions' ? 'ions' : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}`);
+const withArticle = (name: string): string => (name === 'Ions' ? 'ions' : name === 'DNA' ? 'DNA' : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}`);
 const partIn = (d: Illustration | undefined, id: string) => d?.parts.find((p) => p.id === id);
 const moleculeIn = (d: Illustration | undefined, id: string): MoleculePart | undefined => {
   const part = partIn(d, id);

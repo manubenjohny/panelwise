@@ -31,6 +31,9 @@ import {
   readMoleculeFile,
   type DomainMapPart,
   type Illustration,
+  type IonPart,
+  type OrganellePart,
+  type StrandPart,
   type IllustrationPart,
   type LayoutSpec,
   type MembranePart,
@@ -447,6 +450,9 @@ describe('the drawing page: tools', () => {
       ['membrane', 'Membrane'],
       ['cell', 'Cell'],
       ['vesicle', 'Vesicle'],
+      ['strand', 'DNA, RNA or a filament along a line: drag from its start to its end'],
+      ['organelle', 'Organelle: a nucleus, a mitochondrion, ER or a Golgi'],
+      ['wedge', 'Gradient wedge: high where there is more, down to a point where there is less'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
       ['molecule', 'Molecule from a structure file…'],
@@ -487,6 +493,9 @@ describe('the drawing page: tools', () => {
       ['vesicle', 'Vesicle', { type: 'membrane', params: { form: 'vesicle' } }],
       ['topology', 'Topology', { type: 'topology', params: { start: 'inside' } }],
       ['domains', 'Domain map', { type: 'domains', params: { first: 1, last: 600 } }],
+      ['strand', 'DNA', { type: 'strand', params: { kind: 'dna', widthMm: 3 } }],
+      ['organelle', 'Nucleus', { type: 'organelle', params: { kind: 'nucleus' } }],
+      ['wedge', 'Gradient wedge', { type: 'shape', params: { shape: 'line', closed: true } }],
     ];
     for (const [i, [tool, name, like]] of kinds.entries()) {
       const id = `part-${i + 1}`;
@@ -497,14 +506,18 @@ describe('the drawing page: tools', () => {
       expect(page.part(id)).toMatchObject({ id, name, place: { xMm: 40, yMm: 30 }, ...like });
       await page.selected(id);
       await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
-      expect(page.text('drawing-part-fields')).toContain(name === 'Blocking line' ? 'Blocking line' : name);
+      // the wedge is a closed line with a fill
+      expect(page.text('drawing-part-fields')).toContain(name === 'Gradient wedge' ? 'Line' : name);
     }
     expect(page.commits).toHaveLength(kinds.length);
     expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added an ion', 'Added ions']);
     expect(page.find('drawing-empty-hint')).toBeUndefined();
     // the list has them from front to back
-    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Domain map', 'Topology', 'Vesicle']);
-    expect(page.commits[page.commits.length - 1]).toBe('Added a domain map');
+    const listed = page.findAll('drawing-part-part-').map((n) => n.textContent);
+    expect(listed.slice(0, 3).map((t, i) => t.startsWith(['Gradient wedge', 'Nucleus', 'DNA'][i]))).toEqual([true, true, true]);
+    expect(listed.slice(1, 3)).toEqual(['Nucleus', 'DNA']);
+    expect(listed.slice(3, 6)).toEqual(['Domain map', 'Topology', 'Vesicle']);
+    expect(page.commits.slice(-4)).toEqual(['Added a domain map', 'Added DNA', 'Added a nucleus', 'Added a gradient wedge']);
   });
 
   it('puts the cursor into the text of a new label, with the text selected', async () => {
@@ -1501,6 +1514,99 @@ describe('the drawing page: a domain map', () => {
     // the group that is the whole chain gives the bar its color
     expect(map(page).params.color).toBe(molecule.params.groups.find((g) => g.parts.some((r) => r.chainId === 'B'))!.color);
     expect(page.commits[page.commits.length - 1]).toBe('Domain map of made-up: chain B');
+  });
+});
+
+describe('the drawing page: biology shapes', () => {
+  it('sets a strand in the side panel: what it is, its width, the length of a turn and its colors', async () => {
+    const page = await open(put(project(), 'strand', [25, 30], [55, 30]));
+    const strand = (): StrandPart => page.part('part-1') as StrandPart;
+    page.click(40, 30);
+    await page.until(() => page.find('drawing-strand-kind'), 'the section of the strand');
+    expect(optionsOf(page, 'drawing-strand-kind')).toEqual(['DNA', 'RNA', 'Actin filament', 'Microtubule']);
+    expect([page.find('drawing-strand-width')!.value, page.find('drawing-strand-pitch')!.value]).toEqual(['3.000', '7.800']);
+    expect(page.find('drawing-strand-color2')).toBeDefined();
+    page.fire('drawing-strand-kind', 'onChange', { target: { value: 'actin' } });
+    await page.until(() => strand().params.kind === 'actin');
+    expect(strand()).toMatchObject({ name: 'Actin filament', params: { widthMm: 2.4 } });
+    expect(page.commits).toEqual(['DNA as Actin filament']);
+    await page.until(() => !page.find('drawing-strand-color2'), 'one color for actin');
+    page.type('drawing-strand-width', '4');
+    await page.until(() => strand().params.widthMm === 4);
+    page.type('drawing-strand-pitch', '12');
+    await page.until(() => strand().params.pitchMm === 12);
+    // a microtubule has no turn to set; the width that was set by hand stays
+    page.fire('drawing-strand-kind', 'onChange', { target: { value: 'microtubule' } });
+    await page.until(() => strand().params.kind === 'microtubule' && !page.find('drawing-strand-pitch'));
+    expect([strand().name, strand().params.widthMm]).toEqual(['Microtubule', 4]);
+    expect(strand().params.pitchMm).toBeUndefined();
+  });
+
+  it('sets an organelle in the side panel: which one, its size and its color', async () => {
+    const page = await open(put(project(), 'organelle', [40, 30]));
+    const organelle = (): OrganellePart => page.part('part-1') as OrganellePart;
+    page.click(40, 30);
+    await page.until(() => page.find('drawing-organelle-kind'), 'the section of the organelle');
+    expect(optionsOf(page, 'drawing-organelle-kind')).toEqual(['Nucleus', 'Mitochondrion', 'Endoplasmic reticulum', 'Golgi']);
+    page.fire('drawing-organelle-kind', 'onChange', { target: { value: 'mitochondrion' } });
+    await page.until(() => organelle().params.kind === 'mitochondrion');
+    expect(organelle()).toMatchObject({ name: 'Mitochondrion', params: { widthMm: 22, heightMm: 9.9 } });
+    expect(page.commits).toEqual(['Nucleus as Mitochondrion']);
+    page.type('drawing-organelle-height', '12');
+    await page.until(() => organelle().params.heightMm === 12);
+    page.type('drawing-organelle-width', '30');
+    await page.until(() => organelle().params.widthMm === 30);
+  });
+
+  it('lets a cloud of ions thin out toward one side, and be even again', async () => {
+    const page = await open(put(project(), 'ions', [40, 30]));
+    const cloud = (): IonPart => page.part('part-1') as IonPart;
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-ion-thins'), 'the setting');
+    expect(optionsOf(page, 'drawing-ion-thins')).toEqual(['No, even', 'Toward the right', 'Toward the left', 'Downward', 'Upward']);
+    page.fire('drawing-ion-thins', 'onChange', { target: { value: 'down' } });
+    await page.until(() => cloud().params.thins === 'down');
+    expect(page.commits).toEqual(['Ions thins out']);
+    page.fire('drawing-ion-thins', 'onChange', { target: { value: 'even' } });
+    await page.until(() => cloud().params.thins === undefined);
+  });
+});
+
+describe('the drawing page: two shapes combined', () => {
+  const oval = (ws: SigCurveWorkspace, at: Point2): SigCurveWorkspace => addDrawnPart(ws, ID, { ...defaultPart('ellipse', at), params: { shape: 'ellipse', widthMm: 14, heightMm: 8 } } as never).workspace;
+
+  it('offers Join, Cut out and Overlap for two closed shapes, and puts one shape in their place', async () => {
+    const page = await open(put(oval(put(project(), 'rect', [30, 30]), [38, 30]), 'label', [70, 50]));
+    page.click(24, 30);
+    page.click(44, 30, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    expect(page.text('drawing-combine')).toBe('JoinCut outOverlap');
+    expect(page.find('drawing-combine-cut')!.getAttribute('title')).toBe('The shape in front is cut out of the shape behind it');
+    page.fire('drawing-combine-cut', 'onClick');
+    await page.until(() => page.ill().parts.length === 2, 'one shape for the two');
+    expect(page.ill().parts.map((p) => p.name)).toEqual(['Cut shape', 'Label']);
+    expect(page.commits).toEqual(['Cut one shape out of another']);
+    await page.selected('part-4');
+    // a shape and a label: nothing to combine
+    page.fire('drawing-part-part-3', 'onClick', { shiftKey: true });
+    await page.selected('part-4', 'part-3');
+    expect(page.find('drawing-combine')).toBeUndefined();
+  });
+
+  it('says so when the two shapes do not overlap, and leaves them as they are', async () => {
+    const page = await open(put(put(project(), 'rect', [20, 20]), 'rect', [60, 40]));
+    page.click(20, 20);
+    page.click(60, 40, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    page.fire('drawing-combine-overlap', 'onClick');
+    await page.until(() => page.notes.length === 1, 'the note');
+    expect(page.notes).toEqual(['The two shapes do not overlap']);
+    expect(page.ill().parts).toHaveLength(2);
+    expect(page.commits).toEqual([]);
+    // joined, they are one part of two pieces
+    page.fire('drawing-combine-join', 'onClick');
+    await page.until(() => page.ill().parts.length === 1);
+    expect(page.ill().parts[0]).toMatchObject({ name: 'Joined shape', params: { shape: 'path' } });
   });
 });
 

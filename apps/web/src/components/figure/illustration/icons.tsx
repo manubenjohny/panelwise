@@ -18,6 +18,9 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'membrane', title: 'Membrane' },
   { id: 'cell', title: 'Cell' },
   { id: 'vesicle', title: 'Vesicle' },
+  { id: 'strand', title: 'DNA, RNA or a filament along a line: drag from its start to its end' },
+  { id: 'organelle', title: 'Organelle: a nucleus, a mitochondrion, ER or a Golgi' },
+  { id: 'wedge', title: 'Gradient wedge: high where there is more, down to a point where there is less' },
   { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'domains', title: 'Domain map: a protein as a bar with its domains, no structure needed' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
@@ -124,6 +127,26 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
         <svg {...frame}>
           <path d="M2.5 2.5v11M5.5 2.5v11M8.2 3.2l3.4 10.2" />
           <path d="M11.4 2.6l2.6 10.6" />
+        </svg>
+      );
+    case 'strand':
+      return (
+        <svg {...frame}>
+          <path d="M1.5 5.2c2.2 0 2.2 5.6 4.4 5.6s2.2-5.6 4.3-5.6 2.2 5.6 4.3 5.6" />
+          <path d="M1.5 10.8c2.2 0 2.2-5.6 4.4-5.6s2.2 5.6 4.3 5.6 2.2-5.6 4.3-5.6" />
+        </svg>
+      );
+    case 'organelle':
+      return (
+        <svg {...frame}>
+          <rect x="1.5" y="4" width="13" height="8" rx="4" />
+          <path d="M4.2 6.2c1 0 1 3.6 2 3.6s1-3.6 2-3.6 1 3.6 2 3.6 1-3.6 1.8-3.6" />
+        </svg>
+      );
+    case 'wedge':
+      return (
+        <svg {...frame}>
+          <path d="M2 4.5v7h12z" />
         </svg>
       );
     case 'domains':
