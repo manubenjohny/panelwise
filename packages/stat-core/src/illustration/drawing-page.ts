@@ -33,7 +33,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -41,6 +41,7 @@ const TOOL_NAMES: Record<PartTool, string> = {
   curve: 'Curve',
   arrow: 'Arrow',
   inhibit: 'Blocking line',
+  connector: 'Connector',
   label: 'Label',
   ion: 'Ion',
   ions: 'Ions',
@@ -87,6 +88,9 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'arrow' } };
     case 'inhibit':
       return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'bar' } };
+    case 'connector':
+      // an arrow that finds its way around what lies between its ends
+      return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'arrow', route: 'elbow' } };
     case 'label':
       return { type: 'label', name, place, params: { text: 'Label' } };
     case 'ion':

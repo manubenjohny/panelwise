@@ -11,6 +11,7 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'curve', title: 'Curve' },
   { id: 'arrow', title: 'Arrow' },
   { id: 'inhibit', title: 'Blocking line' },
+  { id: 'connector', title: 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both' },
   { id: 'label', title: 'Label' },
   { id: 'ion', title: 'Ion' },
   { id: 'ions', title: 'Ions, many at once' },
@@ -81,6 +82,13 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
         <svg {...frame}>
           <path d="M3 13l9.5-9.5" />
           <path d="M7.8 3.2h5v5" />
+        </svg>
+      );
+    case 'connector':
+      return (
+        <svg {...frame}>
+          <path d="M2.5 12.5h5.5v-8h4.5" />
+          <path d="M10.3 2.3l2.4 2.2-2.4 2.2" />
         </svg>
       );
     case 'inhibit':

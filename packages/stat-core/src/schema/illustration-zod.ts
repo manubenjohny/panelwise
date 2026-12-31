@@ -254,7 +254,7 @@ const LabelPartSchema = z.object({
 const ArrowPartSchema = z.object({
   type: z.literal('arrow'),
   ...base,
-  params: z.object({ points: Points, curved: z.boolean().optional(), head: ArrowEndSchema, tail: ArrowEndSchema.optional() }),
+  params: z.object({ points: Points, curved: z.boolean().optional(), head: ArrowEndSchema, tail: ArrowEndSchema.optional(), route: z.enum(['elbow', 'around']).optional() }),
   attachEnd: Attach,
 }) satisfies z.ZodType<ArrowPart>;
 

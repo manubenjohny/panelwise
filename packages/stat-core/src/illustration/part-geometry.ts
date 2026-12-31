@@ -78,6 +78,30 @@ export function lineThrough(points: readonly Readonly<PartPoint>[], curved: bool
   return { pieces, closed, straight: !smooth };
 }
 
+/** A line of straight pieces through points with its corners rounded off, each by the radius or by as much as its two sides leave room for. */
+export function roundedLine(points: readonly Readonly<PartPoint>[], radiusMm: number): Line {
+  const P = points.filter((p, i) => i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
+  const n = P.length;
+  if (n < 3 || radiusMm <= 0) return lineThrough(P, false);
+  const pieces: Piece[] = [];
+  const straight = (a: Readonly<PartPoint>, b: Readonly<PartPoint>): void => {
+    if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-6) pieces.push([[a[0], a[1]], mix(a, b, 1 / 3), mix(a, b, 2 / 3), [b[0], b[1]]]);
+  };
+  let from: Readonly<PartPoint> = P[0];
+  for (let i = 1; i < n - 1; i++) {
+    const [a, b, c] = [P[i - 1], P[i], P[i + 1]];
+    const [d1, d2] = [Math.hypot(b[0] - a[0], b[1] - a[1]), Math.hypot(c[0] - b[0], c[1] - b[1])];
+    const r = Math.min(radiusMm, d1 / 2, d2 / 2);
+    const [before, after] = [mix(b, a, r / d1), mix(b, c, r / d2)];
+    straight(from, before);
+    // near enough a piece of a circle
+    pieces.push([before, mix(before, b, 0.55), mix(after, b, 0.55), after]);
+    from = after;
+  }
+  straight(from, P[n - 1]);
+  return { pieces, closed: false, straight: false };
+}
+
 /** An oval of a width and a height about (0, 0), from its right end clockwise. */
 export function ovalLine(widthMm: number, heightMm: number): Line {
   const [a, b] = [widthMm / 2, heightMm / 2];

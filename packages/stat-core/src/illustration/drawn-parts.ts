@@ -20,7 +20,7 @@ import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '
 import { darker, lighter, mixColors } from '../structure/draw-colors.js';
 import { movedCommands, silhouetteOfNodes } from './silhouette.js';
 import { round3 } from '../structure/draw-paths.js';
-import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, ptmSiteText, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
+import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, ptmSiteText, roundedLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
 
 /** What is the same for every part of one drawing. */
 export interface DrawPartContext {
@@ -292,9 +292,13 @@ function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: st
   return pathNode(circleCommands(tip[0], tip[1], size * 0.3), { fill: color });
 }
 
+/** How far the corners of a right-angled arrow are rounded off, mm. */
+export const ELBOW_CORNER_MM = 0.9;
 function drawArrow(part: ArrowPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const { points, curved, head, tail } = part.params;
-  const whole = lineThrough(points.map((p) => partToPage(place, p)), curved === true);
+  const onPage = points.map((p) => partToPage(place, p));
+  // an arrow that finds its way with right angles has its corners rounded off a little
+  const whole = part.params.route === 'elbow' && curved !== true ? roundedLine(onPage, ELBOW_CORNER_MM) : lineThrough(onPage, curved === true);
   if (!whole.pieces.length) return [];
   const color = part.style?.stroke ?? ctx.ink;
   const weight = part.style?.strokeWidthPt ?? ARROW_LINE_PT;

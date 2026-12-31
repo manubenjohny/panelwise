@@ -21,6 +21,7 @@ import { inRange } from '../structure/ranges.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
 import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, pathCovers, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
+import { withRoutes } from './route.js';
 import { shownMolecule } from './molecule.js';
 import { conformationModels, moleculeStructure } from './structure-of.js';
 
@@ -299,6 +300,14 @@ function settled(ws: Assets, parts: ReadonlyMap<string, IllustrationPart>, part:
     const last = end ? askedPoint(end.found, end.attach, true) : lastPoint(part);
     const [a, b] = [firstPoint(part), lastPoint(part)];
     if (near(a[0], first[0]) && near(a[1], first[1]) && near(b[0], last[0]) && near(b[1], last[1])) return part;
+    // one that finds its own way only needs its two ends: the way between them is worked out after. Its points
+    // are kept to a thousandth of a millimeter about its middle, so its ends may be that far from their anchors
+    if (part.params.route) {
+      const kept = (u: number, v: number): boolean => Math.abs(u - v) < 2.5e-3;
+      if (kept(a[0], first[0]) && kept(a[1], first[1]) && kept(b[0], last[0]) && kept(b[1], last[1])) return part;
+      const { turnDeg: _turn, flipped: _flip, ...flat } = part.place;
+      return withPartPoints({ ...part, place: { ...flat, xMm: 0, yMm: 0 } }, [first, last]);
+    }
     return arrowBetween(part, first, last);
   }
   const at = find(part.attach);
@@ -325,6 +334,13 @@ function settled(ws: Assets, parts: ReadonlyMap<string, IllustrationPart>, part:
  * moved. A part whose host or anchor is not found stays where it is.
  */
 export function settleAttachments(ws: Assets, illustration: Illustration): Illustration {
+  const held = heldInPlace(ws, illustration);
+  if (!held.parts.some((p) => p.type === 'arrow' && p.params.route)) return held;
+  // arrows that find their own way go around the parts where they are now; what rides on such an arrow follows it
+  const routed = withRoutes(held, (p) => partHidden(held, p));
+  return routed === held ? held : heldInPlace(ws, routed);
+}
+function heldInPlace(ws: Assets, illustration: Illustration): Illustration {
   const parts = new Map(illustration.parts.map((p) => [p.id, p]));
   const hostsOf = (p: IllustrationPart): string[] => [p.attach?.to, p.type === 'arrow' ? p.attachEnd?.to : undefined].filter((id): id is string => id !== undefined && parts.has(id));
   const done = new Set<string>();

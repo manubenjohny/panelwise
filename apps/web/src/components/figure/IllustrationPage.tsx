@@ -143,6 +143,8 @@ import {
   distributeUnits,
   freeParts,
   unitCount,
+  connectorEnds,
+  findsItsWay,
 } from '../../store/illustrationPage';
 import '../../styles/illustration-page.css';
 
@@ -221,7 +223,7 @@ const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string 
   { id: 'soft', label: 'Soft', title: 'Fills with a paler tone inside, for a little depth' },
 ];
 /** Tools that also draw from where the mouse went down to where it is let go. */
-const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'curve', 'membrane', 'strand'];
+const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'connector', 'curve', 'membrane', 'strand'];
 const told = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 /** "a rectangle", "an ion", "ions". */
 /** A new protein shape of one kind at a point of the page, at the usual size of that kind. */
@@ -480,8 +482,14 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const drawn = LINE_TOOLS.includes(g.tool) && d.moved;
       const first = drawn ? defaultPart(g.tool, d.start, d.last) : defaultPart(g.tool, d.start);
       const part = g.tool === 'protein' ? newProtein(pickedRef.current.protein, d.start) : first;
+      // a connector holds on to the part under each of its ends, at the side that looks at the other end
+      const ends = g.tool === 'connector' && drawn && snapping ? connectorEnds(ws, ill, d.start, d.last, reach) : null;
       const add: Op = (w) => {
         const added = addDrawnPart(w, illustrationId, part);
+        if (ends) {
+          const first = ends[0] ? attachPart(added.workspace, illustrationId, added.partId, ends[0], { onto: true }) : added.workspace;
+          return ends[1] ? attachPart(first, illustrationId, added.partId, ends[1], { onto: true, end: true }) : first;
+        }
         // a diagram that is larger than the page is made to fit on it: the page, and the figure with it, stay as they are
         if (part.type === 'domains' || part.type === 'topology') return fittedOnPage(added.workspace, illustrationId, added.partId);
         // a receptor, a channel, a transporter or a pump put on a membrane stands in it
@@ -777,7 +785,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     select([part.id]);
     if (part.type === 'label') return setFocusText({ partId: part.id, n: ++focusCount.current });
     const points = pointsOnPage(part);
-    if (!points) return;
+    // the points of an arrow that finds its own way are worked out, not set by hand
+    if (!points || findsItsWay(part)) return;
     // on a point that is there already, a second one would lie under it
     const k = L.zoom * MM_TO_PX;
     if (points.some((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) * k < 6)) return;

@@ -45,3 +45,4 @@ export * from './checks.js';
 export * from './mark-labels.js';
 export * from './bend.js';
 export * from './groups.js';
+export * from './route.js';

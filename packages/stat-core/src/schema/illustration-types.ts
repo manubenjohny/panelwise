@@ -489,6 +489,12 @@ export interface ArrowPart extends PartBase {
     head: ArrowEnd;
     /** At its first point. Absent: none. */
     tail?: ArrowEnd;
+    /**
+     * The arrow finds its own way between its two ends, around the parts that lie between them, and again whenever
+     * something on the page moves: with right angles ('elbow') or by the shortest way at any angle ('around').
+     * Its points are then worked out, not set by hand. Absent: the way it was drawn.
+     */
+    route?: 'elbow' | 'around';
   };
   /** Where its last point is held; `attach` holds its first. An arrow with both is a link that follows both hosts. */
   attachEnd?: PartAttachment;

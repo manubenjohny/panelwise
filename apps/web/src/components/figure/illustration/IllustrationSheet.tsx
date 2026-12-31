@@ -19,7 +19,7 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Drawing } from '../../Drawing';
-import { bendKnob, canTurn, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
+import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
 export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'group-resize'; handle: HandleId } | { kind: 'bend' } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
@@ -251,6 +251,8 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
         )}
         {single &&
           points?.map((p, i) => {
+            // an arrow that finds its own way is held by its two ends: the points between are worked out
+            if (findsItsWay(single) && i > 0 && i < points.length - 1) return null;
             const [x, y] = px(p);
             return (
               <rect key={i} className="ilp-handle ilp-point" data-testid={`drawing-point-${i}`} x={x - 3.5} y={y - 3.5} width={7} height={7} onPointerDown={grab({ kind: 'point', index: i })}>

@@ -13,6 +13,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBrowserOnline } from '../src/store/onlineFetch';
 import {
+  type ArrowPart,
   statesOf,
   groupParts,
   lockParts,
@@ -106,6 +107,7 @@ import {
   distributeUnits,
   freeParts,
   unitCount,
+  connectorEnds,
 } from '../src/store/illustrationPage';
 import { rulerSteps } from '../src/components/figure/illustration/IllustrationSheet';
 import { illustrationPanelSize } from '../src/store/moleculePanel';
@@ -476,6 +478,7 @@ describe('the drawing page: tools', () => {
       ['curve', 'Curve'],
       ['arrow', 'Arrow'],
       ['inhibit', 'Blocking line'],
+      ['connector', 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both'],
       ['label', 'Label'],
       ['ion', 'Ion'],
       ['ions', 'Ions, many at once'],
@@ -519,6 +522,7 @@ describe('the drawing page: tools', () => {
       ['curve', 'Curve', { type: 'shape', params: { shape: 'curve' } }],
       ['arrow', 'Arrow', { type: 'arrow', params: { head: 'arrow' } }],
       ['inhibit', 'Blocking line', { type: 'arrow', params: { head: 'bar' } }],
+      ['connector', 'Connector', { type: 'arrow', params: { head: 'arrow', route: 'elbow' } }],
       ['label', 'Label', { type: 'label', params: { text: 'Label' } }],
       ['ion', 'Ion', { type: 'ion', params: { radiusMm: 1 } }],
       ['ions', 'Ions', { type: 'ion', params: { count: 12, spreadMm: [14, 10], seed: 1 } }],
@@ -545,7 +549,7 @@ describe('the drawing page: tools', () => {
       expect(page.text('drawing-part-fields')).toContain(name === 'Gradient wedge' ? 'Line' : name);
     }
     expect(page.commits).toHaveLength(kinds.length);
-    expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added an ion', 'Added ions']);
+    expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 7), page.commits.slice(8, 10))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added a connector', 'Added an ion', 'Added ions']);
     expect(page.find('drawing-empty-hint')).toBeUndefined();
     // the list has them from front to back
     const listed = page.findAll('drawing-part-part-').map((n) => n.textContent);
@@ -3122,5 +3126,95 @@ describe('drawing page: groups and locks', () => {
     close([g.x0, b4.x1], [pair(ws).x0, 108]);
     // a locked part is left out of what is done by hand
     expect(freeParts(drawingOf(lockParts(ws, ID, ['part-3'], true)), all)).toEqual(['part-1', 'part-2', 'part-4']);
+  });
+});
+
+describe('drawing page: connectors', () => {
+  const three = (): SigCurveWorkspace => put(put(put(project({ widthMm: 100, heightMm: 60 }), 'rect', [15, 30]), 'rect', [85, 30]), 'ellipse', [50, 30]);
+  const way = (p: IllustrationPart): Point2[] => pointsOnPage(p)!.map(([x, y]): Point2 => [x, y]);
+
+  it('finds the part under each end of a connector and the side that looks at the other end', () => {
+    const ws = three();
+    const [first, second] = connectorEnds(ws, drawingOf(ws), [15, 30], [85, 30]);
+    // on the edge of each, on the side that looks at the other
+    expect(first).toMatchObject({ hostId: 'part-1', anchor: { kind: 'path' }, point: [23, 30], what: 'the outline of Rectangle' });
+    expect(second).toMatchObject({ hostId: 'part-2', anchor: { kind: 'path' }, point: [77, 30] });
+    // across from where the pointer was: a little above the middle of the first, a little below that of the second
+    expect(connectorEnds(ws, drawingOf(ws), [12, 27], [88, 33]).map((t) => t?.point)).toEqual([[23, 27], [77, 33]]);
+    // one end over nothing: the other holds on by the side that looks at it; both ends over the same part: one holds
+    expect(connectorEnds(ws, drawingOf(ws), [15, 30], [18, 55])).toMatchObject([{ hostId: 'part-1', point: [15, 35] }, null]);
+    expect(connectorEnds(ws, drawingOf(ws), [12, 30], [18, 30])[1]).toBeNull();
+    // one part above the other: from the bottom of the upper to the top of the lower, each under or over the pointer
+    const stacked = put(put(project(), 'rect', [40, 10]), 'rect', [44, 45]);
+    expect(connectorEnds(stacked, drawingOf(stacked), [40, 10], [44, 45]).map((t) => t?.point)).toEqual([[40, 15], [44, 40]]);
+    // on an oval the end is on the oval itself, not on the box around it
+    const oval = put(put(project(), 'ellipse', [20, 20]), 'rect', [60, 40]);
+    const onOval = connectorEnds(oval, drawingOf(oval), [20, 17], [60, 40])[0]!;
+    const e0 = part(oval, 'part-1') as IllustrationPart & { params: { widthMm: number; heightMm: number } };
+    expect(((onOval.point[0] - 20) / (e0.params.widthMm / 2)) ** 2 + ((onOval.point[1] - 20) / (e0.params.heightMm / 2)) ** 2).toBeCloseTo(1, 1);
+    // on a diagram the end is where it was pointed at
+    const map = put(put(project(), 'domains', [40, 40]), 'rect', [40, 8]);
+    const box = partPageBox(part(map, 'part-1'));
+    const at: Point2 = [(box.x0 + box.x1) / 2 - 5, (box.y0 + box.y1) / 2];
+    expect(connectorEnds(map, drawingOf(map), [40, 8], at)[1]).toMatchObject({ hostId: 'part-1', anchor: { kind: 'box' }, point: [Math.round(at[0] * 1000) / 1000, Math.round(at[1] * 1000) / 1000], what: 'a place on Domain map' });
+  });
+
+  it('draws a connector from one part to another: it stays on both and goes around what lies between', async () => {
+    const page = await open(three());
+    await page.tool('connector');
+    page.down(15, 30);
+    page.move(40, 30);
+    page.move(85, 30);
+    page.up(85, 30);
+    await page.until(() => page.ill().parts.length === 4, 'the connector');
+    expect(page.commits).toEqual(['Added a connector']);
+    const made = page.part('part-4');
+    expect(made).toMatchObject({ type: 'arrow', name: 'Connector', params: { route: 'elbow', head: 'arrow' }, attach: { to: 'part-1', anchor: { kind: 'path' } }, attachEnd: { to: 'part-2', anchor: { kind: 'path' } } });
+    const first = way(made);
+    expect([first[0], first[first.length - 1]]).toEqual([[23, 30], [77, 30]]);
+    // around the ellipse in the middle: more than a straight line, with right angles only
+    expect(first.length).toBeGreaterThan(2);
+    expect(first.slice(1).every((p, i) => Math.abs(p[0] - first[i][0]) < 1e-6 || Math.abs(p[1] - first[i][1]) < 1e-6)).toBe(true);
+
+    // selected, it is held by its two ends: no points between, no handles to resize it
+    await page.tool('select');
+    page.fire('drawing-part-part-4', 'onClick', { shiftKey: false });
+    await page.selected('part-4');
+    await page.until(() => page.findAll('drawing-point-').length === 2, 'its two ends');
+    expect(page.findAll('drawing-point-').map((n) => n.getAttribute('data-testid'))).toEqual(['drawing-point-0', `drawing-point-${first.length - 1}`]);
+    expect(page.findAll('drawing-handle-')).toHaveLength(0);
+    expect(page.find('drawing-arrow-route')!.props.value).toBe('elbow');
+    expect(page.find('drawing-arrow-curved')).toBeUndefined();
+    expect(page.text('drawing-arrow-note')).toContain('It finds its way again whenever a part moves.');
+
+    // the part in between is dragged out of the way: the connector is straight
+    page.click(5, 5);
+    await page.selected();
+    page.down(50, 30);
+    page.move(50, 20);
+    page.move(50, 8);
+    page.up(50, 8);
+    await page.until(() => page.part('part-3').place.yMm === 8, 'the ellipse moved');
+    expect(way(page.part('part-4'))).toEqual([[23, 30], [77, 30]]);
+    // a part at its end is dragged down: the connector stays on it
+    page.down(85, 30);
+    page.move(85, 40);
+    page.move(85, 50);
+    page.up(85, 50);
+    await page.until(() => page.part('part-2').place.yMm === 50, 'the end part moved');
+    const after = way(page.part('part-4'));
+    expect([after[0], after[after.length - 1]]).toEqual([[23, 30], [77, 50]]);
+    expect(after).toHaveLength(4);
+
+    // the way of an arrow is a setting: the shortest way around, or as drawn
+    page.fire('drawing-part-part-4', 'onClick', { shiftKey: false });
+    await page.selected('part-4');
+    page.fire('drawing-arrow-route', 'onChange', { target: { value: 'around' } });
+    await page.until(() => (page.part('part-4') as ArrowPart).params.route === 'around', 'the shortest way');
+    expect(way(page.part('part-4'))).toEqual([[23, 30], [77, 50]]);
+    page.fire('drawing-arrow-route', 'onChange', { target: { value: 'drawn' } });
+    await page.until(() => (page.part('part-4') as ArrowPart).params.route === undefined, 'as drawn');
+    await page.until(() => page.text('drawing-arrow-note').includes('Double-click the line to add a point'), 'the note of a drawn arrow');
+    expect(page.find('drawing-arrow-curved')).toBeDefined();
   });
 });

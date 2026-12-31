@@ -163,6 +163,11 @@ const ALIGN: ReadonlyArray<{ how: AlignHow; label: string; title: string }> = [
   { how: 'middle', label: 'Middle', title: 'Middles in line, side by side' },
   { how: 'bottom', label: 'Bottom', title: 'Bottom edges in line' },
 ];
+const WAYS: ReadonlyArray<{ id: 'drawn' | 'elbow' | 'around'; label: string }> = [
+  { id: 'drawn', label: 'As drawn' },
+  { id: 'elbow', label: 'Right angles, around parts' },
+  { id: 'around', label: 'Shortest, around parts' },
+];
 const ENDS: ReadonlyArray<{ id: ArrowEnd; label: string }> = [
   { id: 'none', label: 'None' },
   { id: 'arrow', label: 'Arrow' },
@@ -534,12 +539,23 @@ function KindFields(props: KindProps) {
         <Row label="Start">
           <SelectField value={p.tail ?? 'none'} options={ENDS} ariaLabel="What is at the start of the line" testId="drawing-arrow-tail" onChange={(v) => change({ params: { tail: v === 'none' ? undefined : v } })} />
         </Row>
-        <Check checked={p.curved === true} label="Curved" title="Smooth through its points" testId="drawing-arrow-curved" onChange={(v) => change({ params: { curved: v || undefined } })} />
+        <Row label="Way" title="As drawn: through the points you set. Around parts: the arrow finds its own way between its two ends, around what lies between them, and again whenever a part moves">
+          <SelectField
+            value={p.route ?? 'drawn'}
+            options={WAYS}
+            ariaLabel="How the arrow gets from its start to its end"
+            testId="drawing-arrow-route"
+            onChange={(v) => change({ params: v === 'drawn' ? { route: undefined } : v === 'elbow' ? { route: v, curved: undefined } : { route: v } })}
+          />
+        </Row>
+        {p.route !== 'elbow' && <Check checked={p.curved === true} label="Curved" title="Smooth through its points" testId="drawing-arrow-curved" onChange={(v) => change({ params: { curved: v || undefined } })} />}
         <Row label="Color">
           <ColorField value={style?.stroke} fallback={ink} ariaLabel="Color of the arrow" testId="drawing-stroke" onCommit={(v) => change({ style: { stroke: v } })} />
         </Row>
         {line(ARROW_LINE_PT)}
-        <div className="ilp-note">Drag an end onto a part to attach it there. Double-click the line to add a point.</div>
+        <div className="ilp-note" data-testid="drawing-arrow-note">
+          {p.route ? 'It finds its way again whenever a part moves. Drag an end onto a part to attach it there: it then stays on that part.' : 'Drag an end onto a part to attach it there. Double-click the line to add a point.'}
+        </div>
       </Section>
     );
   }

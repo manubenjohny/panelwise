@@ -44,6 +44,8 @@ import {
   partPageBox,
   partPoints,
   partToPage,
+  partAt,
+  nearestOnLine,
   pointOnLine,
   pieceAt,
   pieceBox,
@@ -120,7 +122,7 @@ export function kindName(part: IllustrationPart): string {
     case 'label':
       return 'Label';
     case 'arrow':
-      return part.params.head === 'bar' ? 'Blocking line' : 'Arrow';
+      return part.params.route ? 'Connector' : part.params.head === 'bar' ? 'Blocking line' : 'Arrow';
     case 'ion':
       return isCloud(part) ? 'Ions' : 'Ion';
     case 'marker':
@@ -183,8 +185,53 @@ const plainBox = (part: IllustrationPart): boolean =>
  * size is in points), nor a modification, nor a line of two points, whose ends are its handles. A line that
  * lies flat has handles at its two ends only.
  */
+/** An arrow that finds its own way around the parts between its ends. */
+export const findsItsWay = (part: IllustrationPart | undefined): boolean => part?.type === 'arrow' && part.params.route !== undefined;
+
+/**
+ * For a connector drawn from one point to another: the part that lies under each end, and where on it the end
+ * holds on. On a shape with an outline that is its edge, on the side that looks at the other end and across from
+ * where the pointer was. On a diagram, a molecule or a picture it is the place that was pointed at. Null for an
+ * end over nothing, and for the second end when it is over the same part as the first. Lines, arrows, text and
+ * marks do not hold a connector.
+ */
+export function connectorEnds(ws: SigCurveWorkspace, illustration: Illustration, from: Readonly<Point2>, to: Readonly<Point2>, reachMm = 1): [SnapTarget | null, SnapTarget | null] {
+  const holds = (p: IllustrationPart | undefined): p is IllustrationPart => p !== undefined && p.type !== 'arrow' && p.type !== 'label' && p.type !== 'ptm' && p.type !== 'marker' && partPoints(p) === null;
+  const under = (at: Readonly<Point2>): IllustrationPart | null => {
+    const hit = illustration.parts.find((p) => p.id === partAt(ws, illustration, at, reachMm));
+    return holds(hit) ? hit : null;
+  };
+  const [a, b] = [under(from), under(to)];
+  const within = (v: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, v));
+  const target = (host: IllustrationPart | null, at: Readonly<Point2>, other: Readonly<Point2>): SnapTarget | null => {
+    if (!host) return null;
+    // everything is worked out in the frame of the part itself, so that a turned part is right too
+    const box = partBox(host);
+    const [w, h] = [Math.max(box.x1 - box.x0, 1e-6), Math.max(box.y1 - box.y0, 1e-6)];
+    const local = pageToPart(host.place, at);
+    const line = host.type === 'molecule' ? null : partLine(host);
+    if (line?.closed) {
+      const far = pageToPart(host.place, other);
+      const [dx, dy] = [(far[0] - (box.x0 + box.x1) / 2) / w, (far[1] - (box.y0 + box.y1) / 2) / h];
+      const onSide: Point2 = Math.abs(dx) >= Math.abs(dy) ? [dx >= 0 ? box.x1 : box.x0, within(local[1], box.y0, box.y1)] : [within(local[0], box.x0, box.x1), dy >= 0 ? box.y1 : box.y0];
+      const on = nearestOnLine(line, onSide);
+      if (on) {
+        const point = partToPage(host.place, on.on.point);
+        return { hostId: host.id, anchor: { kind: 'path', at: Math.round(on.share * 1e5) / 1e5 }, point: [round3(point[0]), round3(point[1])], what: `the outline of ${host.name}` };
+      }
+    }
+    const anchor = { kind: 'box' as const, x: round3(within((local[0] - box.x0) / w, 0, 1)), y: round3(within((local[1] - box.y0) / h, 0, 1)) };
+    return { hostId: host.id, anchor, point: [round3(at[0]), round3(at[1])], what: `a place on ${host.name}` };
+  };
+  const first = target(a, from, to);
+  const second = b && b.id !== a?.id ? target(b, to, from) : null;
+  return [first, second];
+}
+
 export function resizeHandles(part: IllustrationPart): HandleId[] {
   if (part.type === 'label' || part.type === 'ptm') return [];
+  // an arrow that finds its own way is changed by its two ends only
+  if (findsItsWay(part)) return [];
   if (keepsShape(part)) return CORNER_HANDLES;
   const points = partPoints(part);
   if (points) {
@@ -200,7 +247,7 @@ export function resizeHandles(part: IllustrationPart): HandleId[] {
 /** Whether the handles of a part stand a little outside its box: a part through points has its points on the box. */
 export const handlesStandOut = (part: IllustrationPart): boolean => partPoints(part) !== null;
 /** Whether a part has a turn handle. An ion and a marker look the same from every side. */
-export const canTurn = (part: IllustrationPart): boolean => part.type !== 'ion' && part.type !== 'marker';
+export const canTurn = (part: IllustrationPart): boolean => part.type !== 'ion' && part.type !== 'marker' && !(part.type === 'arrow' && part.params.route !== undefined);
 /** Whether a part can be mirrored. */
 export const canFlip = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape';
 
