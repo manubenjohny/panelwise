@@ -45,6 +45,8 @@ const MARKS: ReadonlyArray<{ id: DomainMapMarker['mark']; label: string }> = [
   { id: 'ring', label: 'Ring' },
   { id: 'star', label: 'Star' },
   { id: 'triangle', label: 'Triangle' },
+  { id: 'square', label: 'Square' },
+  { id: 'diamond', label: 'Diamond' },
 ];
 const NUMBERS = [
   { id: 'all', label: 'At the ends and the domains' },

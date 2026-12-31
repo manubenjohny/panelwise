@@ -5,7 +5,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { addTopologyMarker, readUniProt, topologyFromNumbers, topologyFromUniProt, type TopologyParams, type TopologyPart } from '@sigcurve/stat-core';
+import { addTopologyMarker, addTopologyVariants, addVariantClass, readUniProt, topologyFromNumbers, topologyFromUniProt, type TopologyParams, type TopologyPart } from '@sigcurve/stat-core';
 import { siteLabel, TopologySection, type TopologyChoice } from '../src/components/figure/illustration/TopologySection';
 
 const ENTRY = ['ID   MADE_UPTWO               Reviewed;         90 AA.', 'AC   X0MADE7;', 'DE   RecName: Full=Made-up carrier;', 'FT   TOPO_DOM        1..20', 'FT                   /note="Cytoplasmic"', 'FT   TRANSMEM        21..41', 'FT                   /note="Helical"', 'FT   TRANSMEM        50..70', 'FT                   /note="Helical"', '//'].join('\n');
@@ -53,4 +53,35 @@ describe('the topology section of the side panel', () => {
     expect(siteLabel({ key: 'MOD_RES', first: 25, last: 25, note: 'Phosphoserine; by a made-up kinase' })).toBe('Phosphoserine 25');
     expect(siteLabel({ key: 'SITE', first: 7, last: 7, note: '' })).toBe('7');
   });
+
+  it('offers variants only to a diagram that knows its residue numbers, and says why to one that does not', () => {
+    const plain = drawn(topologyFromNumbers({ repeats: 1, helices: 4 }));
+    expect(plain).toContain('data-testid="topology-variant-needs-residues"');
+    expect(plain).toContain('A variant is placed by its residue number, which this diagram does not know.');
+    expect(plain).not.toContain('topology-class-add');
+    const read = drawn(topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt').params);
+    expect(read).toContain('data-testid="topology-class-add"');
+    expect(read).toContain('Type a variant, such as V57E, and choose its class.');
+    // no class yet: nothing to type a variant into
+    expect(read).not.toContain('topology-variant-typed');
+  });
+
+  it('shows the classes with their name, mark and color, the place to type a variant, and the class of each variant', () => {
+    let params = addVariantClass(addVariantClass(topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt').params).params).params;
+    const empty = drawn(params);
+    for (const id of ['topology-class-v1', 'topology-class-name-v1', 'topology-class-mark-v1', 'topology-class-color-v1', 'topology-class-remove-v1', 'topology-class-v2', 'topology-variant-typed', 'topology-variant-class', 'topology-variant-add', 'topology-variant-key']) expect(empty, id).toContain(`data-testid="${id}"`);
+    expect(empty).toContain('value="Loss of function"');
+    expect(empty).toContain('>Diamond</option>');
+    expect(empty).toMatch(/data-testid="topology-variant-add"[^>]*disabled|disabled[^>]*data-testid="topology-variant-add"/);
+    expect(empty).not.toContain('Variants (');
+    params = addTopologyVariants(params, 'V57E, A30T', 'v1').params;
+    const marked = drawn(params);
+    expect(marked).toContain('Variants (2)');
+    expect(marked).toContain('Markers (2)');
+    // a variant shows its class; its mark and color are those of the class, so it has none of its own to set
+    expect(marked).toContain('data-testid="topology-marker-class-m1"');
+    expect(marked).not.toContain('topology-marker-mark-m1');
+    expect(marked).not.toContain('topology-marker-color-m1');
+  });
+
 });

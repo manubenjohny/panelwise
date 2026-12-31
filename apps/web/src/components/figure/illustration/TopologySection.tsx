@@ -7,6 +7,11 @@ import {
   addTopologyElement,
   addTopologyMarker,
   addTopologyResidueMarker,
+  addTopologyVariants,
+  addVariantClass,
+  changeVariantClass,
+  removeVariantClass,
+  topologyVariants,
   changeTopologyElement,
   changeTopologyLink,
   changeTopologyMarker,
@@ -50,6 +55,8 @@ const MARKS: ReadonlyArray<{ id: TopologyMarker['mark']; label: string }> = [
   { id: 'ring', label: 'Ring' },
   { id: 'star', label: 'Star' },
   { id: 'triangle', label: 'Triangle' },
+  { id: 'square', label: 'Square' },
+  { id: 'diamond', label: 'Diamond' },
 ];
 
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -86,6 +93,9 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
   const fileRef = useRef<HTMLInputElement>(null);
   const [read, setRead] = useState<{ notes: string[]; sites: UniProtFeature[] } | null>(null);
   const [problem, setProblem] = useState('');
+  const [variantTyped, setVariantTyped] = useState('');
+  const [variantClass, setVariantClass] = useState('');
+  const [variantProblems, setVariantProblems] = useState<string[]>([]);
   const names = p.names ?? {};
   const setNames = (change: Partial<NonNullable<TopologyParams['names']>>, summary: string) => {
     const next = Object.fromEntries(Object.entries({ ...names, ...change }).filter(([, v]) => v !== undefined && v !== true));
@@ -130,6 +140,20 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
   const link = chosen?.kind === 'link' ? (chosen.id === 'n' ? (p.nTail ?? {}) : p.elements.find((e) => e.id === chosen.id) ? (p.elements.find((e) => e.id === chosen.id)!.after ?? {}) : undefined) : undefined;
   const marker = chosen?.kind === 'marker' ? p.markers?.find((m) => m.id === chosen.id) : undefined;
   const knowsResidues = p.elements.some((e) => e.residues);
+  const variants = topologyVariants(p);
+  const classId = p.variantClasses?.some((c) => c.id === variantClass) ? variantClass : (p.variantClasses?.[0]?.id ?? '');
+  const markVariants = () => {
+    if (!variantTyped.trim()) return;
+    try {
+      const got = addTopologyVariants(p, variantTyped, classId);
+      const cls = p.variantClasses?.find((c) => c.id === classId)?.name ?? '';
+      if (got.added.length) set(got.params, got.added.length === 1 ? `Variant marked as ${cls}` : `${got.added.length} variants marked as ${cls}`);
+      setVariantProblems(got.problems);
+      if (!got.problems.length) setVariantTyped('');
+    } catch (err) {
+      setVariantProblems([err instanceof Error ? err.message : String(err)]);
+    }
+  };
   const start = (id: string) => {
     const preset = TOPOLOGY_STARTS.find((s) => s.id === id);
     if (!preset) return;
@@ -324,12 +348,30 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
             <Row label="Label">
               <TextField value={m.label ?? ''} ariaLabel="Label of the marker" testId={`topology-marker-label-${m.id}`} focus={marker?.id === m.id ? 1 : undefined} onCommit={(v) => set(changeTopologyMarker(p, m.id, { label: v.trim() || undefined }), 'Marker labeled')} />
             </Row>
-            <Row label="Mark">
-              <SelectField value={m.mark} ariaLabel="Shape of the marker" testId={`topology-marker-mark-${m.id}`} options={MARKS} onChange={(v) => set(changeTopologyMarker(p, m.id, { mark: v }), 'Marker changed')} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={m.color} hasDefault={false} ariaLabel="Color of the marker" testId={`topology-marker-color-${m.id}`} onCommit={(v) => v && set(changeTopologyMarker(p, m.id, { color: v }), 'Marker colored')} />
-            </Row>
+            {p.variantClasses?.length ? (
+              <Row label="Class" title="A variant takes the mark and the color of its class">
+                <SelectField
+                  value={m.variantClass ?? ''}
+                  ariaLabel="Class of the variant"
+                  testId={`topology-marker-class-${m.id}`}
+                  options={[{ id: '', label: 'None: its own mark' }, ...p.variantClasses.map((c) => ({ id: c.id, label: c.name }))]}
+                  onChange={(v) => {
+                    const cls = p.variantClasses!.find((c) => c.id === v);
+                    set(changeTopologyMarker(p, m.id, cls ? { variantClass: cls.id, mark: cls.mark, color: cls.color } : { variantClass: undefined }), cls ? `Marker put in the class ${cls.name}` : 'Marker taken out of its class');
+                  }}
+                />
+              </Row>
+            ) : null}
+            {!m.variantClass && (
+              <>
+                <Row label="Mark">
+                  <SelectField value={m.mark} ariaLabel="Shape of the marker" testId={`topology-marker-mark-${m.id}`} options={MARKS} onChange={(v) => set(changeTopologyMarker(p, m.id, { mark: v }), 'Marker changed')} />
+                </Row>
+                <Row label="Color">
+                  <ColorField value={m.color} hasDefault={false} ariaLabel="Color of the marker" testId={`topology-marker-color-${m.id}`} onCommit={(v) => v && set(changeTopologyMarker(p, m.id, { color: v }), 'Marker colored')} />
+                </Row>
+              </>
+            )}
             <Row label="Along" title="How far along its piece the marker sits">
               <NumField value={Math.round(m.share * 100)} decimals={0} tidy min={0} max={100} unit="%" ariaLabel="How far along its piece, percent" testId={`topology-marker-share-${m.id}`} onCommit={(v) => set(changeTopologyMarker(p, m.id, { share: round3(v / 100) }), 'Marker moved')} />
             </Row>
@@ -379,6 +421,81 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
               }}
             />
           </Row>
+        )}
+      </Section>
+
+      <Section title={`Variants${variants.length ? ` (${variants.length})` : ''}`} testId="drawing-topology-variants">
+        {!knowsResidues ? (
+          <p className="ilp-note" data-testid="topology-variant-needs-residues">
+            A variant is placed by its residue number, which this diagram does not know. Read the diagram from a UniProt entry (below); then a variant you type, such as V57E, is marked at its residue.
+          </p>
+        ) : (
+          <>
+            <p className="ilp-note">Type a variant, such as V57E, and choose its class. It is marked at that residue with the mark of its class.</p>
+            {(p.variantClasses ?? []).map((c) => (
+              <div key={c.id} className="ilp-variant-class" data-testid={`topology-class-${c.id}`}>
+                <TextField value={c.name} ariaLabel="Name of the class" testId={`topology-class-name-${c.id}`} onCommit={(v) => v.trim() && set(changeVariantClass(p, c.id, { name: v.trim() }), 'Class renamed')} />
+                <SelectField value={c.mark} ariaLabel="Mark of the class" testId={`topology-class-mark-${c.id}`} options={MARKS} onChange={(v) => set(changeVariantClass(p, c.id, { mark: v }), `Mark of ${c.name} changed`)} />
+                <ColorField value={c.color} hasDefault={false} ariaLabel="Color of the class" testId={`topology-class-color-${c.id}`} onCommit={(v) => v && set(changeVariantClass(p, c.id, { color: v }), `Color of ${c.name} changed`)} />
+                <button type="button" className="sc-btn sc-btn-sm" title="Takes the class away. Its variants stay on the chain as markers" data-testid={`topology-class-remove-${c.id}`} onClick={() => set(removeVariantClass(p, c.id), `Class ${c.name} removed`)}>
+                  Remove
+                </button>
+              </div>
+            ))}
+            <div className="ilp-buttons">
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                title="A class is a kind of variant with a mark of its own, such as loss of function with a star"
+                data-testid="topology-class-add"
+                onClick={() => {
+                  const made = addVariantClass(p);
+                  set(made.params, 'Class of variants added');
+                  setVariantClass(made.id);
+                }}
+              >
+                Add class
+              </button>
+            </div>
+            {p.variantClasses?.length ? (
+              <>
+                <div className="ilp-online-row ilp-variant-add">
+                  <input
+                    className="pw-input"
+                    type="text"
+                    value={variantTyped}
+                    placeholder="V57E, or several: A30T, L80P"
+                    aria-label="Variants to mark"
+                    data-testid="topology-variant-typed"
+                    onChange={(e) => setVariantTyped(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') markVariants();
+                    }}
+                  />
+                  <SelectField value={classId} ariaLabel="Class of the variants" testId="topology-variant-class" options={p.variantClasses.map((c) => ({ id: c.id, label: c.name }))} onChange={setVariantClass} />
+                  <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-variant-add" disabled={!variantTyped.trim()} onClick={markVariants}>
+                    Mark
+                  </button>
+                </div>
+                {variantProblems.length > 0 && (
+                  <div className="ilp-note ilp-problem" role="alert" data-testid="topology-variant-problem">
+                    {variantProblems.map((line) => (
+                      <div key={line}>{line}</div>
+                    ))}
+                  </div>
+                )}
+                <Check
+                  checked={p.variantKey !== false}
+                  label="Key of the classes under the diagram"
+                  testId="topology-variant-key"
+                  onChange={(v) => {
+                    const { variantKey: _old, ...rest } = p;
+                    set(v ? rest : { ...rest, variantKey: false }, v ? 'Key of the classes shown' : 'Key of the classes hidden');
+                  }}
+                />
+              </>
+            ) : null}
+          </>
         )}
       </Section>
 

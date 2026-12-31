@@ -249,9 +249,11 @@ function drawMarker(part: MarkerPart, place: PartPlace, ctx: DrawPartContext): S
   if (mark === 'ring') return pathNode(circleCommands(x, y, r), { stroke: color, weight: part.style?.strokeWidthPt ?? 1 }, opacity);
   if (mark === 'dot') return pathNode(circleCommands(x, y, r), { fill: color, ...edge }, opacity);
   const corners: Point[] = [];
-  const n = mark === 'star' ? 10 : 3;
+  const n = mark === 'star' ? 10 : mark === 'triangle' ? 3 : 4;
+  // a square stands on its side, a diamond on its corner
+  const turn = mark === 'square' ? Math.PI / 4 : 0;
   for (let i = 0; i < n; i++) {
-    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const a = -Math.PI / 2 + turn + (2 * Math.PI * i) / n;
     const m = mark === 'star' && i % 2 ? r * 0.45 : r;
     corners.push(partToPage(place, [m * Math.cos(a), m * Math.sin(a)]));
   }
@@ -482,6 +484,11 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
   for (const m of layout.markers) {
     const [x, y] = to(m.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: 1.7, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
+  }
+  // the key of the classes of variants, each with its mark
+  for (const k of layout.key) {
+    const [x, y] = to(k.at);
+    out.push(...drawMarker({ ...part, type: 'marker', params: { mark: k.mark, sizeMm: 1.7, color: k.color } }, { ...place, xMm: x, yMm: y }, ctx));
   }
   const helixWidth = part.params.helixWidthMm;
   for (const t of layout.texts) {

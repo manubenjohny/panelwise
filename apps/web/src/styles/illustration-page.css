@@ -961,3 +961,31 @@
 .ilp-online-problem {
   color: var(--pw-danger, #b3261e);
 }
+
+/* A class of variants: its name on a line of its own, then its mark, its color and the way to take it away. */
+.ilp-variant-class {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  align-items: center;
+  margin-bottom: 8px;
+}
+.ilp-variant-class > :first-child {
+  flex: 1 0 100%;
+}
+.ilp-variant-class > .sc-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+/* The variants to mark on a line of their own, then their class and the button. */
+.ilp-variant-add {
+  flex-wrap: wrap;
+  margin: 6px 0 4px;
+}
+.ilp-variant-add .pw-input {
+  flex: 1 0 100%;
+}
+.ilp-variant-add .sc-select {
+  flex: 1 1 auto;
+  min-width: 0;
+}

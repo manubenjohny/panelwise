@@ -97,8 +97,10 @@ export interface TopologyLayout {
   pores: { id: string; curve: TopologyCurve; color: string; name: string }[];
   /** The loop after an element (`id` is that element's), and the two tails (`id` 'n', and the last element's for the C tail). */
   links: { id: string; kind: 'loop' | 'ntail' | 'ctail'; curve: TopologyCurve; color: string; side: 'inside' | 'outside'; apex: P; name?: string }[];
-  texts: { text: string; at: P; anchor: 'start' | 'middle' | 'end'; role: 'helix' | 'repeat' | 'end' | 'side' | 'marker' | 'link'; on?: string }[];
+  texts: { text: string; at: P; anchor: 'start' | 'middle' | 'end'; role: 'helix' | 'repeat' | 'end' | 'side' | 'marker' | 'link' | 'key'; on?: string }[];
   markers: { id: string; at: P; mark: TopologyMarker['mark']; color: string }[];
+  /** The key of the classes of variants in use, under the diagram: the mark of each class (`id` is the class's); its name is among the texts. */
+  key: { id: string; at: P; mark: TopologyMarker['mark']; color: string }[];
   /** Thin lines from a mark to its label. */
   leaders: [P, P][];
   membrane?: { x0: number; x1: number; thicknessMm: number; draw: 'lipids' | 'band' | 'line'; color?: string };
@@ -150,7 +152,7 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
     p.exit = [round3(p.exit[0] + shift), round3(p.exit[1])];
   }
 
-  const layout: TopologyLayout = { helices: [], pores: [], links: [], texts: [], markers: [], leaders: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
+  const layout: TopologyLayout = { helices: [], pores: [], links: [], texts: [], markers: [], key: [], leaders: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
   const count = new Map<number, number>();
   for (const p of placed) {
     const { e } = p;
@@ -205,10 +207,13 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
       reach.top = Math.min(reach.top, y);
       reach.bottom = Math.max(reach.bottom, y);
     }
+  const classes = new Map((params.variantClasses ?? []).map((c) => [c.id, c]));
   for (const m of params.markers ?? []) {
     const at = topologyPoint(layout, m.at, m.link === true, m.share);
     if (!at) continue;
-    layout.markers.push({ id: m.id, at, mark: m.mark, color: m.color });
+    // a variant is drawn with the mark and the color of its class
+    const cls = m.variantClass ? classes.get(m.variantClass) : undefined;
+    layout.markers.push({ id: m.id, at, mark: cls?.mark ?? m.mark, color: cls?.color ?? m.color });
     if (!m.label?.trim()) continue;
     // on a helix the label goes out of the membrane, to the nearer side, with a thin line to its mark
     const where = m.labelAt ?? (m.link || m.at === 'n' ? 'right' : at[1] <= 0 ? 'above' : 'below');
@@ -264,6 +269,19 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
     const left = t.anchor === 'start' ? t.at[0] : t.anchor === 'end' ? t.at[0] - w : t.at[0] - w / 2;
     take(left, t.at[1] - TEXT_MM / 2);
     take(left + w, t.at[1] + TEXT_MM / 2);
+  }
+  // the key: one line for each class that has a variant on the chain, under everything else, from the left
+  const inUse = params.variantKey === false ? [] : (params.variantClasses ?? []).filter((c) => (params.markers ?? []).some((m) => m.variantClass === c.id && layout.markers.some((d) => d.id === m.id)));
+  if (inUse.length) {
+    const left = b.x0;
+    let y = b.y1 + 1.6 + TEXT_MM / 2;
+    for (const c of inUse) {
+      layout.key.push({ id: c.id, at: [round3(left + 0.85), round3(y)], mark: c.mark, color: c.color });
+      layout.texts.push({ text: c.name, at: [round3(left + 2.5), round3(y)], anchor: 'start', role: 'key', on: c.id });
+      take(left, y - TEXT_MM / 2);
+      take(left + 2.5 + c.name.length * LETTER_MM, y + TEXT_MM / 2);
+      y += TEXT_MM + 0.4;
+    }
   }
   layout.box = { x0: round3(b.x0), y0: round3(b.y0), x1: round3(b.x1), y1: round3(b.y1) };
   return layout;
@@ -407,9 +425,9 @@ export function removeTopologyElement(params: TopologyParams, id: string): Topol
   return byHand({ ...rest, elements: params.elements.filter((e) => e.id !== id), ...(markers?.length ? { markers } : {}) });
 }
 /** A marker at a place of the chain (what `topologyPieceAt` found), for a mutation or a site. */
-export function addTopologyMarker(params: TopologyParams, at: Pick<TopologyHit, 'kind' | 'id' | 'share'>, marker: Partial<Pick<TopologyMarker, 'mark' | 'color' | 'label' | 'residue'>> = {}): { params: TopologyParams; id: string } {
+export function addTopologyMarker(params: TopologyParams, at: Pick<TopologyHit, 'kind' | 'id' | 'share'>, marker: Partial<Pick<TopologyMarker, 'mark' | 'color' | 'label' | 'residue' | 'variantClass'>> = {}): { params: TopologyParams; id: string } {
   const id = nextId('m', (params.markers ?? []).map((m) => m.id));
-  const made: TopologyMarker = { id, at: at.id, ...(at.kind === 'link' && at.id !== 'n' ? { link: true } : {}), share: round3(at.share), mark: marker.mark ?? 'dot', color: marker.color ?? '#d1495b', ...(marker.label ? { label: marker.label } : {}), ...(marker.residue !== undefined ? { residue: marker.residue } : {}) };
+  const made: TopologyMarker = { id, at: at.id, ...(at.kind === 'link' && at.id !== 'n' ? { link: true } : {}), share: round3(at.share), mark: marker.mark ?? 'dot', color: marker.color ?? '#d1495b', ...(marker.label ? { label: marker.label } : {}), ...(marker.residue !== undefined ? { residue: marker.residue } : {}), ...(marker.variantClass ? { variantClass: marker.variantClass } : {}) };
   return { params: { ...params, markers: [...(params.markers ?? []), made] }, id };
 }
 export function changeTopologyMarker(params: TopologyParams, id: string, change: Partial<Omit<TopologyMarker, 'id'>>): TopologyParams {
@@ -460,5 +478,5 @@ export function topologyWithNumbers(params: TopologyParams, numbers: Partial<Top
 }
 /** The settings as a change for `changeDrawnPart`, which keeps what a change does not name: what these settings do not have is taken away. */
 export function topologyPatch(params: TopologyParams): Record<string, unknown> {
-  return { nTail: undefined, outsideDown: undefined, membrane: undefined, color: undefined, loopColor: undefined, names: undefined, markers: undefined, source: undefined, ...params };
+  return { nTail: undefined, outsideDown: undefined, membrane: undefined, color: undefined, loopColor: undefined, names: undefined, markers: undefined, variantClasses: undefined, variantKey: undefined, source: undefined, ...params };
 }

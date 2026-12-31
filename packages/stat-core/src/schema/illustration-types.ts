@@ -499,7 +499,7 @@ export interface MembranePart extends PartBase {
 export interface MarkerPart extends PartBase {
   type: 'marker';
   params: {
-    mark: 'dot' | 'ring' | 'star' | 'triangle';
+    mark: 'dot' | 'ring' | 'star' | 'triangle' | 'square' | 'diamond';
     sizeMm: number;
     /** `#rrggbb`. */
     color: string;
@@ -577,13 +577,23 @@ export interface TopologyMarker {
   link?: boolean;
   /** How far along, 0 to 1. */
   share: number;
-  mark: 'dot' | 'ring' | 'star' | 'triangle';
+  mark: 'dot' | 'ring' | 'star' | 'triangle' | 'square' | 'diamond';
   /** `#rrggbb`. */
   color: string;
   label?: string;
   /** Where the label is written. Absent: beside a mark on a loop; above or below the diagram, with a thin line, for a mark on a helix. */
   labelAt?: 'right' | 'left' | 'above' | 'below';
   residue?: number;
+  /** The class of variants it belongs to. Its mark and color are then those of the class. */
+  variantClass?: string;
+}
+/** A class of variants of a protein, with the mark its variants are drawn with: loss of function as a star, and so on. The user's own. */
+export interface TopologyVariantClass {
+  id: string;
+  name: string;
+  mark: TopologyMarker['mark'];
+  /** `#rrggbb`. */
+  color: string;
 }
 /** The entry a topology diagram was read from. The file itself is not kept. */
 export interface TopologySource {
@@ -621,6 +631,10 @@ export interface TopologyParams {
   /** Which names are written; all unless set to false. `prefix` is written before the number of a helix ("S"); `outside` and `inside` are the words for the two sides. */
   names?: { prefix?: string; helices?: boolean; repeats?: boolean; ends?: boolean; sides?: boolean; outside?: string; inside?: string };
   markers?: TopologyMarker[];
+  /** The classes of variants that can be marked on the chain. */
+  variantClasses?: TopologyVariantClass[];
+  /** The key of the classes in use is drawn under the diagram, unless this is false. */
+  variantKey?: boolean;
   source?: TopologySource;
 }
 /** The topology diagram of a membrane protein. It needs no structure; see `illustration/topology.ts`. */
@@ -644,7 +658,7 @@ export interface DomainMapDomain {
 export interface DomainMapMarker {
   id: string;
   residue: number;
-  mark: 'dot' | 'ring' | 'star' | 'triangle';
+  mark: 'dot' | 'ring' | 'star' | 'triangle' | 'square' | 'diamond';
   /** `#rrggbb`. */
   color: string;
   label?: string;

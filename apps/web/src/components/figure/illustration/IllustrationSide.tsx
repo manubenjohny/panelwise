@@ -576,6 +576,8 @@ function KindFields(props: KindProps) {
               { id: 'ring', label: 'Ring' },
               { id: 'star', label: 'Star' },
               { id: 'triangle', label: 'Triangle' },
+              { id: 'square', label: 'Square' },
+              { id: 'diamond', label: 'Diamond' },
             ]}
             onChange={(v) => change({ params: { mark: v } })}
           />
