@@ -86,14 +86,22 @@ function channel(add: Add, gapMm: number, halfMm = 22): void {
   add('right', 'rect', [x, 0], { name: 'Subunit, right', params: { widthMm: 5, heightMm: 11, cornerMm: 2.4 }, style: BLUE });
 }
 
-/** A cell with a nucleus, two mitochondria, ER and a Golgi. */
+/**
+ * A cell: the nucleus, the ER about it with its hollow side to the nucleus, a Golgi beyond the ER with its hollow
+ * face to the cell membrane, and mitochondria in the room that is left, each lying along the membrane near it.
+ */
 function cell(add: Add): void {
+  const mitochondrion = (key: string, name: string, at: Pt, widthMm: number, heightMm: number, turnDeg: number): void =>
+    add(key, 'organelle', at, { name, params: { kind: 'mitochondrion', widthMm, heightMm }, turnDeg });
   add('cell', 'cell', [0, 0], { name: 'Cell membrane', params: { widthMm: 60, heightMm: 42 } });
-  add('nucleus', 'organelle', [-11, -2], { name: 'Nucleus', params: { kind: 'nucleus', widthMm: 18, heightMm: 15.5 } });
-  add('er', 'organelle', [5, -3], { name: 'Endoplasmic reticulum', params: { kind: 'er', widthMm: 13, heightMm: 8 } });
-  add('golgi', 'organelle', [14, 9], { name: 'Golgi', params: { kind: 'golgi', widthMm: 12, heightMm: 8 } });
-  add('mito-1', 'organelle', [14, -12], { name: 'Mitochondrion', params: { kind: 'mitochondrion', widthMm: 13, heightMm: 6 }, turnDeg: -15 });
-  add('mito-2', 'organelle', [-7, 13], { name: 'Mitochondrion 2', params: { kind: 'mitochondrion', widthMm: 13, heightMm: 6 }, turnDeg: 10 });
+  add('nucleus', 'organelle', [-10.5, 0], { name: 'Nucleus', params: { kind: 'nucleus', widthMm: 19, heightMm: 17 } });
+  add('er', 'organelle', [4.6, 0], { name: 'Endoplasmic reticulum', params: { kind: 'er', widthMm: 11.5, heightMm: 21 }, turnDeg: 180 });
+  add('golgi', 'organelle', [18, 3.5], { name: 'Golgi', params: { kind: 'golgi', widthMm: 9, heightMm: 14 }, turnDeg: 180 });
+  mitochondrion('mito-1', 'Mitochondrion', [14, -13.6], 12, 5.4, 18);
+  mitochondrion('mito-2', 'Mitochondrion 2', [-11, -13.2], 12.5, 5.6, -16);
+  mitochondrion('mito-3', 'Mitochondrion 3', [-7, 15], 12.5, 5.6, 5);
+  mitochondrion('mito-4', 'Mitochondrion 4', [-24.3, 1], 4.6, 9.5, 8);
+  mitochondrion('mito-5', 'Mitochondrion 5', [11.5, 15], 10, 4.8, -22);
 }
 
 const label = (add: Add, key: string, text: string, at: Pt, params: Record<string, unknown> = {}): void => add(key, 'label', at, { name: text, params: { text, ...params } });
@@ -184,7 +192,7 @@ const SET: StarterDef[] = [
     name: 'Cell with organelles',
     kind: 'item',
     keywords: ['cell', 'nucleus', 'mitochondrion', 'er', 'golgi', 'organelle'],
-    note: 'A cell with a nucleus, two mitochondria, ER and a Golgi, without names',
+    note: 'A cell with its nucleus, the ER about it, a Golgi and mitochondria, without names',
     draw: cell,
   },
   {
@@ -243,10 +251,10 @@ const SET: StarterDef[] = [
     note: 'The cell of the starter set with a name and a thin line for each organelle',
     draw: (add) => {
       cell(add);
-      label(add, 'nucleus-name', 'Nucleus', [-33, -14], { align: 'right', leader: true, leaderTo: [17, 8] });
-      label(add, 'mito-name', 'Mitochondrion', [33, -17], { align: 'left', leader: true, leaderTo: [-15, 4.5] });
-      label(add, 'er-name', 'ER', [33, -3], { align: 'left', leader: true, leaderTo: [-22, 0] });
-      label(add, 'golgi-name', 'Golgi', [33, 12], { align: 'left', leader: true, leaderTo: [-14, -2.5] });
+      label(add, 'nucleus-name', 'Nucleus', [-33, -15], { align: 'right', leader: true, leaderTo: [18, 9.5] });
+      label(add, 'mito-name', 'Mitochondrion', [33, -18], { align: 'left', leader: true, leaderTo: [-17, 4.8] });
+      label(add, 'er-name', 'ER', [33, -6], { align: 'left', leader: true, leaderTo: [-23.2, 0] });
+      label(add, 'golgi-name', 'Golgi', [33, 9], { align: 'left', leader: true, leaderTo: [-11.5, -3.5] });
     },
   },
   {

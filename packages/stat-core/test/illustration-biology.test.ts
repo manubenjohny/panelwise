@@ -165,9 +165,10 @@ describe('an organelle', () => {
     expect(folds(40, 9)).toBeGreaterThan(folds(20, 9));
     // standing up, it is the same shape turned
     expect(folds(9, 20)).toBe(folds(20, 9));
-    // ER: four sacs, the upper two with ribosomes; a Golgi: five sacs and vesicles
-    expect(count('er', 22, 13)).toBe(4 + 2 * 12);
-    expect(count('golgi', 20, 13)).toBe(5 + 5);
+    // ER: six sacs in four rows, each a membrane and what it holds, and the ribosomes about them as one piece
+    expect(count('er', 22, 13)).toBe(6 * 2 + 1);
+    // a Golgi: six sacs in five rows and five vesicles, each a membrane and what it holds
+    expect(count('golgi', 20, 13)).toBe(6 * 2 + 5 * 2);
   });
 
   it('has its own color, and is drawn in outline in the Line look', () => {
