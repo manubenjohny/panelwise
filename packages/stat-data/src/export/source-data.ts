@@ -1437,10 +1437,10 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
   }
   if (content?.kind === 'illustration') {
     const illustration = ctx.workspace.illustrations?.find((d) => d.id === content.illustrationId);
-    const rows: Row[] = [...head, ['Content', 'Illustration'], []];
+    const rows: Row[] = [...head, ['Content', 'Schematic'], []];
     if (!illustration) {
       rows.push(['Note', 'The illustration was not found in the project.']);
-      return { rows, content: 'Illustration', itemName: '', tableName: '' };
+      return { rows, content: 'Schematic', itemName: '', tableName: '' };
     }
     const state = stateLabel(illustration, content.stateId);
     if (state) rows.push(['State shown', state], []);
@@ -1464,8 +1464,8 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     }
     const drawn = describeDrawnParts(illustration, content.stateId);
     if (drawn) rows.push(['Drawn by hand', drawn], []);
-    rows.push(['Note', 'Illustration (vector drawing); it has no underlying numerical data.']);
-    return { rows, content: 'Illustration', itemName: illustration.name, tableName: '' };
+    rows.push(['Note', 'Schematic (vector drawing); it has no underlying numerical data.']);
+    return { rows, content: 'Schematic', itemName: illustration.name, tableName: '' };
   }
   if (content?.kind === 'text' || content?.kind === 'shape') {
     const label = content.kind === 'text' ? 'Text' : 'Shape';

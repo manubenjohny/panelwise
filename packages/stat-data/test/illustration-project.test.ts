@@ -158,7 +158,7 @@ describe('where it came from', () => {
     expect(text).toContain('Drawn by: one: structure-grid, version 1');
     expect(text.find((t) => t.startsWith('License: one:'))).toContain('CC0 1.0');
     expect(text.find((t) => t.startsWith('License: two:'))).toContain('license is not known');
-    expect(draftFigureLegend(ws, 'L').panels[0].text).toBe('Illustration of one and two. Drawn from PDB ID pdb_99999999 (chains A and B). Drawn from structure file two.pdb (chains A and B).');
+    expect(draftFigureLegend(ws, 'L').panels[0].text).toBe('Schematic of one and two. Drawn from PDB ID pdb_99999999 (chains A and B). Drawn from structure file two.pdb (chains A and B).');
     const sheet = JSON.stringify(buildFigureSourceData(ws, 'L').workbook);
     for (const t of ['one.cif', 'two.pdb', 'structure-grid, version 1']) expect(sheet).toContain(t);
   });

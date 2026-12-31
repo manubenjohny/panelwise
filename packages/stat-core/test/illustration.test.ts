@@ -559,7 +559,7 @@ describe('on a figure page', () => {
       expect(textOf(w)).toContain('Picture missing');
       expect(describePart(w, partOf(w)).picture).not.toBe('ok');
     }
-    expect(textOf({ ...ws, illustrations: undefined })).toContain('Illustration missing');
+    expect(textOf({ ...ws, illustrations: undefined })).toContain('Schematic missing');
   });
 });
 

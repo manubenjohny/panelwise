@@ -124,7 +124,7 @@ describe('the file of a library item', () => {
     const { bytes } = saved({ source: 'A made-up art collection', license: 'CC BY 4.0', credit: 'Made-up Lab' });
     const read = readLibraryItemBytes(bytes);
     const ws = placeLibraryItem(otherProject(), 'other', read.item, read.assets).workspace;
-    expect(draftFigureLegend(ws, 'L').panels[0]!.text).toBe('Illustration of made-up. Drawn from structure file made-up.pdb (chains A and B). Made-up Lab (CC BY 4.0).');
+    expect(draftFigureLegend(ws, 'L').panels[0]!.text).toBe('Schematic of made-up. Drawn from structure file made-up.pdb (chains A and B). Made-up Lab (CC BY 4.0).');
     const lines = panelSourceLines(describePanelSource(ws, 'L', 'p')!).map((l) => `${l.label}: ${l.text}`);
     expect(lines).toContain('Art: Channel in its membrane, placed from the library. Source: A made-up art collection. License: CC BY 4.0. Credit: Made-up Lab.');
     expect(lines.some((l) => l.startsWith('License: This license'))).toBe(false);
@@ -164,7 +164,7 @@ describe('the file of a library item', () => {
     const stated = changeArtworkTerms(art.workspace, 'other', 'part-1', { license: 'CC BY-ND 4.0', source: 'A made-up art collection' });
     expect(checkFigure(stated, 'L').some((i) => i.code === 'art_license_unknown')).toBe(false);
     expect(checkFigure(stated, 'L').find((i) => i.code === 'art_license_limits')!.detail).toMatch(/does not allow changed versions/);
-    expect(draftFigureLegend(stated, 'L').panels[0]!.text).toBe('Illustration. kinase by A. Maker (CC BY-ND 4.0).');
+    expect(draftFigureLegend(stated, 'L').panels[0]!.text).toBe('Schematic. kinase by A. Maker (CC BY-ND 4.0).');
     expect(JSON.stringify(buildFigureSourceData(stated, 'L').workbook)).toContain('Art from a file');
     // without its picture: an error, and an empty box in the figure
     const lost = checkFigure({ ...stated, assets: [] }, 'L').find((i) => i.code === 'art_picture_missing')!;
@@ -188,7 +188,7 @@ describe('the file of a library item', () => {
       expect(blue).toBeLessThan(15000);
     }
     // the legend credits the pieces as it credited the art
-    expect(draftFigureLegend(apart.workspace, 'L').panels[0]!.text).toBe('Illustration. kinase by A. Maker (CC BY-ND 4.0).');
+    expect(draftFigureLegend(apart.workspace, 'L').panels[0]!.text).toBe('Schematic. kinase by A. Maker (CC BY-ND 4.0).');
     expect(readProjectBytes(packWorkspace(apart.workspace)).workspace.illustrations).toEqual(apart.workspace.illustrations);
   });
 

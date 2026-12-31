@@ -215,7 +215,7 @@ function panelSource(
   }
   if (c?.kind === 'illustration') {
     const illustration = ws.illustrations?.find((d) => d.id === c.illustrationId);
-    const found = { ...base, kind: 'illustration' as const, content: 'Illustration' };
+    const found = { ...base, kind: 'illustration' as const, content: 'Schematic' };
     if (!illustration) return { ...found, problems: ['The illustration of this panel is not in the project.'] };
     const origins = describeIllustration(ws, illustration, c.stateId);
     const drawn = describeDrawnParts(illustration, c.stateId);

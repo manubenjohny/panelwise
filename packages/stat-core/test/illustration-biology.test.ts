@@ -125,7 +125,7 @@ describe('a strand along a line', () => {
     const scene = JSON.stringify(buildIllustrationPanelScene(ws, 'p', { kind: 'illustration', illustrationId: 'ill' }, 100, 60));
     // the strands with flat ends and an outline along both sides: a wider dark line under each
     expect(scene).toContain('"strokeLinecap":"butt"');
-    expect(scene).not.toContain('Illustration missing');
+    expect(scene).not.toContain('Schematic missing');
     expect(partAt(ws, ill, [40, 31])).toBe('part-1');
     expect(partAt(ws, ill, [40, 36])).toBeNull();
     const bigger = resizePart(ws, 'ill', 'part-1', 2, 2).illustrations![0]!.parts[0] as StrandPart;

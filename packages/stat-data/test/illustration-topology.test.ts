@@ -18,12 +18,12 @@ function figure(params: TopologyParams): SigCurveWorkspace {
 describe('a topology diagram in a figure', () => {
   it('is credited in the legend when it was read from an entry, and passes the check', () => {
     const read = figure(topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt').params);
-    expect(draftFigureLegend(read, 'L').panels[0]!.text).toBe('Illustration. Topology after UniProt X0MADE7 (MADE_UPTWO).');
+    expect(draftFigureLegend(read, 'L').panels[0]!.text).toBe('Schematic. Topology after UniProt X0MADE7 (MADE_UPTWO).');
     // the made-up figure is not as wide as a journal column: that note is not about the diagram
     const issues = (ws: SigCurveWorkspace): string[] => checkFigure(ws, 'L').map((i) => i.id).filter((id) => !id.startsWith('figure_width'));
     expect(issues(read)).toEqual([]);
     const byHand = figure(topologyFromNumbers({ repeats: 1, helices: 6, poreAfter: 5, chargedHelix: 4 }));
-    expect(draftFigureLegend(byHand, 'L').panels[0]!.text).toBe('Illustration.');
+    expect(draftFigureLegend(byHand, 'L').panels[0]!.text).toBe('Schematic.');
     expect(issues(byHand)).toEqual([]);
   });
 });

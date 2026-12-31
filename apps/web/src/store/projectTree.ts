@@ -135,7 +135,7 @@ export function panelContentName(
   }
   if (c.kind === 'text') return c.text.split('\n')[0].trim().slice(0, 40) || 'Text';
   if (c.kind === 'molecule') return c.caption?.trim() || c.identifiers?.formula || 'Structure';
-  if (c.kind === 'illustration') return 'Illustration';
+  if (c.kind === 'illustration') return 'Schematic';
   return c.shape === 'rect' ? 'Box' : c.shape[0].toUpperCase() + c.shape.slice(1);
 }
 

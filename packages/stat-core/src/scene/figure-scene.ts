@@ -610,7 +610,7 @@ export function buildIllustrationPanelScene(
   const box: Rect = { x: 0, y: 0, w: widthMm, h: heightMm };
   const stored = ws.illustrations?.find((d) => d.id === content.illustrationId);
   if (!stored || stored.parts.length === 0) {
-    placeholder(doc, box, stored ? 'Empty illustration' : 'Illustration missing', typo);
+    placeholder(doc, box, stored ? 'Empty schematic' : 'Schematic missing', typo);
     return doc;
   }
   // as the state of this panel shows it: its conformations, what it hides, and what follows a residue
