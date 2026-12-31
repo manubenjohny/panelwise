@@ -247,6 +247,10 @@ interface PartBase {
   /** Where the part is now, worked out also when it is attached to another part. */
   place: PartPlace;
   hidden?: boolean;
+  /** Parts with the same group are chosen, moved, resized, copied and deleted together on the page. Absent: on its own. */
+  group?: string;
+  /** Stays where it is: on the page it is not picked up, moved, resized or deleted. Absent: free. */
+  locked?: boolean;
   style?: PartStyle;
   attach?: PartAttachment;
   /** The library item this part was placed from. For the record only: the part and everything it needs are in the project. */

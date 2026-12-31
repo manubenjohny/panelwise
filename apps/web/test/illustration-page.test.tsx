@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBrowserOnline } from '../src/store/onlineFetch';
 import {
   statesOf,
+  groupParts,
+  lockParts,
   STARTER_SOURCE,
   STARTER_SET,
   addDrawnPart,
@@ -100,6 +102,10 @@ import {
   withResize,
   zoomStep,
   type Point2,
+  alignUnits,
+  distributeUnits,
+  freeParts,
+  unitCount,
 } from '../src/store/illustrationPage';
 import { rulerSteps } from '../src/components/figure/illustration/IllustrationSheet';
 import { illustrationPanelSize } from '../src/store/moleculePanel';
@@ -2968,5 +2974,153 @@ describe('drawing page: rulers along the page', () => {
     expect(rulerSteps(1)).toEqual({ mark: 5, number: 20 });
     expect(rulerSteps(0.5)).toEqual({ mark: 10, number: 50 });
     expect(rulerSteps(0.2)).toEqual({ mark: 10, number: 100 });
+  });
+});
+
+describe('drawing page: groups and locks', () => {
+  it('selects, moves and copies a group as one; with Ctrl one part of it', async () => {
+    const page = await open(put(put(put(project(), 'rect', [20, 20]), 'ellipse', [45, 20]), 'rect', [60, 48]));
+    expect([page.find('arrange-group')!.hasAttribute('disabled'), page.find('arrange-ungroup')!.hasAttribute('disabled')]).toEqual([true, true]);
+    page.click(20, 20);
+    await page.selected('part-1');
+    page.click(45, 20, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    await page.until(() => !page.find('arrange-group')!.hasAttribute('disabled'), 'Group offered');
+    page.key('g', { ctrlKey: true });
+    await page.until(() => page.part('part-1').group === 'group-1', 'the group');
+    expect(page.part('part-2').group).toBe('group-1');
+    expect(page.commits).toEqual(['Grouped 2 parts']);
+    await page.until(() => page.find('drawing-group-of-part-1') !== undefined, 'the group in the list of parts');
+    expect([page.text('drawing-group-of-part-1'), page.text('drawing-group-of-part-2'), page.find('drawing-group-of-part-3')]).toEqual(['G1', 'G1', undefined]);
+    // let go, then a click on one part of the group: both are selected
+    page.click(5, 55);
+    await page.selected();
+    page.click(45, 20);
+    await page.selected('part-1', 'part-2');
+    // dragged by one of them, both move
+    page.down(45, 20);
+    page.move(48, 23);
+    page.move(50, 26);
+    page.up(50, 26);
+    await page.until(() => page.part('part-1').place.xMm === 25, 'the group moved');
+    expect([page.part('part-1').place.yMm, page.part('part-2').place.xMm, page.part('part-2').place.yMm]).toEqual([26, 50, 26]);
+    expect(page.part('part-3').place).toMatchObject({ xMm: 60, yMm: 48 });
+    // with Ctrl: that part alone, and it moves alone
+    page.click(50, 26, { ctrlKey: true });
+    await page.selected('part-2');
+    // a click on the group again takes all of it; Shift adds and takes away whole groups
+    page.click(25, 26);
+    await page.selected('part-1', 'part-2');
+    page.click(60, 48, { shiftKey: true });
+    await page.selected('part-1', 'part-2', 'part-3');
+    page.click(50, 26, { shiftKey: true });
+    await page.selected('part-3');
+    // copies of a group are a group of their own
+    page.click(25, 26);
+    await page.selected('part-1', 'part-2');
+    page.key('d', { ctrlKey: true });
+    await page.until(() => page.ill().parts.length === 5, 'the copies');
+    expect(page.ill().parts.slice(3).map((p) => p.group)).toEqual(['group-2', 'group-2']);
+    await page.selected('part-4', 'part-5');
+    // taken apart again, with the keyboard or the bar
+    page.key('g', { ctrlKey: true, shiftKey: true });
+    await page.until(() => page.part('part-4').group === undefined, 'no group');
+    expect(page.part('part-1').group).toBe('group-1');
+    expect(page.commits.slice(-2)).toEqual(['Duplicated 2 parts', 'Ungrouped']);
+    await page.until(() => page.find('drawing-group-of-part-4') === undefined, 'the copies shown as parts on their own');
+    // the copies lie on the group: they are deleted, and the group is as it was
+    page.key('Delete');
+    await page.until(() => page.ill().parts.length === 3, 'the copies gone');
+    page.click(25, 26);
+    await page.selected('part-1', 'part-2');
+    page.fire('arrange-ungroup', 'onClick');
+    await page.until(() => page.part('part-1').group === undefined, 'no group');
+    await page.until(() => page.find('drawing-group-of-part-1') === undefined, 'no group in the list');
+    // a click on one of two selected parts that are no group leaves that one
+    page.click(25, 26);
+    await page.selected('part-1');
+    // deleting a group takes all of it
+    page.click(50, 26, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    page.fire('arrange-group', 'onClick');
+    await page.until(() => page.find('drawing-group-of-part-1') !== undefined, 'a group again');
+    page.click(5, 55);
+    await page.selected();
+    page.click(25, 26);
+    await page.selected('part-1', 'part-2');
+    page.key('Delete');
+    await page.until(() => page.ill().parts.length === 1, 'both gone');
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-3']);
+  });
+
+  it('leaves a locked part where it is: a click goes through it, and the list of parts unlocks it', async () => {
+    // a large rectangle in front of a small ellipse
+    let ws = put(project(), 'ellipse', [40, 30]);
+    const large = defaultPart('rect', [40, 30]);
+    ws = addDrawnPart(ws, ID, { ...large, params: { ...large.params, widthMm: 60, heightMm: 40 } } as typeof large).workspace;
+    const page = await open(ws);
+    expect(page.find('arrange-unlock-all')!.hasAttribute('disabled')).toBe(true);
+    page.click(40, 30);
+    await page.selected('part-2');
+    page.key('2', { ctrlKey: true });
+    await page.until(() => page.part('part-2').locked === true, 'the lock');
+    await page.selected();
+    expect(page.commits).toEqual(['Locked Rectangle']);
+    // where both are, the click reaches the ellipse behind; where only the locked one is, nothing
+    page.click(40, 30);
+    await page.selected('part-1');
+    page.click(15, 15);
+    await page.selected();
+    // Ctrl+A leaves it out
+    page.key('a', { ctrlKey: true });
+    await page.selected('part-1');
+    // chosen from the list it has a box and no handles, and it is neither moved nor deleted
+    page.fire('drawing-part-part-2', 'onClick', { shiftKey: false });
+    await page.selected('part-2');
+    expect(page.findAll('drawing-handle-')).toHaveLength(0);
+    expect(page.find('drawing-selected-part-2')!.getAttribute('class')).toContain('ilp-locked');
+    page.key('Delete');
+    page.key('ArrowRight');
+    await pause(30);
+    expect(page.ill().parts).toHaveLength(2);
+    expect(page.part('part-2').place.xMm).toBe(40);
+    expect(page.notes[0]).toBe('Rectangle is locked. Unlock with the lock beside the name in the list of parts.');
+    // the lock beside its name
+    expect([page.pressed('drawing-lock-part-2'), page.pressed('drawing-lock-part-1')]).toEqual(['true', 'false']);
+    page.fire('drawing-lock-part-2', 'onClick');
+    await page.until(() => page.part('part-2').locked === undefined, 'free again');
+    expect(page.commits[1]).toBe('Unlocked Rectangle');
+    await page.until(() => page.findAll('drawing-handle-').length > 0, 'its handles again');
+    // from the bar: lock what is selected, and set everything free
+    page.fire('arrange-lock', 'onClick');
+    await page.until(() => page.part('part-2').locked === true, 'locked from the bar');
+    await page.until(() => !page.find('arrange-unlock-all')!.hasAttribute('disabled'), 'Unlock all offered');
+    page.fire('arrange-unlock-all', 'onClick');
+    await page.until(() => page.part('part-2').locked === undefined, 'everything free');
+    expect(page.commits.slice(-2)).toEqual(['Locked Rectangle', 'Unlocked every part']);
+  });
+
+  it('lines a group up and spreads it as one', () => {
+    let ws = put(put(put(put(project({ widthMm: 120, heightMm: 60 }), 'rect', [20, 20]), 'rect', [30, 30]), 'rect', [60, 45]), 'rect', [100, 20]);
+    ws = groupParts(ws, ID, ['part-1', 'part-2']).workspace;
+    const all = ['part-1', 'part-2', 'part-3', 'part-4'];
+    expect(unitCount(drawingOf(ws), all)).toBe(3);
+    const pair = (w: SigCurveWorkspace) => partsPageBox([part(w, 'part-1'), part(w, 'part-2')])!;
+    const apart = (w: SigCurveWorkspace): number[] => [part(w, 'part-2').place.xMm - part(w, 'part-1').place.xMm, part(w, 'part-2').place.yMm - part(w, 'part-1').place.yMm];
+    // right edges in line: the group goes as one, its parts keep their distance
+    const right = alignUnits(ws, ID, all, 'right');
+    close([pair(right).x1, partPageBox(part(right, 'part-3')).x1], [108, 108]);
+    close(apart(right), [10, 10]);
+    // a group alone is lined up on the page, as one part is
+    const onPage = alignUnits(ws, ID, ['part-1', 'part-2'], 'left');
+    close([pair(onPage).x0, ...apart(onPage)], [0, 10, 10]);
+    // spread across: the gap from the group to part-3 is the gap from part-3 to part-4
+    const spread = distributeUnits(ws, ID, all, 'across');
+    const [g, b3, b4] = [pair(spread), partPageBox(part(spread, 'part-3')), partPageBox(part(spread, 'part-4'))];
+    expect(b3.x0 - g.x1).toBeCloseTo(b4.x0 - b3.x1, 2);
+    close(apart(spread), [10, 10]);
+    close([g.x0, b4.x1], [pair(ws).x0, 108]);
+    // a locked part is left out of what is done by hand
+    expect(freeParts(drawingOf(lockParts(ws, ID, ['part-3'], true)), all)).toEqual(['part-1', 'part-2', 'part-4']);
   });
 });

@@ -459,12 +459,14 @@ export function partHidden(illustration: Pick<Illustration, 'parts'>, part: Illu
 }
 
 /** The frontmost part at a point of the page, for a click: its id, or null. `reachMm` is how near a line has to be. */
-export function partAt(ws: Assets, illustration: Illustration, point: Readonly<Point>, reachMm = 1): string | null {
+export function partAt(ws: Assets, illustration: Illustration, point: Readonly<Point>, reachMm = 1, withLocked = true): string | null {
   // text is drawn on top of everything, so it is looked at first
   const order = [...illustration.parts.filter((p) => p.type !== 'label'), ...illustration.parts.filter((p) => p.type === 'label')];
   for (let i = order.length - 1; i >= 0; i--) {
     const part = order[i];
     if (partHidden(illustration, part)) continue;
+    // a click goes through a locked part to what lies behind it
+    if (!withLocked && part.locked) continue;
     const local = pageToPart(part.place, point);
     if (part.type === 'molecule') {
       if (coversPoint(ws, part, part.place, point)) return part.id;

@@ -162,10 +162,12 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
   const chosen = illustration.parts.filter((p) => selection.includes(p.id) && !partHidden(illustration, p));
   const turning = extras.turning ?? null;
   // while the pieces of a molecule are moved, the handles are those of the piece
-  const single = chosen.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
+  // a locked part is shown as chosen, with nothing to take hold of
+  const free = chosen.filter((p) => !p.locked);
+  const single = chosen.length === 1 && free.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
   const points = single ? pointsOnPage(single) : null;
   // several parts: one box around them, with a handle at each corner that resizes them as one
-  const group = chosen.length > 1 && !turning && !extras.box && !piece?.moving ? partsPageBox(chosen) : null;
+  const group = free.length > 1 && !turning && !extras.box && !piece?.moving ? partsPageBox(free) : null;
   const stem = single && canTurn(single) ? turnHandle(single, 20 / pxPerMm) : null;
   const end = single ? leaderEnd(single) : null;
   const bender = single ? bendKnob(single, 16 / pxPerMm) : null;
@@ -198,7 +200,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
       <svg className="ilp-overlay" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">
         {chosen.map((part) => {
           const corners = partCorners(part, turning && turning.partId === part.id ? turning.place : part.place).map(px);
-          return <polygon key={part.id} className="ilp-chosen" data-testid={`drawing-selected-${part.id}`} points={corners.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ')} />;
+          return <polygon key={part.id} className={`ilp-chosen${part.locked ? ' ilp-locked' : ''}`} data-testid={`drawing-selected-${part.id}`} points={corners.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ')} />;
         })}
         {extras.box && <polygon className="ilp-chosen ilp-ghost" data-testid="drawing-resize-box" points={extras.box.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
         {extras.line && <line className="ilp-rubber" x1={px(extras.line[0])[0]} y1={px(extras.line[0])[1]} x2={px(extras.line[1])[0]} y2={px(extras.line[1])[1]} />}

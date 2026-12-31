@@ -14,7 +14,8 @@ import type { Illustration, IllustrationLook, IllustrationPart, LibraryRef } fro
 import { ILLUSTRATION_SCHEMA_VERSION, type SigCurveWorkspace, type WorkspaceAsset } from '../schema/types.js';
 import { withContentAssets } from './content-assets.js';
 import { partInkBox } from './part-geometry.js';
-import { addIllustration, findIllustration, illustrationOf, withIllustration } from './project.js';
+import { freeGroupId } from './groups.js';
+import { addIllustration, findIllustration, illustrationOf, withIllustration, withoutLoneGroups } from './project.js';
 import { sha256Hex } from './sha256.js';
 import { illustrationInState } from './states.js';
 
@@ -112,9 +113,10 @@ export function libraryItemFromParts(
     { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity },
   );
   const [dx, dy] = [LIBRARY_ITEM_MARGIN_MM - box.x0, LIBRARY_ITEM_MARGIN_MM - box.y0];
-  const parts = chosen.map((p): IllustrationPart => {
+  // a group of which one part is saved is no group in the item; nothing in an item is locked
+  const parts = withoutLoneGroups(chosen).map((p): IllustrationPart => {
     // a part placed from an item that stated terms of use keeps them; a plain "placed from" record is not carried on
-    const { libraryRef: from, ...rest } = withoutStrangers(p, ids);
+    const { libraryRef: from, locked: _locked, ...rest } = withoutStrangers(p, ids);
     const terms = from && (from.source || from.license || from.credit) ? { libraryRef: from } : {};
     return { ...rest, ...terms, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) } } as IllustrationPart;
   });
@@ -199,8 +201,12 @@ export function placeLibraryItem(
   const ref: LibraryRef = { id: item.id, name: item.name, ...(item.source ? { source: item.source } : {}), ...(item.license ? { license: item.license } : {}), ...(item.credit ? { credit: item.credit } : {}) };
   let next = d.nextPart;
   const ids = new Map(item.parts.map((p) => [p.id, `part-${next++}`]));
-  const parts = item.parts.map((p): IllustrationPart => {
-    let made: IllustrationPart = { ...p, id: ids.get(p.id)!, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) }, libraryRef: p.libraryRef ?? ref };
+  // the groups of the item are groups of their own in the drawing; nothing that is placed is locked
+  const groups = new Map<string, string>();
+  for (const p of item.parts) if (p.group && !groups.has(p.group)) groups.set(p.group, freeGroupId(d.parts, new Set(groups.values())));
+  const parts = withoutLoneGroups(item.parts).map((from): IllustrationPart => {
+    const { locked: _locked, group: itemGroup, ...p } = from;
+    let made: IllustrationPart = { ...(p as IllustrationPart), ...(itemGroup ? { group: groups.get(itemGroup)! } : {}), id: ids.get(p.id)!, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) }, libraryRef: p.libraryRef ?? ref };
     if (made.attach) made = { ...made, attach: { ...made.attach, to: ids.get(made.attach.to) ?? made.attach.to } };
     if (made.type === 'molecule' && made.params.placed) made = { ...made, params: { ...made.params, placed: { ...made.params.placed, on: ids.get(made.params.placed.on) ?? made.params.placed.on } } };
     return made;

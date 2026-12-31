@@ -16,6 +16,11 @@ import {
   MOST_BEND_DEG,
   sagOfBend,
   changeDrawnPart,
+  alignParts,
+  distributeParts,
+  groupUnits,
+  type AlignHow,
+  type DistributeHow,
   changeIllustration,
   combineTurns,
   copyState,
@@ -407,6 +412,58 @@ export function partsPageBox(parts: readonly IllustrationPart[]): PageBox | null
   const boxes = parts.map((p) => partPageBox(p));
   return { x0: Math.min(...boxes.map((b) => b.x0)), y0: Math.min(...boxes.map((b) => b.y0)), x1: Math.max(...boxes.map((b) => b.x1)), y1: Math.max(...boxes.map((b) => b.y1)) };
 }
+/** The parts of these that can be worked on by hand on the page: not the locked ones. */
+export function freeParts(d: Illustration | undefined, ids: readonly string[]): string[] {
+  return ids.filter((id) => d?.parts.find((p) => p.id === id)?.locked !== true);
+}
+
+const unitBoxes = (d: Illustration, units: readonly string[][]): PageBox[] => units.map((ids) => partsPageBox(d.parts.filter((p) => ids.includes(p.id)))!);
+/** Lines parts up as `alignParts` does, with the parts of a group kept together: a group is lined up as one. */
+export function alignUnits(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: AlignHow): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  if (!d) return ws;
+  const units = groupUnits(d, partIds);
+  if (units.every((u) => u.length === 1)) return alignParts(ws, illustrationId, partIds, how);
+  const boxes = unitBoxes(d, units);
+  const frame = units.length > 1 ? { x0: Math.min(...boxes.map((b) => b.x0)), y0: Math.min(...boxes.map((b) => b.y0)), x1: Math.max(...boxes.map((b) => b.x1)), y1: Math.max(...boxes.map((b) => b.y1)) } : { x0: 0, y0: 0, x1: d.widthMm, y1: d.heightMm };
+  let next = ws;
+  units.forEach((ids, i) => {
+    const b = boxes[i]!;
+    const dx = how === 'left' ? frame.x0 - b.x0 : how === 'right' ? frame.x1 - b.x1 : how === 'center' ? (frame.x0 + frame.x1 - b.x0 - b.x1) / 2 : 0;
+    const dy = how === 'top' ? frame.y0 - b.y0 : how === 'bottom' ? frame.y1 - b.y1 : how === 'middle' ? (frame.y0 + frame.y1 - b.y0 - b.y1) / 2 : 0;
+    if (Math.abs(dx) < 5e-4 && Math.abs(dy) < 5e-4) return;
+    next = moveParts(next, illustrationId, ids, round3(dx), round3(dy));
+  });
+  return next;
+}
+/** Spreads parts evenly as `distributeParts` does, with a group spread as one. Three or more parts or groups. */
+export function distributeUnits(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: DistributeHow): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  if (!d) return ws;
+  const units = groupUnits(d, partIds);
+  if (units.every((u) => u.length === 1)) return distributeParts(ws, illustrationId, partIds, how);
+  if (units.length < 3) return ws;
+  const [lo, hi] = how === 'across' ? (['x0', 'x1'] as const) : (['y0', 'y1'] as const);
+  const boxes = unitBoxes(d, units);
+  const inOrder = units.map((ids, i) => ({ ids, box: boxes[i]! })).sort((a, b) => a.box[lo] + a.box[hi] - (b.box[lo] + b.box[hi]));
+  const [first, last] = [inOrder[0]!.box, inOrder[inOrder.length - 1]!.box];
+  const taken = inOrder.reduce((sum, u) => sum + (u.box[hi] - u.box[lo]), 0);
+  const gap = (Math.max(last[hi], first[hi]) - first[lo] - taken) / (inOrder.length - 1);
+  let at = first[lo];
+  let next = ws;
+  for (const u of inOrder) {
+    const move = round3(at - u.box[lo]);
+    at += u.box[hi] - u.box[lo] + gap;
+    if (Math.abs(move) < 5e-4) continue;
+    next = how === 'across' ? moveParts(next, illustrationId, u.ids, move, 0) : moveParts(next, illustrationId, u.ids, 0, move);
+  }
+  return next;
+}
+/** How many parts or groups these are: a group counts once. */
+export function unitCount(d: Illustration | undefined, partIds: readonly string[]): number {
+  return d ? groupUnits(d, partIds).length : 0;
+}
+
 export const GROUP_HANDLES: readonly HandleId[] = CORNER_HANDLES;
 /** A corner of the box around several parts. */
 export function groupHandlePoint(box: PageBox, handle: HandleId): Point2 {

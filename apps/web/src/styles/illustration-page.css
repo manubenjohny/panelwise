@@ -1360,3 +1360,28 @@
   top: 0;
   right: -21px;
 }
+
+/* Groups and locks. A locked part that is chosen from the list has a quiet dashed box and nothing to take hold of. */
+.ilp-chosen.ilp-locked {
+  stroke: #64748b;
+  stroke-dasharray: 3 3;
+}
+.ilp-part-group {
+  flex: none;
+  align-self: center;
+  padding: 0 4px;
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--accent, #1d4ed8) 14%, transparent);
+  color: var(--accent, #1d4ed8);
+  font-size: 10px;
+  font-weight: 600;
+  line-height: 15px;
+}
+.ilp-lock {
+  opacity: 0.35;
+}
+.ilp-lock.on,
+.ilp-part:hover .ilp-lock,
+.ilp-lock:focus-visible {
+  opacity: 1;
+}

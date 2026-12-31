@@ -39,9 +39,18 @@ export interface ArrangeBarProps {
   onAlign: (how: AlignHow) => void;
   onDistribute: (how: DistributeHow) => void;
   onOrder: (to: OrderTo) => void;
+  /** Whether the selected parts can be made a group, and whether any of them is in one. */
+  canGroup: boolean;
+  canUngroup: boolean;
+  /** How many parts of the drawing are locked. */
+  locked: number;
+  onGroup: () => void;
+  onUngroup: () => void;
+  onLock: () => void;
+  onUnlockAll: () => void;
 }
 
-export function ArrangeBar({ count, onAlign, onDistribute, onOrder }: ArrangeBarProps) {
+export function ArrangeBar({ count, onAlign, onDistribute, onOrder, canGroup, canUngroup, locked, onGroup, onUngroup, onLock, onUnlockAll }: ArrangeBarProps) {
   const none = count === 0 ? ' Select a part first' : '';
   return (
     <span className="ilp-group ilp-arrange" role="group" aria-label="Arrange the selected parts" data-testid="drawing-arrange">
@@ -72,6 +81,34 @@ export function ArrangeBar({ count, onAlign, onDistribute, onOrder }: ArrangeBar
             <Icon>{o.icon}</Icon>
           </button>
         ))}
+      </span>
+      <span className="ilp-arrange-set" role="group" aria-label="Group and lock">
+        <button type="button" className="ilp-arrange-btn" aria-label="Group the selected parts (Ctrl+G)" title={canGroup ? 'Group: the selected parts are chosen, moved, resized and copied together (Ctrl+G)' : 'Group (Ctrl+G). Select two or more parts first'} disabled={!canGroup} data-testid="arrange-group" onClick={onGroup}>
+          <Icon>
+            <rect x="1.5" y="1.5" width="13" height="13" rx="1.2" strokeDasharray="2 1.7" />
+            {bar(4, 4, 4.5, 4.5)}
+            {bar(7.5, 7.5, 4.5, 4.5)}
+          </Icon>
+        </button>
+        <button type="button" className="ilp-arrange-btn" aria-label="Ungroup (Ctrl+Shift+G)" title={canUngroup ? 'Ungroup: every part of the group is on its own again (Ctrl+Shift+G)' : 'Ungroup (Ctrl+Shift+G). Select a group first'} disabled={!canUngroup} data-testid="arrange-ungroup" onClick={onUngroup}>
+          <Icon>
+            {bar(2, 2, 5, 5)}
+            {bar(9, 9, 5, 5)}
+            <path d="M9.5 2.5h4v4M6.5 13.5h-4v-4" />
+          </Icon>
+        </button>
+        <button type="button" className="ilp-arrange-btn" aria-label="Lock the selected parts (Ctrl+2)" title={count ? 'Lock: the selected parts stay where they are, and a click goes through them (Ctrl+2). Unlock them in the list of parts' : 'Lock (Ctrl+2). Select a part first'} disabled={count === 0} data-testid="arrange-lock" onClick={onLock}>
+          <Icon>
+            <rect x="3.5" y="7.5" width="9" height="6.5" rx="1.2" fill="currentColor" fillOpacity="0.28" />
+            <path d="M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2" />
+          </Icon>
+        </button>
+        <button type="button" className="ilp-arrange-btn" aria-label="Unlock every locked part (Ctrl+Alt+2)" title={locked ? `Unlock all: ${locked} locked part${locked === 1 ? '' : 's'} can be moved again (Ctrl+Alt+2)` : 'Unlock all (Ctrl+Alt+2). Nothing is locked'} disabled={locked === 0} data-testid="arrange-unlock-all" onClick={onUnlockAll}>
+          <Icon>
+            <rect x="3.5" y="7.5" width="9" height="6.5" rx="1.2" />
+            <path d="M5.5 7.5V5.3a2.5 2.5 0 0 1 4.6-1.3" />
+          </Icon>
+        </button>
       </span>
     </span>
   );

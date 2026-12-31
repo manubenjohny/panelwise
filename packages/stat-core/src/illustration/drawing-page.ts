@@ -25,6 +25,7 @@ import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, typ
 import { drawnFrom, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
 import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, partToPage, withPartPoints, type Point } from './part-geometry.js';
 import { partTextProblem, unsavableDrawing } from './checks.js';
+import { freeGroupId } from './groups.js';
 import { changeIllustration, changeMolecule, conformationModels, illustrationOf, isMolecule, moleculeStructure, partOf, withChangedPart, withIllustration } from './project.js';
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -211,7 +212,8 @@ export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId:
  * Copies of parts, a little to the right and down, on top, in the order of the drawing. The modifications of a
  * part are copied with it, each on the copy where it was on the part; one that was chosen together with its part
  * is therefore copied once, not twice. A copy stays attached where the part it was attached to is copied too (a
- * protein with its membrane, a label with its molecule); any other copy is not attached to anything.
+ * protein with its membrane, a label with its molecule); any other copy is not attached to anything. The copies of
+ * two or more parts of a group are a group of their own; no copy is locked.
  * `partIds`: the copies of the parts that were asked for, in the order of the drawing.
  */
 export function duplicateParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partIds: string[] } {
@@ -227,8 +229,13 @@ export function duplicateParts(ws: SigCurveWorkspace, illustrationId: string, pa
   let next = d.nextPart;
   const copyOf = new Map(originals.map((p) => [p.id, `part-${next++}`]));
   const kept = (a: PartAttachment | undefined): PartAttachment | undefined => (a && copyOf.has(a.to) ? { ...a, to: copyOf.get(a.to)! } : undefined);
+  const groupOfCopies = new Map<string, string>();
+  for (const p of originals) {
+    if (!p.group || groupOfCopies.has(p.group) || originals.filter((o) => o.group === p.group).length < 2) continue;
+    groupOfCopies.set(p.group, freeGroupId(d.parts, new Set(groupOfCopies.values())));
+  }
   const copies = originals.map((p): IllustrationPart => {
-    const { attach: _attach, attachEnd: _attachEnd, ...copy } = JSON.parse(JSON.stringify(p)) as IllustrationPart & { attachEnd?: PartAttachment };
+    const { attach: _attach, attachEnd: _attachEnd, group: _group, locked: _locked, ...copy } = JSON.parse(JSON.stringify(p)) as IllustrationPart & { attachEnd?: PartAttachment };
     const [attach, attachEnd] = [kept(p.attach), kept((p as { attachEnd?: PartAttachment }).attachEnd)];
     // a modification that came with its part keeps its name, as the part's other settings do
     const name = p.type === 'ptm' && attach ? p.name : `${p.name} copy`;
@@ -239,6 +246,7 @@ export function duplicateParts(ws: SigCurveWorkspace, illustrationId: string, pa
       place: { ...copy.place, xMm: round3(p.place.xMm + by[0]), yMm: round3(p.place.yMm + by[1]) },
       ...(attach ? { attach } : {}),
       ...(attachEnd ? { attachEnd } : {}),
+      ...(p.group && groupOfCopies.has(p.group) ? { group: groupOfCopies.get(p.group)! } : {}),
     } as IllustrationPart;
   });
   return { workspace: withIllustration(ws, { ...d, nextPart: next, parts: [...d.parts, ...copies] }), partIds: chosen.map((p) => copyOf.get(p.id)!) };

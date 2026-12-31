@@ -174,6 +174,8 @@ const base = {
   name: z.string(),
   place: PartPlaceSchema,
   hidden: z.boolean().optional(),
+  group: Id.max(40).optional(),
+  locked: z.boolean().optional(),
   style: z
     .object({
       opacity: Num.min(0).max(1).optional(),

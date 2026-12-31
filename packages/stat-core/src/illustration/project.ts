@@ -159,6 +159,17 @@ export function changePart(ws: SigCurveWorkspace, illustrationId: string, partId
   return withChangedPart(ws, illustrationId, { ...partOf(ws, illustrationId, partId), ...change } as IllustrationPart);
 }
 
+/** A group that is left with one part is no group any more. */
+export function withoutLoneGroups(parts: readonly IllustrationPart[]): IllustrationPart[] {
+  const count = new Map<string, number>();
+  for (const p of parts) if (p.group) count.set(p.group, (count.get(p.group) ?? 0) + 1);
+  return parts.map((p): IllustrationPart => {
+    if (!p.group || (count.get(p.group) ?? 0) > 1) return p;
+    const { group: _group, ...rest } = p;
+    return rest as IllustrationPart;
+  });
+}
+
 /** Takes a part and the files only it used out. Its number is not given again; parts attached to it stay where they are. */
 export function removePart(ws: SigCurveWorkspace, illustrationId: string, partId: string): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
@@ -167,7 +178,7 @@ export function removePart(ws: SigCurveWorkspace, illustrationId: string, partId
   const gone = new Set([partId, ...d.parts.filter((p) => p.type === 'ptm' && p.attach?.to === partId).map((p) => p.id)]);
   const next: Illustration = {
     ...d,
-    parts: d.parts.filter((p) => !gone.has(p.id)).map((p) => withoutHost(p, partId)),
+    parts: withoutLoneGroups(d.parts.filter((p) => !gone.has(p.id)).map((p) => withoutHost(p, partId))),
     ...(d.states ? { states: d.states.map((s) => ({ ...s, overrides: s.overrides.filter((o) => !gone.has(o.partId)) })) } : {}),
   };
   return withoutUnusedAssets(withIllustration(ws, next), assetIdsOf(d, part));

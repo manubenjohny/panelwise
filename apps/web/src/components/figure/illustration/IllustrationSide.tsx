@@ -11,7 +11,6 @@ import { ArtworkFields, OriginNote } from './ArtworkSection';
 import { useRef, useState } from 'react';
 import {
   addMoleculeSite,
-  alignParts,
   canCombine,
   combineShapes,
   COMBINE_NAMES,
@@ -53,7 +52,8 @@ import {
   LABEL_SIZE_PT,
   MEMBRANE_COLOR,
   orderPart,
-  distributeParts,
+  groupsOf,
+  lockParts,
   parseResidueList,
   removeMoleculeSite,
   SHAPE_FILL,
@@ -95,6 +95,10 @@ import {
   fittedOnPage,
   MOST_BEND_DEG,
   withBend,
+  alignUnits,
+  distributeUnits,
+  freeParts,
+  unitCount,
 } from '../../../store/illustrationPage';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { StepIcon } from './icons';
@@ -187,19 +191,19 @@ export function IllustrationSide(props: IllustrationSideProps) {
           <div className="ilp-note">Align</div>
           <div className="ilp-buttons ilp-buttons-3">
             {ALIGN.map((a) => (
-              <button key={a.how} type="button" className="sc-btn sc-btn-sm" title={a.title} data-testid={`drawing-align-${a.how}`} onClick={() => apply((ws) => alignParts(ws, illustration.id, chosen.map((p) => p.id), a.how), `Aligned ${chosen.length} parts`)}>
+              <button key={a.how} type="button" className="sc-btn sc-btn-sm" title={a.title} data-testid={`drawing-align-${a.how}`} onClick={() => apply((ws) => alignUnits(ws, illustration.id, freeParts(illustration, chosen.map((p) => p.id)), a.how), `Aligned ${chosen.length} parts`)}>
                 {a.label}
               </button>
             ))}
           </div>
-          {chosen.length > 2 && (
+          {unitCount(illustration, freeParts(illustration, chosen.map((p) => p.id))) > 2 && (
             <>
               <div className="ilp-note">Spread evenly</div>
               <div className="ilp-buttons">
-                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-across" title="Equal gaps between the parts, across the page. The two at the ends stay" onClick={() => apply((ws) => distributeParts(ws, illustration.id, chosen.map((p) => p.id), 'across'), `Spread ${chosen.length} parts evenly across`)}>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-across" title="Equal gaps between the parts, across the page. The two at the ends stay" onClick={() => apply((ws) => distributeUnits(ws, illustration.id, freeParts(illustration, chosen.map((p) => p.id)), 'across'), `Spread ${chosen.length} parts evenly across`)}>
                   Across
                 </button>
-                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-down" title="Equal gaps between the parts, down the page. The two at the ends stay" onClick={() => apply((ws) => distributeParts(ws, illustration.id, chosen.map((p) => p.id), 'down'), `Spread ${chosen.length} parts evenly down`)}>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-down" title="Equal gaps between the parts, down the page. The two at the ends stay" onClick={() => apply((ws) => distributeUnits(ws, illustration.id, freeParts(illustration, chosen.map((p) => p.id)), 'down'), `Spread ${chosen.length} parts evenly down`)}>
                   Down
                 </button>
               </div>
@@ -1258,6 +1262,8 @@ function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<I
   // what is hidden while a state is shown is hidden in that state
   const here = inState ? '. In this state only' : '';
   const parts = [...illustration.parts].reverse();
+  const groups = groupsOf(illustration);
+  const groupOf = new Map(groups.map((g) => [g.id, g]));
   return (
     <Section title="Parts" testId="drawing-parts">
       <div className="ilp-note">{parts.length ? 'From front to back' : 'No parts yet.'}</div>
@@ -1278,8 +1284,27 @@ function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<I
                 title="Select. With Shift: add to the selection, or take out of it"
                 onClick={(e) => onSelect(e.shiftKey ? (on ? selection.filter((s) => s !== p.id) : [...selection, p.id]) : [p.id])}
               >
+                {p.group && groupOf.has(p.group) && (
+                  <span className="ilp-part-group" data-testid={`drawing-group-of-${p.id}`} title={`In group ${groupOf.get(p.group)!.number}, with ${groupOf.get(p.group)!.partIds.length - 1} other part${groupOf.get(p.group)!.partIds.length === 2 ? '' : 's'}. A click on the page selects the whole group; a click here, this part alone`}>
+                    G{groupOf.get(p.group)!.number}
+                  </span>
+                )}
                 <span className="ilp-part-title">{p.name}</span>
                 {kindName(p) !== p.name && <span className="ilp-part-kind">{kindName(p)}</span>}
+              </button>
+              <button
+                type="button"
+                className={`sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon ilp-lock${p.locked ? ' on' : ''}`}
+                data-testid={`drawing-lock-${p.id}`}
+                aria-pressed={p.locked === true}
+                aria-label={p.locked ? `Unlock ${p.name}` : `Lock ${p.name}`}
+                title={p.locked ? 'Locked: it stays where it is, and a click on the page goes through it. Click to unlock' : 'Lock where it is'}
+                onClick={() => apply((ws) => lockParts(ws, id, [p.id], p.locked !== true), p.locked ? `Unlocked ${p.name}` : `Locked ${p.name}`)}
+              >
+                <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3.5" y="7.5" width="9" height="6.5" rx="1.2" fill={p.locked ? 'currentColor' : 'none'} fillOpacity="0.3" />
+                  <path d={p.locked ? 'M5.5 7.5V5.3a2.5 2.5 0 0 1 5 0v2.2' : 'M5.5 7.5V5.3a2.5 2.5 0 0 1 4.6-1.3'} />
+                </svg>
               </button>
               <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden && !withHost} disabled={withHost} aria-label={withHost ? `${p.name} is hidden with ${host?.name}` : p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={withHost ? `Hidden with ${host?.name}. Show ${host?.name} to see it again` : `${p.hidden ? 'Show' : hasMarks ? 'Hide, with its modifications' : 'Hide'}${here}`} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
                 <Icon name={p.hidden || withHost ? 'eye-off' : 'eye'} size={14} />

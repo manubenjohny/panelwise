@@ -21,6 +21,11 @@ import {
   copyState,
   defaultPart,
   duplicateParts,
+  groupMembers,
+  groupParts,
+  ungroupParts,
+  lockParts,
+  unlockAllParts,
   changePart,
   clearStateOverride,
   editInState,
@@ -29,8 +34,6 @@ import {
   keepPictureOnly,
   moleculeStructure,
   orderPart,
-  alignParts,
-  distributeParts,
   type AlignHow,
   type DistributeHow,
   partAt,
@@ -136,6 +139,10 @@ import {
   type PieceRef,
   type Corners,
   type Point2,
+  alignUnits,
+  distributeUnits,
+  freeParts,
+  unitCount,
 } from '../../store/illustrationPage';
 import '../../styles/illustration-page.css';
 
@@ -597,7 +604,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const g = d.drag;
     if (!d.moved && g.kind !== 'draw') {
       // a click on one of several selected parts leaves that one selected
-      if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) select([g.hit]);
+      if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) {
+        const whole = drawing();
+        select(whole ? freeParts(whole, groupMembers(whole, g.hit)) : [g.hit]);
+      }
       // a click on a topology diagram chooses the helix, loop or tail under it
       const hit = g.kind === 'move' && !d.shift ? partIn(drawing(), g.hit) : undefined;
       if (hit?.type === 'topology' && live.current.selection.length === 1) {
@@ -683,15 +693,18 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       if (ref) begin({ kind: 'piece', partId: host.id, ref }, e, at);
       return;
     }
-    const hit = partAt(L.ws, ill, at, reachMm());
+    // a click goes through a locked part; a part of a group stands for its whole group, with Ctrl for itself
+    const hit = partAt(L.ws, ill, at, reachMm(), false);
+    const alone = e.ctrlKey || e.metaKey;
+    const picked = hit ? (alone ? [hit] : freeParts(ill, groupMembers(ill, hit))) : [];
     if (e.shiftKey) {
-      if (hit) select(L.selection.includes(hit) ? L.selection.filter((s) => s !== hit) : [...L.selection, hit]);
+      if (hit) select(picked.every((id) => L.selection.includes(id)) ? L.selection.filter((s) => !picked.includes(s)) : [...L.selection, ...picked.filter((id) => !L.selection.includes(id))]);
       return;
     }
     if (!hit) return select([]);
-    const wasChosen = L.selection.includes(hit);
-    if (!wasChosen) select([hit]);
-    begin({ kind: 'move', ids: wasChosen ? L.selection : [hit], hit, wasChosen }, e, at);
+    const wasChosen = !alone && L.selection.includes(hit);
+    if (!wasChosen) select(picked);
+    begin({ kind: 'move', ids: wasChosen ? freeParts(ill, L.selection) : picked, hit, wasChosen }, e, at);
   };
   const onCanvasMove = (e: ReactPointerEvent) => {
     const d = dragRef.current;
@@ -730,7 +743,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       return;
     }
     if (grab.kind === 'group-resize') {
-      if (L.selection.length > 1) begin({ kind: 'group-resize', ids: [...L.selection], handle: grab.handle }, e, pageAt(e));
+      const ids = freeParts(drawing(), L.selection);
+      if (ids.length > 1) begin({ kind: 'group-resize', ids, handle: grab.handle }, e, pageAt(e));
       return;
     }
     const part = L.selection.length === 1 ? partIn(drawing(), L.selection[0]) : undefined;
@@ -752,7 +766,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const ill = drawing();
     if (!ill || L.tool !== 'select' || L.pointing) return;
     const at = pageAt(e);
-    const hit = partAt(L.ws, ill, at, reachMm());
+    const hit = partAt(L.ws, ill, at, reachMm(), false);
     const part = hit ? partIn(ill, hit) : undefined;
     if (!part) return;
     if (part.type === 'molecule') {
@@ -777,8 +791,35 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     return ill ? ill.parts.filter((p) => live.current.selection.includes(p.id)).map((p) => p.id) : [];
   };
   const called = (ids: readonly string[]): string => (ids.length === 1 ? (partIn(drawing(), ids[0])?.name ?? 'a part') : `${ids.length} parts`);
-  const removeChosen = () => {
+  /** The selected parts that can be moved, resized and deleted: a locked part stays, and the user is told when nothing else is selected. */
+  const freeIds = (): string[] => {
     const ids = chosenIds();
+    const free = freeParts(drawing(), ids);
+    if (ids.length && !free.length) notify(`${ids.length === 1 ? `${called(ids)} is` : 'These parts are'} locked. Unlock with the lock beside the name in the list of parts.`);
+    return free;
+  };
+  const groupChosen = () => {
+    const ids = chosenIds();
+    if (ids.length < 2) return;
+    apply((w) => groupParts(w, illustrationId, ids).workspace, `Grouped ${ids.length} parts`);
+  };
+  const ungroupChosen = () => {
+    const ids = chosenIds();
+    if (!ids.some((id) => partIn(drawing(), id)?.group)) return;
+    apply((w) => ungroupParts(w, illustrationId, ids), 'Ungrouped');
+  };
+  const lockChosen = () => {
+    const ids = chosenIds().filter((id) => partIn(drawing(), id)?.locked !== true);
+    if (!ids.length) return;
+    // what is locked is let go of: it is chosen again from the list of parts
+    if (apply((w) => lockParts(w, illustrationId, ids, true), `Locked ${called(ids)}`)) select([]);
+  };
+  const unlockAll = () => {
+    if (!drawing()?.parts.some((p) => p.locked)) return;
+    apply((w) => unlockAllParts(w, illustrationId), 'Unlocked every part');
+  };
+  const removeChosen = () => {
+    const ids = freeIds();
     if (!ids.length) return;
     const done = apply((w) => ids.reduce((next, id) => (partIn(findIllustration(next, illustrationId), id) ? removePart(next, illustrationId, id) : next), w), `Deleted ${called(ids)}`);
     if (done) select([]);
@@ -803,17 +844,19 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     apply((w) => inTurn.reduce((next, id) => orderPart(next, illustrationId, id, to), w), `Moved ${called(ids)} ${to === 'front' ? 'to the front' : to === 'back' ? 'to the back' : to}`);
   };
   const alignChosen = (how: AlignHow) => {
-    const ids = chosenIds();
+    const ids = freeIds();
     if (!ids.length) return;
-    apply((w) => alignParts(w, illustrationId, ids, how), ids.length === 1 ? `Aligned ${called(ids)} on the page: ${how}` : `Aligned ${called(ids)}: ${how}`);
+    // one part, or one group: on the page
+    const onPage = unitCount(drawing(), ids) === 1;
+    apply((w) => alignUnits(w, illustrationId, ids, how), onPage ? `Aligned ${called(ids)} on the page: ${how}` : `Aligned ${called(ids)}: ${how}`);
   };
   const distributeChosen = (how: DistributeHow) => {
-    const ids = chosenIds();
-    if (ids.length < 3) return;
-    apply((w) => distributeParts(w, illustrationId, ids, how), `Spread ${called(ids)} evenly ${how}`);
+    const ids = freeIds();
+    if (unitCount(drawing(), ids) < 3) return;
+    apply((w) => distributeUnits(w, illustrationId, ids, how), `Spread ${called(ids)} evenly ${how}`);
   };
   const nudge = (dx: number, dy: number) => {
-    const ids = chosenIds();
+    const ids = freeIds();
     if (ids.length) apply((w) => moveParts(w, illustrationId, ids, dx, dy), `Moved ${called(ids)}`);
   };
   /** The chosen piece of the molecule whose pieces are moved, pushed across the page. */
@@ -852,9 +895,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (mod && key === 'd') duplicateChosen();
     else if (mod && key === ']') orderChosen(e.shiftKey ? 'front' : 'forward');
     else if (mod && key === '[') orderChosen(e.shiftKey ? 'back' : 'backward');
+    else if (mod && key === 'g') (e.shiftKey ? ungroupChosen : groupChosen)();
+    else if (mod && key === '2') (e.altKey ? unlockAll : lockChosen)();
     else if (mod && key === 'a') {
       const all = drawing();
-      select(all?.parts.filter((p) => !partHidden(all, p)).map((p) => p.id) ?? []);
+      select(all?.parts.filter((p) => !partHidden(all, p) && !p.locked).map((p) => p.id) ?? []);
     }
     else if (mod || e.altKey) mine = false;
     else if (key === 'Delete' || key === 'Backspace') {
@@ -1215,7 +1260,19 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             Apply
           </button>
         </span>
-        <ArrangeBar count={chosen.length} onAlign={alignChosen} onDistribute={distributeChosen} onOrder={orderChosen} />
+        <ArrangeBar
+          count={unitCount(illustration, freeParts(illustration, chosen))}
+          onAlign={alignChosen}
+          onDistribute={distributeChosen}
+          onOrder={orderChosen}
+          canGroup={chosen.length > 1}
+          canUngroup={chosen.some((id) => illustration?.parts.find((p) => p.id === id)?.group !== undefined)}
+          locked={illustration?.parts.filter((p) => p.locked).length ?? 0}
+          onGroup={groupChosen}
+          onUngroup={ungroupChosen}
+          onLock={lockChosen}
+          onUnlockAll={unlockAll}
+        />
       </header>
       <StatesBar
         illustration={stored}
