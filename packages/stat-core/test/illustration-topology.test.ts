@@ -29,6 +29,8 @@ import {
   topologyFromUniProt,
   topologyLinkSize,
   topologyNumbers,
+  topologyPatch,
+  topologyWithNumbers,
   topologyPieceAt,
   topologyResiduePlace,
   uniProtSites,
@@ -154,7 +156,7 @@ describe('the topology part, set up with numbers', () => {
     expect(layout.links.find((l) => l.kind === 'ctail')!.side).toBe('inside');
     const over = layoutTopology({ ...params, outsideDown: true });
     expect(over.links.find((l) => l.kind === 'ntail')!.curve[3][1]).toBeGreaterThan(0);
-    expect(topologyNumbers(params)).toEqual({ repeats: 1, helices: 7 });
+    expect(topologyNumbers(params)).toEqual({ repeats: 1, helices: 7, poreAfter: 0, chargedHelix: 0 });
   });
 
   it('is drawn, saved and read back as a part of a drawing', () => {
@@ -211,6 +213,28 @@ describe('the topology part, set up with numbers', () => {
     expect(more.id).toBe('h7');
     expect(layoutTopology(more.params).links.find((l) => l.kind === 'ctail')!.side).toBe('outside');
     expect(removeTopologyElement(more.params, 'h7').elements).toHaveLength(params.elements.length);
+  });
+
+  it('takes other numbers and keeps what was set on the pieces that stay', () => {
+    let params = topologyFromNumbers({ repeats: 1, helices: 6, poreAfter: 5, chargedHelix: 4 });
+    expect(topologyNumbers(params)).toEqual({ repeats: 1, helices: 6, poreAfter: 5, chargedHelix: 4 });
+    params = changeTopologyElement(params, 'h2', { color: '#aa3344', name: 'A' });
+    params = changeTopologyLink(params, 'h2', { sizeMm: 8 });
+    params = addTopologyMarker(params, { kind: 'helix', id: 'h2', share: 0.5 }, { label: 'here' }).params;
+    params = addTopologyMarker(params, { kind: 'helix', id: 'h6', share: 0.5 }, { label: 'gone' }).params;
+    const four = topologyWithNumbers({ ...params, color: '#123456' }, { repeats: 4 });
+    expect(topologyNumbers(four)).toEqual({ repeats: 4, helices: 6, poreAfter: 5, chargedHelix: 4 });
+    expect(four.elements.find((e) => e.id === 'h2')).toMatchObject({ color: '#aa3344', name: 'A', after: { sizeMm: 8 }, repeat: 1 });
+    expect(four.color).toBe('#123456');
+    // four repeats of six are drawn closer
+    expect(four.helixWidthMm).toBeLessThan(params.helixWidthMm);
+    const fewer = topologyWithNumbers(params, { helices: 4, poreAfter: 0, chargedHelix: 0 });
+    expect(fewer.elements.map((e) => e.id)).toEqual(['h1', 'h2', 'h3', 'h4']);
+    expect(fewer.elements[3]).not.toHaveProperty('marks');
+    expect(fewer.markers!.map((m) => m.label)).toEqual(['here']);
+    // as a change for a part, what is gone is named as gone
+    expect(topologyPatch(removeTopologyMarker(fewer, 'm1'))).toMatchObject({ markers: undefined, elements: fewer.elements });
+    expect('markers' in topologyPatch(fewer)).toBe(true);
   });
 
   it('carries markers with labels, which go with their piece', () => {
@@ -318,5 +342,10 @@ describe('a topology read from a UniProt entry', () => {
     const drawing = ws.illustrations![0]!;
     expect(describeDrawnParts(drawing)).toBe('Drawn in Panelwise: 1 topology diagram. Topology of Made-up channel subunit read from UniProt entry X0MADE1, MADE_UPONE (file made-up.txt; Distributed under the Creative Commons Attribution (CC BY 4.0) License): a schematic, lengths not to scale.');
     expect(topologyCredit(drawing)).toBe('Topology after UniProt X0MADE1 (MADE_UPONE).');
+    // a helix added by hand: the Source part says that the pieces are no longer as read
+    const more = addTopologyElement(params, 'p8', 'helix').params;
+    expect(more.source!.edited).toBe(true);
+    expect(describeDrawnParts(withTopology(more).ws.illustrations![0]!)).toContain('(file made-up.txt; Distributed under the Creative Commons Attribution (CC BY 4.0) License), pieces added or taken away by hand since: a schematic');
+    expect(changeTopologyElement(params, 'h1', { color: '#aa3344' }).source).not.toHaveProperty('edited');
   });
 });

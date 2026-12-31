@@ -295,6 +295,7 @@ const TopologyPartSchema = z.object({
         length: z.number().int().positive().optional(),
         fileName: z.string(),
         license: z.string().optional(),
+        edited: z.boolean().optional(),
       })
       .optional(),
   }),

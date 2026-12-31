@@ -526,6 +526,8 @@ export interface TopologySource {
   fileName: string;
   /** The license line the file itself carries. */
   license?: string;
+  /** Helices or pore loops were added or taken away by hand since it was read. */
+  edited?: boolean;
 }
 export interface TopologyParams {
   /** The side the chain begins on. */

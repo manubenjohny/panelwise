@@ -218,7 +218,7 @@ export function describeDrawnParts(illustration: Illustration, stateId?: string)
     const n = shown.reduce((sum, s) => sum + (s.part.type !== type ? 0 : s.part.type === 'ion' ? Math.max(1, Math.floor(s.part.params.count ?? 1)) : 1), 0);
     return n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [];
   });
-  const read = topologySources(illustration, stateId).map((s) => `Topology of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''}): a schematic, lengths not to scale.`);
+  const read = topologySources(illustration, stateId).map((s) => `Topology of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', pieces added or taken away by hand since' : ''}: a schematic, lengths not to scale.`);
   return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read].filter(Boolean).join(' ');
 }
 

@@ -348,6 +348,8 @@ export function topologyLinkSize(params: TopologyParams, id: string): number {
   if (!l) return 0;
   return round3(l.kind === 'loop' ? Math.abs(l.apex[1] - l.curve[0][1]) : Math.abs(l.curve[3][1] - l.curve[0][1]));
 }
+/** The pieces no longer are what the entry says: the Source part then says so. */
+const byHand = (params: TopologyParams): TopologyParams => (params.source && !params.source.edited ? { ...params, source: { ...params.source, edited: true } } : params);
 const nextId = (prefix: string, ids: readonly string[]): string => `${prefix}${1 + Math.max(0, ...ids.map((id) => (id.startsWith(prefix) ? Number(id.slice(prefix.length)) || 0 : 0)))}`;
 /** A new helix or pore loop after an element (or first, with `afterId` 'n'). It joins the repeat of its neighbor. */
 export function addTopologyElement(params: TopologyParams, afterId: string, kind: 'helix' | 'pore'): { params: TopologyParams; id: string } {
@@ -355,14 +357,14 @@ export function addTopologyElement(params: TopologyParams, afterId: string, kind
   const neighbor = params.elements[Math.max(0, at)];
   const id = nextId(kind === 'helix' ? 'h' : 'p', params.elements.map((e) => e.id));
   const made: TopologyElement = { id, kind, ...(neighbor?.repeat !== undefined ? { repeat: neighbor.repeat } : {}) };
-  return { params: { ...params, elements: [...params.elements.slice(0, at + 1), made, ...params.elements.slice(at + 1)] }, id };
+  return { params: byHand({ ...params, elements: [...params.elements.slice(0, at + 1), made, ...params.elements.slice(at + 1)] }), id };
 }
 /** Takes an element away, with the markers on it and on the loop after it. The last one stays. */
 export function removeTopologyElement(params: TopologyParams, id: string): TopologyParams {
   if (params.elements.length < 2 || !params.elements.some((e) => e.id === id)) return params;
   const markers = params.markers?.filter((m) => m.at !== id);
   const { markers: _old, ...rest } = params;
-  return { ...rest, elements: params.elements.filter((e) => e.id !== id), ...(markers?.length ? { markers } : {}) };
+  return byHand({ ...rest, elements: params.elements.filter((e) => e.id !== id), ...(markers?.length ? { markers } : {}) });
 }
 /** A marker at a place of the chain (what `topologyPieceAt` found), for a mutation or a site. */
 export function addTopologyMarker(params: TopologyParams, at: Pick<TopologyHit, 'kind' | 'id' | 'share'>, marker: Partial<Pick<TopologyMarker, 'mark' | 'color' | 'label' | 'residue'>> = {}): { params: TopologyParams; id: string } {
@@ -379,7 +381,44 @@ export function removeTopologyMarker(params: TopologyParams, id: string): Topolo
   return markers.length ? { ...rest, markers } : rest;
 }
 /** The numbers a diagram was set up with, as far as they can be read back from it: for the fields of a screen. */
-export function topologyNumbers(params: TopologyParams): { repeats: number; helices: number } {
+export function topologyNumbers(params: TopologyParams): Required<Pick<TopologyNumbers, 'repeats' | 'helices' | 'poreAfter' | 'chargedHelix'>> {
   const repeats = new Set(params.elements.map((e) => e.repeat ?? 1)).size;
-  return { repeats, helices: Math.round(params.elements.filter((e) => e.kind === 'helix').length / Math.max(1, repeats)) };
+  const first = params.elements.filter((e) => (e.repeat ?? 1) === (params.elements[0]?.repeat ?? 1));
+  const helices = first.filter((e) => e.kind === 'helix');
+  const pore = first.findIndex((e) => e.kind === 'pore');
+  return {
+    repeats,
+    helices: Math.round(params.elements.filter((e) => e.kind === 'helix').length / Math.max(1, repeats)),
+    poreAfter: pore < 0 ? 0 : first.slice(0, pore).filter((e) => e.kind === 'helix').length,
+    chargedHelix: helices.findIndex((e) => e.marks !== undefined) + 1,
+  };
+}
+/**
+ * The same diagram with other numbers: more or fewer repeats or helices, the pore loop or the charges somewhere
+ * else. Sizes, colors, names and the membrane stay; so does what was set on a piece that is still there, and the
+ * markers on such pieces.
+ */
+export function topologyWithNumbers(params: TopologyParams, numbers: Partial<TopologyNumbers>): TopologyParams {
+  const now = topologyNumbers(params);
+  const fresh = topologyFromNumbers({ ...now, start: params.start, ...numbers });
+  const old = new Map(params.elements.map((e) => [e.id, e]));
+  const elements = fresh.elements.map((e): TopologyElement => {
+    const was = old.get(e.id);
+    if (!was || was.kind !== e.kind) return e;
+    // what the numbers decide (repeat, charges) comes from them; the rest is kept
+    const { marks: _marks, repeat: _repeat, residues: _residues, ...kept } = was;
+    return { ...kept, ...(e.repeat !== undefined ? { repeat: e.repeat } : {}), ...(e.marks ? { marks: e.marks } : {}) };
+  });
+  const ids = new Set(elements.map((e) => e.id));
+  const markers = params.markers?.filter((m) => m.at === 'n' || ids.has(m.at));
+  const { markers: _old, ...rest } = params;
+  const many = elements.filter((e) => e.kind === 'helix').length > 14;
+  const wasMany = params.elements.filter((e) => e.kind === 'helix').length > 14;
+  // the sizes follow only when the diagram crosses the line between few and many helices
+  const sizes = many !== wasMany ? { helixWidthMm: fresh.helixWidthMm, gapMm: fresh.gapMm, repeatGapMm: fresh.repeatGapMm } : {};
+  return byHand({ ...rest, ...sizes, start: fresh.start, elements, ...(markers?.length ? { markers } : {}) });
+}
+/** The settings as a change for `changeDrawnPart`, which keeps what a change does not name: what these settings do not have is taken away. */
+export function topologyPatch(params: TopologyParams): Record<string, unknown> {
+  return { nTail: undefined, outsideDown: undefined, membrane: undefined, color: undefined, loopColor: undefined, names: undefined, markers: undefined, source: undefined, ...params };
 }
