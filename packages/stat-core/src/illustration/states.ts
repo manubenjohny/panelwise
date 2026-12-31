@@ -244,9 +244,12 @@ type PageMove = { shift: [number, number] } | { factor: number };
 function pageMove(before: Illustration, after: Illustration): PageMove | undefined {
   if (before.widthMm === after.widthMm && before.heightMm === after.heightMm) return undefined;
   const then = new Map(before.parts.map((p) => [p.id, p]));
+  // What rides on another part is where that part brings it, and a mark that keeps its own size stands a little
+  // off the scaled place: the page is read from the parts that stand on their own.
+  const rides = (p: IllustrationPart): boolean => Boolean(p.attach) || (p.type === 'arrow' && Boolean(p.attachEnd));
   const pairs = after.parts.flatMap((p) => {
     const was = then.get(p.id);
-    return was ? [[was.place, p.place] as const] : [];
+    return was && !rides(p) && !rides(was) ? [[was.place, p.place] as const] : [];
   });
   if (!pairs.length) return undefined;
   const factor = after.widthMm / before.widthMm;

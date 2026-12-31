@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   addDrawnPart,
   addIllustration,
+  addPtm,
   addState,
   changeDrawnPart,
   changeIllustration,
@@ -161,6 +162,28 @@ describe('a state with a part of its own', () => {
       expect(shownIn(twice, open, 'part-1').place).toEqual({ xMm: 80, yMm: 40 });
       expect(stateOwn(drawing(twice), open, 'part-2')).toEqual([]);
     }
+  });
+
+  it('scales what the states hold also when a mark that keeps its own size rides on a part', () => {
+    const { ws, open, shut } = scene();
+    // a phosphate on the box: it stands on the edge and keeps its size, so it is never exactly at the scaled place
+    let next = addPtm(ws, ID, 'part-1', 'phosphate').workspace;
+    next = editInState(next, ID, open, moveTo('part-1', 40, 20), { own: true });
+    next = editInState(next, ID, shut, widened('part-2', 10), { own: true });
+    const half = editInState(next, ID, undefined, (w) => scaleIllustration(w, ID, 0.5));
+    expect(drawing(half).widthMm).toBe(50);
+    expect(part(drawing(half), 'part-1').place).toEqual({ xMm: 15, yMm: 15 });
+    // the place and the size the states hold went along
+    expect(shownIn(half, open, 'part-1').place).toEqual({ xMm: 20, yMm: 10 });
+    expect(((shownIn(half, shut, 'part-2') as ShapePart).params as { widthMm: number }).widthMm).toBeCloseTo(5, 6);
+    // and the mark is still on its box in each state
+    const mark = drawing(half).parts.find((p) => p.type === 'ptm')!;
+    const off = (stateId: string | undefined): number => {
+      const [m, host] = [shownIn(half, stateId, mark.id), shownIn(half, stateId, 'part-1')];
+      return Math.hypot(m.place.xMm - host.place.xMm, m.place.yMm - host.place.yMm);
+    };
+    expect(off(open)).toBeCloseTo(off(undefined), 2);
+    expect(off(undefined)).toBeLessThan(12);
   });
 
   it('is saved and read back, and settings of another kind of part are refused', () => {

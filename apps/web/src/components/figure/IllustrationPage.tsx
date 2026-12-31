@@ -122,6 +122,8 @@ import {
   round3,
   snapForEnd,
   pageGrownForChanges,
+  placedOnPage,
+  sceneOnPage,
   snapForPart,
   seatedWhereItLies,
   freePlaceNear,
@@ -1108,18 +1110,28 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const placeItemHere = (file: LibraryItemFile, starter?: { id: string; scene: boolean }) => {
     setLibrary(false);
     let made: string[] = [];
+    let fitted = false;
     const done = apply((w) => {
-      // a ready scene onto a drawing that holds no parts yet comes whole, with its page and its states
-      if (starter?.scene && findIllustration(w, illustrationId)?.parts.length === 0) return startFromStarterScene(w, starter.id, illustrationId).workspace;
+      const was = findIllustration(w, illustrationId);
+      // A ready scene onto a drawing that holds no parts yet comes whole, with its states. The page stays as it
+      // is, and the figure with it: a scene whose own page is larger is made smaller to fit.
+      if (starter?.scene && was?.parts.length === 0) {
+        const begun = startFromStarterScene(w, starter.id, illustrationId).workspace;
+        const scene = findIllustration(begun, illustrationId)!;
+        fitted = scene.widthMm > was.widthMm + 1e-6 || scene.heightMm > was.heightMm + 1e-6;
+        return sceneOnPage(begun, illustrationId, was.widthMm, was.heightMm);
+      }
       const placed = placeLibraryItem(w, illustrationId, file.item, file.assets);
       made = placed.partIds;
-      const d = findIllustration(placed.workspace, illustrationId)!;
-      // an item larger than the page takes the page along
-      return file.item.widthMm > d.widthMm || file.item.heightMm > d.heightMm ? fitPageToParts(placed.workspace, illustrationId, 2) : placed.workspace;
+      // an item larger than the page is made to fit on it: the page stays as it is
+      const onPage = placedOnPage(placed.workspace, illustrationId, made);
+      fitted = onPage !== placed.workspace;
+      return onPage;
     }, `Placed ${file.item.name} from the library`);
     if (!done) return;
     select(made);
     setTool('select');
+    if (fitted) notify(`${file.item.name} is larger than this page, so it was made to fit on it. The page is as it was: resize the selection by its handles, or use Fit page to parts`);
     const warning = licenseWarning(file.item.license);
     if (warning) notify(`${file.item.name}: ${warning}`);
   };

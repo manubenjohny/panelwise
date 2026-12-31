@@ -305,7 +305,7 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
           {starter && (
             <>
               <div className="ilp-window-quiet" data-testid="library-starter-note">
-                The starter set: general biology drawn with Panelwise's own shapes. A placed item is a copy, and every part of it can be changed. A scene comes whole, with its states, onto a drawing that holds no parts yet; onto a drawing that already holds parts it comes as its first state.
+                The starter set: general biology drawn with Panelwise's own shapes. A placed item is a copy, and every part of it can be changed. A scene comes whole, with its states, onto a drawing that holds no parts yet; onto a drawing that already holds parts it comes as its first state. The page stays as it is: what is larger than the page is made to fit on it.
               </div>
               <input className="pw-input" type="search" placeholder="Find by name, keyword or what it holds" aria-label="Find in the starter set" data-testid="library-starter-find" value={query} onChange={(e) => setQuery(e.target.value)} />
               <StarterList query={query} action="Place" actionTitle="Puts a copy on the drawing, in the middle of the page" onChoose={(entry) => onPlace({ item: starterItem(entry.id), assets: [] }, { id: entry.id, scene: entry.kind === 'scene' })} />

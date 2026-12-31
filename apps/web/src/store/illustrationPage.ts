@@ -24,6 +24,7 @@ import {
   changeIllustration,
   combineTurns,
   copyState,
+  editInState,
   figurePanelContentRect,
   findFreePanelRect,
   findIllustration,
@@ -54,6 +55,7 @@ import {
   rangeText,
   resizePart,
   scaledParams,
+  scaleIllustration,
   scaleParts,
   sitInMembrane,
   snapAt,
@@ -1153,6 +1155,67 @@ export function fittedOnPage(ws: SigCurveWorkspace, illustrationId: string, part
   const [dx, dy] = [into(on.x0, on.x1, d.widthMm), into(on.y0, on.y1, d.heightMm)];
   if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) next = changeDrawnPart(next, illustrationId, partId, { place: { ...now.place, xMm: round3(now.place.xMm + dx), yMm: round3(now.place.yMm + dy) } });
   return next;
+}
+
+/**
+ * Parts that were just placed from the library and hang over an edge of the page: made smaller as one thing if
+ * they are larger than the page (their names and lines keep their size), and moved onto it with a little room.
+ * The page stays as it is, so the figure does not change under it. Parts that lie on the page are left alone,
+ * and parts that would get too small to keep are left at their size, in the middle of the page.
+ */
+export function placedOnPage(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], marginMm = 1): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  if (!d || !partIds.length) return ws;
+  const boxOf = (w: SigCurveWorkspace): { x0: number; y0: number; x1: number; y1: number } | null => {
+    const now = findIllustration(w, illustrationId);
+    return now ? inkBox({ ...now, parts: now.parts.filter((p) => partIds.includes(p.id)) }) : null;
+  };
+  const first = boxOf(ws);
+  if (!first) return ws;
+  if (first.x0 >= -0.05 && first.y0 >= -0.05 && first.x1 <= d.widthMm + 0.05 && first.y1 <= d.heightMm + 0.05) return ws;
+  const [roomW, roomH] = [d.widthMm - 2 * marginMm, d.heightMm - 2 * marginMm];
+  let next = ws;
+  // names and lines keep their size, so one pass can leave it a little too large: a few passes at most
+  for (let pass = 0; pass < 4 && roomW >= 5 && roomH >= 5; pass++) {
+    const b = boxOf(next)!;
+    const factor = Math.min(roomW / (b.x1 - b.x0), roomH / (b.y1 - b.y0));
+    if (!(factor < 1 - 1e-3)) break;
+    try {
+      next = scaleParts(next, illustrationId, partIds, factor, [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2]);
+    } catch {
+      // something in it would get too small to keep: it stays at its size
+      break;
+    }
+  }
+  const on = boxOf(next)!;
+  const into = (lo: number, hi: number, most: number): number => (hi - lo > most - 2 * marginMm ? (most - hi - lo) / 2 : lo < marginMm ? marginMm - lo : hi > most - marginMm ? most - marginMm - hi : 0);
+  const [dx, dy] = [into(on.x0, on.x1, d.widthMm), into(on.y0, on.y1, d.heightMm)];
+  return Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05 ? moveParts(next, illustrationId, partIds, round3(dx), round3(dy)) : next;
+}
+
+/**
+ * A drawing that was just begun from a ready scene, put on the page the drawing had before: the scene is made
+ * smaller if its own page is larger, and set in the middle, with what its states hold. The page stays as it
+ * was, so the figure does not change under it.
+ */
+export function sceneOnPage(ws: SigCurveWorkspace, illustrationId: string, widthMm: number, heightMm: number): SigCurveWorkspace {
+  const scene = findIllustration(ws, illustrationId);
+  if (!scene || !scene.parts.length) return ws;
+  if (Math.abs(scene.widthMm - widthMm) < 1e-6 && Math.abs(scene.heightMm - heightMm) < 1e-6) return ws;
+  let next = ws;
+  const factor = Math.min(1, widthMm / scene.widthMm, heightMm / scene.heightMm);
+  if (factor < 1 - 1e-6) {
+    try {
+      // through the states, so that what each of them holds of its own is scaled with the page
+      next = editInState(ws, illustrationId, undefined, (w) => scaleIllustration(w, illustrationId, factor));
+    } catch {
+      // something in it would get too small to keep: the scene stays at its size, in the middle of the page
+    }
+  }
+  const d = findIllustration(next, illustrationId)!;
+  const [dx, dy] = [round3((widthMm - d.widthMm) / 2), round3((heightMm - d.heightMm) / 2)];
+  const all = d.parts.map((p) => p.id);
+  return editInState(next, illustrationId, undefined, (w) => changeIllustration(moveParts(w, illustrationId, all, dx, dy), illustrationId, { widthMm, heightMm }));
 }
 
 /**
