@@ -622,6 +622,28 @@ describe('states of a drawing', () => {
     expect(editInState(ws, ID, undefined, (w) => changePart(w, ID, 'part-2', { hidden: true })).illustrations![0].parts[1].hidden).toBe(true);
   });
 
+  it('moves a piece while a state shows a second arrangement of the same structure: only that arrangement changes', () => {
+    let ws = addPiece(project(), ID, 'part-1', { name: 'Sensor', part: { chainId: 'B' } }).workspace;
+    ws = addConformation(ws, ID, 'part-1', 'pieces', { name: 'Up' }).workspace;
+    const made = addState(ws, ID, 'Activated');
+    ws = setStateConformation(made.workspace, ID, made.stateId, 'part-1', 'conformation-1');
+    const before = at(ws, 'B', 4);
+    // dragged on the screen while the state is shown
+    const next = editInState(ws, ID, made.stateId, (world) => movePiece(world, ID, 'part-1', 'piece-1', { byMm: [0, -5] }).workspace);
+    // the first structure has the piece where it was; the arrangement has it 5 mm higher
+    expect(piecePlace(mol(next).params, 'piece-1', '')).toEqual({ id: 'piece-1' });
+    expect(piecePlace(mol(next).params, 'piece-1', 'conformation-1').shift).toBeDefined();
+    expect(mol(next).params.conformation).toBeUndefined();
+    close(at(next, 'B', 4), before, 2);
+    const shown = illustrationInState(next, drawing(next), made.stateId);
+    close(at(next, 'B', 4, shown), [before[0], before[1] - 5], 1);
+    // every picture has room for both arrangements, so the molecule is in the same place in both
+    expect(mol(next, shown).drawing).toMatchObject({ widthMm: mol(next).drawing.widthMm, heightMm: mol(next).drawing.heightMm });
+    close(at(next, 'A', 10, shown), at(next, 'A', 10), 3);
+    expect(describeIllustration(next, drawing(next), made.stateId)[0].changes.join()).toMatch(/Conformation shown: Up.*Sensor moved/);
+    expect(describeIllustration(next, drawing(next))[0].changes).toEqual([]);
+  });
+
   it('copies, renames and takes away a state; a panel that showed it shows the drawing itself', () => {
     const { ws, stateId } = withStates();
     const copy = copyState(ws, ID, stateId, 'Open, again');
