@@ -122,11 +122,13 @@ describe('a timeline that follows a recording', () => {
     // a row of a timeline that is there already follows; the timeline takes the time of the recording when asked
     const days = timelineStart('treatment');
     const following = timelineRowFollowing(days, 'r2', set);
-    expect(following.rows[1]).toEqual({ id: 'r2', name: 'Doses', kind: 'protocol', base: -80, unit: 'mV', recording: { id: 'rec', name: 'Cell 3' }, items: made.rows[0]!.items });
+    // the timeline counts in days and the recording in ms: the times are converted (50 ms is 5.8e-7 days)
+    expect(following.rows[1]).toEqual({ id: 'r2', name: 'Doses', kind: 'protocol', base: -80, unit: 'mV', recording: { id: 'rec', name: 'Cell 3' }, items: [{ id: 'i1', from: 5.78703703704e-7, to: 2.89351851852e-6, value: -60, levels: [-40, -20, 0, 20] }] });
     expect(following.rows[0]).toBe(days.rows[0]);
     expect(following).toMatchObject({ from: -7, to: 28, unit: 'days' });
     expect(timelineWithTimeOf({ ...following, tickEvery: 7 }, set)).toMatchObject({ from: 0, to: 400, unit: 'ms' });
     expect(timelineWithTimeOf({ ...following, tickEvery: 7 }, set).tickEvery).toBeUndefined();
+    expect(timelineWithTimeOf(following, set).rows[1]!.items).toEqual(made.rows[0]!.items);
     // a recording without a protocol changes nothing
     expect(timelineRowFollowing(days, 'r2', recording())).toEqual(days);
   });

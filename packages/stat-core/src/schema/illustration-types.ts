@@ -820,9 +820,15 @@ export interface TimelineRow {
   /**
    * Of a protocol: the recording of the project whose protocol this row follows. `items`, `base` and `unit` are
    * then a copy of that protocol, kept in step with it (see `illustration/timeline-recording.ts`); `name` is the
-   * name of the recording when the copy was made.
+   * name of the recording when the copy was made. The times of the copy are in the unit of the timeline when
+   * that is a unit of time (the times of the recording are converted), else as the recording has them.
    */
   recording?: { id: string; name: string };
+  /**
+   * Of a protocol that came out of a library item: the name of the recording its steps were copied from. An item
+   * is a copy: where it is placed the row follows no recording, until the user chooses one there.
+   */
+  copiedFrom?: string;
 }
 export interface TimelineParams {
   /** The times at the two ends of the axis, in `unit`. */

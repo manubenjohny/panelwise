@@ -10,7 +10,7 @@
  */
 
 import { IllustrationSchema } from '../schema/illustration-zod.js';
-import type { Illustration, IllustrationLook, IllustrationPart, LibraryRef } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationLook, IllustrationPart, LibraryRef, PartAttachment } from '../schema/illustration-types.js';
 import { ILLUSTRATION_SCHEMA_VERSION, type SigCurveWorkspace, type WorkspaceAsset } from '../schema/types.js';
 import { withContentAssets } from './content-assets.js';
 import { partInkBox } from './part-geometry.js';
@@ -18,6 +18,7 @@ import { freeGroupId } from './groups.js';
 import { addIllustration, findIllustration, illustrationOf, withIllustration, withoutLoneGroups } from './project.js';
 import { sha256Hex } from './sha256.js';
 import { illustrationInState } from './states.js';
+import { timelineAsCopy } from './timeline-recording.js';
 
 export const LIBRARY_ITEM_FORMAT = 'panelwise-library-item' as const;
 export const LIBRARY_ITEM_VERSION = 1 as const;
@@ -71,16 +72,33 @@ function assetsOf(ws: Pick<SigCurveWorkspace, 'assets'>, parts: readonly Illustr
   return (ws.assets ?? []).filter((a) => text.includes(`"${a.id}"`));
 }
 
-/** A part without what names a part that is not among `ids`. */
-function withoutStrangers(part: IllustrationPart, ids: ReadonlySet<string>): IllustrationPart {
-  let next = part;
-  if (next.attach && !ids.has(next.attach.to)) {
-    const { attach: _gone, ...rest } = next;
-    next = rest as IllustrationPart;
+/**
+ * A part as it goes into a library item or comes out of one. What names another part (where either end of an
+ * arrow is held, what a label or a modification sits on, the molecule another was placed on) is renamed by
+ * `ids`, and is taken away when that part does not come along: an id of the item may be the id of an unrelated
+ * part where the item is placed. A timeline comes as a copy that follows no recording, for the same reason.
+ */
+function carried(part: IllustrationPart, ids: ReadonlyMap<string, string>): IllustrationPart {
+  let next = part as IllustrationPart & { attachEnd?: PartAttachment };
+  for (const end of ['attach', 'attachEnd'] as const) {
+    const held = next[end];
+    if (!held) continue;
+    const to = ids.get(held.to);
+    if (to === undefined) {
+      const { [end]: _gone, ...rest } = next;
+      next = rest as typeof next;
+    } else if (to !== held.to) next = { ...next, [end]: { ...held, to } };
   }
-  if (next.type === 'molecule' && next.params.placed && !ids.has(next.params.placed.on)) {
-    const { placed: _gone, ...params } = next.params;
-    next = { ...next, params };
+  if (next.type === 'molecule' && next.params.placed) {
+    const on = ids.get(next.params.placed.on);
+    if (on === undefined) {
+      const { placed: _gone, ...params } = next.params;
+      next = { ...next, params };
+    } else if (on !== next.params.placed.on) next = { ...next, params: { ...next.params, placed: { ...next.params.placed, on } } };
+  }
+  if (next.type === 'timeline') {
+    const params = timelineAsCopy(next.params);
+    if (params !== next.params) next = { ...next, params };
   }
   return next;
 }
@@ -103,7 +121,7 @@ export function libraryItemFromParts(
   const wanted = partIds ? new Set(partIds) : null;
   const chosen = d.parts.filter((p) => !wanted || wanted.has(p.id));
   if (!chosen.length) throw new Error('There is nothing to save: select the parts first, or draw something');
-  const ids = new Set(chosen.map((p) => p.id));
+  const ids = new Map(chosen.map((p) => [p.id, p.id]));
   const box = chosen.reduce(
     (b, p) => {
       // with what reaches past the part: the name of a site, the end of an arrow, a shadow
@@ -116,7 +134,7 @@ export function libraryItemFromParts(
   // a group of which one part is saved is no group in the item; nothing in an item is locked
   const parts = withoutLoneGroups(chosen).map((p): IllustrationPart => {
     // a part placed from an item that stated terms of use keeps them; a plain "placed from" record is not carried on
-    const { libraryRef: from, locked: _locked, ...rest } = withoutStrangers(p, ids);
+    const { libraryRef: from, locked: _locked, ...rest } = carried(p, ids);
     const terms = from && (from.source || from.license || from.credit) ? { libraryRef: from } : {};
     return { ...rest, ...terms, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) } } as IllustrationPart;
   });
@@ -206,10 +224,8 @@ export function placeLibraryItem(
   for (const p of item.parts) if (p.group && !groups.has(p.group)) groups.set(p.group, freeGroupId(d.parts, new Set(groups.values())));
   const parts = withoutLoneGroups(item.parts).map((from): IllustrationPart => {
     const { locked: _locked, group: itemGroup, ...p } = from;
-    let made: IllustrationPart = { ...(p as IllustrationPart), ...(itemGroup ? { group: groups.get(itemGroup)! } : {}), id: ids.get(p.id)!, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) }, libraryRef: p.libraryRef ?? ref };
-    if (made.attach) made = { ...made, attach: { ...made.attach, to: ids.get(made.attach.to) ?? made.attach.to } };
-    if (made.type === 'molecule' && made.params.placed) made = { ...made, params: { ...made.params, placed: { ...made.params.placed, on: ids.get(made.params.placed.on) ?? made.params.placed.on } } };
-    return made;
+    const made: IllustrationPart = { ...(p as IllustrationPart), ...(itemGroup ? { group: groups.get(itemGroup)! } : {}), id: ids.get(p.id)!, place: { ...p.place, xMm: round3(p.place.xMm + dx), yMm: round3(p.place.yMm + dy) }, libraryRef: p.libraryRef ?? ref };
+    return carried(made, ids);
   });
   const stored = withContentAssets(ws, assets.filter((a) => JSON.stringify(item.parts).includes(`"${a.id}"`)));
   return { workspace: withIllustration(stored, { ...d, nextPart: next, parts: [...d.parts, ...parts] }), partIds: parts.map((p) => p.id) };

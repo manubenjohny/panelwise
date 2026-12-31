@@ -438,6 +438,7 @@ const TimelinePartSchema = z.object({
           base: Num.optional(),
           unit: z.string().max(40).optional(),
           recording: z.object({ id: z.string().min(1), name: z.string().max(400) }).optional(),
+          copiedFrom: z.string().max(400).optional(),
         }),
       )
       .max(48),

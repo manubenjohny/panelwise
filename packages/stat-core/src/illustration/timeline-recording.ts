@@ -5,6 +5,10 @@
  * its traces. A row that follows it keeps a copy of the steps, so the drawing can be drawn from its own settings
  * alone, and the copy is brought in step with the recording whenever the recordings of the project change.
  *
+ * The recording counts in its own unit of time and the timeline in the one written at its axis. The copy is in
+ * the unit of the timeline: the times of the recording are converted (50 ms is 0.05 on a timeline in s). Only a
+ * timeline whose unit is no unit of time leaves them as the recording has them, and says so.
+ *
  * Pure TypeScript (zero DOM, zero Node builtins).
  */
 
@@ -17,6 +21,41 @@ import { settleAttachments } from './attach.js';
 import { TIMELINE_DEFAULTS, TIMELINE_LIMITS } from './timeline.js';
 
 const r6 = (v: number): number => Math.round(v * 1e6) / 1e6;
+
+/** Units of time as people write them, each in nanoseconds (whole numbers, so their ratios are exact). */
+const TIME_UNIT_NS: Readonly<Record<string, number>> = {
+  ns: 1, nsec: 1, nanosecond: 1, nanoseconds: 1,
+  '\u00b5s': 1e3, '\u03bcs': 1e3, us: 1e3, usec: 1e3, microsecond: 1e3, microseconds: 1e3,
+  ms: 1e6, msec: 1e6, millisecond: 1e6, milliseconds: 1e6,
+  s: 1e9, sec: 1e9, secs: 1e9, second: 1e9, seconds: 1e9,
+  min: 6e10, mins: 6e10, minute: 6e10, minutes: 6e10,
+  h: 3.6e12, hr: 3.6e12, hrs: 3.6e12, hour: 3.6e12, hours: 3.6e12,
+  d: 8.64e13, day: 8.64e13, days: 8.64e13,
+  wk: 6.048e14, wks: 6.048e14, week: 6.048e14, weeks: 6.048e14,
+};
+/** The units of time a timeline can be given, as a sentence names them. */
+export const TIME_UNITS_SAID = 'ms, s, min, h, days, weeks';
+
+/** How many nanoseconds one of a unit of time is, or null when the text is no unit of time Panelwise knows. */
+function timeUnitNs(unit: string | undefined): number | null {
+  const u = (unit ?? '').trim().replace(/\.$/, '');
+  // (one capital letter is another thing: S is siemens, H henry)
+  const key = u.length === 1 ? u : u.toLowerCase();
+  return Object.hasOwn(TIME_UNIT_NS, key) ? TIME_UNIT_NS[key]! : null;
+}
+/** Whether a text is a unit of time Panelwise knows: `ms`, `s`, `min`, `h`, `days`, `weeks` and their other spellings. */
+export const isTimeUnit = (unit: string | undefined): boolean => timeUnitNs(unit) !== null;
+
+/**
+ * What a time in one unit is multiplied by to have it in another: 0.001 from ms to s. Null when either is no
+ * unit of time Panelwise knows.
+ */
+export function timeUnitFactor(from: string | undefined, to: string | undefined): number | null {
+  const [a, b] = [timeUnitNs(from), timeUnitNs(to)];
+  return a === null || b === null ? null : a / b;
+}
+/** A time of a recording in the unit of a timeline, without the last digits a multiplication leaves behind. */
+const converted = (t: number, factor: number): number => (factor === 1 ? t : Number((t * factor).toPrecision(12)));
 
 /** The steps of a protocol, read from its waveforms. */
 export interface ProtocolSteps {
@@ -102,25 +141,114 @@ export function recordingsWithProtocol(ws: Pick<SigCurveWorkspace, 'traceSets'>)
   return (ws.traceSets ?? []).filter((t) => recordingProtocol(t) !== null);
 }
 
-/** A row as a protocol row that follows a recording. A recording without a protocol leaves the row as it is. */
-export function rowFollowingRecording(row: TimelineRow, set: TraceSet): TimelineRow {
+/**
+ * A row as a protocol row that follows a recording, with its times in the unit of the timeline it is a row of
+ * (`timelineUnit`). A timeline whose unit is no unit of time leaves the times as the recording has them. A
+ * recording without a protocol leaves the row as it is.
+ */
+export function rowFollowingRecording(row: TimelineRow, set: TraceSet, timelineUnit?: string): TimelineRow {
   const read = recordingProtocol(set);
   if (!read) return row;
-  const { mark: _mark, color: _color, base: _base, unit: _unit, ...rest } = row;
-  return { ...rest, kind: 'protocol', items: read.items, ...(read.base !== 0 ? { base: read.base } : {}), ...(read.unit.trim() ? { unit: read.unit.trim() } : {}), recording: { id: set.id, name: set.name } };
+  const factor = timeUnitFactor(read.timeUnit, timelineUnit) ?? 1;
+  const items = factor === 1 ? read.items : read.items.map((i): TimelineItem => ({ ...i, from: converted(i.from, factor), ...(i.to !== undefined ? { to: converted(i.to, factor) } : {}) }));
+  const { mark: _mark, color: _color, base: _base, unit: _unit, copiedFrom: _copiedFrom, ...rest } = row;
+  return { ...rest, kind: 'protocol', items, ...(read.base !== 0 ? { base: read.base } : {}), ...(read.unit.trim() ? { unit: read.unit.trim() } : {}), recording: { id: set.id, name: set.name } };
 }
 
-/** A timeline with one of its rows made to follow a recording. */
+/** How the times of a recording stand to the unit of a timeline that has a row following it. */
+export interface RecordingTime {
+  /** The unit of time of the recording, as it is written: `ms`. */
+  recordingUnit: string;
+  /** What a time of the recording is multiplied by for the timeline; null when the unit of the timeline is no unit of time. */
+  factor: number | null;
+  /** The end of a sweep in the unit of the timeline (as the recording has it when `factor` is null). */
+  to: number;
+}
+export function recordingTimeOn(params: Pick<TimelineParams, 'unit'>, set: TraceSet): RecordingTime | null {
+  const read = recordingProtocol(set);
+  if (!read) return null;
+  const factor = timeUnitFactor(read.timeUnit, params.unit);
+  return { recordingUnit: read.timeUnit, factor, to: converted(read.to, factor ?? 1) };
+}
+
+/**
+ * A timeline with one of its rows made to follow a recording. The times of the recording are converted to the
+ * unit of the timeline; the axis stays as it is. Only a timeline that counts in no unit of time, and has nothing
+ * on its other rows, takes the time of the recording.
+ */
 export function timelineRowFollowing(params: TimelineParams, rowId: string, set: TraceSet): TimelineParams {
-  return { ...params, rows: params.rows.map((r) => (r.id === rowId ? rowFollowingRecording(r, set) : r)) };
+  const read = recordingProtocol(set);
+  if (!read || !params.rows.some((r) => r.id === rowId)) return params;
+  const alone = !params.rows.some((r) => r.id !== rowId && r.items.length > 0);
+  let on = params;
+  if (timeUnitFactor(read.timeUnit, params.unit) === null && alone && read.to > 0) {
+    const { tickEvery: _tickEvery, ...rest } = params;
+    on = { ...rest, from: 0, to: read.to, unit: read.timeUnit };
+  }
+  return { ...on, rows: on.rows.map((r) => (r.id === rowId ? rowFollowingRecording(r, set, on.unit) : r)) };
 }
 
-/** A timeline with the span and the unit of time of a recording: from the start of a sweep to its end. */
-export function timelineWithTimeOf(params: TimelineParams, set: TraceSet): TimelineParams {
+/**
+ * A timeline with the span and the unit of time of a recording: from the start of a sweep to its end. Its rows
+ * that follow a recording (`recordings`: those of the project) are put in the new unit.
+ */
+export function timelineWithTimeOf(params: TimelineParams, set: TraceSet, recordings: readonly TraceSet[] = [set]): TimelineParams {
   const read = recordingProtocol(set);
   if (!read || !(read.to > 0)) return params;
   const { tickEvery: _tickEvery, ...rest } = params;
-  return { ...rest, from: 0, to: read.to, unit: read.timeUnit };
+  return timelineWithUnit({ ...rest, from: 0, to: read.to }, read.timeUnit, recordings);
+}
+
+/**
+ * A timeline with another unit of time (`recordings`: those of the project). Its rows that follow a recording
+ * are put in the new unit from the recording itself. A row whose recording is no longer in the project, or has
+ * no protocol any more, cannot be read again: its steps are converted from the old unit to the new one when both
+ * are units of time. Rows typed by hand are not touched: their numbers are the user's.
+ */
+export function timelineWithUnit(params: TimelineParams, unit: string | undefined, recordings: readonly TraceSet[]): TimelineParams {
+  const { unit: old, ...rest } = params;
+  const said = unit?.trim();
+  const sets = new Map(recordings.map((t) => [t.id, t]));
+  const factor = timeUnitFactor(old, said);
+  const rows = rest.rows.map((row): TimelineRow => {
+    if (!row.recording || row.kind !== 'protocol' || factor === null || factor === 1) return row;
+    const set = sets.get(row.recording.id);
+    // (a row whose recording is there is read from it again, just below)
+    if (set && recordingProtocol(set)) return row;
+    return { ...row, items: row.items.map((i): TimelineItem => ({ ...i, from: converted(i.from, factor), ...(i.to !== undefined ? { to: converted(i.to, factor) } : {}) })) };
+  });
+  return timelineInStep({ ...rest, ...(said ? { unit: said } : {}), rows }, sets);
+}
+
+/**
+ * A timeline with its rows that follow a recording in step with it, in the unit the timeline counts in now: to
+ * be called when the unit of a timeline changes. The same object when nothing had to change.
+ */
+export function timelineFollowing(params: TimelineParams, recordings: readonly TraceSet[]): TimelineParams {
+  return timelineInStep(params, new Map(recordings.map((t) => [t.id, t])));
+}
+
+/**
+ * A timeline as a copy that follows no recording: the steps stay as they are and each row that followed one
+ * says which they were copied from. For what leaves its project (a library item): a recording of another
+ * project may have the same id and is not the same recording.
+ */
+export function timelineAsCopy(params: TimelineParams): TimelineParams {
+  if (!params.rows.some((r) => r.recording)) return params;
+  return {
+    ...params,
+    rows: params.rows.map((r) => {
+      if (!r.recording) return r;
+      const { recording, ...rest } = r;
+      return { ...rest, ...(recording.name.trim() ? { copiedFrom: recording.name.trim() } : {}) };
+    }),
+  };
+}
+
+/** The rows of a timeline that follow a recording while the timeline counts in no unit of time, by the name of the row or its number. */
+export function rowsWithoutTimeUnit(params: TimelineParams): string[] {
+  if (isTimeUnit(params.unit)) return [];
+  return params.rows.flatMap((r, n) => (r.recording && r.kind === 'protocol' ? [r.name?.trim() || `row ${n + 1}`] : []));
 }
 
 /** A timeline of the protocol of a recording alone: one row that follows it, over a scale bar. Null without a protocol. */
@@ -134,7 +262,7 @@ export function timelineOfRecording(set: TraceSet): TimelineParams | null {
     widthMm: TIMELINE_DEFAULTS.widthMm,
     rowMm: TIMELINE_DEFAULTS.rowMm,
     axis: 'bar',
-    rows: [rowFollowingRecording({ id: 'r1', kind: 'protocol', items: [] }, set)],
+    rows: [rowFollowingRecording({ id: 'r1', kind: 'protocol', items: [] }, set, read.timeUnit)],
   };
 }
 
@@ -148,7 +276,7 @@ function timelineInStep(params: TimelineParams, sets: ReadonlyMap<string, TraceS
     // a recording that is gone, or that lost its protocol, leaves the steps as they were last
     const set = row.recording && row.kind === 'protocol' ? sets.get(row.recording.id) : undefined;
     if (!set) return row;
-    const next = rowFollowingRecording(row, set);
+    const next = rowFollowingRecording(row, set, params.unit);
     if (next === row || sameSteps(next, row)) return row;
     changed = true;
     return next;

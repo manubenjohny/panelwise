@@ -3369,4 +3369,54 @@ describe('drawing page: a timeline', () => {
     await page.until(() => timeline(page).params.to === 400, 'the time of the recording');
     await page.until(() => page.find('timeline-r1-time') === undefined, 'no button once the time is that of the recording');
   });
+
+  it('keeps a row that follows a recording in the unit of the timeline, and says so when the timeline has no unit of time', async () => {
+    const bare = createTraceSet({ id: 'rec', name: 'Cell 3', samplingInterval: 1, timeUnit: 'ms', channels: [{ name: 'Im', unit: 'pA', sweeps: Array.from({ length: 5 }, () => new Float32Array(401)) }] });
+    const set = { ...bare, protocol: designedProtocol(bare, { holding: -80, delay: 50, epochs: [{ id: 'e1', type: 'step', level: -60, levelDelta: 20, duration: 200 }] }, { name: 'Vcmd', unit: 'mV' }) };
+    const page = await open({ ...project({ widthMm: 120, heightMm: 60 }), traceSets: [set] });
+    await page.tool('timeline');
+    page.click(60, 30);
+    await page.until(() => page.ill().parts.length === 1, 'the timeline');
+    await page.until(() => page.find('timeline-start') !== undefined, 'the settings of the timeline');
+    // voltage steps typed here, on a timeline from 0 to 500 ms, which is then counted in seconds
+    page.fire('timeline-start', 'onChange', { target: { value: 'steps' } });
+    await page.until(() => timeline(page).params.axis === 'bar', 'the voltage steps');
+    await page.until(() => page.find('timeline-unit')!.props.value === 'ms', 'the unit of the voltage steps shown');
+    const typed = timeline(page).params.rows[0]!.items;
+    page.type('timeline-unit', 's');
+    await page.until(() => timeline(page).params.unit === 's', 'seconds');
+    await page.until(() => page.find('timeline-unit')!.props.value === 's', 'seconds shown');
+    // steps typed by hand keep their numbers: they are the user's
+    expect(timeline(page).params.rows[0]!.items).toEqual(typed);
+
+    // the row follows the recording, which counts in ms: 50 to 250 ms is 0.05 to 0.25 s
+    page.fire('timeline-r1-recording', 'onChange', { target: { value: 'rec' } });
+    await page.until(() => timeline(page).params.rows[0]!.recording?.id === 'rec', 'the row follows');
+    expect(timeline(page).params.rows[0]!.items).toMatchObject([{ from: 0.05, to: 0.25, value: -60 }]);
+    expect(timeline(page).params).toMatchObject({ from: 0, to: 500, unit: 's' });
+    await page.until(() => page.find('timeline-r1-converted') !== undefined, 'the note that the times are converted');
+    expect(page.text('timeline-r1-converted')).toBe('The recording counts in ms: its times are converted to the s of this timeline.');
+    expect(page.find('timeline-r1-no-time-unit')).toBeUndefined();
+
+    // the unit of the timeline changes: the steps are converted again
+    page.type('timeline-unit', 'ms');
+    await page.until(() => timeline(page).params.unit === 'ms', 'milliseconds');
+    await page.until(() => page.find('timeline-unit')!.props.value === 'ms', 'milliseconds shown');
+    expect(timeline(page).params.rows[0]!.items).toMatchObject([{ from: 50, to: 250 }]);
+    expect(page.commits.at(-1)).toBe('Unit of time');
+    await page.until(() => page.find('timeline-r1-converted') === undefined, 'nothing to convert');
+
+    // something that is no unit of time: the numbers of the recording, and a warning
+    page.type('timeline-unit', 'sweeps');
+    await page.until(() => timeline(page).params.unit === 'sweeps', 'sweeps');
+    expect(timeline(page).params.rows[0]!.items).toMatchObject([{ from: 50, to: 250 }]);
+    await page.until(() => page.find('timeline-r1-no-time-unit') !== undefined, 'the warning');
+    expect(page.text('timeline-r1-no-time-unit')).toBe(
+      'This timeline counts in “sweeps”, which is not a unit of time Panelwise knows: the steps are placed by the numbers of the recording, which are in ms. Give the timeline a unit of time (ms, s, min, h, days, weeks) and they are converted to it, or use the time of the recording.',
+    );
+    // the time of the recording puts it right
+    page.fire('timeline-r1-time', 'onClick');
+    await page.until(() => timeline(page).params.unit === 'ms' && timeline(page).params.to === 400, 'the time of the recording');
+    await page.until(() => page.find('timeline-r1-no-time-unit') === undefined, 'no warning');
+  });
 });

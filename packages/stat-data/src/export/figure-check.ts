@@ -83,6 +83,7 @@ export type FigureIssueCode =
   | 'art_license_limits'
   | 'art_license_unknown'
   | 'art_picture_missing'
+  | 'timeline_time_unit'
   | 'outside_panel'
   | 'data_caution';
 
@@ -409,6 +410,19 @@ function checkSources(
         panelId,
         message: `${who}: the license of ${quote(a.name)} sets limits`,
         detail: `${a.license ? `License: ${a.license}. ` : ''}${a.warning}`,
+      });
+    });
+    (src.timelineUnits ?? []).forEach((t, i) => {
+      const rows = t.rows.length === 1 ? t.rows[0]! : `${t.rows.slice(0, -1).join(', ')} and ${t.rows[t.rows.length - 1]}`;
+      const counts = t.unit ? `counts in “${t.unit}”, which is no unit of time` : 'has no unit of time';
+      const theirs = t.recordingUnits.length ? `, which are in ${t.recordingUnits.join(' and ')}` : '';
+      out.push({
+        id: `timeline_time_unit:${panelId}:${i}`,
+        code: 'timeline_time_unit',
+        severity: 'warning',
+        panelId,
+        message: `${who}: the timeline ${quote(t.name)} follows a recording but ${counts}`,
+        detail: `The steps of ${rows} are placed by the numbers of the recording${theirs}, and may not agree with what is written at the axis. Give the timeline a unit of time (ms, s, min, h, days, weeks) and they are converted to it.`,
       });
     });
     const panel = layout.panels.find((p) => p.id === panelId);

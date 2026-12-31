@@ -10,6 +10,8 @@ import { citationAuthors, citationText } from '../structure/references.js';
 import { isDrawnByOlderMethod } from './molecule.js';
 import { stillPlaced } from './place-on.js';
 import { illustrationInState } from './states.js';
+import { rowsWithoutTimeUnit } from './timeline-recording.js';
+import { TRACE_TIME_UNIT_LABEL } from '../traces/samples.js';
 
 /** Whether an ID has the form of a Protein Data Bank entry: `9XYZ`, `pdb_00009xyz`. */
 export function isPdbId(id: string | undefined): boolean {
@@ -306,7 +308,39 @@ export function describeDrawnParts(illustration: Illustration, stateId?: string)
   const maps = domainMapSources(illustration, stateId).map((s) => `Domains of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', changed by hand since' : ''}.`);
   // a timeline row that follows a recording says which
   const followed = [...new Set(shown.flatMap((s) => (s.part.type === 'timeline' ? s.part.params.rows.flatMap((r) => (r.recording ? [r.recording.name] : [])) : [])))].map((name) => `Protocol of the recording ${name}.`);
-  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read, ...maps, ...followed].filter(Boolean).join(' ');
+  // a row that came out of a library item is a copy: it says of which recording, and follows none
+  const copied = [...new Set(shown.flatMap((s) => (s.part.type === 'timeline' ? s.part.params.rows.flatMap((r) => (!r.recording && r.copiedFrom ? [r.copiedFrom] : [])) : [])))].map((name) => `Protocol copied from the recording ${name}, which it does not follow.`);
+  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read, ...maps, ...followed, ...copied].filter(Boolean).join(' ');
+}
+
+/** A visible timeline with rows that follow a recording while the timeline counts in no unit of time. */
+export interface TimelineUnitProblem {
+  /** The name of the timeline, its unit as it is written ('' when it has none) and the rows concerned. */
+  name: string;
+  unit: string;
+  rows: string[];
+  /** The units of time of the recordings those rows follow, as far as the recordings are in the project. */
+  recordingUnits: string[];
+}
+/**
+ * The visible timelines whose rows that follow a recording could not be put in the unit of the timeline, because
+ * that is no unit of time: their steps are placed by the numbers of the recording.
+ */
+export function timelineUnitProblems(illustration: Illustration, stateId?: string, ws?: Pick<SigCurveWorkspace, 'traceSets'>): TimelineUnitProblem[] {
+  return shownParts(illustration, stateId).flatMap((s) => {
+    if (s.hidden || s.part.type !== 'timeline') return [];
+    const rows = rowsWithoutTimeUnit(s.part.params);
+    if (!rows.length) return [];
+    const recordingUnits = [
+      ...new Set(
+        s.part.params.rows.flatMap((r) => {
+          const set = r.recording ? ws?.traceSets?.find((t) => t.id === r.recording!.id) : undefined;
+          return set ? [TRACE_TIME_UNIT_LABEL[set.timeUnit]] : [];
+        }),
+      ),
+    ];
+    return [{ name: s.part.name, unit: (s.part.params.unit ?? '').trim(), rows, recordingUnits }];
+  });
 }
 
 /** The entries that the visible domain maps of a drawing were read from, each once. */

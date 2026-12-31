@@ -326,7 +326,9 @@ export function addTimelineRow(params: TimelineParams, kind: TimelineRow['kind']
 }
 /** A row with something changed. What is set to nothing (or to '') is taken away. */
 export function changeTimelineRow(params: TimelineParams, id: string, change: Partial<Omit<TimelineRow, 'id'>>): TimelineParams {
-  return { ...params, rows: params.rows.map((r) => (r.id === id ? tidy({ ...r, ...change, items: change.items ?? r.items }) : r)) };
+  // steps, levels or a unit typed by hand: the row is no longer the copy of a recording it came as
+  const typed = 'items' in change || 'base' in change || 'unit' in change;
+  return { ...params, rows: params.rows.map((r) => (r.id === id ? tidy({ ...r, ...change, items: change.items ?? r.items, ...(typed ? { copiedFrom: undefined } : {}) }) : r)) };
 }
 /**
  * A row as another kind, with what it holds kept as far as that kind has it: an event becomes a short period, a

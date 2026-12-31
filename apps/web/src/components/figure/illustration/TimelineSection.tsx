@@ -10,7 +10,9 @@ import {
   changeTimelineSpan,
   moveTimelineRow,
   recordingProtocol,
+  recordingTimeOn,
   removeTimelineRow,
+  TIME_UNITS_SAID,
   TIMELINE_ROW_KINDS,
   TIMELINE_STARTS,
   timelineItemsFromText,
@@ -21,6 +23,7 @@ import {
   timelineStart,
   timelineWithLook,
   timelineWithTimeOf,
+  timelineWithUnit,
   type TimelineItem,
   type TimelineParams,
   type TimelinePart,
@@ -116,7 +119,7 @@ function ItemsBox({ row, onStore }: { row: TimelineRow; onStore: (items: Timelin
 }
 
 /** What is said in a row that follows a recording, in place of the box its steps would be typed in. */
-function FollowsNote({ row, set, params, store }: { row: TimelineRow; set: TraceSet | undefined; params: TimelineParams; store: TimelineSectionProps['store'] }) {
+function FollowsNote({ row, set, params, recordings, store }: { row: TimelineRow; set: TraceSet | undefined; params: TimelineParams; recordings: readonly TraceSet[]; store: TimelineSectionProps['store'] }) {
   const read = set ? recordingProtocol(set) : null;
   if (!set || !read) {
     return (
@@ -125,18 +128,31 @@ function FollowsNote({ row, set, params, store }: { row: TimelineRow; set: Trace
       </div>
     );
   }
-  const fits = params.from === 0 && params.to === read.to && (params.unit ?? '') === read.timeUnit;
+  // the recording counts in its own unit of time; the steps of this row are in the unit of the timeline
+  const time = recordingTimeOn(params, set)!;
+  const unit = (params.unit ?? '').trim();
+  const fits = time.factor !== null && params.from === 0 && Math.abs(params.to - time.to) <= Math.abs(time.to) * 1e-9;
   return (
     <>
       <div className="ilp-note" data-testid={`timeline-${row.id}-follows`}>
         The steps are those of the protocol {read.name} of {set.name}. Change them in the recording, with its stimulus designer: this row changes with it.
+        {time.factor !== null && time.factor !== 1 && (
+          <div data-testid={`timeline-${row.id}-converted`}>
+            The recording counts in {time.recordingUnit}: its times are converted to the {unit} of this timeline.
+          </div>
+        )}
         {read.notes.map((note) => (
           <div key={note}>{note}</div>
         ))}
       </div>
+      {time.factor === null && (
+        <div className="ilp-note ilp-problem" role="alert" data-testid={`timeline-${row.id}-no-time-unit`}>
+          {unit ? `This timeline counts in “${unit}”, which is not a unit of time Panelwise knows` : 'This timeline has no unit of time'}: the steps are placed by the numbers of the recording, which are in {time.recordingUnit}. Give the timeline a unit of time ({TIME_UNITS_SAID}) and they are converted to it, or use the time of the recording.
+        </div>
+      )}
       {!fits && read.to > 0 && (
         <div className="ilp-buttons">
-          <button type="button" className="sc-btn sc-btn-sm" title={`Sets the time of this timeline from 0 to ${read.to} ${read.timeUnit}, the length of a sweep`} data-testid={`timeline-${row.id}-time`} onClick={() => store(timelineWithTimeOf(params, set), 'Time of the recording')}>
+          <button type="button" className="sc-btn sc-btn-sm" title={`Sets the time of this timeline from 0 to ${read.to} ${read.timeUnit}, the length of a sweep`} data-testid={`timeline-${row.id}-time`} onClick={() => store(timelineWithTimeOf(params, set, recordings), 'Time of the recording')}>
             Use the time of the recording
           </button>
         </div>
@@ -174,8 +190,8 @@ export function TimelineSection({ part, recordings, store }: TimelineSectionProp
             max={40}
             testId="timeline-unit"
             onCommit={(v) => {
-              const { unit: _old, ...rest } = p;
-              store(v.trim() ? { ...rest, unit: v.trim() } : rest, 'Unit of time');
+              // a row that follows a recording has its times in the unit of the timeline: they are converted again
+              store(timelineWithUnit(p, v, recordings), 'Unit of time');
             }}
           />
         </Row>
@@ -286,8 +302,13 @@ export function TimelineSection({ part, recordings, store }: TimelineSectionProp
               </Row>
             </>
           )}
+          {!row.recording && row.copiedFrom && (
+            <div className="ilp-note" data-testid={`timeline-${row.id}-copied`}>
+              These steps are a copy of the protocol of the recording {row.copiedFrom}, made when this timeline was saved to the library. They follow no recording of this project{recordings.length > 0 ? ': to follow one, choose it under Steps' : ''}.
+            </div>
+          )}
           {row.recording ? (
-            <FollowsNote row={row} set={recordings.find((r) => r.id === row.recording!.id)} params={p} store={store} />
+            <FollowsNote row={row} set={recordings.find((r) => r.id === row.recording!.id)} params={p} recordings={recordings} store={store} />
           ) : (
             <ItemsBox key={`${row.id}-${row.kind}`} row={row} onStore={(items) => store(changeTimelineRow(p, row.id, { items }), items.length === 1 ? 'Row: 1 line' : `Row: ${items.length} lines`)} />
           )}

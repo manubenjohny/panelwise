@@ -1849,7 +1849,9 @@ export function StudioProvider({
     [initial.workspace],
   );
 
-  const [workspace, setWorkspace] = useState<SigCurveWorkspace>(initial.workspace);
+  // (A timeline row that follows a recording is put in step with it, and in the unit of its timeline, as the
+  // project is opened: an earlier version left the times of the recording unconverted.)
+  const [workspace, setWorkspace] = useState<SigCurveWorkspace>(() => followRecordings(initial.workspace));
   const [activeFixtureId, setActiveFixtureId] = useState<string>(initial.fixtureId);
   const [acceptedSnapshot, setSnapshot] = useState<ComputedWorkspaceSnapshot>(initialEval.snapshot);
   const [resolvedTables, setResolvedTables] = useState<Record<string, DataTable>>(initialEval.resolvedTables);
@@ -2739,7 +2741,7 @@ export function StudioProvider({
 
   const replaceWorkspace = useCallback(
     (
-      next: SigCurveWorkspace,
+      opened: SigCurveWorkspace,
       summary?: string,
       options?: {
         openSplitView?: boolean;
@@ -2748,6 +2750,8 @@ export function StudioProvider({
       },
     ) => {
       lastUndoCoalesceRef.current = null;
+      // a timeline row that follows a recording: in step with it, and in the unit of its timeline
+      const next = followRecordings(opened);
       backupBeforeRisk(workspace, summary ?? 'another project was opened', projectFileName);
       // Another project is on screen now: the file the last one was opened from is not its
       // file, so Save must not write there. Whoever opened it from a file says so afterwards.
