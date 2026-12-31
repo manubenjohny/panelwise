@@ -356,15 +356,21 @@ export interface ArrowPart extends PartBase {
   attachEnd?: PartAttachment;
 }
 
-/** A ball with an optional name beside it, such as Ca²⁺. */
+/** A ball with an optional name beside it, such as Ca²⁺; or a cloud of such balls, as one part. */
 export interface IonPart extends PartBase {
   type: 'ion';
   params: {
     radiusMm: number;
     /** `#rrggbb`. */
     color: string;
-    /** Drawn to its right, in the figure's font at 8 pt. Absent: none. */
+    /** Drawn to its right, in the figure's font at 8 pt. Absent: none. A cloud has no name beside it. */
     label?: string;
+    /** More than one makes a cloud: that many ions spread over an area about the place, evenly but not in rows. */
+    count?: number;
+    /** For a cloud: the width and height of its area, mm. Default 10 by 10. */
+    spreadMm?: [number, number];
+    /** For a cloud: which arrangement, a whole number. The same number always gives the same arrangement. */
+    seed?: number;
   };
 }
 

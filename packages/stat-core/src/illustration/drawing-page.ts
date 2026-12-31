@@ -23,7 +23,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'membrane' | 'cell' | 'vesicle' | 'marker';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -33,6 +33,7 @@ const TOOL_NAMES: Record<PartTool, string> = {
   inhibit: 'Blocking line',
   label: 'Label',
   ion: 'Ion',
+  ions: 'Ions',
   membrane: 'Membrane',
   cell: 'Cell',
   vesicle: 'Vesicle',
@@ -66,6 +67,8 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'label', name, place, params: { text: 'Label' } };
     case 'ion':
       return { type: 'ion', name, place, params: { radiusMm: 1, color: '#4f9d74' } };
+    case 'ions':
+      return { type: 'ion', name, place, params: { radiusMm: 0.6, color: '#e07b39', count: 12, spreadMm: [14, 10], seed: 1 } };
     case 'membrane':
       return { type: 'membrane', name, place, params: { form: 'sheet', points: [[-25, 0], [0, 0], [25, 0]], thicknessMm: 4, draw: 'lipids' } };
     case 'cell':
@@ -187,8 +190,12 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
       return { ...part.params, points: scaledPoints(part.params.points, sx, sy) };
     case 'label':
       return part.params.leaderTo ? { ...part.params, leaderTo: scaledPoints([part.params.leaderTo], sx, sy)[0] } : part.params;
-    case 'ion':
-      return { ...part.params, radiusMm: round3(part.params.radiusMm * both) };
+    case 'ion': {
+      // a cloud gets a wider or higher area and keeps the size of its ions; one ion gets bigger
+      const p = part.params;
+      if ((p.count ?? 1) > 1) return { ...p, radiusMm: round3(p.radiusMm * thickness), spreadMm: [round3((p.spreadMm?.[0] ?? 10) * Math.abs(sx)), round3((p.spreadMm?.[1] ?? 10) * Math.abs(sy))] };
+      return { ...p, radiusMm: round3(p.radiusMm * both) };
+    }
     case 'marker':
       return { ...part.params, sizeMm: round3(part.params.sizeMm * both) };
     case 'membrane': {

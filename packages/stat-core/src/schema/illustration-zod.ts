@@ -205,7 +205,14 @@ const ArrowPartSchema = z.object({
 const IonPartSchema = z.object({
   type: z.literal('ion'),
   ...base,
-  params: z.object({ radiusMm: Positive, color: Color, label: z.string().max(200).optional() }),
+  params: z.object({
+    radiusMm: Positive,
+    color: Color,
+    label: z.string().max(200).optional(),
+    count: z.number().int().min(1).max(500).optional(),
+    spreadMm: z.tuple([Positive, Positive]).optional(),
+    seed: z.number().int().optional(),
+  }),
 }) satisfies z.ZodType<IonPart>;
 
 const MembranePartSchema = z.object({

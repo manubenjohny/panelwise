@@ -167,7 +167,8 @@ export function describeDrawnParts(illustration: Illustration, stateId?: string)
   const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker']];
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
-    const n = shown.filter((s) => s.part.type === type).length;
+    // the ions of a cloud are counted one by one
+    const n = shown.reduce((sum, s) => sum + (s.part.type !== type ? 0 : s.part.type === 'ion' ? Math.max(1, Math.floor(s.part.params.count ?? 1)) : 1), 0);
     return n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [];
   });
   return counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '';

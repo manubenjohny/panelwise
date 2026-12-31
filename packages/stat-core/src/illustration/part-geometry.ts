@@ -6,7 +6,7 @@
  * `partToPage` goes from there to the page of the illustration, `pageToPart` back.
  */
 
-import type { DrawnPart, IllustrationPart, MembranePart, PartPlace, PartPoint } from '../schema/illustration-types.js';
+import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPlace, PartPoint } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { PT_TO_MM, type PathCommand } from '../scene/types.js';
 import { QUARTER, round3 } from '../structure/draw-paths.js';
@@ -261,6 +261,54 @@ export function insideLoop(loop: readonly Readonly<Point>[], x: number, y: numbe
   return inside;
 }
 
+/** The most ions in one cloud. */
+export const MOST_IONS = 500;
+const isCloud = (params: IonPart['params']): boolean => (params.count ?? 1) > 1;
+const cloudArea = (params: IonPart['params']): [number, number] => params.spreadMm ?? [10, 10];
+const cloudShares = new Map<string, Point[]>();
+/**
+ * Places for the ions of a cloud, as shares of an area `wide` by `high`: each next one is the best of a few
+ * tries, the one farthest (in mm) from those before it. That spreads them evenly without rows, also in a
+ * narrow strip; the same seed and area always give the same places, and one more ion leaves the earlier ones
+ * where they are.
+ */
+function cloudSpread(count: number, seed: number, wide: number, high: number): Point[] {
+  const key = `${count}|${seed}|${round3(wide)}|${round3(high)}`;
+  const known = cloudShares.get(key);
+  if (known) return known;
+  let s = (seed >>> 0) || 1;
+  const next = (): number => {
+    s = (s + 0x6d2b79f5) >>> 0;
+    let t = s;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  const out: Point[] = [];
+  for (let i = 0; i < count; i++) {
+    let best: Point = [0.5, 0.5];
+    let far = -1;
+    for (let k = 0; k < 14; k++) {
+      const c: Point = [next(), next()];
+      let near = Infinity;
+      for (const p of out) near = Math.min(near, Math.hypot((p[0] - c[0]) * wide, (p[1] - c[1]) * high));
+      if (near > far) [best, far] = [c, near];
+    }
+    out.push(best);
+  }
+  if (cloudShares.size > 60) cloudShares.clear();
+  cloudShares.set(key, out);
+  return out;
+}
+/** Where the ions of an ion part are, mm from its place in its own frame. One ion: at its place. A cloud: inside its area. */
+export function ionPlaces(params: IonPart['params']): Point[] {
+  if (!isCloud(params)) return [[0, 0]];
+  const count = Math.min(MOST_IONS, Math.floor(params.count!));
+  const [w, h] = cloudArea(params);
+  const [rx, ry] = [Math.max(0, w - 2 * params.radiusMm), Math.max(0, h - 2 * params.radiusMm)];
+  return cloudSpread(count, Math.floor(params.seed ?? 1), rx, ry).map(([u, v]) => [round3((u - 0.5) * rx), round3((v - 0.5) * ry)]);
+}
+
 /** The middle line of a membrane in its own frame. */
 export function membraneLine(params: MembranePart['params']): Line {
   if (params.form === 'sheet') return lineThrough(params.points ?? [], true, params.closed === true && (params.points?.length ?? 0) > 2);
@@ -284,7 +332,7 @@ export function partLine(part: IllustrationPart): Line | null {
       return lineThrough(p.points, p.shape === 'curve', p.closed === true);
     }
     case 'ion':
-      return ovalLine(2 * part.params.radiusMm, 2 * part.params.radiusMm);
+      return isCloud(part.params) ? boxLine(...cloudArea(part.params)) : ovalLine(2 * part.params.radiusMm, 2 * part.params.radiusMm);
     default:
       return null;
   }
@@ -328,7 +376,7 @@ export function partBox(part: IllustrationPart): PartBox {
       return { x0, y0: -h / 2, x1: x0 + w, y1: h / 2 };
     }
     case 'ion':
-      return around(2 * part.params.radiusMm, 2 * part.params.radiusMm);
+      return isCloud(part.params) ? around(...cloudArea(part.params)) : around(2 * part.params.radiusMm, 2 * part.params.radiusMm);
     case 'marker':
       return around(part.params.sizeMm, part.params.sizeMm);
     case 'membrane': {

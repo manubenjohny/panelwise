@@ -32,6 +32,7 @@ import {
   parseResidueList,
   parseWorkspace,
   partAt,
+  ionPlaces,
   partBox,
   partPageBox,
   partToPage,
@@ -50,6 +51,7 @@ import {
   trimLine,
   turnView,
   type ArrowPart,
+  type IonPart,
   type DrawPartContext,
   type DrawnPart,
   type Illustration,
@@ -217,6 +219,43 @@ describe('a drawn part', () => {
       expect(node.kind).toBe('path');
       expect(mark === 'ring' ? (node as { stroke: string }).stroke : (node as { fill: string }).fill).toBe('#d1495b');
     }
+  });
+
+  it('draws a cloud of ions as one part: evenly spread, the same each time, inside its area', () => {
+    const cloud = made('ions', { params: { radiusMm: 0.6, color: '#e07b39', count: 30, spreadMm: [20, 12], seed: 4 } });
+    const balls = drawPart(cloud, cloud.place, CTX).art.filter((n) => n.kind === 'circle') as { cx: number; cy: number; r: number }[];
+    expect(balls).toHaveLength(30);
+    for (const b of balls) {
+      expect(Math.abs(b.cx - 20)).toBeLessThanOrEqual(10 - 0.6 + 1e-9);
+      expect(Math.abs(b.cy - 20)).toBeLessThanOrEqual(6 - 0.6 + 1e-9);
+    }
+    // none on top of another
+    for (let i = 0; i < balls.length; i++) for (let j = 0; j < i; j++) expect(Math.hypot(balls[i].cx - balls[j].cx, balls[i].cy - balls[j].cy)).toBeGreaterThan(1.2);
+    expect(drawPart(cloud, cloud.place, CTX)).toEqual(drawPart(cloud, cloud.place, CTX));
+    // five more leave the first thirty where they are; another seed moves them
+    const places = ionPlaces(cloud.params);
+    expect(ionPlaces({ ...cloud.params, count: 35 }).slice(0, 30)).toEqual(places);
+    expect(ionPlaces({ ...cloud.params, seed: 5 })).not.toEqual(places);
+    expect(partBox(cloud)).toEqual({ x0: -10, y0: -6, x1: 10, y1: 6 });
+    // it has no name beside it, and turns with its place
+    expect(drawPart({ ...cloud, params: { ...cloud.params, label: 'Ca²⁺' } }, cloud.place, CTX).art.some((n) => n.kind === 'text')).toBe(false);
+    const turned = drawPart(cloud, { ...cloud.place, turnDeg: 90 }, CTX).art.filter((n) => n.kind === 'circle') as { cx: number; cy: number }[];
+    expect(turned[0].cx - 20).toBeCloseTo(-(balls[0].cy - 20), 2);
+    expect(turned[0].cy - 20).toBeCloseTo(balls[0].cx - 20, 2);
+    // resized by hand, the area changes and the ions keep their size; with the whole drawing, both change
+    const added = addDrawnPart(empty(), 'ill', defaultPart('ions', [30, 30]));
+    const resized = resizePart(added.workspace, 'ill', added.partId, 2, 1);
+    const wide = part<IonPart>(resized, added.partId);
+    expect(wide.params).toMatchObject({ radiusMm: 0.6, spreadMm: [28, 10], count: 12 });
+    const half = part<IonPart>(scaleIllustration(added.workspace, 'ill', 0.5), added.partId);
+    expect(half.params).toMatchObject({ radiusMm: 0.3, spreadMm: [7, 5] });
+    // picked by one of its ions, not by the space between them
+    const first = partToPage(wide.place, ionPlaces(wide.params)[0]);
+    expect(partAt(resized, ill(resized), first, 0.5)).toBe(added.partId);
+    const gap = [0, 1, 2, 3, 4, 5, 6, 7, 8, 9].map((k): [number, number] => [17 + k * 2.6, 26.3]).find((p) => ionPlaces(wide.params).every((q) => Math.hypot(...([partToPage(wide.place, q)[0] - p[0], partToPage(wide.place, q)[1] - p[1]] as [number, number])) > 1.6))!;
+    expect(partAt(resized, ill(resized), gap, 0.5)).toBeNull();
+    expect(parseWorkspace(JSON.parse(JSON.stringify(added.workspace))).illustrations).toEqual(added.workspace.illustrations);
+    expect(describeDrawnParts(ill(added.workspace))).toBe('Drawn in Panelwise: 12 ions.');
   });
 
   it('draws a membrane as lipids, as a band or as a line, along a sheet or round a cell', () => {

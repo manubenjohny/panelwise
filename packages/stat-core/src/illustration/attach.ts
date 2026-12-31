@@ -21,7 +21,7 @@ import { applyPieces } from '../structure/pieces.js';
 import { membraneLevel } from '../structure/membrane.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
-import { insideLoop, lineLoop, nearestOnLine, pageToPart, partBox, partLine, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
+import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
 import { moleculeStructure } from './structure-of.js';
 
 type Assets = Pick<SigCurveWorkspace, 'assets'>;
@@ -386,6 +386,12 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
     }
     const b = partBox(part);
     const inBox = (pad: number): boolean => local[0] >= b.x0 - pad && local[0] <= b.x1 + pad && local[1] >= b.y0 - pad && local[1] <= b.y1 + pad;
+    if (part.type === 'ion' && (part.params.count ?? 1) > 1) {
+      // a cloud is picked by one of its ions, so that what lies between them can still be reached
+      const near = part.params.radiusMm + reachMm * 0.6;
+      if (inBox(reachMm) && ionPlaces(part.params).some((p) => Math.hypot(p[0] - local[0], p[1] - local[1]) <= near)) return part.id;
+      continue;
+    }
     if (part.type === 'label' || part.type === 'marker' || part.type === 'ion') {
       if (inBox(part.type === 'label' ? 0.4 : reachMm * 0.6)) return part.id;
       continue;

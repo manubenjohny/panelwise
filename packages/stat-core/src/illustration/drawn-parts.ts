@@ -11,7 +11,7 @@ import type { ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPa
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter } from '../structure/draw-colors.js';
 import { round3 } from '../structure/draw-paths.js';
-import { LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
+import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
 
 /** What is the same for every part of one drawing. */
 export interface DrawPartContext {
@@ -155,8 +155,12 @@ function drawArrow(part: ArrowPart, place: PartPlace, ctx: DrawPartContext): Sce
 }
 
 function drawIon(part: IonPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
-  const { radiusMm: r, color, label } = part.params;
-  const [x, y] = [place.xMm, place.yMm];
+  const places = ionPlaces(part.params);
+  if (places.length === 1) return drawBall(part, place.xMm, place.yMm, ctx, part.params.label);
+  return places.flatMap((p) => drawBall(part, ...partToPage(place, p), ctx));
+}
+function drawBall(part: IonPart, x: number, y: number, ctx: DrawPartContext, label?: string): SceneNode[] {
+  const { radiusMm: r, color } = part.params;
   const line = part.style?.stroke ?? darker(color, 0.35);
   const out: SceneNode[] = [
     {
