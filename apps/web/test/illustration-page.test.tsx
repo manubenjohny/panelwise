@@ -36,6 +36,11 @@ import {
   type PartTool,
   type SceneDocument,
   type SigCurveWorkspace,
+  type TopologyPart,
+  layoutTopology,
+  topologyLinkHandle,
+  topologyLinkSize,
+  topologyNumbers,
 } from '@sigcurve/stat-core';
 import { FigureComposer } from '../src/components/FigureComposer';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
@@ -1313,6 +1318,94 @@ describe('the drawing page: molecules', () => {
 
 // ---- in the figure page ---------------------------------------------------------------------------------
 
+describe('the drawing page: a topology diagram', () => {
+  const topology = (page: Opened): TopologyPart => page.part('part-1') as TopologyPart;
+  /** A point of the diagram's own frame, on the page. */
+  const onPage = (page: Opened, p: readonly [number, number]): Point2 => [topology(page).place.xMm + p[0], topology(page).place.yMm + p[1]];
+
+  it('chooses the helix or the loop under a click, shows it on the sheet and in the side panel, and lets go beside it', async () => {
+    const page = await open(put(project(), 'topology', [40, 30]));
+    const layout = layoutTopology(topology(page).params);
+    const second = layout.helices[1];
+    const at = onPage(page, [(second.box.x0 + second.box.x1) / 2, (second.box.y0 + second.box.y1) / 2]);
+    // one click selects the diagram and chooses the helix under it
+    page.click(at[0], at[1]);
+    await page.selected('part-1');
+    await page.until(() => page.pressed(`topology-piece-helix-${second.id}`) === 'true', 'the helix chosen in the side panel');
+    expect(page.find('drawing-piecebox')).toBeDefined();
+    expect(page.find('drawing-linkknob')).toBeUndefined();
+    expect(page.find('topology-piece-name')).toBeDefined();
+    expect(page.commits).toEqual([]);
+    // a loop: it has a handle
+    const loop = layout.links.find((l) => l.kind === 'loop')!;
+    const top = onPage(page, topologyLinkHandle(topology(page).params, loop.id)!);
+    page.click(top[0], top[1]);
+    await page.until(() => page.pressed(`topology-piece-link-${loop.id}`) === 'true', 'the loop chosen in the side panel');
+    expect(page.pressed(`topology-piece-helix-${second.id}`)).toBe('false');
+    expect(page.find('drawing-linkknob')).toBeDefined();
+    expect(page.find('topology-link-size')).toBeDefined();
+    // a button of the side panel chooses a piece as well, and the sheet follows
+    page.fire(`topology-piece-helix-${second.id}`, 'onClick');
+    await page.until(() => !page.find('drawing-linkknob'), 'the handle of the loop gone');
+    expect(page.find('drawing-piecebox')).toBeDefined();
+    // a click beside the diagram lets go of everything
+    page.click(2, 2);
+    await page.selected();
+    expect(page.find('drawing-piecebox')).toBeUndefined();
+    expect(page.commits).toEqual([]);
+  });
+
+  it('makes a loop longer by its handle: shown while the mouse is down, one step when it is let go', async () => {
+    const page = await open(put(project(), 'topology', [40, 30]));
+    const loop = layoutTopology(topology(page).params).links.find((l) => l.kind === 'loop')!;
+    const before = topologyLinkSize(topology(page).params, loop.id);
+    const knob = onPage(page, topologyLinkHandle(topology(page).params, loop.id)!);
+    page.click(knob[0], knob[1]);
+    await page.until(() => page.find('drawing-linkknob'), 'the handle of the loop');
+    // away from the membrane: outside is above, inside below
+    const away = loop.side === 'outside' ? -1 : 1;
+    page.grab('drawing-linkknob', knob[0], knob[1]);
+    page.move(knob[0], knob[1] + away * 3);
+    expect(page.commits).toEqual([]);
+    page.up(knob[0], knob[1] + away * 3);
+    expect(page.commits).toEqual(['Changed a loop of Topology']);
+    const after = topologyLinkSize(topology(page).params, loop.id);
+    expect(after).toBeGreaterThan(before + 2);
+    // the handle is where the mouse let go
+    expect(onPage(page, topologyLinkHandle(topology(page).params, loop.id)!)[1]).toBeCloseTo(knob[1] + away * 3, 1);
+    await page.until(() => page.find('topology-link-size')?.value === after.toFixed(3), 'the length in the side panel');
+    // and back with undo
+    page.fire('drawing-undo', 'onClick');
+    await page.until(() => topologyLinkSize(topology(page).params, loop.id) === before, 'the loop as it was');
+  });
+
+  it('lets the page grow with the diagram: more repeats, a ready diagram, and a loop dragged past the edge', async () => {
+    const page = await open(put(project({ widthMm: 70, heightMm: 40 }), 'topology', [35, 20]));
+    page.click(35, 20);
+    await page.until(() => page.find('topology-repeats'), 'the Topology section');
+    page.type('topology-repeats', '4');
+    await page.until(() => topologyNumbers(topology(page).params).repeats === 4, 'four repeats');
+    const d = page.ill();
+    expect(d.widthMm).toBeGreaterThan(120);
+    const box = partPageBox(topology(page));
+    expect(box.x0).toBeCloseTo(2, 3);
+    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
+    expect(page.commits).toHaveLength(1);
+    // a ready diagram, alone on its page: the page gets its size, smaller too
+    page.fire('topology-start', 'onChange', { target: { value: 'seven' } });
+    await page.until(() => topology(page).params.elements.length === 7, 'the seven-helix diagram');
+    expect(page.ill().widthMm).toBeLessThan(80);
+    expect(partPageBox(topology(page)).x1).toBeCloseTo(page.ill().widthMm - 2, 3);
+    // a part that is only moved past the edge leaves the page alone
+    const size = [page.ill().widthMm, page.ill().heightMm];
+    page.down(30, 16);
+    page.move(50, 16);
+    page.up(50, 16);
+    expect(page.commits[page.commits.length - 1]).toBe('Moved Topology');
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual(size);
+  });
+});
+
 describe('the drawing page in the figure', () => {
   async function figure(start: SigCurveWorkspace): Promise<{ page: StandInPage; s: () => StudioContextValue }> {
     const page = installStandInPage();
@@ -1334,6 +1427,29 @@ describe('the drawing page in the figure', () => {
     return { page, s: () => studio! };
   }
   const last = (ws: SigCurveWorkspace): string => ws.provenance[ws.provenance.length - 1].summary;
+
+  it('has New panel ▸ Topology: a six-helix diagram on a page of its size, one step, and its page open', async () => {
+    const begin = project();
+    const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
+    const { page, s } = await figure(empty);
+    page.fire('composer-add-panel-btn', 'onClick');
+    await page.until(() => page.find('composer-add-topology'), 'the entry in the New panel menu');
+    expect(page.text('composer-add-topology')).toBe('Topology of a membrane protein…');
+    page.fire('composer-add-topology', 'onClick');
+    await page.until(() => page.find('drawing-page'), 'the drawing page');
+    const added = s().workspace;
+    expect(added.illustrations).toHaveLength(1);
+    const d = added.illustrations![0];
+    expect(d).toMatchObject({ name: 'Topology', parts: [{ type: 'topology', name: 'Topology' }] });
+    // the page is the diagram and 2 mm around it
+    const box = partPageBox(d.parts[0]);
+    expect([box.x0, box.y0]).toEqual([2, 2]);
+    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
+    expect(box.y1).toBeCloseTo(d.heightMm - 2, 3);
+    expect(added.layouts[0].panels).toHaveLength(1);
+    expect(last(added)).toBe('Added topology diagram');
+    expect(s().canUndo).toBe(true);
+  });
 
   it('has New panel ▸ Drawing: an empty drawing in a panel of its size, one step, and its page open to draw on', async () => {
     const begin = project();

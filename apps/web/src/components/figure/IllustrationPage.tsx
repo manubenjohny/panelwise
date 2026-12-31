@@ -45,7 +45,17 @@ import {
   type PartTool,
   type PieceMove,
   type SigCurveWorkspace,
+  pageToPart,
+  partToPage,
+  changeTopologyLink,
+  topologyLinkHandle,
+  topologyLinkSizeAt,
+  topologyPatch,
+  topologyPieceAt,
+  topologyPieceBox,
+  type TopologyPart,
 } from '@sigcurve/stat-core';
+import type { TopologyChoice } from './illustration/TopologySection';
 import { Icon } from '../UI';
 import { MoleculeFileDialog } from './MoleculeFileDialog';
 import { ConformationDialog } from './illustration/ConformationDialog';
@@ -71,6 +81,7 @@ import {
   resizeFromHandle,
   round3,
   snapForEnd,
+  pageGrownForChanges,
   snapForPart,
   turnAbout,
   turnedPlace,
@@ -84,6 +95,7 @@ import {
   zoomStep,
   type HandleId,
   type PieceRef,
+  type Corners,
   type Point2,
 } from '../../store/illustrationPage';
 import '../../styles/illustration-page.css';
@@ -125,7 +137,8 @@ type Drag =
   | { kind: 'leader'; partId: string }
   | { kind: 'draw'; tool: PartTool }
   | { kind: 'piece'; partId: string; ref: PieceRef }
-  | { kind: 'piece-turn'; partId: string; ref: PieceRef };
+  | { kind: 'piece-turn'; partId: string; ref: PieceRef }
+  | { kind: 'topology-size'; partId: string; linkId: string };
 interface Dragging {
   drag: Drag;
   start: Point2;
@@ -180,6 +193,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const [tool, setTool] = useState<PageTool>('select');
   const [stateChosen, setStateChosen] = useState<string | undefined>(openIn);
   const [pieces, setPieces] = useState<PiecesOf | null>(null);
+  /** The piece of the selected topology diagram that is chosen: a helix, a loop, a tail, a marker. */
+  const [topologyPiece, setTopologyPiece] = useState<{ partId: string; piece: TopologyChoice } | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
   const [snapOn, setSnapOn] = useState(true);
@@ -240,6 +255,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       // the pieces of a molecule are chosen and moved only while that molecule alone is selected
       const of = live.current.pieces;
       if (of && !(ids.length === 1 && ids[0] === of.partId)) setPiecesNow(null);
+      setTopologyPiece((t) => (t && !(ids.length === 1 && ids[0] === t.partId) ? null : t));
     },
     [setPiecesNow],
   );
@@ -281,7 +297,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const apply = useCallback(
     (op: Op, summary: string): boolean => {
       const at = live.current.stateId;
-      return applyStored(at === undefined ? op : (ws) => editInState(ws, illustrationId, at, op), summary);
+      // a molecule or a topology diagram that the change made larger than the page: the page grows with it
+      const grown: Op = (w) => pageGrownForChanges(w, op(w), illustrationId);
+      return applyStored(at === undefined ? grown : (ws) => editInState(ws, illustrationId, at, grown), summary);
     },
     [applyStored, illustrationId],
   );
@@ -330,6 +348,15 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         };
       }
       return { op: (w) => moveParts(w, illustrationId, ids, by[0], by[1]), summary: `Moved ${what}`, extras: {} };
+    }
+    if (g.kind === 'topology-size') {
+      // a loop or a tail of a topology diagram follows its handle, up or down
+      const host = partIn(ill, g.partId);
+      if (host?.type !== 'topology') return null;
+      const size = topologyLinkSizeAt(host.params, g.linkId, pageToPart(host.place, d.last));
+      if (size === null) return null;
+      const changed: Op = (w) => changeDrawnPart(w, illustrationId, host.id, { params: topologyPatch(changeTopologyLink(host.params, g.linkId, { sizeMm: size })) });
+      return { op: changed, summary: `Changed a loop of ${host.name}`, extras: {} };
     }
     if (g.kind === 'draw') {
       const drawn = LINE_TOOLS.includes(g.tool) && d.moved;
@@ -443,6 +470,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!d.moved && g.kind !== 'draw') {
       // a click on one of several selected parts leaves that one selected
       if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) select([g.hit]);
+      // a click on a topology diagram chooses the helix, loop or tail under it
+      const hit = g.kind === 'move' && !d.shift ? partIn(drawing(), g.hit) : undefined;
+      if (hit?.type === 'topology' && live.current.selection.length === 1) {
+        const piece = topologyPieceAt(hit.params, pageToPart(hit.place, d.start), Math.max(0.6, reachMm()));
+        setTopologyPiece(piece ? { partId: hit.id, piece } : null);
+      }
       return;
     }
     let out: Outcome | null;
@@ -571,6 +604,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const part = L.selection.length === 1 ? partIn(drawing(), L.selection[0]) : undefined;
     if (!part) return;
     const partId = part.id;
+    if (grab.kind === 'topology-size') {
+      if (topologyPiece?.partId === partId && topologyPiece.piece.kind === 'link') begin({ kind: 'topology-size', partId, linkId: topologyPiece.piece.id }, e, pageAt(e));
+      return;
+    }
     if (grab.kind === 'point' && e.altKey) {
       apply((w) => withPointRemoved(w, illustrationId, partId, grab.index), `Took a point out of ${part.name}`);
       return;
@@ -821,6 +858,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const piecesHost = pieces && selection.length === 1 && selection[0] === pieces.partId ? moleculeIn(illustration, pieces.partId) : undefined;
   const piece = piecesHost && pieces && pieceIsThere(piecesHost, pieces.chosen) ? pieces.chosen : null;
   const movingPieces = Boolean(piecesHost && pieces?.moving && tool === 'select');
+  // the chosen piece of a topology diagram, as a box on the page
+  const topologyHost = selection.length === 1 ? illustration?.parts.find((p): p is TopologyPart => p.id === selection[0] && p.type === 'topology') : undefined;
+  const topologyBox = topologyHost && topologyPiece?.partId === topologyHost.id ? topologyPieceBox(topologyHost.params, topologyPiece.piece) : null;
+  const topologyKnobAt = topologyHost && topologyPiece?.partId === topologyHost.id && topologyPiece.piece.kind === 'link' && tool === 'select' ? topologyLinkHandle(topologyHost.params, topologyPiece.piece.id) : null;
+  const topologyKnob: Point2 | null = topologyHost && topologyKnobAt ? partToPage(topologyHost.place, topologyKnobAt) : null;
+  const topologyCorners: Corners | null = topologyHost && topologyBox ? ([[topologyBox.x0, topologyBox.y0], [topologyBox.x1, topologyBox.y0], [topologyBox.x1, topologyBox.y1], [topologyBox.x0, topologyBox.y1]].map((c) => partToPage(topologyHost.place, c as [number, number])) as Corners) : null;
   const shownAssets = (preview ?? world).assets;
   const pieceBox = useMemo(() => (piecesHost && piece ? pieceCorners({ assets: shownAssets }, piecesHost, piece) : null), [shownAssets, piecesHost, piece]);
 
@@ -963,7 +1006,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
                 pxPerMm={pxPerMm}
                 selection={chosen}
                 extras={extras}
-                piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : null}
+                piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : topologyCorners ? { corners: topologyCorners, moving: false } : null}
+                linkKnob={topologyKnob}
                 sheetRef={sheetRef}
                 onGrab={onGrab}
               />
@@ -993,6 +1037,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           onPiece={(ref) => chosen.length === 1 && choosePiece(chosen[0], ref)}
           onMovePieces={(on) => chosen.length === 1 && movePieces(chosen[0], on)}
           onAddConformation={(partId) => setDialog({ mode: 'conformation', partId })}
+          topologyPiece={topologyHost ? (topologyPiece?.piece ?? null) : null}
+          onTopologyPiece={(piece) => setTopologyPiece(piece && topologyHost ? { partId: topologyHost.id, piece } : null)}
           pointing={pointing}
           onPointAt={setPointing}
           focusText={focusText}

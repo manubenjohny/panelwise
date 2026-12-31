@@ -750,3 +750,78 @@
   width: auto;
   min-width: 0;
 }
+
+/* ---- the topology diagram: its pieces in the side panel ---------------------------------------------------- */
+.ilp-topology-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px;
+}
+.ilp-topology-piece {
+  min-width: 24px;
+  height: 22px;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1;
+  cursor: pointer;
+}
+.ilp-topology-piece.is-link {
+  min-width: 14px;
+  padding: 0 2px;
+  border-color: transparent;
+  background: transparent;
+  color: var(--mute);
+}
+.ilp-topology-piece:hover {
+  border-color: var(--accent);
+}
+.ilp-topology-piece.is-on {
+  border-color: var(--accent);
+  background: var(--accent);
+  color: #fff;
+}
+.ilp-topology-marker {
+  display: grid;
+  gap: 4px;
+  padding: 5px 0 5px 6px;
+  border-left: 2px solid var(--line);
+}
+.ilp-topology-marker.is-on {
+  border-left-color: var(--accent);
+}
+.ilp-topology-marker .ilp-row-field {
+  gap: 4px;
+}
+.ilp-topology-site {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  font-size: 11px;
+}
+.ilp-topology-site span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ilp-topology-strip + .ilp-topology-strip {
+  margin-top: 3px;
+}
+.ilp-topology-repeat {
+  flex: 0 0 18px;
+  align-self: center;
+  color: var(--mute);
+  font-size: 11px;
+}
+.ilp-link-knob {
+  fill: #1d4ed8;
+  stroke: #ffffff;
+  cursor: ns-resize;
+}
+.ilp-buttons-1 {
+  grid-template-columns: minmax(0, 1fr);
+}

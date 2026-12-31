@@ -28,7 +28,7 @@ import {
 import { FigureComposer } from '../src/components/FigureComposer';
 import { NewPanelDialog } from '../src/components/NewPanelDialog';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
-import { IllustrationWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
+import { DrawingWelcomeCard, IllustrationWelcomeCard, TopologyWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
 import { MoleculeFileDialog, type MoleculeFileDialogProps } from '../src/components/figure/MoleculeFileDialog';
 import { PanelPropertiesCard } from '../src/components/figure/PanelPropertiesCard';
 import { requestFigurePicture } from '../src/store/figurePicture';
@@ -574,8 +574,17 @@ describe('New panel ▸ Illustration', () => {
     const html = renderToStaticMarkup(<IllustrationWelcomeCard onOpen={() => {}} />);
     expect(html).toContain('data-testid="welcome-kind-illustration"');
     expect(html).toContain('Illustration <span class="pw-kind-table">Molecule</span>');
-    expect(html).toContain('A protein or a complex drawn from its structure file (PDB, mmCIF), turned and sized by you. More drawing tools come later');
+    expect(html).toContain('A protein or a complex drawn from its structure file (PDB, mmCIF), turned and sized by you, on a page where labels, a membrane and more can be added');
     expect(html).not.toMatch(/chemical structure/i);
+  });
+  it('has a card for a topology diagram and one for an empty drawing, which need no structure file', () => {
+    const topology = renderToStaticMarkup(<TopologyWelcomeCard onOpen={() => {}} />);
+    expect(topology).toContain('data-testid="welcome-kind-topology"');
+    expect(topology).toContain('Topology <span class="pw-kind-table">Membrane protein</span>');
+    expect(topology).toContain('No structure file is needed');
+    const drawing = renderToStaticMarkup(<DrawingWelcomeCard onOpen={() => {}} />);
+    expect(drawing).toContain('data-testid="welcome-kind-drawing"');
+    expect(drawing).toContain('Drawing <span class="pw-kind-table">Scheme</span>');
   });
   it('stands in the New panel dialog beside the other kinds of panel', () => {
     const html = renderToStaticMarkup(

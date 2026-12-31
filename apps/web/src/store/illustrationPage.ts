@@ -724,6 +724,47 @@ export function fitPageToParts(ws: SigCurveWorkspace, illustrationId: string, ma
 }
 
 /**
+ * A part that no longer fits on its page (a topology diagram that got more helices): the page is made to fit
+ * everything on it, with a little room. The same project when the part fits.
+ */
+export function pageGrownForPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, marginMm = 2, alsoSmaller = false): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  const part = d?.parts.find((p) => p.id === partId);
+  if (!d || !part) return ws;
+  // with `alsoSmaller`, a part that is alone on its page gets a page of its size, smaller too
+  if (alsoSmaller && d.parts.length === 1) return fitPageToParts(ws, illustrationId, marginMm);
+  const b = partPageBox(part);
+  if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return ws;
+  return fitPageToParts(ws, illustrationId, marginMm);
+}
+
+/**
+ * After a change: a molecule or a topology diagram that got larger and no longer fits on its page (another
+ * conformation, a tail added by hand, a piece moved out, more helices, a longer loop) has the page made to fit
+ * everything, with a little room. A part that was only moved, or that kept its size, leaves the page as it is.
+ */
+export function pageGrownForChanges(before: SigCurveWorkspace, after: SigCurveWorkspace, illustrationId: string, marginMm = 2): SigCurveWorkspace {
+  if (before === after) return after;
+  const [was, d] = [findIllustration(before, illustrationId), findIllustration(after, illustrationId)];
+  if (!was || !d || was === d) return after;
+  const old = new Map(was.parts.map((p) => [p.id, p]));
+  const size = (p: IllustrationPart): [number, number] => {
+    const b = partBox(p);
+    return [b.x1 - b.x0, b.y1 - b.y0];
+  };
+  const outgrew = d.parts.some((p) => {
+    if (p.type !== 'molecule' && p.type !== 'topology') return false;
+    const b = partPageBox(p);
+    if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return false;
+    const before = old.get(p.id);
+    if (!before || before === p) return false;
+    const [now, then] = [size(p), size(before)];
+    return now[0] > then[0] + 1e-6 || now[1] > then[1] + 1e-6;
+  });
+  return outgrew ? fitPageToParts(after, illustrationId, marginMm) : after;
+}
+
+/**
  * The figure with a panel made large enough for its drawing, when the page of the drawing no longer fits in
  * it. A panel is never made smaller, and a panel in a layout grid keeps its cell.
  */

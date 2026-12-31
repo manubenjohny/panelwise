@@ -5,7 +5,7 @@
  * Every change is one step that can be undone. Numbers and text are stored on Enter or when their field is
  * left, not at every key.
  */
-import { TopologyFields } from './TopologySection';
+import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
 import { useRef, useState } from 'react';
 import {
   addMoleculeSite,
@@ -13,6 +13,8 @@ import {
   ARROW_LINE_PT,
   attachPart,
   changeDrawnPart,
+  topologyPatch,
+  type TopologyParams,
   findIllustration,
   LABEL_SIZE_PT,
   MEMBRANE_COLOR,
@@ -50,6 +52,7 @@ import {
   sitesOf,
   sitsTurnedOver,
   type PieceRef,
+  pageGrownForPart,
 } from '../../../store/illustrationPage';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { StepIcon } from './icons';
@@ -86,6 +89,9 @@ export interface IllustrationSideProps {
   movingPieces?: boolean;
   onPiece?: (piece: PieceRef | null) => void;
   onMovePieces?: (on: boolean) => void;
+  /** The piece of the selected topology diagram that is chosen, when the page keeps it (a click on the diagram chooses one). */
+  topologyPiece?: TopologyChoice | null;
+  onTopologyPiece?: (piece: TopologyChoice | null) => void;
   /** Opens the window that adds a conformation to a molecule from another structure file. */
   onAddConformation?: (partId: string) => void;
   /** The label whose next click on the page says what it points at. */
@@ -501,7 +507,15 @@ function KindFields(props: KindProps) {
     );
   }
 
-  if (part.type === 'topology') return <TopologyFields key={part.id} part={part} change={change} />;
+  // a diagram that gets more helices than its page holds takes the page along
+  if (part.type === 'topology') {
+    // a diagram that was replaced as a whole and is alone on its page gets a page of its size
+    const store = (params: TopologyParams, summary: string, fresh?: boolean) => void apply((ws) => {
+        const next = changeDrawnPart(ws, id, part.id, { params: topologyPatch(params) });
+        return fresh ? pageGrownForPart(next, id, part.id, 2, true) : next;
+      }, summary);
+    return props.onTopologyPiece ? <TopologySection part={part} set={store} chosen={props.topologyPiece ?? null} onChoose={props.onTopologyPiece} /> : <TopologyFields key={part.id} part={part} store={store} />;
+  }
 
   // a molecule
   return (

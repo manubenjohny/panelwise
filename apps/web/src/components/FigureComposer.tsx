@@ -12,7 +12,9 @@ import {
   type WheelEvent,
 } from 'react';
 import {
+  addDrawnPart,
   addIllustration,
+  defaultPart,
   addPanelToLayout,
   editInState,
   stateWorld,
@@ -98,7 +100,7 @@ import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
-import { panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
+import { fitPageToParts, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
@@ -1037,6 +1039,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   };
 
   // Insert ▸ Image…, the navigator and the New panel dialog open this figure and ask for the picker.
+  const createDrawingRef = useRef<(start?: 'topology') => void>(() => undefined);
   const openPickerRef = useRef(openFigureFilePicker);
   openPickerRef.current = openFigureFilePicker;
   useEffect(() => {
@@ -1044,6 +1047,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const kind = takeFigurePictureRequest(layout.id);
       if (kind === 'structure') setStructureDialog({ mode: 'add', onPanelId: structureHostRef.current ?? undefined });
       else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
+      else if (kind === 'drawing' || kind === 'topology') createDrawingRef.current(kind === 'topology' ? 'topology' : undefined);
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1795,20 +1799,27 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const page = { widthMm: drawnIllustration.widthMm, heightMm: drawnIllustration.heightMm };
     if (panelGrownForDrawing(layout, shown.panelId, page) !== layout) s.updateLayout(layout.id, (l) => panelGrownForDrawing(l, shown.panelId, page), 'Fitted the panel to its drawing');
   };
-  /** New panel ▸ Drawing: an empty drawing in a panel of its size, and its page opened to draw on. */
-  const createDrawing = () => {
+  /**
+   * New panel ▸ Drawing: an empty drawing in a panel of its size, and its page opened to draw on.
+   * With `topology` the drawing begins with a topology diagram of six helices, which needs no structure file.
+   */
+  const createDrawing = (start?: 'topology') => {
     const illustrationId = newIllustrationId();
-    const page = { widthMm: 80, heightMm: 60 };
+    const page = start === 'topology' ? { widthMm: 72, heightMm: 40 } : { widthMm: 80, heightMm: 60 };
     try {
-      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), 'Added drawing', {
+      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), start === 'topology' ? 'Added topology diagram' : 'Added drawing', {
         cellIndex: addTargetCell,
-        first: (ws) => addIllustration(ws, { id: illustrationId, name: 'Drawing', ...page }),
+        first: (ws) => {
+          const made = addIllustration(ws, { id: illustrationId, name: start === 'topology' ? 'Topology' : 'Drawing', ...page });
+          return start === 'topology' ? fitPageToParts(addDrawnPart(made, illustrationId, defaultPart('topology', [page.widthMm / 2, page.heightMm / 2])).workspace, illustrationId, 2) : made;
+        },
       });
       setDrawingPage({ panelId });
     } catch (err) {
       s.notify(`The drawing could not be added: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
+  createDrawingRef.current = createDrawing;
   /**
    * A double-click on an illustration: a drawing that is one plain molecule opens that molecule, any other its
    * drawing page. A molecule with states, conformations, pieces or something added by hand is set on the page.
@@ -2189,9 +2200,19 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     className="sc-btn sc-btn-sm"
                     data-testid="composer-add-drawing"
                     title="An empty page to draw on: shapes, labels, arrows, a membrane, ions, and molecules from structure files"
-                    onClick={createDrawing}
+                    onClick={() => createDrawing()}
                   >
                     Drawing (shapes, labels, membrane)…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-btn sc-btn-sm"
+                    data-testid="composer-add-topology"
+                    title="The helices, loops and tails of a membrane protein in a membrane. No structure file is needed; it can be filled in from a UniProt file"
+                    onClick={() => createDrawing('topology')}
+                  >
+                    Topology of a membrane protein…
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text

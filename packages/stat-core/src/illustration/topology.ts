@@ -314,6 +314,28 @@ export function topologyPieceAt(params: TopologyParams, point: Readonly<P>, reac
   return hit;
 }
 
+/** The box of a piece of the diagram in the frame of the part, with a little room around it: what a page shows as chosen. Null when the piece is not there. */
+export function topologyPieceBox(params: TopologyParams, piece: Pick<TopologyHit, 'kind' | 'id'>, pad = 0.6): TopologyBox | null {
+  const layout = layoutTopology(params);
+  const around = (points: readonly Readonly<P>[], by: number): TopologyBox => ({
+    x0: round3(Math.min(...points.map((p) => p[0])) - by),
+    y0: round3(Math.min(...points.map((p) => p[1])) - by),
+    x1: round3(Math.max(...points.map((p) => p[0])) + by),
+    y1: round3(Math.max(...points.map((p) => p[1])) + by),
+  });
+  if (piece.kind === 'helix') {
+    const h = layout.helices.find((x) => x.id === piece.id);
+    return h ? around([[h.box.x0, h.box.y0], [h.box.x1, h.box.y1]], pad) : null;
+  }
+  if (piece.kind === 'marker') {
+    const m = layout.markers.find((x) => x.id === piece.id);
+    return m ? around([m.at], pad + 1) : null;
+  }
+  const curve = piece.kind === 'pore' ? layout.pores.find((x) => x.id === piece.id)?.curve : layout.links.find((x) => x.id === piece.id)?.curve;
+  if (!curve) return null;
+  return around(Array.from({ length: 17 }, (_, i) => cubicAt(curve, i / 16)), pad);
+}
+
 // ---- changes: each gives new settings, nothing is changed in place ------------------------------------------
 
 /** An element with something changed; a field set to `undefined` is taken away. */
@@ -347,6 +369,24 @@ export function topologyLinkSize(params: TopologyParams, id: string): number {
   const l = layoutTopology(params).links.find((x) => x.id === id);
   if (!l) return 0;
   return round3(l.kind === 'loop' ? Math.abs(l.apex[1] - l.curve[0][1]) : Math.abs(l.curve[3][1] - l.curve[0][1]));
+}
+/** Where a loop or a tail is taken hold of to make it longer or shorter, in the frame of the part: the top of a loop, the end of a tail. Null when it is not there. */
+export function topologyLinkHandle(params: TopologyParams, id: string): P | null {
+  const l = layoutTopology(params).links.find((x) => x.id === id);
+  if (!l) return null;
+  const at = l.kind === 'loop' ? cubicAt(l.curve, 0.5) : l.curve[3];
+  return [round3(at[0]), round3(at[1])];
+}
+/** The size a loop or a tail gets when its handle is dragged to a point of the part's frame. Only the height counts; between 0.8 and 60 mm. */
+export function topologyLinkSizeAt(params: TopologyParams, id: string, point: Readonly<P>): number | null {
+  const l = layoutTopology(params).links.find((x) => x.id === id);
+  if (!l) return null;
+  const from = l.curve[0][1];
+  const sizeNow = l.kind === 'loop' ? Math.abs(l.apex[1] - from) : Math.abs(l.curve[3][1] - from);
+  const handle = (l.kind === 'loop' ? cubicAt(l.curve, 0.5)[1] : l.curve[3][1]) - from;
+  if (Math.abs(handle) < 1e-6 || sizeNow <= 0) return null;
+  const wanted = (point[1] - from) * Math.sign(handle) * (sizeNow / Math.abs(handle));
+  return round3(Math.min(60, Math.max(0.8, wanted)));
 }
 /** The pieces no longer are what the entry says: the Source part then says so. */
 const byHand = (params: TopologyParams): TopologyParams => (params.source && !params.source.edited ? { ...params, source: { ...params.source, edited: true } } : params);

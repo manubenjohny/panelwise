@@ -21,7 +21,7 @@ import { Drawing } from '../../Drawing';
 import { canTurn, handlePoint, leaderEnd, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
-export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' };
+export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
 
 /** What is shown only while the mouse is down. Points are mm on the page. */
 export interface SheetExtras {
@@ -54,6 +54,8 @@ export interface IllustrationSheetProps {
   selection: readonly string[];
   extras: SheetExtras;
   piece?: SheetPiece | null;
+  /** The handle of the chosen loop or tail of a topology diagram, on the page: dragged up or down, the loop gets longer or shorter. */
+  linkKnob?: Point2 | null;
   sheetRef: Ref<HTMLDivElement>;
   onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
 }
@@ -80,7 +82,7 @@ function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heigh
   return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
 }
 
-export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, sheetRef, onGrab }: IllustrationSheetProps) {
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
     () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
@@ -139,6 +141,11 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
               <title>Turn this piece. With Shift: in steps of 15 degrees</title>
             </circle>
           </>
+        )}
+        {linkKnob && !turning && !extras.box && (
+          <circle className="ilp-handle ilp-link-knob" data-testid="drawing-linkknob" cx={px(linkKnob)[0]} cy={px(linkKnob)[1]} r={4} onPointerDown={grab({ kind: 'topology-size' })}>
+            <title>Drag up or down: this loop or tail gets longer or shorter</title>
+          </circle>
         )}
         {single && stem && (
           <>

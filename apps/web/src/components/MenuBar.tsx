@@ -368,6 +368,16 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-illustration',
         },
         {
+          label: 'Drawing (Shapes, Labels, Membrane)…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'drawing'),
+          testId: 'menu-insert-drawing',
+        },
+        {
+          label: 'Topology of a Membrane Protein…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'topology'),
+          testId: 'menu-insert-topology',
+        },
+        {
           label: 'Place Existing Graph in Figure',
           disabled: !figureTarget || placeableGraphs.length === 0,
           submenu: placeableGraphs.map((p) => ({

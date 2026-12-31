@@ -440,6 +440,11 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
       if (inBox(part.type === 'label' ? 0.4 : reachMm * 0.6)) return part.id;
       continue;
     }
+    if (part.type === 'topology') {
+      // the whole diagram is one thing to take hold of
+      if (inBox(0.3)) return part.id;
+      continue;
+    }
     if (!inBox(reachMm)) continue;
     const line = partLine(part);
     if (!line) continue;

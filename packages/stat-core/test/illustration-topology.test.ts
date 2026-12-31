@@ -18,6 +18,7 @@ import {
   layoutTopology,
   loopSizeFor,
   parseWorkspace,
+  partAt,
   partBox,
   readUniProt,
   removeTopologyElement,
@@ -31,7 +32,10 @@ import {
   topologyNumbers,
   topologyPatch,
   topologyWithNumbers,
+  topologyLinkHandle,
+  topologyLinkSizeAt,
   topologyPieceAt,
+  topologyPieceBox,
   topologyResiduePlace,
   uniProtSites,
   type SceneNode,
@@ -164,6 +168,9 @@ describe('the topology part, set up with numbers', () => {
     const part = topology(ws);
     expect(part.name).toBe('Topology');
     expect(partBox(part)).toEqual(layoutTopology(part.params).box);
+    // a click anywhere on the diagram takes hold of it; one beside it does not
+    expect(partAt(ws, ws.illustrations![0]!, [80, 30])).toBe(part.id);
+    expect(partAt(ws, ws.illustrations![0]!, [80, 30 + partBox(part).y1 + 3])).toBeNull();
     expect(texts(ws)).toEqual(expect.arrayContaining(['S1', 'S6', 'N', 'C', 'Outside', 'Inside']));
     const paths = drawn(ws).filter((n) => n.kind === 'path');
     // the membrane, seven loops and tails, a pore loop, six helices and the charges of S4
@@ -213,6 +220,42 @@ describe('the topology part, set up with numbers', () => {
     expect(more.id).toBe('h7');
     expect(layoutTopology(more.params).links.find((l) => l.kind === 'ctail')!.side).toBe('outside');
     expect(removeTopologyElement(more.params, 'h7').elements).toHaveLength(params.elements.length);
+  });
+
+  it('gives the box of a piece and the handle of a loop, and the size a loop gets when its handle is dragged', () => {
+    const params = topologyFromNumbers({ repeats: 1, helices: 6, poreAfter: 5, chargedHelix: 4 });
+    const layout = layoutTopology(params);
+    const third = layout.helices[2]!;
+    const box = topologyPieceBox(params, { kind: 'helix', id: 'h3' }, 0.5)!;
+    expect(box.x0).toBeCloseTo(third.box.x0 - 0.5, 3);
+    expect(box.y1).toBeCloseTo(third.box.y1 + 0.5, 3);
+    expect(topologyPieceBox(params, { kind: 'helix', id: 'nothing' })).toBeNull();
+    expect(topologyPieceBox(params, { kind: 'pore', id: layout.pores[0]!.id })).not.toBeNull();
+    // a loop: its handle is its top, and its box holds the whole curve
+    const loop = layout.links.find((l) => l.id === 'h1')!;
+    const handle = topologyLinkHandle(params, 'h1')!;
+    const around = topologyPieceBox(params, { kind: 'link', id: 'h1' }, 0)!;
+    expect(handle[0]).toBeCloseTo((loop.curve[0][0] + loop.curve[3][0]) / 2, 2);
+    expect(Math.abs(handle[1] - loop.curve[0][1])).toBeCloseTo(topologyLinkSize(params, 'h1'), 2);
+    expect(around.y0 <= handle[1] + 1e-6 && handle[1] <= around.y1 + 1e-6).toBe(true);
+    expect(around.x0).toBeCloseTo(Math.min(loop.curve[0][0], loop.curve[3][0]), 2);
+    // dragged 4 mm further from the membrane, and a little sideways: the handle follows, the other loops stay
+    const away = Math.sign(handle[1] - loop.curve[0][1]);
+    const size = topologyLinkSizeAt(params, 'h1', [handle[0] + 3, handle[1] + away * 4])!;
+    const longer = changeTopologyLink(params, 'h1', { sizeMm: size });
+    expect(topologyLinkHandle(longer, 'h1')![1]).toBeCloseTo(handle[1] + away * 4, 2);
+    expect(topologyLinkSize(longer, 'h2')).toBeCloseTo(topologyLinkSize(params, 'h2'), 3);
+    // never shorter than 0.8 mm, also when dragged across the membrane, and never longer than 60 mm
+    expect(topologyLinkSizeAt(params, 'h1', [handle[0], loop.curve[0][1] - away * 30])).toBe(0.8);
+    expect(topologyLinkSizeAt(params, 'h1', [handle[0], loop.curve[0][1] + away * 500])).toBe(60);
+    // a tail is taken by its end
+    const tail = layout.links.find((l) => l.id === 'n')!;
+    const end = topologyLinkHandle(params, 'n')!;
+    expect(end).toEqual([tail.curve[3][0], tail.curve[3][1]]);
+    const out = Math.sign(end[1] - tail.curve[0][1]);
+    expect(topologyLinkSizeAt(params, 'n', [end[0], end[1] + out * 5])).toBeCloseTo(topologyLinkSize(params, 'n') + 5, 3);
+    expect(topologyLinkHandle(params, 'nothing')).toBeNull();
+    expect(topologyLinkSizeAt(params, 'nothing', [0, 0])).toBeNull();
   });
 
   it('takes other numbers and keeps what was set on the pieces that stay', () => {

@@ -189,7 +189,7 @@ function Conformations({ workspace, illustration, part, apply, inState, onAddCon
         ))}
       </ul>
       {!structure && <div className="ilp-note">{NO_STRUCTURE}</div>}
-      <div className="ilp-buttons">
+      <div className="ilp-buttons ilp-buttons-1">
         <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-conformation-file" disabled={!structure} title="Another structure file of the same molecule, laid onto the first" onClick={onAddConformation}>
           Add from a file…
         </button>
@@ -205,7 +205,7 @@ function Conformations({ workspace, illustration, part, apply, inState, onAddCon
         </button>
       </div>
       {models.length > 0 && nextModel !== null && (
-        <Row label="Add model" title="Another model of the same file, laid onto the one shown by every residue both have">
+        <>
           <span className="ilp-pair">
             <SelectField
               value={String(nextModel)}
@@ -222,10 +222,10 @@ function Conformations({ workspace, illustration, part, apply, inState, onAddCon
               title="Another model of the same file, laid onto the one shown by every residue both have"
               onClick={() => apply((w) => addModelConformation(w, id, part.id, nextModel).workspace, `Added model ${nextModel} of ${part.name} as a conformation`)}
             >
-              Add
+              Add this model
             </button>
           </span>
-        </Row>
+        </>
       )}
       {list.length > 0 && (
         <>
@@ -550,7 +550,7 @@ function Added({ illustration, part, apply, structure, chains }: SectionProps) {
         </Row>
       )}
       {hasLength(type) && (
-        <Row label="Length (residues)" title="How long a tail is, or how far a loop bulges. Empty: a usual length">
+        <Row label="Residues" title="How long a tail is, or how far a loop bulges. Empty: a usual length">
           <input className="sc-input" type="text" inputMode="numeric" aria-label="Length in residues" title="How long a tail is, or how far a loop bulges. Empty: a usual length" data-testid="drawing-added-length" value={add.draft.residues} onChange={(e) => add.set({ residues: e.target.value })} />
         </Row>
       )}
@@ -603,7 +603,7 @@ function AddedFields({ illustration, part, added: a, apply, chains }: { illustra
         </Row>
       )}
       {hasLength(a.type) && (
-        <Row label="Length (residues)" title="How long a tail is, or how far a loop bulges. Empty: a usual length">
+        <Row label="Residues" title="How long a tail is, or how far a loop bulges. Empty: a usual length">
           <NumField value={a.residues} tidy decimals={0} min={1} max={2000} ariaLabel="Length in residues" title="How long a tail is, or how far a loop bulges. Empty: a usual length" testId="drawing-added-at-length" onCommit={(v) => change({ residues: Math.round(v) })} onClear={() => change({ residues: undefined })} />
         </Row>
       )}

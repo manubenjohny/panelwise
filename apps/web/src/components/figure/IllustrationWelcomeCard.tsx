@@ -1,7 +1,8 @@
 /**
- * "Illustration" card for the New panel dialog: a protein drawn from its structure file. Opens the Molecule
- * dialog on the figure page. (A small molecule from a SMILES string or a MOL file is a "Chemical structure",
- * in the figure's Add menu.)
+ * The illustration cards of the New panel dialog. "Illustration": a protein drawn from its structure file, which
+ * opens the Molecule dialog on the figure page. "Topology": the helices and loops of a membrane protein, which
+ * needs no structure. "Drawing": an empty page to draw on. (A small molecule from a SMILES string or a MOL file
+ * is a "Chemical structure", in the figure's Add menu.)
  */
 
 function IllustrationThumb() {
@@ -38,7 +39,49 @@ export function IllustrationWelcomeCard({ onOpen }: { onOpen: () => void }) {
         <span className="pw-kind-title">
           Illustration <span className="pw-kind-table">Molecule</span>
         </span>
-        <span className="pw-kind-use">A protein or a complex drawn from its structure file (PDB, mmCIF), turned and sized by you. More drawing tools come later</span>
+        <span className="pw-kind-use">A protein or a complex drawn from its structure file (PDB, mmCIF), turned and sized by you, on a page where labels, a membrane and more can be added</span>
+      </span>
+    </button>
+  );
+}
+
+export function TopologyWelcomeCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="pw-kind" data-testid="welcome-kind-topology" onClick={onOpen}>
+      <span className="pw-kind-thumb">
+        <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 14h56M4 26h56" strokeOpacity="0.35" />
+          {[12, 22, 32, 42, 52].map((x) => (
+            <rect key={x} x={x - 3} y="11" width="6" height="18" rx="1.2" fill="currentColor" fillOpacity="0.22" />
+          ))}
+          <path d="M12 11c0-7 10-7 10 0M32 11c0-7 10-7 10 0M22 29c0 7 10 7 10 0M42 29c0 7 10 7 10 0M12 29c0 5-3 7-6 7M52 11c0-5 3-7 6-7" />
+        </svg>
+      </span>
+      <span className="pw-kind-text">
+        <span className="pw-kind-title">
+          Topology <span className="pw-kind-table">Membrane protein</span>
+        </span>
+        <span className="pw-kind-use">Helices, loops and tails in a membrane, set up with a few numbers. No structure file is needed; a UniProt file can fill it in</span>
+      </span>
+    </button>
+  );
+}
+
+export function DrawingWelcomeCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="pw-kind" data-testid="welcome-kind-drawing" onClick={onOpen}>
+      <span className="pw-kind-thumb">
+        <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+          <rect x="6" y="8" width="20" height="13" rx="2" fill="currentColor" fillOpacity="0.14" />
+          <ellipse cx="46" cy="26" rx="11" ry="7" fill="currentColor" fillOpacity="0.3" />
+          <path d="M27 15c7 0 9 4 10 7M37 22l-3.4-.6M37 22l.9-3.3" />
+        </svg>
+      </span>
+      <span className="pw-kind-text">
+        <span className="pw-kind-title">
+          Drawing <span className="pw-kind-table">Scheme</span>
+        </span>
+        <span className="pw-kind-use">An empty page for a scheme: shapes, arrows, labels, a membrane, ions, and molecules from structure files</span>
       </span>
     </button>
   );

@@ -20,7 +20,6 @@ import {
   topologyFromUniProt,
   topologyLinkSize,
   topologyNumbers,
-  topologyPatch,
   topologyWithNumbers,
   uniProtSites,
   type TopologyHit,
@@ -35,8 +34,8 @@ export type TopologyChoice = Pick<TopologyHit, 'kind' | 'id' | 'share'>;
 
 export interface TopologySectionProps {
   part: TopologyPart;
-  /** Stores new settings as one step that can be undone. */
-  set: (params: TopologyParams, summary: string) => void;
+  /** Stores new settings as one step that can be undone. `fresh`: the whole diagram was replaced (a ready one, or one read from a file). */
+  set: (params: TopologyParams, summary: string, fresh?: boolean) => void;
   /** The piece that is chosen, on the diagram or in the row of pieces. */
   chosen: TopologyChoice | null;
   onChoose: (piece: TopologyChoice | null) => void;
@@ -51,6 +50,19 @@ const MARKS: ReadonlyArray<{ id: TopologyMarker['mark']; label: string }> = [
   { id: 'triangle', label: 'Triangle' },
 ];
 
+const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
+/** The pieces of a diagram by repeat, in the order of the chain: one row of buttons for each. */
+function repeatsOf(p: TopologyParams): { repeat: number; elements: TopologyParams['elements'] }[] {
+  const groups: { repeat: number; elements: TopologyParams['elements'] }[] = [];
+  for (const e of p.elements) {
+    const repeat = e.repeat ?? 1;
+    const last = groups[groups.length - 1];
+    if (last && last.repeat === repeat) last.elements.push(e);
+    else groups.push({ repeat, elements: [e] });
+  }
+  return groups;
+}
+
 /** A short label for a site of an entry: "R250Q" for a variant, else its first words and the residue. */
 export function siteLabel(f: UniProtFeature): string {
   const variant = /^([A-Z])\s*->\s*([A-Z])\b/.exec(f.note);
@@ -60,9 +72,9 @@ export function siteLabel(f: UniProtFeature): string {
 }
 
 /** The section in the side panel: it keeps the chosen piece itself, and stores a change as one step. */
-export function TopologyFields({ part, change }: { part: TopologyPart; change: (c: { params: Record<string, unknown> }, summary?: string) => boolean }) {
+export function TopologyFields({ part, store }: { part: TopologyPart; store: (params: TopologyParams, summary: string, fresh?: boolean) => void }) {
   const [chosen, setChosen] = useState<TopologyChoice | null>(null);
-  return <TopologySection part={part} set={(params, summary) => void change({ params: topologyPatch(params) }, summary)} chosen={chosen} onChoose={setChosen} />;
+  return <TopologySection part={part} set={store} chosen={chosen} onChoose={setChosen} />;
 }
 
 export function TopologySection({ part, set, chosen, onChoose }: TopologySectionProps) {
@@ -90,7 +102,7 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
   };
   const is = (kind: TopologyChoice['kind'], id: string): boolean => chosen?.kind === kind && chosen.id === id;
   const pieceButton = (kind: TopologyChoice['kind'], id: string, label: string, title: string) => (
-    <button key={`${kind}-${id}`} type="button" className={`ilp-topology-piece${kind === 'link' ? ' is-link' : ''}${is(kind, id) ? ' is-on' : ''}`} aria-pressed={is(kind, id)} title={title} data-testid={`topology-piece-${kind}-${id}`} onClick={() => onChoose(is(kind, id) ? null : { kind, id, share: 0.5 })}>
+    <button key={`${kind}-${id}`} type="button" className={`ilp-topology-piece${kind === 'link' ? ' is-link' : ''}${is(kind, id) ? ' is-on' : ''}`} aria-pressed={is(kind, id)} title={title} data-testid={`topology-piece-${kind}-${id}`} onClick={() => onChoose(is(kind, id) ? null : { kind, id, share: kind === 'helix' ? 0.25 : 0.5 })}>
       {label}
     </button>
   );
@@ -103,7 +115,7 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
       // the look that was chosen stays: the membrane, the colors, which way up
       const { membrane: _usual, ...fresh } = made.params;
       const membrane = p.membrane;
-      set({ ...fresh, ...(membrane ? { membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}), ...(p.color ? { color: p.color } : {}), ...(p.loopColor ? { loopColor: p.loopColor } : {}) }, `Topology read from ${entry.entryName || entry.accession}`);
+      set({ ...fresh, ...(membrane ? { membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}), ...(p.color ? { color: p.color } : {}), ...(p.loopColor ? { loopColor: p.loopColor } : {}) }, `Topology read from ${entry.entryName || entry.accession}`, true);
       setRead({ notes: made.notes, sites: uniProtSites(entry) });
       onChoose(null);
     } catch (e) {
@@ -120,7 +132,7 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
     const preset = TOPOLOGY_STARTS.find((s) => s.id === id);
     if (!preset) return;
     const { membrane: _usual, ...fresh } = topologyFromNumbers(preset.numbers);
-    set({ ...fresh, ...(p.membrane ? { membrane: p.membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}) }, `Topology set to ${preset.name.toLowerCase()}`);
+    set({ ...fresh, ...(p.membrane ? { membrane: p.membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}) }, `Topology set to ${preset.name.toLowerCase()}`, true);
     setRead(null);
     onChoose(null);
   };
@@ -185,13 +197,18 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
 
       <Section title="Pieces" testId="drawing-topology-pieces">
         <p className="ilp-note">Choose a piece here, or click it on the diagram.</p>
-        <div className="ilp-topology-strip" role="group" aria-label="The pieces of the chain, from N to C">
-          {pieceButton('link', 'n', 'N', 'The N tail')}
-          {p.elements.flatMap((e, i) => {
-            const last = i === p.elements.length - 1;
-            const name = e.kind === 'helix' ? helixName(e.id) : 'P';
-            return [pieceButton(e.kind, e.id, name, e.kind === 'helix' ? `Helix ${name}` : 'Pore loop'), pieceButton('link', e.id, last ? 'C' : '·', last ? 'The C tail' : `The loop after ${e.kind === 'helix' ? name : 'the pore loop'}`)];
-          })}
+        <div role="group" aria-label="The pieces of the chain, from N to C">
+          {repeatsOf(p).map((group, g, groups) => (
+            <div key={group.repeat} className="ilp-topology-strip">
+              {groups.length > 1 && <span className="ilp-topology-repeat">{ROMAN[group.repeat - 1] ?? group.repeat}</span>}
+              {g === 0 && pieceButton('link', 'n', 'N', 'The N tail')}
+              {group.elements.flatMap((e) => {
+                const last = e.id === p.elements[p.elements.length - 1]!.id;
+                const name = e.kind === 'helix' ? helixName(e.id) : 'P';
+                return [pieceButton(e.kind, e.id, name, e.kind === 'helix' ? `Helix ${name}` : 'Pore loop'), pieceButton('link', e.id, last ? 'C' : '·', last ? 'The C tail' : `The loop after ${e.kind === 'helix' ? name : 'the pore loop'}`)];
+              })}
+            </div>
+          ))}
         </div>
         {element && chosen && (
           <div data-testid="topology-piece-fields">
@@ -307,6 +324,8 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
             </Row>
             <Row label="Mark">
               <SelectField value={m.mark} ariaLabel="Shape of the marker" testId={`topology-marker-mark-${m.id}`} options={MARKS} onChange={(v) => set(changeTopologyMarker(p, m.id, { mark: v }), 'Marker changed')} />
+            </Row>
+            <Row label="Color">
               <ColorField value={m.color} hasDefault={false} ariaLabel="Color of the marker" testId={`topology-marker-color-${m.id}`} onCommit={(v) => v && set(changeTopologyMarker(p, m.id, { color: v }), 'Marker colored')} />
             </Row>
             <Row label="Along" title="How far along its piece the marker sits">
@@ -326,6 +345,8 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
                 ]}
                 onChange={(v) => set(changeTopologyMarker(p, m.id, { labelAt: v === 'auto' ? undefined : v }), 'Marker label moved')}
               />
+            </Row>
+            <div className="ilp-buttons">
               <button
                 type="button"
                 className="sc-btn sc-btn-sm"
@@ -335,9 +356,9 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
                   if (marker?.id === m.id) onChoose(null);
                 }}
               >
-                Remove
+                Remove marker
               </button>
-            </Row>
+            </div>
           </div>
         ))}
         {knowsResidues && (
@@ -370,7 +391,7 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
           <NumField value={p.gapMm} min={0} max={30} unit="mm" ariaLabel="Gap between two helices, mm" testId="topology-gap" onCommit={(v) => set({ ...p, gapMm: round3(v) }, 'Gap between helices changed')} />
         </Row>
         {numbers.repeats > 1 && (
-          <Row label="Between repeats">
+          <Row label="Repeat gap" title="The gap between two repeats">
             <NumField value={p.repeatGapMm} min={0} max={60} unit="mm" ariaLabel="Gap between two repeats, mm" testId="topology-repeat-gap" onCommit={(v) => set({ ...p, repeatGapMm: round3(v) }, 'Gap between repeats changed')} />
           </Row>
         )}
