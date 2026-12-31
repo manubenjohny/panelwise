@@ -1,7 +1,7 @@
 /**
  * States of a drawing: named versions that share its parts. A state says which conformation each molecule
- * shows and which parts are hidden; everything else (places, colors, text, the parts themselves) is the same
- * in every state, so a change made in one is seen in all. A figure panel shows one state, and "New panel with
+ * shows and which parts are hidden, and it can hold a part's own place, look and settings. Everything a state
+ * does not hold is the same in every state, so a change made in one is seen in all. A figure panel shows one state, and "New panel with
  * another state" puts resting, open and inactivated side by side.
  *
  *     const { workspace, stateId } = addState(ws, id, 'Open');
@@ -16,10 +16,11 @@
  * `illustrationInState` is what everything that only reads uses (the figure, the exports, Check Project).
  */
 
-import type { Illustration, IllustrationPart, IllustrationState, MoleculeCompare, MoleculePart, PartOverride } from '../schema/illustration-types.js';
+import type { DrawnPart, Illustration, IllustrationPart, IllustrationState, MoleculeCompare, MoleculePart, PartOverride, PartPlace } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace, WorkspaceAsset } from '../schema/types.js';
 import { settleAttachments } from './attach.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
+import { scaledParams } from './drawing-page.js';
 import { drawnFrom, moleculeInputsHash, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
 import { comparesSomething, conformationModels, illustrationOf, isMolecule, moleculeStructure, paramsInState, partOf, sameCompare, withIllustration } from './project.js';
 
@@ -34,6 +35,11 @@ function partInState(part: IllustrationPart, o: PartOverride | undefined): Illus
   if (!o) return part;
   let next = part;
   if (o.place) next = { ...next, place: o.place };
+  if (o.style) {
+    const { style: _style, ...rest } = next;
+    next = (Object.keys(o.style).length ? { ...rest, style: o.style } : rest) as IllustrationPart;
+  }
+  if (o.params && !isMolecule(next)) next = { ...next, params: o.params } as IllustrationPart;
   if (o.hidden !== undefined && o.hidden !== (part.hidden ?? false)) {
     const { hidden: _hidden, ...rest } = next;
     next = (o.hidden ? { ...rest, hidden: true } : rest) as IllustrationPart;
@@ -211,6 +217,118 @@ export function setStateHidden(ws: SigCurveWorkspace, illustrationId: string, st
   return withIllustration(ws, withOverride(d, stateId, partId, (o) => ({ ...o, hidden: value })));
 }
 
+/** What a state can hold of a part besides what it shows of a molecule and whether the part is hidden. */
+export type StateOwnField = 'place' | 'style' | 'params';
+const OWN_FIELDS: readonly StateOwnField[] = ['place', 'style', 'params'];
+
+const round3 = (v: number): number => Math.round(v * 1000) / 1000;
+const field = (part: IllustrationPart, key: StateOwnField): unknown => (part as unknown as Record<string, unknown>)[key];
+
+/** The whole page moved under its parts (grown or fitted), or scaled with them. */
+type PageMove = { shift: [number, number] } | { factor: number };
+
+/** How a change moved the whole page, read from the page and its parts before and after; nothing when it did not. */
+function pageMove(before: Illustration, after: Illustration): PageMove | undefined {
+  if (before.widthMm === after.widthMm && before.heightMm === after.heightMm) return undefined;
+  const then = new Map(before.parts.map((p) => [p.id, p]));
+  const pairs = after.parts.flatMap((p) => {
+    const was = then.get(p.id);
+    return was ? [[was.place, p.place] as const] : [];
+  });
+  if (!pairs.length) return undefined;
+  const factor = after.widthMm / before.widthMm;
+  const scaled =
+    Math.abs(factor - 1) > 1e-9 &&
+    Math.abs(after.heightMm / before.heightMm - factor) < 1e-3 &&
+    pairs.every(([a, b]) => Math.abs(b.xMm - a.xMm * factor) < 2e-3 && Math.abs(b.yMm - a.yMm * factor) < 2e-3) &&
+    pairs.some(([a]) => Math.abs(a.xMm) + Math.abs(a.yMm) > 0.5);
+  if (scaled) return { factor };
+  const shift: [number, number] = [pairs[0][1].xMm - pairs[0][0].xMm, pairs[0][1].yMm - pairs[0][0].yMm];
+  if (Math.abs(shift[0]) + Math.abs(shift[1]) < 1e-9) return undefined;
+  return pairs.every(([a, b]) => Math.abs(b.xMm - a.xMm - shift[0]) < 2e-3 && Math.abs(b.yMm - a.yMm - shift[1]) < 2e-3) ? { shift } : undefined;
+}
+
+/** A place, a look or the settings of a part after the whole page moved or was scaled. */
+function movedValue(part: IllustrationPart, key: StateOwnField, value: unknown, page: PageMove): unknown {
+  if (value === undefined || key === 'style') return value;
+  if (key === 'place') {
+    const at = value as PartPlace;
+    return 'shift' in page ? { ...at, xMm: round3(at.xMm + page.shift[0]), yMm: round3(at.yMm + page.shift[1]) } : { ...at, xMm: round3(at.xMm * page.factor), yMm: round3(at.yMm * page.factor) };
+  }
+  return 'shift' in page || isMolecule(part) ? value : scaledParams({ ...part, params: value } as DrawnPart, page.factor, page.factor, page.factor);
+}
+
+/** What states hold of their own, gone along with the page. */
+function statesAfterPageMove(states: IllustrationState[], parts: ReadonlyMap<string, IllustrationPart>, page: PageMove, except?: string): IllustrationState[] {
+  return states.map((x) =>
+    x.id === except
+      ? x
+      : {
+          ...x,
+          overrides: x.overrides.map((o): PartOverride => {
+            const part = parts.get(o.partId);
+            if (!part || (!o.place && !o.params)) return o;
+            return { ...o, ...(o.place ? { place: movedValue(part, 'place', o.place, page) as PartPlace } : {}), ...(o.params ? { params: movedValue(part, 'params', o.params, page) as DrawnPart['params'] } : {}) };
+          }),
+        },
+  );
+}
+
+/** In a word or two each, what a state holds of a part. */
+function ownWords(part: IllustrationPart, o: PartOverride | undefined): string[] {
+  if (!o) return [];
+  const words: string[] = [];
+  if (isMolecule(part) && o.conformation !== undefined) words.push(part.params.conformations?.find((c) => c.id === o.conformation)?.name ?? 'First structure');
+  if (isMolecule(part) && o.compare !== undefined) words.push(comparesSomething(o.compare) ? 'Compared' : 'Not compared');
+  if (o.hidden !== undefined) words.push(o.hidden ? 'Hidden' : 'Shown');
+  if (o.place) words.push('Moved');
+  if (o.style) words.push('Own look');
+  if (o.params) words.push('Own settings');
+  return words;
+}
+
+export interface StateTable {
+  states: { id: string | undefined; name: string }[];
+  rows: { partId: string; name: string; cells: string[][] }[];
+}
+
+/**
+ * Parts by states: in each cell what that state shows differently from the drawing itself, in a word or two
+ * each. The first state is the drawing itself, so its cells are empty. Parts from front to back.
+ */
+export function stateTable(illustration: Illustration): StateTable {
+  const states = statesOf(illustration);
+  const rows = [...illustration.parts].reverse().map((part) => ({
+    partId: part.id,
+    name: part.name,
+    cells: states.map((s) => ownWords(part, stateOf(illustration, s.id)?.overrides.find((o) => o.partId === part.id))),
+  }));
+  return { states, rows };
+}
+
+/** What a state holds of a part, in the words of the table; nothing when it follows the drawing. */
+export function stateOwn(illustration: Illustration, stateId: string | undefined, partId: string): string[] {
+  const part = illustration.parts.find((p) => p.id === partId);
+  return part ? ownWords(part, stateOf(illustration, stateId)?.overrides.find((o) => o.partId === partId)) : [];
+}
+
+/**
+ * Makes a part in a state as the drawing itself has it again: all of it, or only its place, its look, its
+ * settings or whether it is hidden. The same project when the state held nothing of that.
+ */
+export function clearStateOverride(ws: SigCurveWorkspace, illustrationId: string, stateId: string, partId: string, what: StateOwnField | 'hidden' | 'all' = 'all'): SigCurveWorkspace {
+  const held = stateOf(illustrationOf(ws, illustrationId), stateId)?.overrides.find((o) => o.partId === partId);
+  if (!held) return ws;
+  let next = ws;
+  if (what === 'all' && held.conformation !== undefined) next = setStateConformation(next, illustrationId, stateId, partId, undefined);
+  if (what === 'all' && held.compare !== undefined) next = setStateCompare(next, illustrationId, stateId, partId, undefined);
+  const keys: readonly (StateOwnField | 'hidden')[] = what === 'all' ? [...OWN_FIELDS, 'hidden'] : [what];
+  const d = illustrationOf(next, illustrationId);
+  const now = stateOf(d, stateId)?.overrides.find((o) => o.partId === partId);
+  if (!now || keys.every((k) => now[k] === undefined)) return next;
+  return withIllustration(next, withOverride(d, stateId, partId, (o) => ({ ...o, ...Object.fromEntries(keys.map((k) => [k, undefined])) })));
+}
+
 /** In plain words what a state shows differently from the drawing: "Channel as Open; Calcium hidden". '' when nothing differs. */
 export function stateDifferences(illustration: Illustration, stateId: string | undefined): string {
   const state = stateOf(illustration, stateId);
@@ -224,6 +342,9 @@ export function stateDifferences(illustration: Illustration, stateId: string | u
       if (isMolecule(part) && o.compare !== undefined)
         says.push(comparesSomething(o.compare) ? `${part.name} compared with ${part.params.conformations?.find((c) => c.id === o.compare!.with)?.name ?? 'the first structure'}` : `${part.name} not compared`);
       if (o.hidden !== undefined) says.push(`${part.name} ${o.hidden ? 'hidden' : 'shown'}`);
+      if (o.place) says.push(part.name + ' moved');
+      if (o.style) says.push(part.name + ' with its own look');
+      if (o.params) says.push(part.name + ' with its own settings');
       return says;
     })
     .join('; ');
@@ -235,11 +356,27 @@ export function stateDifferences(illustration: Illustration, stateId: string | u
  * What it changed is then sorted out: which conformation a molecule shows and whether a part is hidden belong
  * to the state, everything else is shared by the drawing and all its states. Pictures that no longer fit their
  * settings are drawn again. Without a state this is `change(ws)`.
+ *
+ * A part's place, look and settings are the state's own where the state holds its own already, and where the
+ * change is made with `own` ("only this state"): the drawing itself and the other states keep what they had.
+ * A change of the whole page (grown, fitted, scaled) is not a change of a part: what the drawing and every
+ * state hold goes along with it, also when it is made without a state.
  */
-export function editInState(ws: SigCurveWorkspace, illustrationId: string, stateId: string | undefined, change: (world: SigCurveWorkspace) => SigCurveWorkspace): SigCurveWorkspace {
+export function editInState(
+  ws: SigCurveWorkspace,
+  illustrationId: string,
+  stateId: string | undefined,
+  change: (world: SigCurveWorkspace) => SigCurveWorkspace,
+  options?: { own?: boolean },
+): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
   const state = stateOf(d, stateId);
-  if (!state) return change(ws);
+  if (!state) {
+    const made = change(ws);
+    const now = made === ws ? undefined : made.illustrations?.find((x) => x.id === illustrationId);
+    const moved = now && now !== d && now.states?.some((x) => x.overrides.some((o) => o.place || o.params)) ? pageMove(d, now) : undefined;
+    return now && moved ? withIllustration(made, { ...now, states: statesAfterPageMove(now.states!, new Map(d.parts.map((p) => [p.id, p])), moved) }) : made;
+  }
   const shown = illustrationInState(ws, d, state.id);
   const world = shown === d ? ws : { ...ws, illustrations: ws.illustrations!.map((x) => (x === d ? shown : x)) };
   const after = change(world);
@@ -252,6 +389,11 @@ export function editInState(ws: SigCurveWorkspace, illustrationId: string, state
 
   const base = new Map(d.parts.map((p) => [p.id, p]));
   const seen = new Map(shown.parts.map((p) => [p.id, p]));
+  const page = pageMove(shown, edited);
+  const carried = (part: IllustrationPart, key: StateOwnField): unknown => (page ? movedValue(part, key, field(part, key), page) : field(part, key));
+  // places are rounded when the page moves, so they are compared to a hundredth of a millimeter then
+  const coarse = (_key: string, v: unknown): unknown => (typeof v === 'number' ? Math.round(v * 100) / 100 : v);
+  const same = (a: unknown, b: unknown): boolean => JSON.stringify(a, page ? coarse : undefined) === JSON.stringify(b, page ? coarse : undefined);
   const assets: WorkspaceAsset[] = [];
   let stored = after;
   const draw = (part: MoleculePart, params: MoleculePart['params'], known: readonly MoleculePart['drawing'][]): MoleculePart['drawing'] => {
@@ -281,6 +423,21 @@ export function editInState(ws: SigCurveWorkspace, illustrationId: string, state
       next = (b.hidden ? { ...rest, hidden: true } : rest) as IllustrationPart;
     }
     override(p.id, (o) => ({ ...o, hidden: hidden === (b.hidden ?? false) ? undefined : hidden }));
+    // where it is, how it looks and, for a drawn part, its settings: this state's own where the state holds its
+    // own already, or where the change was asked to stay in this state; shared by every state otherwise
+    const mine = stateOf({ states }, state.id)?.overrides.find((o) => o.partId === p.id);
+    for (const key of OWN_FIELDS) {
+      if (key === 'params' && isMolecule(p)) continue;
+      // a part that rides on another keeps to its host in every state
+      if (key === 'place' && p.attach) continue;
+      const here = field(p, key);
+      const held = mine?.[key] !== undefined;
+      if (!held && !(options?.own && !same(here, carried(s, key)))) continue;
+      const shared = carried(b, key);
+      const { [key]: _own, ...rest } = next as unknown as Record<string, unknown>;
+      next = (shared === undefined ? rest : { ...rest, [key]: shared }) as unknown as IllustrationPart;
+      override(p.id, (o) => ({ ...o, [key]: same(here ?? {}, shared ?? {}) ? undefined : (here ?? {}) }));
+    }
     if (isMolecule(next) && isMolecule(b) && isMolecule(p)) {
       // the conformation shown here and what it is compared with belong to the state, every other setting to the molecule
       const own = stateOf({ states }, state.id)?.overrides.find((o) => o.partId === p.id);
@@ -307,6 +464,8 @@ export function editInState(ws: SigCurveWorkspace, illustrationId: string, state
     }
     return next;
   });
+  // what the other states hold of their own goes with the page
+  if (page) states = statesAfterPageMove(states, base, page, state.id);
   // a picture the change took out of the project, because the drawing as this state shows it no longer uses it,
   // may still be the picture of the drawing itself or of another state: those come back
   const wanted = new Set([...parts.flatMap((p) => (isMolecule(p) ? [p.drawing.assetId] : [])), ...states.flatMap((x) => x.overrides.flatMap((o) => (o.drawing ? [o.drawing.assetId] : [])))]);

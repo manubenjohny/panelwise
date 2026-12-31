@@ -713,6 +713,10 @@ export interface IllustrationState {
 export interface PartOverride {
   partId: string;
   place?: PartPlace;
+  /** The look of the part in this state, whole: the look the drawing itself gives the part does not show through. {} is "no look of its own". */
+  style?: PartStyle;
+  /** For a drawn part: its settings in this state, whole, of the part's own kind. */
+  params?: DrawnPart['params'];
   hidden?: boolean;
   /** For a molecule: the conformation and the view of this state, and the picture made from them. '' is the structure itself. */
   conformation?: string;

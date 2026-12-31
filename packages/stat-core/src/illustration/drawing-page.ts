@@ -280,7 +280,7 @@ export function alignParts(ws: SigCurveWorkspace, illustrationId: string, partId
 
 const scaledPoints = (points: readonly Readonly<PartPoint>[], sx: number, sy: number): PartPoint[] => points.map(([x, y]) => [round3(x * sx), round3(y * sy)]);
 /** The settings of a drawn part made wider by `sx` and higher by `sy`. Text and line weights stay as they are. */
-function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number): DrawnPart['params'] {
+export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number): DrawnPart['params'] {
   const both = Math.sqrt(Math.abs(sx * sy));
   switch (part.type) {
     case 'shape': {

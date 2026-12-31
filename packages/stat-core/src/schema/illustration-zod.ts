@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, ArtworkPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -361,6 +361,8 @@ const ArtworkPartSchema = z.object({
   params: z.object({ widthMm: Positive, source: z.string().optional(), author: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }),
 }) satisfies z.ZodType<ArtworkPart>;
 
+const AnyPartSchema = z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema]);
+
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   id: Id,
@@ -368,7 +370,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema])),
+  parts: z.array(AnyPartSchema),
   look: z.enum(['flat', 'line', 'soft']).optional(),
   stateName: z.string().optional(),
   states: z
@@ -380,6 +382,8 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
           z.object({
             partId: Id,
             place: PartPlaceSchema.optional(),
+            style: base.style,
+            params: z.custom<DrawnPart['params']>((v) => typeof v === 'object' && v !== null && !Array.isArray(v)).optional(),
             hidden: z.boolean().optional(),
             conformation: z.string().optional(),
             compare: z.object({ with: z.string(), outline: z.boolean().optional(), arrows: z.boolean().optional(), color: z.boolean().optional() }).optional(),
@@ -390,6 +394,17 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
       }),
     )
     .optional(),
+}).superRefine((d, ctx) => {
+  // the settings a state gives a drawn part are those of the part's own kind
+  d.states?.forEach((s, i) =>
+    s.overrides.forEach((o, j) => {
+      if (o.params === undefined) return;
+      const part = d.parts.find((p) => p.id === o.partId);
+      if (!part) return;
+      if (part.type === 'molecule' || !AnyPartSchema.safeParse({ ...part, params: o.params }).success)
+        ctx.addIssue({ code: 'custom', path: ['states', i, 'overrides', j, 'params'], message: 'These are not settings of a part of the kind "' + part.type + '"' });
+    }),
+  );
 });
 
 export const IllustrationPanelContentSchema = z.object({
