@@ -625,7 +625,11 @@ export function stateNote(illustration: Illustration, stateId: string | undefine
   if (!illustration.states?.length) return '';
   if (stateId === undefined || !illustration.states.some((s) => s.id === stateId)) return 'The other states follow this one where they do not differ';
   const differs = stateDifferences(illustration, stateId);
-  return differs ? differs.charAt(0).toUpperCase() + differs.slice(1) : `Same as ${statesOf(illustration)[0].name}`;
+  if (!differs) return `Same as ${statesOf(illustration)[0].name}`;
+  // a state that changes much: the first two, and the table has them all
+  const each = differs.split('; ');
+  const short = each.length > 3 ? `${each.slice(0, 2).join('; ')}; and ${each.length - 2} more (see Table)` : differs;
+  return short.charAt(0).toUpperCase() + short.slice(1);
 }
 /** "at A 12", "A 12 to 20": where a piece that was added by hand is drawn. */
 export function addedPlaceText(a: Pick<MoleculeAddedPiece, 'from' | 'to'>): string {

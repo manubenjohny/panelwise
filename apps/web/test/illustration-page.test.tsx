@@ -12,6 +12,9 @@ import { flushSync } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
+  statesOf,
+  STARTER_SOURCE,
+  STARTER_SET,
   addDrawnPart,
   addIllustration,
   addMolecule,
@@ -1804,6 +1807,35 @@ describe('the drawing page in the figure', () => {
     await page.until(() => !page.find('molecule-file-dialog'));
     // with a second part beside the molecule, the double-click opens the drawing
   });
+
+  it('has New panel ▸ Ready scene: a window with the scenes, and the chosen one as a new panel with its states, one step', async () => {
+    const begin = project();
+    const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
+    const { page, s } = await figure(empty);
+    page.fire('composer-add-panel-btn', 'onClick');
+    await page.until(() => page.find('composer-add-scene'), 'the entry in the New panel menu');
+    expect(page.text('composer-add-scene')).toBe('Ready scene (channel, cell, pathway)…');
+    page.fire('composer-add-scene', 'onClick');
+    await page.until(() => page.find('scene-dialog'), 'the window of scenes');
+    expect(page.findAll('starter-item').map((n) => n.getAttribute('data-starter'))).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal']);
+
+    page.fire('starter-choose-gating', 'onClick');
+    await page.until(() => page.find('drawing-page'), 'the drawing page');
+    const added = s().workspace;
+    expect(added.illustrations).toHaveLength(1);
+    const d = added.illustrations![0];
+    expect(d.name).toBe('Ion channel: closed and open');
+    expect(statesOf(d).map((x) => x.name)).toEqual(['Closed', 'Open']);
+    expect(added.layouts[0].panels).toHaveLength(1);
+    expect(last(added)).toBe('Added the scene Ion channel: closed and open');
+    expect(page.find('scene-dialog')).toBeUndefined();
+    expect(page.text('drawing-state-0')).toBe('Closed');
+    expect(page.text('drawing-state-1')).toBe('Open');
+    expect(s().canUndo).toBe(true);
+    // a state that changes much says the first two changes; the table has them all
+    page.fire('drawing-state-1', 'onClick');
+    await page.until(() => page.text('drawing-state-note') === 'Subunit, left moved; Subunit, right moved; and 3 more (see Table)', 'the short note beside the states');
+  });
 });
 
 describe('properties of an illustration panel: a drawing', () => {
@@ -1975,5 +2007,34 @@ describe('the drawing page: art from a file and the library', () => {
     give(second, 'library-file-input', 'Vesicle body.pwitem', folder.files.get('Vesicle body.pwitem')!);
     await second.selected('part-2');
     expect(second.ill().parts.length).toBe(2);
+  });
+});
+
+describe('the starter set on the screen', () => {
+  it('lists the starter set in the My library window without a folder, finds in it, and places an item as one step', async () => {
+    const page = await open(project());
+    page.fire('drawing-tool-library', 'onClick');
+    await page.until(() => page.find('library-dialog'), 'the window');
+    expect(page.find('starter-list')).toBeUndefined();
+    page.fire('library-starter', 'onClick');
+    await page.until(() => page.find('starter-list'), 'the starter set');
+    expect(page.findAll('starter-item')).toHaveLength(STARTER_SET.length);
+    expect(page.text('library-starter')).toBe('Back to my library');
+    // a scene says which states it has
+    expect(page.findAll('starter-states').map((n) => n.textContent)).toEqual(['States: Closed, Open', 'States: Resting, Stimulated']);
+
+    page.fire('library-starter-find', 'onChange', { target: { value: 'gradient' } });
+    await page.until(() => page.findAll('starter-item').length === 1, 'one match');
+    page.fire('library-starter-find', 'onChange', { target: { value: 'no such thing' } });
+    await page.until(() => page.find('starter-none'), 'the line that says nothing matches');
+    page.fire('library-starter-find', 'onChange', { target: { value: 'gradient' } });
+    await page.until(() => page.find('starter-choose-gradient'), 'the item again');
+
+    page.fire('starter-choose-gradient', 'onClick');
+    await page.until(() => !page.find('library-dialog'), 'the window to close');
+    expect(page.commits).toEqual(['Placed Ion gradient across a membrane from the library']);
+    expect(page.ill().parts.map((p) => p.name)).toEqual(['Membrane', 'Ions, many', 'Ions, few', 'Gradient wedge']);
+    expect(page.ill().parts.map((p) => p.type)).toEqual(['membrane', 'ion', 'ion', 'shape']);
+    for (const p of page.ill().parts) expect(p.libraryRef).toMatchObject({ id: 'panelwise-starter-gradient', name: 'Ion gradient across a membrane', source: STARTER_SOURCE });
   });
 });

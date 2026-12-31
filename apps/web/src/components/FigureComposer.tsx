@@ -14,6 +14,8 @@ import {
 import {
   addDrawnPart,
   addIllustration,
+  addStarterScene,
+  starterItem,
   defaultPart,
   addPanelToLayout,
   editInState,
@@ -99,6 +101,7 @@ import { EmptyFigureHint } from './figure/EmptyFigureHint';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
+import { ReadySceneDialog } from './figure/illustration/ReadySceneDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
 import { fitPageToParts, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
@@ -275,6 +278,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   >(null);
   /** The drawing page: the illustration of this panel on a page of its own, over the figure, in the state it shows. */
   const [drawingPage, setDrawingPage] = useState<{ panelId: string; stateId?: string } | null>(null);
+  /** The window that offers the ready scenes of the starter set. */
+  const [sceneDialog, setSceneDialog] = useState(false);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
   const structureHostRef = useRef<string | null>(null);
@@ -1048,6 +1053,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       if (kind === 'structure') setStructureDialog({ mode: 'add', onPanelId: structureHostRef.current ?? undefined });
       else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
       else if (kind === 'drawing' || kind === 'topology' || kind === 'domains') createDrawingRef.current(kind === 'drawing' ? undefined : kind);
+      else if (kind === 'scene') setSceneDialog(true);
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1821,6 +1827,21 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
   };
   createDrawingRef.current = createDrawing;
+  /** A ready scene of the starter set as a new panel, with its states, opened on the drawing page. One step. */
+  const createScene = (starterId: string) => {
+    const illustrationId = newIllustrationId();
+    try {
+      const item = starterItem(starterId);
+      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, { widthMm: item.widthMm, heightMm: item.heightMm }), `Added the scene ${item.name}`, {
+        cellIndex: addTargetCell,
+        first: (ws) => addStarterScene(ws, starterId, illustrationId).workspace,
+      });
+      setSceneDialog(false);
+      setDrawingPage({ panelId });
+    } catch (err) {
+      s.notify(`The scene could not be added: ${err instanceof Error ? err.message : String(err)}`);
+    }
+  };
   /**
    * A double-click on an illustration: a drawing that is one plain molecule opens that molecule, any other its
    * drawing page. A molecule with states, conformations, pieces or something added by hand is set on the page.
@@ -1860,6 +1881,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       data-testid="figure-composer"
       style={{ position: 'relative' }}
     >
+      {sceneDialog && <ReadySceneDialog onCancel={() => setSceneDialog(false)} onChoose={(entry) => createScene(entry.id)} />}
       {moleculeDialog && (moleculeDialog.mode === 'add' || editedMolecule) && (
         <MoleculeFileDialog
           editing={editedMolecule ? { workspace: editedState ? stateWorld(s.workspace, editedMolecule.illustration.id, editedState) : s.workspace, illustrationId: editedMolecule.illustration.id, partId: editedMolecule.part.id } : undefined}
@@ -2224,6 +2246,16 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     onClick={() => createDrawing('domains')}
                   >
                     Domain map of a protein…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-btn sc-btn-sm"
+                    data-testid="composer-add-scene"
+                    title="A whole drawing to begin from, made of parts you can change: a channel closed and open, from gene to protein, a cell, a signal to the nucleus"
+                    onClick={() => setSceneDialog(true)}
+                  >
+                    Ready scene (channel, cell, pathway)…
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text

@@ -5,7 +5,7 @@
  * The first state is the drawing itself. A panel of the figure shows one state.
  */
 import { useRef, useState } from 'react';
-import { stateOwn, statesOf, type Illustration } from '@sigcurve/stat-core';
+import { stateDifferences, stateOwn, statesOf, type Illustration } from '@sigcurve/stat-core';
 import { stateNote } from '../../../store/illustrationPage';
 import { TextField } from './fields';
 
@@ -136,7 +136,7 @@ export function StatesBar({ illustration, stateId, onChoose, onAdd, onRename, on
         </span>
       )}
       {note && (
-        <span className="ilp-states-note" data-testid="drawing-state-note" aria-live="polite">
+        <span className="ilp-states-note" data-testid="drawing-state-note" aria-live="polite" title={stateDifferences(illustration, states[at].id) || undefined}>
           {note}
         </span>
       )}

@@ -4,9 +4,12 @@
  * whole drawing) as a new item with its source, license and credit line.
  *
  * A project never needs the library: placing an item copies it into the project.
+ *
+ * The starter set is listed here too: ready items and scenes drawn with Panelwise's own shapes. It needs no
+ * folder and nothing is fetched for it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ARTWORK_LICENSES, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, type SigCurveWorkspace } from '@sigcurve/stat-core';
+import { ARTWORK_LICENSES, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, starterItem, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { LIBRARY_ITEM_EXTENSION, type LibraryItemFile } from '@sigcurve/stat-data';
 import {
   canKeepLibraryFolder,
@@ -22,6 +25,7 @@ import {
   type LibraryListing,
 } from '../../../store/illustrationLibrary';
 import { mm3 } from '../../../store/moleculePanel';
+import { StarterList } from './StarterList';
 
 export interface LibraryDialogProps {
   /** The project as the page shows it: an item is saved as the shown state shows the drawing. */
@@ -47,6 +51,8 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
   const [saved, setSaved] = useState('');
   const [busy, setBusy] = useState(false);
   const [saving, setSaving] = useState(false);
+  /** The starter set is listed in place of the folder. */
+  const [starter, setStarter] = useState(false);
   const [form, setForm] = useState({ name: '', keywords: '', note: '', source: '', license: '', licenseText: '', credit: '' });
   const fileRef = useRef<HTMLInputElement>(null);
   const keeps = canKeepLibraryFolder() || !!given;
@@ -199,6 +205,19 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
                 Open {again.name} again
               </button>
             )}
+            <button
+              type="button"
+              className="pw-btn"
+              aria-pressed={starter}
+              data-testid="library-starter"
+              title="Ready items and scenes of general biology, drawn with Panelwise's own shapes. They need no folder"
+              onClick={() => {
+                setQuery('');
+                setStarter(!starter);
+              }}
+            >
+              {starter ? 'Back to my library' : 'Starter set'}
+            </button>
             <button type="button" className="pw-btn" data-testid="library-from-file" title={`An item saved as a file (${LIBRARY_ITEM_EXTENSION}), from you or from a colleague`} onClick={() => fileRef.current?.click()}>
               Place an item from a file…
             </button>
@@ -215,14 +234,24 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
               }}
             />
           </div>
-          <div className="ilp-window-quiet" data-testid="library-folder">
+          <div className="ilp-window-quiet" data-testid="library-folder" hidden={starter}>
             {folder
               ? `Folder: ${folder.name}. Each item is one file in it; rename or delete items there. Nothing is sent anywhere.`
               : keeps
                 ? 'A library is a folder of item files on this computer. Choose one, or make a new empty folder for it. Nothing is sent anywhere.'
                 : 'This program cannot keep a folder open here, so an item is saved as one file and placed from one file. Nothing is sent anywhere.'}
           </div>
-          {folder && (
+          {starter && (
+            <>
+              <div className="ilp-window-quiet" data-testid="library-starter-note">
+                The starter set: general biology drawn with Panelwise's own shapes. A placed item is a copy, and every part of it can be changed. A scene with states comes here as its first
+                state; to get it with its states, use New panel ▸ Ready scene.
+              </div>
+              <input className="pw-input" type="search" placeholder="Find by name, keyword or what it holds" aria-label="Find in the starter set" data-testid="library-starter-find" value={query} onChange={(e) => setQuery(e.target.value)} />
+              <StarterList query={query} action="Place" actionTitle="Puts a copy on the drawing, in the middle of the page" onChoose={(entry) => onPlace({ item: starterItem(entry.id), assets: [] })} />
+            </>
+          )}
+          {folder && !starter && (
             <>
               <input className="pw-input" type="search" placeholder="Find by name, keyword or what it holds" aria-label="Find an item" data-testid="library-find" value={query} onChange={(e) => setQuery(e.target.value)} />
               <div className="ilp-library-list" data-testid="library-list">

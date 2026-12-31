@@ -645,6 +645,8 @@ describe('New panel ▸ Illustration', () => {
     expect(html.indexOf('data-testid="welcome-kind-illustration"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-image"'));
     // the domain map stands after the topology diagram
     expect(html.indexOf('data-testid="welcome-kind-domains"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-topology"'));
+    // a ready scene of the starter set has its card too
+    expect(html.match(/data-testid="welcome-kind-scene"/g)).toHaveLength(1);
   });
 });
 

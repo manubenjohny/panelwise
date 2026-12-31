@@ -12,7 +12,7 @@ export const FIGURE_PICTURE_EVENT = 'panelwise:add-figure-picture';
  * `structure`: a chemical structure (SMILES or MOL file), added through its own dialog.
  * `illustration`: a molecule drawn from a structure file (PDB, mmCIF), made in the Molecule dialog.
  */
-export type FigurePictureKind = 'picture' | 'channels' | 'structure' | 'illustration' | 'drawing' | 'topology' | 'domains';
+export type FigurePictureKind = 'picture' | 'channels' | 'structure' | 'illustration' | 'drawing' | 'topology' | 'domains' | 'scene';
 
 let pendingLayoutId: string | null = null;
 let pendingKind: FigurePictureKind = 'picture';

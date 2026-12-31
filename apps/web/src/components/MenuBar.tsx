@@ -383,6 +383,11 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-domains',
         },
         {
+          label: 'Ready Scene…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'scene'),
+          testId: 'menu-insert-scene',
+        },
+        {
           label: 'Place Existing Graph in Figure',
           disabled: !figureTarget || placeableGraphs.length === 0,
           submenu: placeableGraphs.map((p) => ({

@@ -67,6 +67,31 @@ export function TopologyWelcomeCard({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+export function SceneWelcomeCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="pw-kind" data-testid="welcome-kind-scene" onClick={onOpen}>
+      <span className="pw-kind-thumb">
+        <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M4 17h21M39 17h21M4 23h21M39 23h21" strokeOpacity="0.5" />
+          <rect x="25" y="11" width="6" height="18" rx="3" fill="currentColor" fillOpacity="0.3" />
+          <rect x="33" y="11" width="6" height="18" rx="3" fill="currentColor" fillOpacity="0.3" />
+          <circle cx="12" cy="8" r="1.6" fill="currentColor" fillOpacity="0.5" />
+          <circle cx="22" cy="6" r="1.6" fill="currentColor" fillOpacity="0.5" />
+          <circle cx="42" cy="7" r="1.6" fill="currentColor" fillOpacity="0.5" />
+          <circle cx="53" cy="9" r="1.6" fill="currentColor" fillOpacity="0.5" />
+          <circle cx="32" cy="33" r="1.6" fill="currentColor" fillOpacity="0.5" />
+        </svg>
+      </span>
+      <span className="pw-kind-text">
+        <span className="pw-kind-title">
+          Ready scene <span className="pw-kind-table">Starter set</span>
+        </span>
+        <span className="pw-kind-use">A whole drawing to begin from, made of parts you can change: a channel closed and open, from gene to protein, a cell, a signal to the nucleus</span>
+      </span>
+    </button>
+  );
+}
+
 export function DomainMapWelcomeCard({ onOpen }: { onOpen: () => void }) {
   return (
     <button type="button" className="pw-kind" data-testid="welcome-kind-domains" onClick={onOpen}>
