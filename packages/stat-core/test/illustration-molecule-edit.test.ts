@@ -39,6 +39,7 @@ import {
   removePiece,
   removeState,
   residueAt,
+  setStateCompare,
   setStateConformation,
   setStateHidden,
   stateDifferences,
@@ -468,6 +469,37 @@ describe('states of a drawing', () => {
     expect(drawing(first).states![0].overrides[0]).toMatchObject({ conformation: '' });
     expect(mol(first, illustrationInState(first, drawing(first), stateId)).params.conformation).toBeUndefined();
     expect(picture(first, drawing(first).states![0].overrides[0] as { drawing: MoleculePart['drawing'] })).toBe(picture(ws));
+  });
+
+  it('lets a state have its own comparison: one panel a conformation on its own, another the same over a pale shape of the first', () => {
+    const { ws, stateId } = withStates();
+    const overlay = copyState(ws, ID, stateId, 'Overlay');
+    const compared = setStateCompare(overlay.workspace, ID, overlay.stateId, 'part-1', { with: '', outline: true, arrows: true });
+    const [open, over] = drawing(compared).states!;
+    expect(over.overrides[0]).toMatchObject({ conformation: 'conformation-1', compare: { with: '', outline: true, arrows: true } });
+    expect(over.overrides[0].drawing!.assetId).not.toBe(open.overrides[0].drawing!.assetId);
+    // the drawing itself and the other state are as they were
+    expect(mol(compared).params.compare).toBeUndefined();
+    expect(open).toEqual(drawing(ws).states![0]);
+    expect(groups(compared, over.overrides[0] as { drawing: MoleculePart['drawing'] })[0]).toBe('other-conformation');
+    expect(groups(compared, open.overrides[0] as { drawing: MoleculePart['drawing'] })[0]).not.toBe('other-conformation');
+    expect(stateDifferences(drawing(compared), overlay.stateId)).toBe('made-up as Open; made-up compared with the first structure');
+    expect(describeIllustration(compared, drawing(compared), overlay.stateId)[0].credit).toContain('compared with the first structure (structure file made-up.pdb)');
+    // made on the screen while the state is shown, the comparison goes to the state as well
+    const onScreen = editInState(overlay.workspace, ID, overlay.stateId, (world) => changeMolecule(world, ID, 'part-1', { compare: { with: '', outline: true, arrows: true } }).workspace);
+    expect(JSON.parse(JSON.stringify(drawing(onScreen)))).toEqual(JSON.parse(JSON.stringify(drawing(compared))));
+    // a comparison of the drawing itself is followed by a state that says nothing, and can be switched off in one
+    const everywhere = changeMolecule(ws, ID, 'part-1', { compare: { with: 'conformation-1', color: true } }).workspace;
+    const off = setStateCompare(addState(everywhere, ID, 'Plain').workspace, ID, 'state-2', 'part-1', null);
+    expect(drawing(off).states![1].overrides[0]).toMatchObject({ compare: { with: '' } });
+    expect(picture(off, drawing(off).states![1].overrides[0] as { drawing: MoleculePart['drawing'] })).toBe(picture(ws));
+    expect(stateDifferences(drawing(off), 'state-2')).toBe('made-up not compared');
+    expect(drawing(setStateCompare(off, ID, 'state-2', 'part-1', undefined)).states![1].overrides).toEqual([]);
+    // saved and read back; and gone with the conformation
+    expect(parseWorkspace(JSON.parse(JSON.stringify(compared))).illustrations![0].states).toEqual(JSON.parse(JSON.stringify(drawing(compared).states)));
+    const gone = removeConformation(compared, ID, 'part-1', 'conformation-1');
+    expect(drawing(gone).states!.map((s) => s.overrides)).toEqual([[], []]);
+    expect(kinds(gone)).toEqual(['drawing', 'file', 'structure']);
   });
 
   it('moves a label that follows a residue while a state is shown: it keeps its new distance in every state', () => {

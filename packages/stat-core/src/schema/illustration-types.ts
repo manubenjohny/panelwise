@@ -468,6 +468,8 @@ export interface PartOverride {
   hidden?: boolean;
   /** For a molecule: the conformation and the view of this state, and the picture made from them. '' is the structure itself. */
   conformation?: string;
+  /** For a molecule: what it is compared with in this state. One that shows nothing ({ with: '' }) is "no comparison here". */
+  compare?: MoleculeCompare;
   view?: MoleculePartParams['view'];
   drawing?: PartDrawing;
 }

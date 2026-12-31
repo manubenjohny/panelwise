@@ -16,12 +16,12 @@
  * `illustrationInState` is what everything that only reads uses (the figure, the exports, Check Project).
  */
 
-import type { Illustration, IllustrationPart, IllustrationState, MoleculePart, PartOverride } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationPart, IllustrationState, MoleculeCompare, MoleculePart, PartOverride } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace, WorkspaceAsset } from '../schema/types.js';
 import { settleAttachments } from './attach.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { drawnFrom, moleculeInputsHash, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
-import { conformationModels, illustrationOf, isMolecule, moleculeStructure, paramsInState, partOf, withIllustration } from './project.js';
+import { comparesSomething, conformationModels, illustrationOf, isMolecule, moleculeStructure, paramsInState, partOf, sameCompare, withIllustration } from './project.js';
 
 type Assets = Pick<SigCurveWorkspace, 'assets'>;
 
@@ -146,29 +146,59 @@ function withOverride(d: Illustration, stateId: string, partId: string, change: 
   return { ...d, states: d.states!.map((s) => (s === state ? { ...s, overrides } : s)) };
 }
 
+/** No comparison in a state, whatever the drawing itself compares with. */
+const NO_COMPARE: MoleculeCompare = { with: '' };
+
+/**
+ * What a molecule shows in a state, changed: its conformation and what it is compared with. What is the same
+ * as the drawing itself shows is not written down, so the state follows the drawing there. The picture of the
+ * state is drawn when the one it has does not fit.
+ */
+function withStateShows(ws: SigCurveWorkspace, illustrationId: string, stateId: string, partId: string, change: (o: PartOverride) => PartOverride, drawn?: MoleculeDrawing): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  if (!isMolecule(part)) throw new Error('This part is not a molecule');
+  const old = stateOf(d, stateId)?.overrides.find((o) => o.partId === partId);
+  let wanted = change(old ?? { partId });
+  if (wanted.conformation !== undefined && (wanted.conformation || undefined) === part.params.conformation) wanted = { ...wanted, conformation: undefined };
+  if (wanted.compare !== undefined && sameCompare(wanted.compare, part.params.compare)) wanted = { ...wanted, compare: undefined };
+  if (wanted.compare !== undefined && !comparesSomething(wanted.compare)) wanted = { ...wanted, compare: NO_COMPARE };
+  const own = wanted.conformation !== undefined || wanted.compare !== undefined || !!wanted.view;
+  if (!own) {
+    if (!old || (old.conformation === undefined && old.compare === undefined && !old.drawing)) return ws;
+    const next = withOverride(d, stateId, partId, () => ({ ...wanted, drawing: undefined }));
+    return withoutUnusedAssets(withIllustration(ws, next), [old.drawing?.assetId]);
+  }
+  const params = paramsInState(part.params, wanted);
+  const fits = old?.drawing?.inputsHash === moleculeInputsHash(params);
+  if (fits && old.conformation === wanted.conformation && JSON.stringify(old.compare) === JSON.stringify(wanted.compare)) return ws;
+  const made = fits ? undefined : storeMoleculeDrawing(part.name, drawnFrom(moleculeStructure(ws, part), params, drawn, conformationModels(ws, part.params)));
+  const stored = made ? withContentAssets(ws, [made.asset]) : ws;
+  const next = withOverride(d, stateId, partId, () => ({ ...wanted, drawing: made ? made.drawing : old!.drawing }));
+  return withoutUnusedAssets(withIllustration(stored, next), [old?.drawing?.assetId]);
+}
+
 /**
  * Which conformation a molecule shows in a state: the id of a conformation, '' for the first structure, or
  * `undefined` for what the drawing itself shows. The picture of the state is drawn when it is not there yet.
  */
 export function setStateConformation(ws: SigCurveWorkspace, illustrationId: string, stateId: string, partId: string, conformationId: string | undefined, drawn?: MoleculeDrawing): SigCurveWorkspace {
-  const d = illustrationOf(ws, illustrationId);
   const part = partOf(ws, illustrationId, partId);
   if (!isMolecule(part)) throw new Error('This part is not a molecule');
   if (conformationId && !part.params.conformations?.some((c) => c.id === conformationId)) throw new Error('This conformation is not one of the molecule');
-  const old = stateOf(d, stateId)?.overrides.find((o) => o.partId === partId);
-  // the same as the drawing shows: nothing to say
-  const same = conformationId === undefined || (conformationId || undefined) === part.params.conformation;
-  if (same) {
-    if (old?.conformation === undefined && !old?.drawing) return ws;
-    const next = withOverride(d, stateId, partId, ({ conformation: _c, drawing: _d, ...rest }) => rest);
-    return withoutUnusedAssets(withIllustration(ws, next), [old?.drawing?.assetId]);
-  }
-  if (old?.conformation === conformationId && old.drawing) return ws;
-  const params = paramsInState(part.params, { ...old, conformation: conformationId });
-  const made = storeMoleculeDrawing(part.name, drawnFrom(moleculeStructure(ws, part), params, drawn, conformationModels(ws, part.params)));
-  const stored = withContentAssets(ws, [made.asset]);
-  const next = withOverride(d, stateId, partId, (o) => ({ ...o, conformation: conformationId, drawing: made.drawing }));
-  return withoutUnusedAssets(withIllustration(stored, next), [old?.drawing?.assetId]);
+  return withStateShows(ws, illustrationId, stateId, partId, (o) => ({ ...o, conformation: conformationId }), drawn);
+}
+
+/**
+ * What a molecule is compared with in a state: a comparison, `null` for none here (though the drawing itself
+ * may have one), or `undefined` for what the drawing itself shows. So one state can show a conformation on its
+ * own and another the same conformation over a pale shape of the first.
+ */
+export function setStateCompare(ws: SigCurveWorkspace, illustrationId: string, stateId: string, partId: string, compare: MoleculeCompare | null | undefined, drawn?: MoleculeDrawing): SigCurveWorkspace {
+  const part = partOf(ws, illustrationId, partId);
+  if (!isMolecule(part)) throw new Error('This part is not a molecule');
+  if (compare && compare.with && !part.params.conformations?.some((c) => c.id === compare.with)) throw new Error('This conformation is not one of the molecule');
+  return withStateShows(ws, illustrationId, stateId, partId, (o) => ({ ...o, compare: compare === null ? NO_COMPARE : compare }), drawn);
 }
 
 /** Whether a part is hidden in a state: true, false, or `undefined` for as the drawing itself has it. */
@@ -191,6 +221,8 @@ export function stateDifferences(illustration: Illustration, stateId: string | u
       if (!part) return [];
       const says: string[] = [];
       if (isMolecule(part) && o.conformation !== undefined) says.push(`${part.name} as ${part.params.conformations?.find((c) => c.id === o.conformation)?.name ?? 'the first structure'}`);
+      if (isMolecule(part) && o.compare !== undefined)
+        says.push(comparesSomething(o.compare) ? `${part.name} compared with ${part.params.conformations?.find((c) => c.id === o.compare!.with)?.name ?? 'the first structure'}` : `${part.name} not compared`);
       if (o.hidden !== undefined) says.push(`${part.name} ${o.hidden ? 'hidden' : 'shown'}`);
       return says;
     })
@@ -250,14 +282,20 @@ export function editInState(ws: SigCurveWorkspace, illustrationId: string, state
     }
     override(p.id, (o) => ({ ...o, hidden: hidden === (b.hidden ?? false) ? undefined : hidden }));
     if (isMolecule(next) && isMolecule(b) && isMolecule(p)) {
-      // the conformation that is shown here belongs to the state, every other setting to the molecule
+      // the conformation shown here and what it is compared with belong to the state, every other setting to the molecule
       const own = stateOf({ states }, state.id)?.overrides.find((o) => o.partId === p.id);
-      const { conformation: _here, ...settings } = p.params;
-      const params = { ...settings, ...(own?.view ? { view: b.params.view } : {}), ...(b.params.conformation ? { conformation: b.params.conformation } : {}) };
+      const { conformation: _here, compare: _compared, ...settings } = p.params;
+      const params = { ...settings, ...(own?.view ? { view: b.params.view } : {}), ...(b.params.conformation ? { conformation: b.params.conformation } : {}), ...(b.params.compare ? { compare: b.params.compare } : {}) };
       const known = [b.drawing, p.drawing];
       next = { ...next, params, drawing: draw(next, params, known) };
       const differs = (p.params.conformation ?? '') !== (params.conformation ?? '');
-      override(p.id, (o) => ({ ...o, conformation: differs ? (p.params.conformation ?? '') : undefined, drawing: differs || o.view ? p.drawing : undefined }));
+      const compares = !sameCompare(p.params.compare, params.compare);
+      override(p.id, (o) => ({
+        ...o,
+        conformation: differs ? (p.params.conformation ?? '') : undefined,
+        compare: compares ? (comparesSomething(p.params.compare) ? p.params.compare : NO_COMPARE) : undefined,
+        drawing: differs || compares || o.view ? p.drawing : undefined,
+      }));
       // the pictures of the other states follow the shared settings
       for (const other of states) {
         if (other.id === state.id) continue;

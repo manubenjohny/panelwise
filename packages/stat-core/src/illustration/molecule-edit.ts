@@ -422,9 +422,13 @@ export function removeConformation(ws: SigCurveWorkspace, illustrationId: string
   const states = d.states?.map((s) => ({
     ...s,
     overrides: s.overrides.flatMap((o) => {
-      if (o.partId !== partId || o.conformation !== conformationId) return [o];
-      const { conformation: _c, drawing: _d, ...rest } = o;
-      return Object.keys(rest).length > 1 ? [rest] : [];
+      if (o.partId !== partId || (o.conformation !== conformationId && o.compare?.with !== conformationId && left.length)) return [o];
+      // what it showed or compared with is gone; without any conformation left there is nothing to compare
+      const { conformation, compare, drawing, ...rest } = o;
+      const shows = conformation !== undefined && conformation !== conformationId && left.length > 0;
+      const compares = compare !== undefined && compare.with !== conformationId && left.length > 0;
+      const kept = { ...rest, ...(shows ? { conformation } : {}), ...(compares ? { compare } : {}), ...((shows || compares) && drawing ? { drawing } : {}) };
+      return Object.keys(kept).length > 1 ? [kept] : [];
     }),
   }));
   const before = states ? withIllustration(ws, { ...d, states }) : ws;

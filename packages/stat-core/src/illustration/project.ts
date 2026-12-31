@@ -14,7 +14,7 @@
  * the picture, `linkOriginalFile` puts them back from the same file. Neither draws anything.
  */
 
-import type { Illustration, IllustrationPart, MoleculePart, MoleculePartParams, PartDrawing, PartOverride, PartPlace, StructureSource } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationPart, MoleculeCompare, MoleculePart, MoleculePartParams, PartDrawing, PartOverride, PartPlace, StructureSource } from '../schema/illustration-types.js';
 import { withSchemaVersion } from '../schema/schema-version.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import type { StructureModel } from '../structure/model.js';
@@ -212,12 +212,20 @@ export function updateMolecule(ws: SigCurveWorkspace, illustrationId: string, pa
   return redrawn(ws, illustrationId, moleculeOf(ws, illustrationId, partId), drawn);
 }
 
-/** The settings a state draws a molecule from: its own conformation and view, everything else shared. */
-export function paramsInState(params: MoleculePartParams, override: Pick<PartOverride, 'conformation' | 'view'> | undefined): MoleculePartParams {
-  if (!override || (override.conformation === undefined && !override.view)) return params;
-  const { conformation: _shown, ...rest } = params;
+/** Whether a comparison shows anything: the other conformation behind, arrows or colors. */
+export const comparesSomething = (compare: MoleculeCompare | undefined): compare is MoleculeCompare => !!compare && !!(compare.outline || compare.arrows || compare.color);
+/** Whether two comparisons show the same; one that shows nothing is the same as none. */
+export function sameCompare(a: MoleculeCompare | undefined, b: MoleculeCompare | undefined): boolean {
+  if (!comparesSomething(a) || !comparesSomething(b)) return !comparesSomething(a) && !comparesSomething(b);
+  return a.with === b.with && !!a.outline === !!b.outline && !!a.arrows === !!b.arrows && !!a.color === !!b.color;
+}
+/** The settings a state draws a molecule from: its own conformation, comparison and view, everything else shared. */
+export function paramsInState(params: MoleculePartParams, override: Pick<PartOverride, 'conformation' | 'compare' | 'view'> | undefined): MoleculePartParams {
+  if (!override || (override.conformation === undefined && override.compare === undefined && !override.view)) return params;
+  const { conformation: _shown, compare: _compared, ...rest } = params;
   const conformation = override.conformation === undefined ? params.conformation : override.conformation || undefined;
-  return { ...rest, ...(override.view ? { view: override.view } : {}), ...(conformation ? { conformation } : {}) };
+  const compare = override.compare === undefined ? params.compare : comparesSomething(override.compare) ? override.compare : undefined;
+  return { ...rest, ...(override.view ? { view: override.view } : {}), ...(conformation ? { conformation } : {}), ...(compare ? { compare } : {}) };
 }
 
 /**

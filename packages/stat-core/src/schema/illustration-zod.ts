@@ -262,6 +262,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
             place: PartPlaceSchema.optional(),
             hidden: z.boolean().optional(),
             conformation: z.string().optional(),
+            compare: z.object({ with: z.string(), outline: z.boolean().optional(), arrows: z.boolean().optional(), color: z.boolean().optional() }).optional(),
             view: Move.optional(),
             drawing: PartDrawingSchema.optional(),
           }),
