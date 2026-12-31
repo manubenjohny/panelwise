@@ -10,7 +10,7 @@
  * hidden. The page shows and changes the drawing as the chosen state has it (`world`); what a change means for
  * the drawing and its states is sorted out when it is stored (`editInState`).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, Fragment } from 'react';
 import {
   addConformation,
   addDrawnPart,
@@ -69,6 +69,9 @@ import {
 } from '@sigcurve/stat-core';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
 import { ArrangeBar } from './illustration/ArrangeBar';
+
+/** The first tool of each group of the tool rail: shapes, arrows, text, small things, cell parts, proteins, art. */
+const TOOL_GROUP_STARTS: ReadonlySet<string> = new Set(['rect', 'arrow', 'label', 'ion', 'membrane', 'topology', 'artwork']);
 import { LibraryDialog } from './illustration/LibraryDialog';
 import { ARTWORK_ACCEPT, readArtworkFile } from '../../store/illustrationArt';
 import type { LibraryFolder } from '../../store/illustrationLibrary';
@@ -1033,6 +1036,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             <Icon name="zoom-in" size={14} />
           </button>
         </span>
+        <span className="ilp-bar-break" aria-hidden="true" />
         <span className="ilp-group" role="group" aria-label="Size of the page">
           <span className="ilp-bar-label">Page</span>
           <span className="ilp-bar-size">
@@ -1090,9 +1094,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       <div className="ilp-body">
         <nav className="ilp-tools" aria-label="Tools">
           {TOOLS.map((t) => (
-            <button key={t.id} type="button" className={`ilp-tool${tool === t.id ? ' on' : ''}`} aria-pressed={tool === t.id} aria-label={t.title} title={t.title} data-testid={`drawing-tool-${t.id}`} onClick={() => pickTool(t.id)}>
+            <Fragment key={t.id}>
+            {TOOL_GROUP_STARTS.has(t.id) && <span className="ilp-tool-sep" aria-hidden="true" />}
+            <button type="button" className={`ilp-tool${tool === t.id ? ' on' : ''}`} aria-pressed={tool === t.id} aria-label={t.title} title={t.title} data-testid={`drawing-tool-${t.id}`} onClick={() => pickTool(t.id)}>
               <ToolIcon tool={t.id} />
             </button>
+            </Fragment>
           ))}
         </nav>
         <div className="ilp-middle">

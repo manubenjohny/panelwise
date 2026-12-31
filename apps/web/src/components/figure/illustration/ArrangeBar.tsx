@@ -30,7 +30,7 @@ const ORDER: ReadonlyArray<{ to: OrderTo; title: string; icon: ReactNode }> = [
   { to: 'front', title: 'To the front: in front of everything', icon: <><rect x="2" y="2" width="8" height="8" rx="1" /><rect x="6" y="6" width="8" height="8" rx="1" fill="currentColor" /></> },
   { to: 'forward', title: 'Forward: one step toward the front', icon: <><rect x="2.5" y="6.5" width="8" height="8" rx="1" /><path d="M12.5 8V2.5M10.2 4.6l2.3-2.3 2.3 2.3" /></> },
   { to: 'backward', title: 'Backward: one step toward the back', icon: <><rect x="2.5" y="1.5" width="8" height="8" rx="1" /><path d="M12.5 8v5.5M10.2 11.4l2.3 2.3 2.3-2.3" /></> },
-  { to: 'back', title: 'To the back: behind everything', icon: <><rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor" /><rect x="6" y="6" width="8" height="8" rx="1" fill="var(--pw-surface, #fff)" /></> },
+  { to: 'back', title: 'To the back: behind everything', icon: <><rect x="2" y="2" width="8" height="8" rx="1" fill="currentColor" /><rect x="6" y="6" width="8" height="8" rx="1" fill="var(--panel, #fff)" /></> },
 ];
 
 export interface ArrangeBarProps {
