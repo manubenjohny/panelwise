@@ -438,6 +438,7 @@ describe('the drawing page: tools', () => {
       ['membrane', 'Membrane'],
       ['cell', 'Cell'],
       ['vesicle', 'Vesicle'],
+      ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['molecule', 'Molecule from a structure file…'],
     ]);
     expect(page.pressed('drawing-tool-select')).toBe('true');
@@ -472,6 +473,7 @@ describe('the drawing page: tools', () => {
       ['membrane', 'Membrane', { type: 'membrane', params: { form: 'sheet' } }],
       ['cell', 'Cell', { type: 'membrane', params: { form: 'cell' } }],
       ['vesicle', 'Vesicle', { type: 'membrane', params: { form: 'vesicle' } }],
+      ['topology', 'Topology', { type: 'topology', params: { start: 'inside' } }],
     ];
     for (const [i, [tool, name, like]] of kinds.entries()) {
       const id = `part-${i + 1}`;
@@ -488,7 +490,7 @@ describe('the drawing page: tools', () => {
     expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added an ion', 'Added ions']);
     expect(page.find('drawing-empty-hint')).toBeUndefined();
     // the list has them from front to back
-    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Vesicle', 'Cell', 'Membrane']);
+    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Topology', 'Vesicle', 'Cell']);
   });
 
   it('puts the cursor into the text of a new label, with the text selected', async () => {
@@ -1178,7 +1180,7 @@ describe('the drawing page: molecules', () => {
     throw new Error('The part is nowhere to be pressed');
   }
 
-  it('adds a molecule from a structure file to this drawing, not to a panel of its own, and opens it again on a double-click', async () => {
+  it('adds a molecule from a structure file to this drawing, not to a panel of its own; a double-click moves its pieces, a button opens its settings', async () => {
     const page = await open(project());
     page.fire('drawing-tool-molecule', 'onClick');
     await page.until(() => page.find('molecule-file-dialog'), 'the Molecule dialog');
@@ -1201,10 +1203,15 @@ describe('the drawing page: molecules', () => {
     expect(page.text('drawing-molecule-size')).toBe(`${size.widthMm.toFixed(3)} × ${size.heightMm.toFixed(3)} mm`);
     expect(page.findAll('drawing-handle-').map((n) => n.getAttribute('data-testid')!.slice('drawing-handle-'.length)).sort()).toEqual(['ne', 'nw', 'se', 'sw', 'turn']);
     const [x, y] = inkOf(page.ws(), 'part-1');
+    // a double-click goes into the molecule, where its pieces are moved; Esc comes out again
     page.double(x, y);
-    await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up', 'the dialog on the molecule');
-    page.fire('molecule-cancel', 'onClick');
-    await page.until(() => !page.find('molecule-file-dialog'));
+    await page.until(() => page.pressed('drawing-pieces-mode') === 'true', 'moving the pieces of the molecule');
+    expect(page.find('molecule-file-dialog')).toBeUndefined();
+    page.key('Escape');
+    await page.until(() => page.pressed('drawing-pieces-mode') === 'false');
+    await page.selected('part-1');
+    // its settings are behind a button
+    expect(page.text('drawing-molecule-edit')).toBe('Molecule settings…');
     page.fire('drawing-molecule-edit', 'onClick');
     await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up');
     page.fire('molecule-cancel', 'onClick');

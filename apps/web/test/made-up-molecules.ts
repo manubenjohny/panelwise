@@ -7,9 +7,24 @@
  */
 import { vi } from 'vitest';
 
+/** An atom and a file as the builders make them: only what is changed here is named. */
+interface Atom {
+  chain: string;
+  number: number;
+  residue: string;
+  at: [number, number, number];
+  ligand?: boolean;
+}
+type Stretch = [string, number, number];
+interface Scene {
+  atoms: Atom[];
+  helices?: Stretch[];
+  strands?: Stretch[];
+}
 interface Builders {
-  smallScene: () => object;
+  smallScene: () => Scene;
   complex: () => object;
+  idealHelix: (residues: number, options?: { chain?: string; at?: [number, number, number] }) => Atom[];
   helixBundle: (residues?: number) => object[];
   barrel: () => object[];
   pdbText: (file: object) => string;
@@ -31,6 +46,57 @@ export const PAIR_PDB = [
   'REMARK 350   BIOMT3   2  0.000000  0.000000  1.000000        0.00000',
   made.pdbText(made.complex()),
 ].join('\n');
+
+/** The small scene with chain B turned 40° about the upright through its middle and pushed 9 Å along x: another conformation of it. */
+function openScene(): Scene {
+  const scene = made.smallScene();
+  const b = scene.atoms.filter((a) => a.chain === 'B');
+  const mid = [0, 1, 2].map((k) => b.reduce((s, a) => s + a.at[k], 0) / b.length);
+  const [c, s] = [Math.cos((40 * Math.PI) / 180), Math.sin((40 * Math.PI) / 180)];
+  return {
+    ...scene,
+    atoms: scene.atoms.map((a) =>
+      a.chain === 'B' ? { ...a, at: [mid[0] + (a.at[0] - mid[0]) * c - (a.at[1] - mid[1]) * s + 9, mid[1] + (a.at[0] - mid[0]) * s + (a.at[1] - mid[1]) * c, a.at[2]] as [number, number, number] } : a,
+    ),
+  };
+}
+/** Another conformation of `SMALL_PDB`: chain A as it is there, chain B swung out. */
+export const OPEN_PDB = made.pdbText(openScene());
+
+/** One file with two models: the small scene, and the same with chain B swung out. */
+export const TWO_CONFORMATIONS_PDB = (() => {
+  const lines = (file: object): string[] => made.pdbText(file).split('\n');
+  const head = lines(made.smallScene()).filter((l) => /^(HELIX|SHEET)/.test(l));
+  const atoms = (file: object): string[] => lines(file).filter((l) => /^(ATOM|HETATM|TER)/.test(l));
+  return [...head, 'MODEL        1', ...atoms(made.smallScene()), 'ENDMDL', 'MODEL        2', ...atoms(openScene()), 'ENDMDL', 'END'].join('\n');
+})();
+
+const NAMES = ['GLY', 'SER', 'LEU', 'LYS', 'ASP', 'PHE', 'THR', 'GLU', 'VAL', 'ARG', 'TYR'];
+/** The small scene with a sequence of its own in chain B, so that this stretch can be told from every other. */
+function hostScene(): Scene {
+  const scene = made.smallScene();
+  return { ...scene, atoms: scene.atoms.map((a) => (a.chain === 'B' && !a.ligand ? { ...a, residue: NAMES[(a.number * 7) % NAMES.length] } : a)) };
+}
+/** A structure that another one can be placed on: the small scene, with a chain B that has its own sequence. */
+export const HOST_PDB = made.pdbText(hostScene());
+/**
+ * A second structure, somewhere else in space: a copy of chain B of `HOST_PDB`, called chain P and numbered
+ * from 101, with a helix G beside it. Chain P is what both structures have.
+ */
+export const GUEST_PDB = (() => {
+  const hairpin = hostScene().atoms.filter((a) => a.chain === 'B' && !a.ligand);
+  const mid = [0, 1, 2].map((k) => hairpin.reduce((s, a) => s + a.at[k], 0) / hairpin.length);
+  const helix = made.idealHelix(12, { chain: 'G', at: [mid[0] + 12, mid[1], mid[2] + 4] });
+  const [c, s] = [Math.cos(1.1), Math.sin(1.1)];
+  const moved = (p: [number, number, number]): [number, number, number] => [p[0] * c - p[2] * s + 40, p[1] - 25, p[0] * s + p[2] * c + 7];
+  return made.pdbText({ atoms: [...hairpin.map((a) => ({ ...a, chain: 'P', number: a.number + 100, at: moved(a.at) })), ...helix.map((a) => ({ ...a, at: moved(a.at) }))] });
+})();
+
+/** A helix G with a sequence that no other structure here has: nothing to place it on another molecule by. */
+export const STRANGER_PDB = (() => {
+  const names = ['TRP', 'HIS', 'MET', 'CYS', 'PRO', 'ASN', 'GLN', 'ILE'];
+  return made.pdbText({ atoms: made.idealHelix(12, { chain: 'G', at: [40, -25, 7] }).map((a) => ({ ...a, residue: names[a.number % names.length] })) });
+})();
 
 /** One short chain given as two models. */
 export const TWO_MODELS_PDB = (() => {

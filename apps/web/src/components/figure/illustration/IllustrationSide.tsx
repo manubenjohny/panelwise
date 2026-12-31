@@ -5,6 +5,7 @@
  * Every change is one step that can be undone. Numbers and text are stored on Enter or when their field is
  * left, not at every key.
  */
+import { TopologyFields } from './TopologySection';
 import { useRef, useState } from 'react';
 import {
   addMoleculeSite,
@@ -48,9 +49,11 @@ import {
   round3,
   sitesOf,
   sitsTurnedOver,
+  type PieceRef,
 } from '../../../store/illustrationPage';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { StepIcon } from './icons';
+import { MoleculeSections } from './MoleculeSections';
 
 type Change = (op: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string) => boolean;
 /**
@@ -62,6 +65,8 @@ type Patch = DrawnPartChange | ((now: IllustrationPart) => DrawnPartChange | nul
 const stored = (ws: SigCurveWorkspace, illustrationId: string, partId: string): IllustrationPart | undefined => findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
 
 export interface IllustrationSideProps {
+  /** The project as the page shows it: a molecule reads its structure from it. */
+  workspace: SigCurveWorkspace;
   /** The drawing as it is shown. */
   illustration: Illustration;
   selection: readonly string[];
@@ -74,6 +79,15 @@ export interface IllustrationSideProps {
   onDuplicate: () => void;
   onDelete: () => void;
   onEditMolecule: (partId: string) => void;
+  /** A state other than the first is shown: what is hidden here, and the conformation chosen here, belong to that state. */
+  inState?: boolean;
+  /** The piece of the selected molecule that is chosen, and whether pieces are moved on the sheet. */
+  piece?: PieceRef | null;
+  movingPieces?: boolean;
+  onPiece?: (piece: PieceRef | null) => void;
+  onMovePieces?: (on: boolean) => void;
+  /** Opens the window that adds a conformation to a molecule from another structure file. */
+  onAddConformation?: (partId: string) => void;
   /** The label whose next click on the page says what it points at. */
   pointing: string | null;
   onPointAt: (labelId: string | null) => void;
@@ -128,7 +142,7 @@ export function IllustrationSide(props: IllustrationSideProps) {
           </div>
         </Section>
       )}
-      <PartsList illustration={illustration} selection={selection} onSelect={onSelect} apply={apply} />
+      <PartsList illustration={illustration} selection={selection} onSelect={onSelect} apply={apply} inState={props.inState === true} />
     </aside>
   );
 }
@@ -487,6 +501,8 @@ function KindFields(props: KindProps) {
     );
   }
 
+  if (part.type === 'topology') return <TopologyFields key={part.id} part={part} change={change} />;
+
   // a molecule
   return (
     <>
@@ -495,9 +511,21 @@ function KindFields(props: KindProps) {
           {mm3(part.drawing.widthMm)} × {mm3(part.drawing.heightMm)} mm
         </div>
         <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-molecule-edit" title="Turn it, change its groups, Detail, fold layer or size" onClick={() => onEditMolecule(part.id)}>
-          Edit molecule…
+          Molecule settings…
         </button>
       </Section>
+      <MoleculeSections
+        workspace={props.workspace}
+        illustration={illustration}
+        part={part}
+        apply={apply}
+        inState={props.inState === true}
+        piece={props.piece ?? null}
+        movingPieces={props.movingPieces === true}
+        onPiece={props.onPiece ?? (() => {})}
+        onMovePieces={props.onMovePieces ?? (() => {})}
+        onAddConformation={() => props.onAddConformation?.(part.id)}
+      />
       <Sites {...props} />
     </>
   );
@@ -694,8 +722,10 @@ function Attached({ illustration, part, apply }: IllustrationSideProps & { part:
 
 // ---- the list of parts ---------------------------------------------------------------------------------
 
-function PartsList({ illustration, selection, onSelect, apply }: Pick<IllustrationSideProps, 'illustration' | 'selection' | 'onSelect' | 'apply'>) {
+function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<IllustrationSideProps, 'illustration' | 'selection' | 'onSelect' | 'apply' | 'inState'>) {
   const id = illustration.id;
+  // what is hidden while a state is shown is hidden in that state
+  const here = inState ? '. In this state only' : '';
   const parts = [...illustration.parts].reverse();
   return (
     <Section title="Parts" testId="drawing-parts">
@@ -716,7 +746,7 @@ function PartsList({ illustration, selection, onSelect, apply }: Pick<Illustrati
                 <span className="ilp-part-title">{p.name}</span>
                 {kindName(p) !== p.name && <span className="ilp-part-kind">{kindName(p)}</span>}
               </button>
-              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden} aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={p.hidden ? 'Show' : 'Hide'} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden} aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={`${p.hidden ? 'Show' : 'Hide'}${here}`} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
                 <Icon name={p.hidden ? 'eye-off' : 'eye'} size={14} />
               </button>
               <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-up-${p.id}`} disabled={i === 0} aria-label={`Bring ${p.name} forward`} title="Forward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'forward'), `Moved ${p.name} forward`)}>

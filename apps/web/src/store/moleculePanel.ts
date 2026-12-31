@@ -14,6 +14,7 @@ import {
   changeMolecule,
   changePart,
   combineTurns,
+  conformationModels,
   defaultMoleculeParams,
   describePart,
   DETAIL_RANGE,
@@ -602,7 +603,7 @@ export interface NewMolecule {
  * shows it has to be added in the same step: a drawing without a panel is taken out again.
  */
 export function withNewMolecule(ws: SigCurveWorkspace, illustrationId: string, made: NewMolecule): SigCurveWorkspace {
-  const drawn = made.drawn ?? drawMolecule(made.file.model, made.params);
+  const drawn = made.drawn ?? drawMolecule(made.file.model, made.params, conformationModels(ws, made.params));
   const name = made.name.trim() || moleculeNameFromFile(made.file.source.fileName);
   const page = addIllustration(ws, { id: illustrationId, name, widthMm: drawn.facts.widthMm, heightMm: drawn.facts.heightMm });
   const added = addMolecule(page, illustrationId, made.file, made.params, { name, drawn });

@@ -20,6 +20,7 @@ import {
   topologyFromUniProt,
   topologyLinkSize,
   topologyNumbers,
+  topologyPatch,
   topologyWithNumbers,
   uniProtSites,
   type TopologyHit,
@@ -56,6 +57,12 @@ export function siteLabel(f: UniProtFeature): string {
   if (variant && f.first === f.last) return `${variant[1]}${f.first}${variant[2]}`;
   const words = f.note.split(/[;(]/)[0]!.trim().slice(0, 22);
   return words ? `${words} ${f.first}` : String(f.first);
+}
+
+/** The section in the side panel: it keeps the chosen piece itself, and stores a change as one step. */
+export function TopologyFields({ part, change }: { part: TopologyPart; change: (c: { params: Record<string, unknown> }, summary?: string) => boolean }) {
+  const [chosen, setChosen] = useState<TopologyChoice | null>(null);
+  return <TopologySection part={part} set={(params, summary) => void change({ params: topologyPatch(params) }, summary)} chosen={chosen} onChoose={setChosen} />;
 }
 
 export function TopologySection({ part, set, chosen, onChoose }: TopologySectionProps) {

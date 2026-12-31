@@ -552,3 +552,201 @@
   color: var(--mute);
   font-size: 11px;
 }
+
+/* ---- states: a quiet row under the bar ---- */
+
+.ilp-states {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  min-height: 32px;
+  padding: 3px 10px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+/* many states go onto a second line rather than off the page */
+.ilp-states .ilp-choice {
+  flex-wrap: wrap;
+  max-width: 100%;
+}
+.ilp-state-name {
+  display: inline-flex;
+  border-right: 1px solid var(--edge);
+}
+.ilp-state-name:last-child {
+  border-right: 0;
+}
+.ilp-state-name .sc-input {
+  width: 130px;
+  height: 24px;
+  border: 0;
+  border-radius: 0;
+}
+.ilp-states-note {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 11.5px;
+}
+
+/* ---- a molecule: conformations, pieces, what was added by hand ---- */
+
+.ilp-fold {
+  appearance: none;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  width: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ilp-fold:focus-visible {
+  outline: none;
+  box-shadow: var(--focus-ring);
+}
+.ilp-fold-mark {
+  flex: none;
+  width: 10px;
+  color: var(--mute);
+  font-size: 10px;
+}
+.ilp-fold-count {
+  margin-left: auto;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.ilp-confs {
+  display: grid;
+  gap: 6px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.ilp-conf {
+  display: grid;
+  gap: 2px;
+}
+.ilp-conf-line {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+}
+.ilp-check-top {
+  align-items: flex-start;
+  line-height: 1.35;
+}
+.ilp-pair {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  width: 100%;
+  min-width: 0;
+}
+.ilp-sub {
+  display: grid;
+  gap: 6px;
+  padding: 6px 0 6px 8px;
+  border-left: 2px solid var(--line);
+}
+.ilp-dot {
+  flex: none;
+  align-self: center;
+  width: 9px;
+  height: 9px;
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+}
+.ilp-problem {
+  color: var(--error);
+}
+.ilp-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 2px;
+  width: 100%;
+  min-width: 0;
+}
+.ilp-slider input {
+  width: 100%;
+  min-width: 0;
+  margin: 0;
+  accent-color: var(--accent);
+}
+.ilp-slider-value {
+  color: var(--mute);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+/* the box of the chosen piece of a molecule */
+.ilp-piece {
+  stroke-dasharray: 4 3;
+}
+
+/* ---- the window that adds a conformation from a file (on white, like the Molecule window) ---- */
+
+.pw-window.ilp-window {
+  width: min(540px, 96vw);
+  height: auto;
+  max-height: 94vh;
+}
+.ilp-window-body {
+  display: grid;
+  gap: 12px;
+  padding: 14px 16px 16px;
+  overflow: auto;
+}
+.ilp-window-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.ilp-window-group {
+  display: grid;
+  gap: 6px;
+}
+.ilp-window-label {
+  min-width: 64px;
+  font-size: 12.5px;
+  color: #1d1d22;
+}
+.ilp-window-quiet {
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: #62626b;
+}
+.ilp-window-result {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #1d1d22;
+  font-variant-numeric: tabular-nums;
+}
+.ilp-window-problem {
+  font-size: 12.5px;
+  line-height: 1.4;
+  color: #a01d1d;
+}
+.ilp-window .pw-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ilp-window .pw-input.ilp-window-number {
+  flex: none;
+  width: 72px;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.ilp-window .pw-select.ilp-window-select {
+  width: auto;
+  min-width: 0;
+}

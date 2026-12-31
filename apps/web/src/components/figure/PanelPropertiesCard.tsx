@@ -327,6 +327,8 @@ export interface PanelPropertiesCardProps {
   onEditMolecule?: () => void;
   /** Illustrations: open the drawing page of the panel's drawing. */
   onEditDrawing?: () => void;
+  /** Illustrations: add a second panel of the same drawing that shows another state. */
+  onStatePanel?: () => void;
   /** Change the project itself (an illustration is kept outside the figure's own record). */
   onWorkspace?: (fn: (ws: SigCurveWorkspace) => SigCurveWorkspace, summary: string) => void;
   /** Drawings: pick and change single texts, lines and shapes on the figure page. */
@@ -353,6 +355,7 @@ export function PanelPropertiesCard({
   illustrations,
   onEditMolecule,
   onEditDrawing,
+  onStatePanel,
   onWorkspace,
   onEditPieces,
   onLayout,
@@ -770,7 +773,7 @@ export function PanelPropertiesCard({
         <MoleculeFields layout={layout} panel={panel} content={content} onContent={onContent} onEdit={onEditStructure} onLayout={onLayout} />
       )}
       {content?.kind === 'illustration' && (
-        <IllustrationFields layout={layout} panel={panel} illustrations={illustrations ?? []} assets={assets} onEdit={onEditMolecule} onEditDrawing={onEditDrawing} onLayout={onLayout} onWorkspace={onWorkspace} />
+        <IllustrationFields layout={layout} panel={panel} illustrations={illustrations ?? []} assets={assets} onEdit={onEditMolecule} onEditDrawing={onEditDrawing} onStatePanel={onStatePanel} onLayout={onLayout} onWorkspace={onWorkspace} />
       )}
       {!content && (
         <Check

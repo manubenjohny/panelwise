@@ -7,35 +7,56 @@
  * show it while the mouse is still down and store it once when the mouse is let go.
  */
 import {
+  addPanelToLayout,
   anchorPlace,
   attachPart,
   changeDrawnPart,
   changeIllustration,
+  combineTurns,
+  copyState,
   figurePanelContentRect,
+  findFreePanelRect,
   findIllustration,
+  isArrangeablePanel,
   labelSize,
   lineThrough,
+  movePiece,
   pageToPart,
   partBox,
   partPageBox,
   partPoints,
   partToPage,
   pieceAt,
+  pieceBox,
+  piecePlace,
+  pieceWith,
   PT_TO_MM,
+  rangeText,
   resizePart,
   sitInMembrane,
   snapAt,
+  stateDifferences,
+  statesOf,
   suggestedMembraneBand,
   type Illustration,
   type IllustrationPart,
+  type LayoutPanel,
   type LayoutSpec,
+  type MoleculeAddedPiece,
+  type MoleculeConformation,
+  type MoleculePart,
+  type MoleculePiece,
+  type MoleculePlaced,
   type PartAttachment,
   type PartPlace,
+  type PieceMove,
+  type PlaceSuggestion,
   type SceneDocument,
   type SceneNode,
   type SceneVectorNode,
   type SigCurveWorkspace,
   type SnapTarget,
+  type Turn,
 } from '@sigcurve/stat-core';
 import { illustrationPanelSize, pageHoldingPanel } from './moleculePanel';
 
@@ -84,6 +105,8 @@ export function kindName(part: IllustrationPart): string {
       return isCloud(part) ? 'Ions' : 'Ion';
     case 'marker':
       return 'Marker';
+    case 'topology':
+      return 'Topology';
     case 'membrane':
       return { sheet: 'Membrane', cell: 'Cell', vesicle: 'Vesicle' }[part.params.form];
   }
@@ -482,6 +505,182 @@ export function residueListText(residues: readonly { chainId: string; number: nu
     else runs.push({ chainId: r.chainId, first: r.number, last: r.number });
   }
   return runs.map((r) => `${r.chainId} ${r.first}${r.last > r.first ? `-${r.last}` : ''}`).join(', ');
+}
+
+// ---- pieces of a molecule ---------------------------------------------------------------------------------
+
+/**
+ * A piece of a molecule that is chosen: one that is written down, or a chain that becomes a piece when it is
+ * first moved (`residue` is where it was clicked, which says which chain).
+ */
+export type PieceRef = { pieceId: string } | { chainId: string; residue: { chainId: string; number: number; insertion?: string } };
+export type Corners = [Point2, Point2, Point2, Point2];
+
+/** The piece a choice names, when it is written down in the molecule. */
+export function pieceOf(part: IllustrationPart | undefined, ref: PieceRef | null | undefined): MoleculePiece | undefined {
+  return part?.type === 'molecule' && ref && 'pieceId' in ref ? part.params.pieces?.find((p) => p.id === ref.pieceId) : undefined;
+}
+/** Whether a choice still names something of the molecule: its piece may have been taken away by an undo. */
+export function pieceIsThere(part: IllustrationPart | undefined, ref: PieceRef | null | undefined): ref is PieceRef {
+  if (part?.type !== 'molecule' || !ref) return false;
+  return 'pieceId' in ref ? part.params.pieces?.some((p) => p.id === ref.pieceId) === true : true;
+}
+/** What a chosen piece is called: its name, or "Chain A" for a chain that is not written down as a piece yet. */
+export function pieceRefName(part: MoleculePart, ref: PieceRef): string {
+  if ('pieceId' in ref) return pieceOf(part, ref)?.name ?? 'the piece';
+  const text = rangeText({ chainId: ref.chainId });
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
+/** The corners of the box around a piece on the page, clockwise from its upper left; null when it has nothing drawn. */
+export function pieceCorners(ws: Pick<SigCurveWorkspace, 'assets'>, part: MoleculePart, ref: PieceRef): Corners | null {
+  const b = pieceBox(ws, part, 'pieceId' in ref ? ref.pieceId : { chainId: ref.chainId });
+  if (!b) return null;
+  const at = (x: number, y: number): Point2 => partToPage(part.place, [x, y]);
+  return [at(b.x0, b.y0), at(b.x1, b.y0), at(b.x1, b.y1), at(b.x0, b.y1)];
+}
+export const cornersMiddle = (c: Readonly<Corners>): Point2 => [(c[0][0] + c[1][0] + c[2][0] + c[3][0]) / 4, (c[0][1] + c[1][1] + c[2][1] + c[3][1]) / 4];
+export const cornersMoved = (c: Readonly<Corners>, by: Readonly<Point2>): Corners => c.map((p): Point2 => [p[0] + by[0], p[1] + by[1]]) as Corners;
+/** The corners turned about their middle, degrees clockwise on the page. */
+export function cornersTurned(c: Readonly<Corners>, byDeg: number): Corners {
+  const [mx, my] = cornersMiddle(c);
+  const [cos, sin] = [Math.cos((byDeg * Math.PI) / 180), Math.sin((byDeg * Math.PI) / 180)];
+  return c.map(([x, y]): Point2 => [mx + (x - mx) * cos - (y - my) * sin, my + (x - mx) * sin + (y - my) * cos]) as Corners;
+}
+/** The knob that turns a piece: `stemMm` outside the middle of the first side of its box. Also the foot of its stem. */
+export function pieceKnob(c: Readonly<Corners>, stemMm: number): { foot: Point2; knob: Point2 } {
+  const foot: Point2 = [(c[0][0] + c[1][0]) / 2, (c[0][1] + c[1][1]) / 2];
+  const [mx, my] = cornersMiddle(c);
+  const [dx, dy] = [foot[0] - mx, foot[1] - my];
+  const long = Math.hypot(dx, dy);
+  // a box without a height: straight up the page
+  const [ux, uy] = long > 1e-9 ? [dx / long, dy / long] : [0, -1];
+  return { foot, knob: [foot[0] + ux * stemMm, foot[1] + uy * stemMm] };
+}
+/**
+ * The angle a knob was dragged through about a point of the page, degrees clockwise, from -180 to 180. With
+ * `steps`, in steps of 15 degrees.
+ */
+export function turnAbout(center: Readonly<Point2>, from: Readonly<Point2>, to: Readonly<Point2>, steps = false): number {
+  const angle = (p: Readonly<Point2>): number => (Math.atan2(p[1] - center[1], p[0] - center[0]) * 180) / Math.PI;
+  const turn = ((((angle(to) - angle(from)) % 360) + 540) % 360) - 180;
+  return (steps ? Math.round(turn / 15) * 15 : Math.round(turn * 10) / 10) + 0;
+}
+/**
+ * A piece of a molecule pulled or turned as the page shows it. A chain that is not written down as a piece yet
+ * becomes one first, in the same step.
+ */
+export function withPieceMoved(ws: SigCurveWorkspace, illustrationId: string, partId: string, ref: PieceRef, move: PieceMove): { workspace: SigCurveWorkspace; pieceId: string } {
+  const held = 'pieceId' in ref ? { workspace: ws, pieceId: ref.pieceId } : pieceWith(ws, illustrationId, partId, ref.residue);
+  return { workspace: movePiece(held.workspace, illustrationId, partId, held.pieceId, move).workspace, pieceId: held.pieceId };
+}
+/**
+ * How far a piece is turned in the plane of the page from its place in the structure, degrees clockwise, 0 to
+ * 360: what the Turn field of a piece shows. In the conformation that is shown.
+ */
+export function pieceRollDeg(part: MoleculePart, pieceId: string): number {
+  const turn = piecePlace(part.params, pieceId).turn as Turn | undefined;
+  if (!turn) return 0;
+  const view = part.params.view.turn as Turn;
+  const back = [0, 1, 2].map((i) => [0, 1, 2].map((k) => view[k][i])) as Turn;
+  // the turn as the eye sees it: about the line of sight, it is a turn in the page
+  const seen = combineTurns(view, combineTurns(turn, back));
+  const against = (Math.atan2(seen[1][0], seen[0][0]) * 180) / Math.PI;
+  const roll = part.place.flipped ? against : -against;
+  return (Math.round((((roll % 360) + 360) % 360) * 10) / 10) % 360;
+}
+
+// ---- conformations, states and placing, in words ------------------------------------------------------------
+
+const residuesWord = (n: number): string => `${n} ${n === 1 ? 'residue' : 'residues'}`;
+/** "56 residues matched, r.m.s.d. 0.42 Å. Largest move 9.3 Å." Without `movedMost`, the first sentence only. */
+export function fitText(fit: { pairs: number; rmsd: number; movedMost?: number }): string {
+  const matched = `${residuesWord(fit.pairs)} matched, r.m.s.d. ${fit.rmsd.toFixed(2)} Å.`;
+  return fit.movedMost === undefined ? matched : `${matched} Largest move ${fit.movedMost.toFixed(1)} Å.`;
+}
+/** Where a conformation comes from and how it was laid onto the first structure, as one quiet line. */
+export function conformationLine(part: Pick<MoleculePart, 'params'>, c: MoleculeConformation): string {
+  if (c.structureAssetId === part.params.structureAssetId && !c.fit) return 'Same structure, pieces moved';
+  const from = c.model !== undefined ? `Model ${c.model} of ${c.source.fileName}` : c.source.fileName;
+  const on = c.matchedOn.length ? c.matchedOn.map((r) => rangeText(r)).join(', ') : 'everything both have';
+  const fit = c.fit ? `, ${residuesWord(c.fit.pairs)}, r.m.s.d. ${c.fit.rmsd.toFixed(2)} Å` : '';
+  return `${from}, matched on ${on}${fit}`;
+}
+/**
+ * What a state shows differently from the first, for the line beside the states. '' for a drawing that has no
+ * states: there is nothing to tell apart.
+ */
+export function stateNote(illustration: Illustration, stateId: string | undefined): string {
+  if (!illustration.states?.length) return '';
+  if (stateId === undefined || !illustration.states.some((s) => s.id === stateId)) return 'The other states follow this one where they do not differ';
+  const differs = stateDifferences(illustration, stateId);
+  return differs ? differs.charAt(0).toUpperCase() + differs.slice(1) : `Same as ${statesOf(illustration)[0].name}`;
+}
+/** "at A 12", "A 12 to 20": where a piece that was added by hand is drawn. */
+export function addedPlaceText(a: Pick<MoleculeAddedPiece, 'from' | 'to'>): string {
+  const number = (r: { number: number; insertion?: string }): string => `${r.number}${r.insertion ?? ''}`;
+  return a.to ? `${a.from.chainId} ${number(a.from)} to ${number(a.to)}` : `at ${a.from.chainId} ${number(a.from)}`;
+}
+/** "Its chain C is chain A of Channel, residues 357 to 372 (13 the same)". */
+export function placeSuggestionText(s: Pick<PlaceSuggestion, 'chainId' | 'hostChainId' | 'on' | 'same'>, hostName: string): string {
+  const stretch = s.on.first && s.on.last ? `, residues ${s.on.first.number} to ${s.on.last.number}` : '';
+  return `Its chain ${s.chainId} is chain ${s.hostChainId} of ${hostName}${stretch} (${s.same} the same)`;
+}
+/** "Placed on Channel by matching chain A residues 357 to 372 (16 residues, r.m.s.d. 0.40 Å)". */
+export function placedText(placed: MoleculePlaced, hostName: string | undefined): string {
+  const on = placed.matchedOn.length ? placed.matchedOn.map((r) => rangeText(r)).join(', ') : 'everything both have';
+  return `Placed on ${hostName ?? placed.onStructure} by matching ${on} (${residuesWord(placed.fit.pairs)}, r.m.s.d. ${placed.fit.rmsd.toFixed(2)} Å)`;
+}
+
+// ---- states in the figure -----------------------------------------------------------------------------
+
+/**
+ * A second panel of a drawing that shows another state: to the right of the panel, at its size, or below it
+ * when there is no room to the right. It shows the next state of the list after the panel's that no panel of
+ * this figure shows yet; when there is none, a new state that starts as what the panel shows. In a layout grid
+ * the new panel takes the next empty cell. Null when the panel does not show a drawing of the project.
+ */
+export function withStatePanel(ws: SigCurveWorkspace, layoutId: string, panelId: string, newPanelId: string): { workspace: SigCurveWorkspace; stateId: string | undefined; madeState: boolean } | null {
+  const layout = ws.layouts.find((l) => l.id === layoutId);
+  const panel = layout?.panels.find((p) => p.id === panelId);
+  const content = panel?.content;
+  if (!layout || !panel || content?.kind !== 'illustration') return null;
+  const d = findIllustration(ws, content.illustrationId);
+  if (!d) return null;
+  const list = statesOf(d);
+  const known = (id: string | undefined): string | undefined => (list.some((s) => s.id === id) ? id : undefined);
+  const at = list.findIndex((s) => s.id === known(content.stateId));
+  const shown = new Set(layout.panels.flatMap((p) => (p.content?.kind === 'illustration' && p.content.illustrationId === d.id ? [known(p.content.stateId)] : [])));
+  const free = list.slice(at + 1).find((s) => !shown.has(s.id));
+  const made = free ? null : copyState(ws, d.id, list[at].id);
+  const stateId = made ? made.stateId : free!.id;
+  const from = made ? made.workspace : ws;
+  const added: LayoutPanel = {
+    id: newPanelId,
+    plotId: '',
+    content: { kind: 'illustration', illustrationId: d.id, ...(stateId ? { stateId } : {}) },
+    xMm: panel.xMm,
+    yMm: panel.yMm,
+    widthMm: panel.widthMm,
+    heightMm: panel.heightMm,
+  };
+  const placed = (l: LayoutSpec): LayoutSpec => {
+    if (l.template) return addPanelToLayout(l, added).layout;
+    const gap = l.gapMm ?? 4;
+    const right = l.marginMm?.right ?? 4;
+    const others = l.panels.filter((p) => isArrangeablePanel(p) && !p.unplaced);
+    const clear = (x: number, y: number): boolean =>
+      others.every((b) => x + added.widthMm <= b.xMm + 0.05 || b.xMm + b.widthMm <= x + 0.05 || y + added.heightMm <= b.yMm + 0.05 || b.yMm + b.heightMm <= y + 0.05);
+    const beside: Point2 = [Math.round((panel.xMm + panel.widthMm + gap) * 10) / 10, panel.yMm];
+    const below: Point2 = [panel.xMm, Math.round((panel.yMm + panel.heightMm + gap) * 10) / 10];
+    const fitsBeside = beside[0] + added.widthMm <= l.widthMm - right + 0.05 && clear(beside[0], beside[1]);
+    const spot = fitsBeside ? beside : clear(below[0], below[1]) ? below : null;
+    if (spot) return pageHoldingPanel({ ...l, panels: [...l.panels, { ...added, xMm: spot[0], yMm: spot[1] }] }, added.id);
+    // neither place is free: where there is room, and the page grows for it
+    const { artboardHeightMm, ...rect } = findFreePanelRect(l, added.widthMm, added.heightMm);
+    return { ...l, heightMm: artboardHeightMm, panels: [...l.panels, { ...added, ...rect }] };
+  };
+  return { workspace: { ...from, layouts: from.layouts.map((l) => (l.id === layoutId ? placed(l) : l)) }, stateId, madeState: made !== null };
 }
 
 // ---- the page ------------------------------------------------------------------------------------------

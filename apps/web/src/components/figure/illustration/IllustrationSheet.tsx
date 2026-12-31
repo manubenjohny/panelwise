@@ -18,10 +18,10 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Drawing } from '../../Drawing';
-import { canTurn, handlePoint, leaderEnd, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type HandleId, type Point2 } from '../../../store/illustrationPage';
+import { canTurn, handlePoint, leaderEnd, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
 
-/** A handle of the selected part that the mouse went down on. */
-export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' };
+/** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
+export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' };
 
 /** What is shown only while the mouse is down. Points are mm on the page. */
 export interface SheetExtras {
@@ -33,6 +33,16 @@ export interface SheetExtras {
   line?: [Point2, Point2] | null;
   /** A molecule that is being turned: its picture is turned on the screen until the mouse is let go. */
   turning?: { partId: string; byDeg: number; place: PartPlace } | null;
+  /** The box of a piece of a molecule where a drag would put it. The picture is drawn again when the mouse is let go. */
+  piece?: Corners | null;
+}
+
+/** The piece of the selected molecule that is chosen. */
+export interface SheetPiece {
+  /** The box around it on the page; null when nothing is chosen, or it has nothing drawn. */
+  corners: Corners | null;
+  /** Pieces are moved on the sheet: the chosen one has a knob for turning, and the molecule has no handles of its own. */
+  moving: boolean;
 }
 
 export interface IllustrationSheetProps {
@@ -43,6 +53,7 @@ export interface IllustrationSheetProps {
   pxPerMm: number;
   selection: readonly string[];
   extras: SheetExtras;
+  piece?: SheetPiece | null;
   sheetRef: Ref<HTMLDivElement>;
   onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
 }
@@ -69,7 +80,7 @@ function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heigh
   return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
 }
 
-export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, sheetRef, onGrab }: IllustrationSheetProps) {
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
     () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
@@ -83,11 +94,14 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
 
   const chosen = illustration.parts.filter((p) => selection.includes(p.id) && !p.hidden);
   const turning = extras.turning ?? null;
-  const single = chosen.length === 1 && !turning && !extras.box ? chosen[0] : null;
+  // while the pieces of a molecule are moved, the handles are those of the piece
+  const single = chosen.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
   const points = single ? pointsOnPage(single) : null;
   const stem = single && canTurn(single) ? turnHandle(single, 20 / pxPerMm) : null;
   const end = single ? leaderEnd(single) : null;
   const grab = (g: HandleGrab) => (e: ReactPointerEvent) => onGrab(g, e);
+  const pieceBox = extras.piece ?? piece?.corners ?? null;
+  const knob = piece?.moving && piece.corners && !extras.piece ? pieceKnob(piece.corners, 16 / pxPerMm) : null;
 
   return (
     <div className="ilp-sheet" ref={sheetRef} data-testid="drawing-sheet" style={{ width, height, background: paper }}>
@@ -117,6 +131,15 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
         })}
         {extras.box && <polygon className="ilp-chosen ilp-ghost" data-testid="drawing-resize-box" points={extras.box.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
         {extras.line && <line className="ilp-rubber" x1={px(extras.line[0])[0]} y1={px(extras.line[0])[1]} x2={px(extras.line[1])[0]} y2={px(extras.line[1])[1]} />}
+        {pieceBox && <polygon className="ilp-chosen ilp-piece" data-testid="drawing-piecebox" points={pieceBox.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
+        {knob && (
+          <>
+            <line className="ilp-stem" x1={px(knob.foot)[0]} y1={px(knob.foot)[1]} x2={px(knob.knob)[0]} y2={px(knob.knob)[1]} />
+            <circle className="ilp-handle ilp-turn" data-testid="drawing-pieceknob" cx={px(knob.knob)[0]} cy={px(knob.knob)[1]} r={4} onPointerDown={grab({ kind: 'piece-turn' })}>
+              <title>Turn this piece. With Shift: in steps of 15 degrees</title>
+            </circle>
+          </>
+        )}
         {single && stem && (
           <>
             <line className="ilp-stem" x1={px(stem.foot)[0]} y1={px(stem.foot)[1]} x2={px(stem.knob)[0]} y2={px(stem.knob)[1]} />

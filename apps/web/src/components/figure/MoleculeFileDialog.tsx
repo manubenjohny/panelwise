@@ -258,7 +258,14 @@ export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel
     const place = drawnPlace(part.drawing);
     const picture: Shown | null = drawing && place ? { svg: drawingSvg(drawing), place, hash: part.drawing.inputsHash, viewKey: viewKeyOf(part.params.view), notes: part.drawing.notes ?? [] } : null;
     const original = assets.find((a) => a.id === part.source.fileAssetId)?.data;
-    return { model, picture, structureData: assets.find((a) => a.id === part.params.structureAssetId)?.data, original };
+    /** The structures of its conformations, each once, by the id of its asset. */
+    const others = [...new Set((part.params.conformations ?? []).map((c) => c.structureAssetId))]
+      .filter((key) => key !== part.params.structureAssetId)
+      .flatMap((key) => {
+        const data = assets.find((a) => a.id === key)?.data;
+        return data ? [{ key, data }] : [];
+      });
+    return { model, picture, structureData: assets.find((a) => a.id === part.params.structureAssetId)?.data, original, others };
   }, [editing, part]);
 
   const clientRef = useRef<MoleculeClient | null>(null);
@@ -324,6 +331,8 @@ export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel
   // A molecule of the project: its structure goes to the worker once, so that a changed setting can be drawn.
   useEffect(() => {
     if (part && stored?.structureData) void client().load(part.params.structureAssetId, stored.structureData).catch(() => {});
+    // and the structure of each conformation: a molecule that has them is not drawn without them
+    for (const other of stored?.others ?? []) void client().load(other.key, other.data).catch(() => {});
     // once, when the dialog opens
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);

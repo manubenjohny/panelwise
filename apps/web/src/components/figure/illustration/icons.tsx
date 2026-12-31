@@ -18,6 +18,7 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'membrane', title: 'Membrane' },
   { id: 'cell', title: 'Cell' },
   { id: 'vesicle', title: 'Vesicle' },
+  { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
 ];
 
@@ -105,6 +106,16 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
           <circle cx="7.4" cy="8.6" r="1.6" />
           <circle cx="12.4" cy="10.4" r="1.6" />
           <circle cx="4.2" cy="12" r="1.6" />
+        </svg>
+      );
+    case 'topology':
+      return (
+        <svg {...frame}>
+          <path d="M1.5 8h1.4M13.1 8h1.4" />
+          <rect x="3" y="4.6" width="2.3" height="6.8" rx="0.5" />
+          <rect x="6.85" y="4.6" width="2.3" height="6.8" rx="0.5" />
+          <rect x="10.7" y="4.6" width="2.3" height="6.8" rx="0.5" />
+          <path d="M4.15 4.6c0-2.6 3.85-2.6 3.85 0M8 11.4c0 2.6 3.85 2.6 3.85 0" />
         </svg>
       );
     case 'marker':

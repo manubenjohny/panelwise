@@ -5,57 +5,85 @@
  *
  * Every change is one step that can be undone. While the mouse is down the page shows what the change would
  * give, worked out on a copy; the project gets it once, when the mouse is let go.
+ *
+ * A drawing can have states: the same parts with another conformation of a molecule, or with other parts
+ * hidden. The page shows and changes the drawing as the chosen state has it (`world`); what a change means for
+ * the drawing and its states is sorted out when it is stored (`editInState`).
  */
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  addConformation,
   addDrawnPart,
   addMolecule,
   attachPart,
   changeDrawnPart,
   changeIllustration,
+  copyState,
   defaultPart,
   duplicatePart,
+  editInState,
   figureTypography,
   findIllustration,
   keepPictureOnly,
+  moleculeStructure,
   orderPart,
   partAt,
   removePart,
+  removeState,
+  renameState,
+  residueAt,
   scaleIllustration,
   setIllustrationLook,
+  stateWorld,
+  statesOf,
+  type AddConformationOptions,
   type Illustration,
   type IllustrationLook,
   type LayoutSpec,
+  type MoleculeFile,
+  type MoleculePart,
   type PartTool,
+  type PieceMove,
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Icon } from '../UI';
 import { MoleculeFileDialog } from './MoleculeFileDialog';
+import { ConformationDialog } from './illustration/ConformationDialog';
 import { IllustrationSheet, type HandleGrab, type SheetExtras } from './illustration/IllustrationSheet';
 import { IllustrationSide } from './illustration/IllustrationSide';
+import { StatesBar } from './illustration/StatesBar';
 import { NumField, TextField } from './illustration/fields';
 import { BackIcon, ToolIcon, TOOLS, type PageTool } from './illustration/icons';
 import { mm3, moleculeNameFromFile, withMoleculeEdit, type MoleculeEdit, type NewMolecule } from '../../store/moleculePanel';
 import {
+  cornersMiddle,
+  cornersMoved,
+  cornersTurned,
   fitPageToParts,
   fitZoom,
   MM_TO_PX,
   moveParts,
+  pieceCorners,
+  pieceIsThere,
+  pieceRefName,
   pointsOnPage,
   placeTurned,
   resizeFromHandle,
   round3,
   snapForEnd,
   snapForPart,
+  turnAbout,
   turnedPlace,
   withDrop,
   withLabelPointed,
+  withPieceMoved,
   withPointAdded,
   withPointMoved,
   withPointRemoved,
   withResize,
   zoomStep,
   type HandleId,
+  type PieceRef,
   type Point2,
 } from '../../store/illustrationPage';
 import '../../styles/illustration-page.css';
@@ -73,9 +101,20 @@ export interface IllustrationPageProps {
   canRedo?: boolean;
   onBack: () => void;
   notify: (message: string) => void;
+  /** The state of the drawing the page opens in. Absent: the first, which is the drawing itself. */
+  stateId?: string;
+  /** Told when another state is shown. */
+  onState?: (stateId: string | undefined) => void;
 }
 
 type Op = (ws: SigCurveWorkspace) => SigCurveWorkspace;
+/** The pieces of one molecule: the one that is chosen, and whether pieces are moved on the sheet. */
+interface PiecesOf {
+  partId: string;
+  chosen: PieceRef | null;
+  moving: boolean;
+}
+type OpenDialog = { mode: 'add' } | { mode: 'edit'; partId: string } | { mode: 'conformation'; partId: string };
 
 /** What the mouse is doing between going down and being let go. */
 type Drag =
@@ -84,7 +123,9 @@ type Drag =
   | { kind: 'turn'; partId: string }
   | { kind: 'point'; partId: string; index: number }
   | { kind: 'leader'; partId: string }
-  | { kind: 'draw'; tool: PartTool };
+  | { kind: 'draw'; tool: PartTool }
+  | { kind: 'piece'; partId: string; ref: PieceRef }
+  | { kind: 'piece-turn'; partId: string; ref: PieceRef };
 interface Dragging {
   drag: Drag;
   start: Point2;
@@ -104,6 +145,8 @@ interface Outcome {
   quiet?: boolean;
   /** The part that is new afterward. */
   made?: string;
+  /** The piece of a molecule that was moved, once the change was made: a chain becomes a piece when it is first moved. */
+  piece?: () => string | undefined;
 }
 
 const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string }> = [
@@ -117,9 +160,26 @@ const told = (err: unknown): string => (err instanceof Error ? err.message : Str
 /** "a rectangle", "an ion", "ions". */
 const withArticle = (name: string): string => (name === 'Ions' ? 'ions' : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}`);
 const partIn = (d: Illustration | undefined, id: string) => d?.parts.find((p) => p.id === id);
+const moleculeIn = (d: Illustration | undefined, id: string): MoleculePart | undefined => {
+  const part = partIn(d, id);
+  return part?.type === 'molecule' ? part : undefined;
+};
+/** The project as a state of the drawing shows it; the project itself for the first state. */
+function worldOf(ws: SigCurveWorkspace, illustrationId: string, stateId: string | undefined): SigCurveWorkspace {
+  if (stateId === undefined) return ws;
+  try {
+    return stateWorld(ws, illustrationId, stateId);
+  } catch {
+    return ws;
+  }
+}
+/** How far the arrow keys move a piece of a molecule, mm; with Shift. */
+const PIECE_STEP = { small: 0.5, large: 2 };
 
-export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, notify }: IllustrationPageProps) {
+export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, notify, stateId: openIn, onState }: IllustrationPageProps) {
   const [tool, setTool] = useState<PageTool>('select');
+  const [stateChosen, setStateChosen] = useState<string | undefined>(openIn);
+  const [pieces, setPieces] = useState<PiecesOf | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
   const [snapOn, setSnapOn] = useState(true);
@@ -127,7 +187,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const [preview, setPreview] = useState<SigCurveWorkspace | null>(null);
   const [extras, setExtras] = useState<SheetExtras>({});
   const [pointing, setPointing] = useState<string | null>(null);
-  const [dialog, setDialog] = useState<{ mode: 'add' } | { mode: 'edit'; partId: string } | null>(null);
+  const [dialog, setDialog] = useState<OpenDialog | null>(null);
   const [focusText, setFocusText] = useState<{ partId: string; n: number } | null>(null);
   const [scaleText, setScaleText] = useState('100');
 
@@ -137,14 +197,28 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const frame = useRef<number | null>(null);
   const focusCount = useRef(0);
   const scaleTyped = useRef('100');
+  /** The drawing as the project has it, with all its states. */
+  const stored = findIllustration(workspace, illustrationId);
+  // The state that is shown: the one chosen while the drawing has it (an undo may take it away), or else the first.
+  const stateId = stateChosen !== undefined && stored?.states?.some((s) => s.id === stateChosen) ? stateChosen : undefined;
+  /** The project as that state shows it: what the page draws, reads and changes. */
+  const world = useMemo(() => worldOf(workspace, illustrationId, stateId), [workspace, illustrationId, stateId]);
   // What the handlers read: the state as of the last picture of the page, and what they changed since.
-  const live = useRef({ ws: workspace, selection, tool, zoom, snapOn, pointing, dialog: dialog !== null });
-  live.current = { ws: workspace, selection, tool, zoom, snapOn, pointing, dialog: dialog !== null };
+  // `ws` is the project as the chosen state shows it, `base` the project as it is stored.
+  const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null });
+  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null };
 
   const typography = useMemo(() => figureTypography(layout), [layout.journalPreset]); // eslint-disable-line react-hooks/exhaustive-deps
-  const committed = findIllustration(workspace, illustrationId);
-  const illustration = findIllustration(preview ?? workspace, illustrationId) ?? committed;
+  const committed = findIllustration(world, illustrationId);
+  const illustration = findIllustration(preview ?? world, illustrationId) ?? committed;
   const pxPerMm = zoom * MM_TO_PX;
+
+  const shownState = useRef(stateId);
+  useEffect(() => {
+    if (shownState.current === stateId) return;
+    shownState.current = stateId;
+    onState?.(stateId);
+  }, [stateId, onState]);
 
   const pageAt = (e: { clientX: number; clientY: number }): Point2 => {
     const box = sheetRef.current?.getBoundingClientRect?.();
@@ -155,15 +229,29 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const reachMm = (): number => Math.max(1, 5 / (live.current.zoom * MM_TO_PX));
   const drawing = (): Illustration | undefined => findIllustration(live.current.ws, illustrationId);
 
-  const select = useCallback((ids: string[]) => {
-    live.current.selection = ids;
-    setSelection(ids);
+  const setPiecesNow = useCallback((next: PiecesOf | null) => {
+    live.current.pieces = next;
+    setPieces(next);
   }, []);
+  const select = useCallback(
+    (ids: string[]) => {
+      live.current.selection = ids;
+      setSelection(ids);
+      // the pieces of a molecule are chosen and moved only while that molecule alone is selected
+      const of = live.current.pieces;
+      if (of && !(ids.length === 1 && ids[0] === of.partId)) setPiecesNow(null);
+    },
+    [setPiecesNow],
+  );
 
-  /** Stores a change as one step. False when it changed nothing or could not be made (the reason is told). */
-  const apply = useCallback(
+  /**
+   * Stores a change to the project as it is stored, as one step. False when it changed nothing or could not be
+   * made (the reason is told). For the states themselves; everything else goes through `apply`.
+   */
+  const applyStored = useCallback(
     (op: Op, summary: string): boolean => {
-      const base = live.current.ws;
+      const L = live.current;
+      const base = L.base;
       let done: SigCurveWorkspace;
       try {
         done = op(base);
@@ -172,7 +260,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         return false;
       }
       if (done === base) return false;
-      live.current.ws = done;
+      L.base = done;
+      L.ws = worldOf(done, illustrationId, L.stateId);
       onCommit((prev) => {
         if (prev === base) return done;
         try {
@@ -183,7 +272,18 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       }, summary);
       return true;
     },
-    [onCommit, notify],
+    [onCommit, notify, illustrationId],
+  );
+  /**
+   * Stores a change as one step. The change is made to the drawing as the chosen state shows it; which
+   * conformation a molecule shows and what is hidden then go to that state, everything else to the drawing.
+   */
+  const apply = useCallback(
+    (op: Op, summary: string): boolean => {
+      const at = live.current.stateId;
+      return applyStored(at === undefined ? op : (ws) => editInState(ws, illustrationId, at, op), summary);
+    },
+    [applyStored, illustrationId],
   );
   const show = useCallback((op: Op | null) => {
     if (!op) return setPreview(null);
@@ -235,6 +335,27 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const drawn = LINE_TOOLS.includes(g.tool) && d.moved;
       const part = drawn ? defaultPart(g.tool, d.start, d.last) : defaultPart(g.tool, d.start);
       return { op: (w) => addDrawnPart(w, illustrationId, part).workspace, summary: `Added ${withArticle(part.name ?? 'part')}`, extras: drawn ? { line: [d.start, d.last] } : {}, quiet: true, made: `part-${ill.nextPart}` };
+    }
+    if (g.kind === 'piece' || g.kind === 'piece-turn') {
+      // only the box of the piece follows the mouse: the picture is drawn once, when it is let go
+      const host = moleculeIn(ill, g.partId);
+      const corners = host ? pieceCorners(ws, host, g.ref) : null;
+      if (!host || !corners) return null;
+      const name = pieceRefName(host, g.ref);
+      const turned = g.kind === 'piece-turn' ? turnAbout(cornersMiddle(corners), d.start, d.last, d.shift) : 0;
+      const move: PieceMove = g.kind === 'piece' ? { byMm: [round3(by[0]), round3(by[1])] } : { rollDeg: turned };
+      let piece: string | undefined;
+      return {
+        op: (w) => {
+          const moved = withPieceMoved(w, illustrationId, host.id, g.ref, move);
+          piece = moved.pieceId;
+          return moved.workspace;
+        },
+        summary: g.kind === 'piece' ? `Moved ${name} of ${host.name}` : `Turned ${name}`,
+        extras: { piece: g.kind === 'piece' ? cornersMoved(corners, by) : cornersTurned(corners, turned) },
+        quiet: true,
+        piece: () => piece,
+      };
     }
     const part = partIn(ill, g.partId);
     if (!part) return null;
@@ -332,6 +453,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       return;
     }
     if (!out || !apply(out.op, out.summary)) return;
+    // a chain that was moved for the first time is a piece now
+    const piece = out.piece?.();
+    if (piece && (g.kind === 'piece' || g.kind === 'piece-turn')) setPiecesNow({ partId: g.partId, chosen: { pieceId: piece }, moving: live.current.pieces?.moving ?? true });
     if (g.kind === 'draw' && out.made) {
       select([out.made]);
       setTool('select');
@@ -340,6 +464,38 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   };
 
   // ---- the mouse on the page -----------------------------------------------------------------------------
+
+  /** The piece a residue belongs to: the one that names it, or its chain, which becomes a piece when it is moved. */
+  const pieceUnder = (r: { chainId: string; number: number; insertion?: string; pieceId?: string }): PieceRef =>
+    r.pieceId ? { pieceId: r.pieceId } : { chainId: r.chainId, residue: { chainId: r.chainId, number: r.number, ...(r.insertion ? { insertion: r.insertion } : {}) } };
+  /**
+   * Turns moving the pieces of a molecule on the sheet on or off. On: the molecule alone is selected, and a
+   * click on it chooses a piece. Off: the piece that was chosen stays chosen in the side panel.
+   */
+  const movePieces = (partId: string, on: boolean, chosen?: PieceRef | null) => {
+    const L = live.current;
+    const host = moleculeIn(drawing(), partId);
+    if (!host) return;
+    const before = L.pieces?.partId === partId ? L.pieces.chosen : null;
+    if (!on) return setPiecesNow(before ? { partId, chosen: before, moving: false } : null);
+    try {
+      moleculeStructure(L.ws, host);
+    } catch (err) {
+      return notify(told(err));
+    }
+    if (!host.drawing.frame) return notify('The picture of this molecule was made by an older version. Update it in Molecule settings first');
+    if (dragRef.current) onCanvasCancel();
+    L.pointing = null;
+    setPointing(null);
+    L.tool = 'select';
+    setTool('select');
+    if (!(L.selection.length === 1 && L.selection[0] === partId)) select([partId]);
+    setPiecesNow({ partId, chosen: chosen === undefined ? before : chosen, moving: true });
+  };
+  const choosePiece = (partId: string, ref: PieceRef | null) => {
+    const moving = live.current.pieces?.partId === partId && live.current.pieces.moving;
+    setPiecesNow(ref || moving ? { partId, chosen: ref, moving } : null);
+  };
 
   const onCanvasDown = (e: ReactPointerEvent) => {
     if (e.button !== undefined && e.button !== 0) return;
@@ -356,6 +512,16 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       return;
     }
     if (L.tool !== 'select' && L.tool !== 'molecule') return begin({ kind: 'draw', tool: L.tool }, e, at);
+    const of = L.pieces;
+    const host = of?.moving ? moleculeIn(ill, of.partId) : undefined;
+    if (of && host) {
+      // the pieces of this molecule are moved: a press chooses the piece under it, and beside the molecule none
+      const under = residueAt(L.ws, host, at);
+      const ref = under ? pieceUnder(under) : null;
+      setPiecesNow({ ...of, chosen: ref });
+      if (ref) begin({ kind: 'piece', partId: host.id, ref }, e, at);
+      return;
+    }
     const hit = partAt(L.ws, ill, at, reachMm());
     if (e.shiftKey) {
       if (hit) select(L.selection.includes(hit) ? L.selection.filter((s) => s !== hit) : [...L.selection, hit]);
@@ -397,6 +563,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     e.stopPropagation();
     if (e.button !== undefined && e.button !== 0) return;
     const L = live.current;
+    if (grab.kind === 'piece-turn') {
+      const of = L.pieces;
+      if (of?.moving && of.chosen) begin({ kind: 'piece-turn', partId: of.partId, ref: of.chosen }, e, pageAt(e));
+      return;
+    }
     const part = L.selection.length === 1 ? partIn(drawing(), L.selection[0]) : undefined;
     if (!part) return;
     const partId = part.id;
@@ -415,8 +586,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const hit = partAt(L.ws, ill, at, reachMm());
     const part = hit ? partIn(ill, hit) : undefined;
     if (!part) return;
+    if (part.type === 'molecule') {
+      // a double-click goes into the molecule: its pieces are moved, beginning with the one under the pointer
+      const under = residueAt(L.ws, part, at);
+      return movePieces(part.id, true, under ? pieceUnder(under) : undefined);
+    }
     select([part.id]);
-    if (part.type === 'molecule') return setDialog({ mode: 'edit', partId: part.id });
     if (part.type === 'label') return setFocusText({ partId: part.id, n: ++focusCount.current });
     const points = pointsOnPage(part);
     if (!points) return;
@@ -464,6 +639,20 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const ids = chosenIds();
     if (ids.length) apply((w) => moveParts(w, illustrationId, ids, dx, dy), `Moved ${called(ids)}`);
   };
+  /** The chosen piece of the molecule whose pieces are moved, pushed across the page. */
+  const nudgePiece = (dx: number, dy: number) => {
+    const of = live.current.pieces;
+    const host = of ? moleculeIn(drawing(), of.partId) : undefined;
+    if (!of || !host || !pieceIsThere(host, of.chosen)) return;
+    const ref = of.chosen;
+    let piece: string | undefined;
+    const done = apply((w) => {
+      const moved = withPieceMoved(w, illustrationId, host.id, ref, { byMm: [dx, dy] });
+      piece = moved.pieceId;
+      return moved.workspace;
+    }, `Moved ${pieceRefName(host, ref)} of ${host.name}`);
+    if (done && piece) setPiecesNow({ ...of, chosen: { pieceId: piece } });
+  };
 
   // ---- the keyboard --------------------------------------------------------------------------------------
 
@@ -476,6 +665,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const mod = e.ctrlKey || e.metaKey;
     const key = e.key.length === 1 ? e.key.toLowerCase() : e.key;
     const step = e.shiftKey ? 1 : 0.1;
+    // while the pieces of a molecule are moved, the arrows move the chosen piece, and nothing is deleted
+    const moving = L.pieces?.moving === true && L.tool === 'select';
+    const push = moving ? nudgePiece : nudge;
+    const far = moving ? (e.shiftKey ? PIECE_STEP.large : PIECE_STEP.small) : step;
     let mine = true;
     if (mod && key === 'z') (e.shiftKey ? onRedo : onUndo)();
     else if (mod && key === 'y') onRedo();
@@ -484,15 +677,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (mod && key === '[') orderChosen(e.shiftKey ? 'back' : 'backward');
     else if (mod && key === 'a') select(drawing()?.parts.filter((p) => !p.hidden).map((p) => p.id) ?? []);
     else if (mod || e.altKey) mine = false;
-    else if (key === 'Delete' || key === 'Backspace') removeChosen();
-    else if (key === 'ArrowLeft') nudge(-step, 0);
-    else if (key === 'ArrowRight') nudge(step, 0);
-    else if (key === 'ArrowUp') nudge(0, -step);
-    else if (key === 'ArrowDown') nudge(0, step);
+    else if (key === 'Delete' || key === 'Backspace') {
+      if (!moving) removeChosen();
+    } else if (key === 'ArrowLeft') push(-far, 0);
+    else if (key === 'ArrowRight') push(far, 0);
+    else if (key === 'ArrowUp') push(0, -far);
+    else if (key === 'ArrowDown') push(0, far);
     else if (key === 'Escape') {
-      // first what is in progress, then the tool, then the selection
+      // first what is in progress, then moving pieces, then the tool, then the selection
       if (dragRef.current) onCanvasCancel();
       else if (L.pointing) setPointing(null);
+      else if (moving && L.pieces) movePieces(L.pieces.partId, false);
       else if (L.tool !== 'select') setTool('select');
       else if (L.selection.length) select([]);
       else mine = false;
@@ -550,11 +745,62 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const name = edit.name.trim() || partIn(drawing(), at.partId)?.name || 'the molecule';
     apply((w) => withMoleculeEdit(w, at, edit).workspace, `Changed molecule ${name}`);
   };
+  const addConformationHere = (file: MoleculeFile, options: AddConformationOptions) => {
+    const partId = dialog?.mode === 'conformation' ? dialog.partId : null;
+    setDialog(null);
+    live.current.dialog = false;
+    const host = partId ? moleculeIn(drawing(), partId) : undefined;
+    if (!host) return;
+    const name = options.name?.trim();
+    apply((w) => addConformation(w, illustrationId, host.id, file, options).workspace, name ? `Added the conformation ${name} to ${host.name}` : `Added a conformation to ${host.name}`);
+  };
+
+  // ---- states --------------------------------------------------------------------------------------------
+
+  const chooseState = (to: string | undefined) => {
+    if (dragRef.current) onCanvasCancel();
+    endPreview();
+    const L = live.current;
+    L.stateId = to;
+    L.ws = worldOf(L.base, illustrationId, to);
+    setStateChosen(to);
+  };
+  const addStateHere = () => {
+    const L = live.current;
+    const d = findIllustration(L.base, illustrationId);
+    if (!d) return;
+    const from = L.stateId;
+    let made: string | undefined;
+    const done = applyStored(
+      (ws) => {
+        const copy = copyState(ws, illustrationId, from);
+        made = copy.stateId;
+        return copy.workspace;
+      },
+      `Added the state State ${(d.states?.length ?? 0) + 2}`,
+    );
+    if (done && made) chooseState(made);
+  };
+  const renameStateHere = (name: string) => {
+    const at = live.current.stateId;
+    applyStored((ws) => renameState(ws, illustrationId, at, name), `Renamed the state to ${name.trim()}`);
+  };
+  const removeStateHere = () => {
+    const L = live.current;
+    const at = L.stateId;
+    const d = findIllustration(L.base, illustrationId);
+    if (at === undefined || !d) return;
+    const name = statesOf(d).find((s) => s.id === at)?.name ?? 'state';
+    if (applyStored((ws) => removeState(ws, illustrationId, at), `Deleted the state ${name}`)) chooseState(undefined);
+  };
 
   // ---- the bar -------------------------------------------------------------------------------------------
 
   const pickTool = (id: PageTool) => {
     setPointing(null);
+    // another tool ends moving the pieces of a molecule
+    const of = live.current.pieces;
+    if (of?.moving && id !== 'select') setPiecesNow(of.chosen ? { ...of, moving: false } : null);
     if (id === 'molecule') return setDialog({ mode: 'add' });
     setTool(id);
   };
@@ -571,17 +817,27 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!apply((w) => fitPageToParts(w, illustrationId), 'Fitted the page to its parts')) notify('The page fits its parts already');
   };
 
-  if (!committed || !illustration) return null;
+  // The pieces of a molecule are chosen and moved only while that molecule alone is selected.
+  const piecesHost = pieces && selection.length === 1 && selection[0] === pieces.partId ? moleculeIn(illustration, pieces.partId) : undefined;
+  const piece = piecesHost && pieces && pieceIsThere(piecesHost, pieces.chosen) ? pieces.chosen : null;
+  const movingPieces = Boolean(piecesHost && pieces?.moving && tool === 'select');
+  const shownAssets = (preview ?? world).assets;
+  const pieceBox = useMemo(() => (piecesHost && piece ? pieceCorners({ assets: shownAssets }, piecesHost, piece) : null), [shownAssets, piecesHost, piece]);
+
+  if (!stored || !committed || !illustration) return null;
   const chosen = selection.filter((id) => partIn(illustration, id));
   const look = committed.look ?? 'flat';
   const hint = pointing
     ? 'Click on the part the label names. Esc leaves it as it is.'
-    : tool === 'select'
-      ? 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.'
-      : LINE_TOOLS.includes(tool as PartTool)
-        ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.'
-        : 'Click on the page. Esc leaves the tool.';
+    : movingPieces && piecesHost
+      ? `Click a piece of ${piecesHost.name} to choose it. Drag to move it. Esc when done.`
+      : tool === 'select'
+        ? 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.'
+        : LINE_TOOLS.includes(tool as PartTool)
+          ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.'
+          : 'Click on the page. Esc leaves the tool.';
   const editing = dialog?.mode === 'edit' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
+  const conforming = dialog?.mode === 'conformation' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
 
   return (
     <div className="ilp-page" data-testid="drawing-page" role="region" aria-label={`Drawing: ${committed.name}`}>
@@ -678,6 +934,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           </button>
         </span>
       </header>
+      <StatesBar illustration={stored} stateId={stateId} onChoose={chooseState} onAdd={addStateHere} onRename={renameStateHere} onDelete={removeStateHere} />
       <div className="ilp-body">
         <nav className="ilp-tools" aria-label="Tools">
           {TOOLS.map((t) => (
@@ -699,7 +956,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             onDoubleClick={onCanvasDouble}
           >
             <div className="ilp-board">
-              <IllustrationSheet workspace={preview ?? workspace} illustration={illustration} typography={typography} pxPerMm={pxPerMm} selection={chosen} extras={extras} sheetRef={sheetRef} onGrab={onGrab} />
+              <IllustrationSheet
+                workspace={preview ?? world}
+                illustration={illustration}
+                typography={typography}
+                pxPerMm={pxPerMm}
+                selection={chosen}
+                extras={extras}
+                piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : null}
+                sheetRef={sheetRef}
+                onGrab={onGrab}
+              />
             </div>
           </div>
           <div className="ilp-status" data-testid="drawing-status">
@@ -710,6 +977,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           </div>
         </div>
         <IllustrationSide
+          workspace={preview ?? world}
           illustration={illustration}
           selection={chosen}
           ink={typography.inkColor}
@@ -719,13 +987,20 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           onDuplicate={duplicateChosen}
           onDelete={removeChosen}
           onEditMolecule={(partId) => setDialog({ mode: 'edit', partId })}
+          inState={stateId !== undefined}
+          piece={piece}
+          movingPieces={movingPieces}
+          onPiece={(ref) => chosen.length === 1 && choosePiece(chosen[0], ref)}
+          onMovePieces={(on) => chosen.length === 1 && movePieces(chosen[0], on)}
+          onAddConformation={(partId) => setDialog({ mode: 'conformation', partId })}
           pointing={pointing}
           onPointAt={setPointing}
           focusText={focusText}
         />
       </div>
       {dialog?.mode === 'add' && <MoleculeFileDialog addLabel="Add to drawing" onCancel={() => setDialog(null)} onCreate={addMoleculeHere} onApply={() => setDialog(null)} />}
-      {editing && <MoleculeFileDialog editing={{ workspace, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
+      {editing && <MoleculeFileDialog editing={{ workspace: world, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
+      {conforming && <ConformationDialog workspace={world} illustrationId={illustrationId} partId={conforming} onCancel={() => setDialog(null)} onAdd={addConformationHere} />}
     </div>
   );
 }

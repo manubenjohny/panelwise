@@ -23,6 +23,100 @@ export function Section({ title, children, testId }: { title: string; children: 
   );
 }
 
+/**
+ * A section that folds to its heading. Its heading tells how many things it holds; with none it starts folded,
+ * so that a part with nothing of the kind takes one line. `open` keeps it open whatever was chosen. `mark`
+ * stands in place of the number, for a section that holds one thing or none. `top` is shown under the heading
+ * also while the section is folded: the one button that is its way in.
+ */
+export function Fold({ title, count, mark, testId, open: held = false, top, children }: { title: string; count: number; mark?: string; testId: string; open?: boolean; top?: ReactNode; children: ReactNode }) {
+  const [chosen, setChosen] = useState<boolean | null>(null);
+  const open = held || (chosen ?? count > 0);
+  return (
+    <section className="ilp-section" data-testid={testId}>
+      <h3 className="ilp-section-title">
+        <button type="button" className="ilp-fold" aria-expanded={open} data-testid={`${testId}-toggle`} title={open ? 'Fold this section' : 'Open this section'} onClick={() => setChosen(!open)}>
+          <span className="ilp-fold-mark" aria-hidden="true">
+            {open ? '▾' : '▸'}
+          </span>
+          <span>{title}</span>
+          <span className="ilp-fold-count" data-testid={`${testId}-count`}>
+            {mark ?? count}
+          </span>
+        </button>
+      </h3>
+      {top}
+      {open && children}
+    </section>
+  );
+}
+
+/**
+ * A slider that gives its value when it is let go (the mouse button, a key, or leaving it), not at every step:
+ * what it sets may take a moment to draw.
+ */
+export function SliderField({
+  value,
+  max,
+  step,
+  onCommit,
+  text,
+  ariaLabel,
+  title,
+  testId,
+  disabled,
+}: {
+  /** Its position, 0 to `max`. */
+  value: number;
+  max: number;
+  step: number;
+  onCommit: (position: number) => void;
+  /** What a position means, written beside the slider. */
+  text: (position: number) => string;
+  ariaLabel: string;
+  title?: string;
+  testId: string;
+  disabled?: boolean;
+}) {
+  const [draft, setDraft] = useState<number | null>(null);
+  const moved = useRef<number | null>(null);
+  const commit = () => {
+    const to = moved.current;
+    moved.current = null;
+    setDraft(null);
+    if (to !== null && to !== value) onCommit(to);
+  };
+  const shown = draft ?? value;
+  return (
+    <span className="ilp-slider">
+      <input
+        type="range"
+        min={0}
+        max={max}
+        step={step}
+        aria-label={ariaLabel}
+        aria-valuetext={text(shown)}
+        title={title}
+        data-testid={testId}
+        disabled={disabled}
+        value={shown}
+        onChange={(e) => {
+          const v = Number(e.target.value);
+          if (!Number.isFinite(v)) return;
+          moved.current = v;
+          setDraft(v);
+        }}
+        onPointerUp={commit}
+        onKeyUp={commit}
+        onBlur={commit}
+      />
+      <span className="ilp-slider-value" data-testid={`${testId}-value`}>
+        {text(shown)}
+      </span>
+    </span>
+  );
+}
+
 export function NumField({
   value,
   onCommit,
@@ -34,6 +128,7 @@ export function NumField({
   unit,
   placeholder,
   ariaLabel,
+  title,
   testId,
   disabled,
 }: {
@@ -50,6 +145,7 @@ export function NumField({
   unit?: string;
   placeholder?: string;
   ariaLabel: string;
+  title?: string;
   testId?: string;
   disabled?: boolean;
 }) {
@@ -84,6 +180,7 @@ export function NumField({
         type="text"
         inputMode="decimal"
         aria-label={ariaLabel}
+        title={title}
         data-testid={testId}
         placeholder={placeholder}
         disabled={disabled}
@@ -108,6 +205,7 @@ export function TextField({
   onCommit,
   onLive,
   ariaLabel,
+  title,
   placeholder,
   testId,
   focus,
@@ -117,6 +215,7 @@ export function TextField({
   /** Called with what is typed while it is typed, and with null when typing ends. */
   onLive?: (v: string | null) => void;
   ariaLabel: string;
+  title?: string;
   placeholder?: string;
   testId?: string;
   /** A new number puts the cursor into the field, with its text selected. */
@@ -148,6 +247,7 @@ export function TextField({
       className="sc-input"
       type="text"
       aria-label={ariaLabel}
+      title={title}
       data-testid={testId}
       placeholder={placeholder}
       value={draft ?? value}
@@ -188,9 +288,9 @@ export function Choice<T extends string>({ value, options, onChange, testId, ari
   );
 }
 
-export function SelectField<T extends string>({ value, options, onChange, testId, ariaLabel }: { value: T; options: ReadonlyArray<{ id: T; label: string }>; onChange: (v: T) => void; testId?: string; ariaLabel: string }) {
+export function SelectField<T extends string>({ value, options, onChange, testId, ariaLabel, title, disabled }: { value: T; options: ReadonlyArray<{ id: T; label: string }>; onChange: (v: T) => void; testId?: string; ariaLabel: string; title?: string; disabled?: boolean }) {
   return (
-    <select className="sc-select" aria-label={ariaLabel} data-testid={testId} value={value} onChange={(e) => onChange(e.target.value as T)}>
+    <select className="sc-select" aria-label={ariaLabel} title={title} disabled={disabled} data-testid={testId} value={value} onChange={(e) => onChange(e.target.value as T)}>
       {options.map((o) => (
         <option key={o.id} value={o.id}>
           {o.label}

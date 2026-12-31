@@ -5,10 +5,23 @@
  */
 import { describe, expect, it } from 'vitest';
 import { gzipSync, strToU8 } from 'fflate';
-import { defaultMoleculeParams, drawMolecule, findMembrane, readMoleculeFile, type MoleculePartParams } from '@sigcurve/stat-core';
+import {
+  addConformation,
+  addIllustration,
+  addMolecule,
+  conformationModels,
+  createEmptyWorkspace,
+  defaultMoleculeParams,
+  drawMolecule,
+  findMembrane,
+  moleculeStructure,
+  readMoleculeFile,
+  type MoleculePart,
+  type MoleculePartParams,
+} from '@sigcurve/stat-core';
 import { MoleculeClient } from '../src/workers/moleculeClient';
 import { createMoleculeWorkerHandler, drawingSvg, type MoleculeWorkerRequest, type MoleculeWorkerResponse } from '../src/workers/moleculeWorkerHandler';
-import { BARREL_PDB, SMALL_PDB } from './made-up-molecules';
+import { BARREL_PDB, OPEN_PDB, PORE_PDB, SMALL_PDB } from './made-up-molecules';
 
 const TEXT = SMALL_PDB;
 const BYTES = strToU8(TEXT);
@@ -52,6 +65,40 @@ describe('the molecule worker', () => {
     expect(ask(handle, answers, { type: 'load', jobId: 2, key: direct.structure.id, data: direct.structure.data })).toEqual({ type: 'loaded', jobId: 2 });
     const drawn = ask(handle, answers, { type: 'draw', jobId: 3, key: direct.structure.id, params });
     expect(drawn.type === 'drawn' && drawn.drawn.inputsHash).toBe(drawMolecule(direct.model, params).inputsHash);
+  });
+
+  it('draws a molecule that shows another conformation, from the structures that were loaded for it', () => {
+    // a project with the molecule and a second structure of it, laid on by the chain that does not move
+    const empty = addIllustration(createEmptyWorkspace({ id: 'ws', name: 'Paper' }), { id: 'ill', name: 'Drawing', widthMm: 80, heightMm: 60 });
+    const one = addMolecule(empty, 'ill', direct, params).workspace;
+    const ws = addConformation(one, 'ill', 'part-1', readMoleculeFile({ name: 'made-up-open.pdb', text: OPEN_PDB }), { name: 'Open', on: [{ chainId: 'A' }] }).workspace;
+    const part = ws.illustrations![0].parts[0] as MoleculePart;
+    const [open] = part.params.conformations!;
+    const shown: MoleculePartParams = { ...part.params, conformation: open.id };
+    const data = (assetId: string): string => ws.assets!.find((a) => a.id === assetId)!.data;
+    const own = drawMolecule(moleculeStructure(ws, part), shown, conformationModels(ws, shown));
+    expect(own.inputsHash).not.toBe(drawMolecule(moleculeStructure(ws, part), part.params, conformationModels(ws, part.params)).inputsHash);
+
+    const answers: MoleculeWorkerResponse[] = [];
+    const handle = createMoleculeWorkerHandler((m) => answers.push(m));
+    const key = part.params.structureAssetId;
+    ask(handle, answers, { type: 'load', jobId: 1, key, data: data(key) });
+    // without the structure of the conformation there is no picture, and a sentence says which one is missing:
+    // every picture of the molecule keeps room for each of its conformations
+    for (const [jobId, wanted] of [[2, shown], [3, part.params]] as const) {
+      expect(ask(handle, answers, { type: 'draw', jobId, key, params: wanted })).toEqual({ type: 'error', jobId, message: 'The structure of the conformation Open is not in the project. Link its file again' });
+    }
+    expect(ask(handle, answers, { type: 'load', jobId: 4, key: open.structureAssetId, data: data(open.structureAssetId) })).toEqual({ type: 'loaded', jobId: 4 });
+    const drawn = ask(handle, answers, { type: 'draw', jobId: 5, key, params: shown });
+    if (drawn.type !== 'drawn') throw new Error(JSON.stringify(drawn));
+    expect(drawn.drawn.inputsHash).toBe(own.inputsHash);
+    expect(JSON.stringify(drawn.drawn.drawing)).toBe(JSON.stringify(own.drawing));
+    expect(drawn.svg).toBe(drawingSvg(own.drawing));
+    // two more files are read in the dialog: the molecule keeps its structures, both of them
+    expect(ask(handle, answers, { type: 'read', jobId: 6, name: 'made-up-barrel.pdb', bytes: strToU8(BARREL_PDB) }).type).toBe('read');
+    expect(ask(handle, answers, { type: 'read', jobId: 7, name: 'made-up-pore.pdb', bytes: strToU8(PORE_PDB) }).type).toBe('read');
+    const again = ask(handle, answers, { type: 'draw', jobId: 8, key, params: shown });
+    expect(again.type === 'drawn' && again.drawn.inputsHash).toBe(own.inputsHash);
   });
 
   it('answers with a sentence when a file cannot be read or a picture cannot be drawn', () => {

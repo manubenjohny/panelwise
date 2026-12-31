@@ -14,6 +14,9 @@ import {
 import {
   addIllustration,
   addPanelToLayout,
+  editInState,
+  stateWorld,
+  statesOf,
   applyLayoutTemplate,
   addFigurePictures,
   drawingOriginalSizeMm,
@@ -95,7 +98,7 @@ import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
-import { panelGrownForDrawing } from '../store/illustrationPage';
+import { panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
@@ -268,8 +271,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const [moleculeDialog, setMoleculeDialog] = useState<
     { mode: 'add'; cellIndex?: number | null; atMm?: { x: number; y: number }; seed?: File } | { mode: 'edit'; panelId: string } | null
   >(null);
-  /** The drawing page: the illustration of this panel on a page of its own, over the figure. */
-  const [drawingPage, setDrawingPage] = useState<{ panelId: string } | null>(null);
+  /** The drawing page: the illustration of this panel on a page of its own, over the figure, in the state it shows. */
+  const [drawingPage, setDrawingPage] = useState<{ panelId: string; stateId?: string } | null>(null);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
   const structureHostRef = useRef<string | null>(null);
@@ -1727,7 +1730,11 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   };
 
   /** The molecule the Molecule dialog is changing, with the project it was opened on. */
-  const editedMolecule = moleculeDialog?.mode === 'edit' ? moleculeOfPanel(s.workspace, layout.panels.find((p) => p.id === moleculeDialog.panelId)) : null;
+  const editedPanel = moleculeDialog?.mode === 'edit' ? layout.panels.find((p) => p.id === moleculeDialog.panelId) : undefined;
+  const editedMolecule = editedPanel ? moleculeOfPanel(s.workspace, editedPanel) : null;
+  /** The state of the drawing that panel shows: the dialog shows the molecule as it is seen there, and changes it there. */
+  const editedContent = editedPanel?.content?.kind === 'illustration' ? editedPanel.content : undefined;
+  const editedState = editedMolecule && editedContent?.stateId && editedMolecule.illustration.states?.some((st) => st.id === editedContent.stateId) ? editedContent.stateId : undefined;
   const createMolecule = (made: NewMolecule) => {
     const d = moleculeDialog;
     setMoleculeDialog(null);
@@ -1753,9 +1760,11 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     setMoleculeDialog(null);
     if (!at) return;
     try {
-      const done = withMoleculeEdit(s.workspace, at, edit);
-      if (!done.changed) return;
-      s.commitWorkspace((prev) => (prev === s.workspace ? done.workspace : withMoleculeEdit(prev, at, edit).workspace), {
+      // in a state of the drawing: which conformation is shown goes to that state, every other setting to the molecule
+      const change = (ws: SigCurveWorkspace): SigCurveWorkspace => editInState(ws, at.illustrationId, editedState, (world) => withMoleculeEdit(world, at, edit).workspace);
+      const done = change(s.workspace);
+      if (done === s.workspace) return;
+      s.commitWorkspace((prev) => (prev === s.workspace ? done : change(prev)), {
         action: 'edit_layout',
         targetId: layout.id,
         summary: `Changed molecule ${edit.name.trim() || editedMolecule.part.name}`,
@@ -1774,7 +1783,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   }, [drawingPage, drawnIllustration]);
   const openDrawingPage = (panelId: string) => {
     setMoleculeDialog(null);
-    setDrawingPage({ panelId });
+    // the page opens in the state this panel shows
+    const c = layout.panels.find((p) => p.id === panelId)?.content;
+    setDrawingPage({ panelId, ...(c?.kind === 'illustration' && c.stateId ? { stateId: c.stateId } : {}) });
   };
   const closeDrawingPage = () => {
     const shown = drawingPage;
@@ -1798,13 +1809,37 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       s.notify(`The drawing could not be added: ${err instanceof Error ? err.message : String(err)}`);
     }
   };
-  /** A double-click on an illustration: a drawing that is one molecule opens that molecule, any other its drawing page. */
+  /**
+   * A double-click on an illustration: a drawing that is one plain molecule opens that molecule, any other its
+   * drawing page. A molecule with states, conformations, pieces or something added by hand is set on the page.
+   */
   const openIllustration = (p: LayoutPanel) => {
     const c = p.content;
     const d = c?.kind === 'illustration' ? s.workspace.illustrations?.find((i) => i.id === c.illustrationId) : undefined;
+    const only = d?.parts.length === 1 && d.parts[0].type === 'molecule' ? d.parts[0] : undefined;
+    const plain = only && !d?.states?.length && !only.params.conformations?.length && !only.params.pieces?.length && !only.params.added?.length;
     if (!d) setPropertiesOpen(true);
-    else if (d.parts.length === 1 && d.parts[0].type === 'molecule') setMoleculeDialog({ mode: 'edit', panelId: p.id });
+    else if (plain) setMoleculeDialog({ mode: 'edit', panelId: p.id });
     else openDrawingPage(p.id);
+  };
+  /** A second panel of the drawing of this panel, beside it, that shows another state. One step. */
+  const addStatePanel = (panelId: string) => {
+    const id = `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      const made = withStatePanel(s.workspace, layout.id, panelId, id);
+      if (!made) return;
+      const c = layout.panels.find((p) => p.id === panelId)?.content;
+      const d = c?.kind === 'illustration' ? made.workspace.illustrations?.find((i) => i.id === c.illustrationId) : undefined;
+      const name = (d ? statesOf(d).find((st) => st.id === made.stateId)?.name : undefined) ?? 'another state';
+      s.commitWorkspace((prev) => (prev === s.workspace ? made.workspace : (withStatePanel(prev, layout.id, panelId, id)?.workspace ?? prev)), {
+        action: 'edit_layout',
+        targetId: layout.id,
+        summary: made.madeState ? `Added a panel with the new state ${name}` : `Added a panel with the state ${name}`,
+      });
+      s.setSelectedElement({ kind: 'panel', id });
+    } catch (err) {
+      s.notify(`The panel could not be added: ${err instanceof Error ? err.message : String(err)}`);
+    }
   };
 
   return (
@@ -1815,7 +1850,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     >
       {moleculeDialog && (moleculeDialog.mode === 'add' || editedMolecule) && (
         <MoleculeFileDialog
-          editing={editedMolecule ? { workspace: s.workspace, illustrationId: editedMolecule.illustration.id, partId: editedMolecule.part.id } : undefined}
+          editing={editedMolecule ? { workspace: editedState ? stateWorld(s.workspace, editedMolecule.illustration.id, editedState) : s.workspace, illustrationId: editedMolecule.illustration.id, partId: editedMolecule.part.id } : undefined}
           seed={moleculeDialog.mode === 'add' ? moleculeDialog.seed : undefined}
           onCancel={() => setMoleculeDialog(null)}
           onCreate={createMolecule}
@@ -1834,6 +1869,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
           canRedo={s.canRedo}
           onBack={closeDrawingPage}
           notify={s.notify}
+          stateId={drawingPage.stateId}
+          onState={(stateId) => setDrawingPage((shown) => (shown ? { panelId: shown.panelId, ...(stateId ? { stateId } : {}) } : shown))}
         />
       )}
       {structureDialog && (structureDialog.mode === 'add' || editedStructure?.kind === 'molecule') && (
@@ -3036,6 +3073,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               illustrations={s.workspace.illustrations}
               onEditMolecule={selectedPanel.content?.kind === 'illustration' ? () => setMoleculeDialog({ mode: 'edit', panelId: selectedPanel.id }) : undefined}
               onEditDrawing={selectedPanel.content?.kind === 'illustration' ? () => openDrawingPage(selectedPanel.id) : undefined}
+              onStatePanel={selectedPanel.content?.kind === 'illustration' ? () => addStatePanel(selectedPanel.id) : undefined}
               onWorkspace={(fn, summary) => s.commitWorkspace(fn, { action: 'edit_layout', targetId: layout.id, summary })}
               onLayout={(fn, summary) => s.updateLayout(layout.id, fn, summary)}
               onContent={(content, summary) =>
