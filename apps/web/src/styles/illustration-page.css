@@ -3,8 +3,10 @@
 .ilp-page {
   position: fixed;
   inset: 0;
-  /* over the figure and its menus; under messages and dialogs */
-  z-index: 90;
+  /* Over the figure, its bars and its side drawers (55 at most). Under the windows of the program (60), its menus
+     (80), the command box (85) and messages (95): a question asked while this page is open, such as "Save changes?"
+     when a project is opened over it, has to be seen to be answered. */
+  z-index: 58;
   display: flex;
   flex-direction: column;
   background: var(--bg);
