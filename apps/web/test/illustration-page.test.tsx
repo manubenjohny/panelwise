@@ -24,10 +24,12 @@ import {
   defaultPart,
   figurePanelContentRect,
   findIllustration,
+  moleculeStructure,
   partAt,
   partBox,
   partPageBox,
   readMoleculeFile,
+  type DomainMapPart,
   type Illustration,
   type IllustrationPart,
   type LayoutSpec,
@@ -446,6 +448,7 @@ describe('the drawing page: tools', () => {
       ['cell', 'Cell'],
       ['vesicle', 'Vesicle'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
+      ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
       ['molecule', 'Molecule from a structure file…'],
       ['artwork', 'Art from an SVG file…'],
       ['library', 'My library: place a saved item, or save the selected parts'],
@@ -483,6 +486,7 @@ describe('the drawing page: tools', () => {
       ['cell', 'Cell', { type: 'membrane', params: { form: 'cell' } }],
       ['vesicle', 'Vesicle', { type: 'membrane', params: { form: 'vesicle' } }],
       ['topology', 'Topology', { type: 'topology', params: { start: 'inside' } }],
+      ['domains', 'Domain map', { type: 'domains', params: { first: 1, last: 600 } }],
     ];
     for (const [i, [tool, name, like]] of kinds.entries()) {
       const id = `part-${i + 1}`;
@@ -499,7 +503,8 @@ describe('the drawing page: tools', () => {
     expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added an ion', 'Added ions']);
     expect(page.find('drawing-empty-hint')).toBeUndefined();
     // the list has them from front to back
-    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Topology', 'Vesicle', 'Cell']);
+    expect(page.findAll('drawing-part-part-').map((n) => n.textContent).slice(0, 3)).toEqual(['Domain map', 'Topology', 'Vesicle']);
+    expect(page.commits[page.commits.length - 1]).toBe('Added a domain map');
   });
 
   it('puts the cursor into the text of a new label, with the text selected', async () => {
@@ -1410,6 +1415,127 @@ describe('the drawing page: a topology diagram', () => {
   });
 });
 
+/** The choices of a select, as they are written. */
+const optionsOf = (page: Opened, testId: string): string[] => page.find(testId)!.options.map((o) => o.textContent);
+/** The choice of a select that is on. */
+const chosenOf = (page: Opened, testId: string): string | undefined => page.find(testId)!.options.find((o) => o.selected)?.textContent;
+
+describe('the drawing page: a domain map', () => {
+  const map = (page: Opened, id = 'part-1'): DomainMapPart => page.part(id) as DomainMapPart;
+  /** A made-up entry in the flat text form: two domains and a site. */
+  const ENTRY = ['ID   MADE_UPKIN              Reviewed;         820 AA.', 'AC   X0MADE9;', 'DE   RecName: Full=Made-up receptor kinase;', 'FT   DOMAIN          40..130', 'FT                   /note="Ig-like"', 'FT   DOMAIN          420..700', 'FT                   /note="Protein kinase"', 'FT   MOD_RES         505', 'FT                   /note="Phosphotyrosine"', 'SQ   SEQUENCE   820 AA;', '//', ''].join('\n');
+
+  it('is set in the side panel: domains, marks and what is written; a bar longer than the page takes the page along', async () => {
+    const page = await open(put(project(), 'domains', [40, 30]));
+    page.click(40, 30);
+    await page.until(() => page.find('domain-add'), 'the Domain map section');
+    expect([page.find('domain-first')!.value, page.find('domain-last')!.value, page.find('domain-width')!.value]).toEqual(['1', '600', '70.000']);
+    page.fire('domain-add', 'onClick');
+    await page.until(() => map(page).params.domains.length === 3 && page.find('domain-d3-name'), 'a third domain');
+    page.type('domain-d3-name', 'Kinase');
+    await page.until(() => map(page).params.domains[2].name === 'Kinase');
+    page.type('domain-d3-from', '500');
+    await page.until(() => map(page).params.domains[2].from === 500);
+    page.fire('domain-d3-shape', 'onClick');
+    await page.until(() => map(page).params.domains[2].shape === 'oval');
+    page.type('domain-mark-at', '88');
+    await page.until(() => map(page).params.markers?.length === 1 && page.find('domain-mark-m1-label'), 'a mark');
+    expect(map(page).params.markers![0]).toMatchObject({ residue: 88, mark: 'dot' });
+    page.type('domain-mark-m1-label', 'G88R');
+    await page.until(() => map(page).params.markers![0].label === 'G88R');
+    expect(page.commits.slice(-2)).toEqual(['Mark at residue 88', 'Mark labeled']);
+    // what is written
+    page.fire('domain-numbers', 'onChange', { target: { value: 'ends' } });
+    await page.until(() => map(page).params.names?.numbers === 'ends');
+    page.fire('domain-names', 'onChange', { target: { checked: false } });
+    await page.until(() => map(page).params.names?.domains === false);
+    page.fire('domain-names', 'onChange', { target: { checked: true } });
+    await page.until(() => map(page).params.names?.domains === undefined);
+    page.fire('domain-numbers', 'onChange', { target: { value: 'all' } });
+    await page.until(() => map(page).params.names === undefined, 'nothing kept of what is written by default');
+    // a longer bar than the page holds
+    expect(page.ill().widthMm).toBe(80);
+    page.type('domain-width', '120');
+    await page.until(() => map(page).params.widthMm === 120);
+    expect(page.ill().widthMm).toBeGreaterThan(120);
+    page.fire('domain-d1-remove', 'onClick');
+    await page.until(() => map(page).params.domains.length === 2);
+    page.fire('domain-mark-m1-remove', 'onClick');
+    await page.until(() => map(page).params.markers === undefined);
+  });
+
+  it('is filled in from a UniProt file with its sites to mark, and from a chain of a molecule on the same page', async () => {
+    const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
+    let start = changeIllustration(project(), ID, { widthMm: 140, heightMm: 120 });
+    start = put(start, 'domains', [70, 100]);
+    start = addMolecule(start, ID, read, defaultMoleculeParams(read), { place: { xMm: 70, yMm: 40 } }).workspace;
+    const page = await open(start);
+    page.click(70, 100);
+    await page.until(() => page.find('domain-uniprot-open'), 'the Domain map section');
+    expect(page.text('drawing-domains-uniprot')).toContain('The program itself does not go online.');
+    page.fire('domain-uniprot-input', 'onChange', { target: { files: [new File([ENTRY], 'made-up.txt')], value: '' } });
+    await page.until(() => map(page).params.source?.accession === 'X0MADE9' && page.find('domain-site-505'), 'the entry read');
+    expect(map(page).params).toMatchObject({ first: 1, last: 820, widthMm: 70, domains: [{ name: 'Ig-like', from: 40, to: 130 }, { name: 'Protein kinase', from: 420, to: 700 }] });
+    expect(page.text('domain-source')).toContain('X0MADE9 · MADE_UPKIN · Made-up receptor kinase (file made-up.txt).');
+    expect(page.findAll('domain-uniprot-note').map((n) => n.textContent)).toEqual(['Made-up receptor kinase: 820 residues, 2 domains read from made-up.txt.']);
+    expect(page.commits[page.commits.length - 1]).toBe('Domains read from MADE_UPKIN');
+    page.fire('domain-site-505', 'onClick');
+    await page.until(() => map(page).params.markers?.length === 1, 'the site marked');
+    expect(map(page).params.markers![0]).toMatchObject({ residue: 505, label: 'Phosphotyrosine 505' });
+    // a file that is something else says so, and nothing is stored
+    const steps = page.commits.length;
+    page.fire('domain-uniprot-input', 'onChange', { target: { files: [new File(['These are my notes.'], 'notes.txt')], value: '' } });
+    await page.until(() => page.find('domain-problem'), 'the problem');
+    expect(page.text('domain-problem')).toContain('This file is not a UniProt entry');
+    expect(page.commits).toHaveLength(steps);
+    // the chains of the molecule on the page
+    const chains = optionsOf(page, 'domain-molecule-chain');
+    expect(chains).toEqual(['made-up: chain A', 'made-up: chain B']);
+    page.fire('domain-molecule-chain', 'onChange', { target: { value: 'part-2|B' } });
+    await page.until(() => chosenOf(page, 'domain-molecule-chain') === 'made-up: chain B', 'chain B chosen');
+    page.fire('domain-molecule-use', 'onClick');
+    await page.until(() => map(page).params.source === undefined && map(page).params.markers === undefined, 'the map of the chain');
+    const molecule = page.part('part-2') as MoleculePart;
+    const numbers = moleculeStructure(page.ws(), molecule).residues.filter((r) => r.chainId === 'B' && r.chain >= 0).map((r) => r.number);
+    expect([map(page).params.first, map(page).params.last]).toEqual([Math.min(...numbers), Math.max(...numbers)]);
+    // the group that is the whole chain gives the bar its color
+    expect(map(page).params.color).toBe(molecule.params.groups.find((g) => g.parts.some((r) => r.chainId === 'B'))!.color);
+    expect(page.commits[page.commits.length - 1]).toBe('Domain map of made-up: chain B');
+  });
+});
+
+describe('the drawing page: a molecule from another side', () => {
+  it('adds a second picture to the right with a turn mark, selects the three new parts, and lets the page grow', async () => {
+    const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
+    const start = addMolecule(project(), ID, read, defaultMoleculeParams(read), { place: { xMm: 40, yMm: 30 } }).workspace;
+    const page = await open(start);
+    const first = page.part('part-1') as MoleculePart;
+    const b = partPageBox(first);
+    let at: Point2 | null = null;
+    for (let y = b.y0 + 1; y < b.y1 && !at; y += 1) for (let x = b.x0 + 1; x < b.x1 && !at; x += 1) if (partAt(page.ws(), page.ill(), [x, y]) === 'part-1') at = [x, y];
+    page.click(at![0], at![1]);
+    await page.until(() => page.find('drawing-molecule-view'), 'the button');
+    expect(optionsOf(page, 'drawing-molecule-side')).toEqual(['From above', 'From below', 'From the left', 'From the right', 'From behind']);
+    page.fire('drawing-molecule-side', 'onChange', { target: { value: 'behind' } });
+    await page.until(() => chosenOf(page, 'drawing-molecule-side') === 'From behind', 'the side chosen');
+    page.fire('drawing-molecule-view', 'onClick');
+    await page.until(() => page.ill().parts.length === 4, 'the second picture and its mark');
+    expect(page.commits).toEqual(['Added made-up from behind']);
+    const second = page.part('part-2') as MoleculePart;
+    expect(second).toMatchObject({ type: 'molecule', name: 'made-up (from behind)' });
+    expect(second.drawing.frame!.scale).toBe(first.drawing.frame!.scale);
+    expect(page.part('part-4')).toMatchObject({ type: 'label', params: { text: '180°' } });
+    await page.selected('part-2', 'part-3', 'part-4');
+    // the second picture lies to the right, and the page holds it
+    const now = page.part('part-1') as MoleculePart;
+    expect(second.place.xMm).toBeGreaterThan(now.place.xMm + now.drawing.widthMm / 2);
+    expect(partPageBox(second).x1).toBeLessThanOrEqual(page.ill().widthMm + 1e-6);
+    // the first picture is as it was; the page grew around both
+    expect([now.params, now.drawing]).toEqual([first.params, first.drawing]);
+    expect(page.ill().widthMm).toBeGreaterThan(80);
+  });
+});
+
 describe('the drawing page in the figure', () => {
   async function figure(start: SigCurveWorkspace): Promise<{ page: StandInPage; s: () => StudioContextValue }> {
     const page = installStandInPage();
@@ -1453,6 +1579,26 @@ describe('the drawing page in the figure', () => {
     expect(added.layouts[0].panels).toHaveLength(1);
     expect(last(added)).toBe('Added topology diagram');
     expect(s().canUndo).toBe(true);
+  });
+
+  it('has New panel ▸ Domain map: a map of two domains on a page of its size, one step, and its page open', async () => {
+    const begin = project();
+    const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
+    const { page, s } = await figure(empty);
+    page.fire('composer-add-panel-btn', 'onClick');
+    await page.until(() => page.find('composer-add-domains'), 'the entry in the New panel menu');
+    expect(page.text('composer-add-domains')).toBe('Domain map of a protein…');
+    page.fire('composer-add-domains', 'onClick');
+    await page.until(() => page.find('drawing-page'), 'the drawing page');
+    const added = s().workspace;
+    const d = added.illustrations![0];
+    expect(d).toMatchObject({ name: 'Domain map', parts: [{ type: 'domains', name: 'Domain map' }] });
+    const box = partPageBox(d.parts[0]);
+    expect([box.x0, box.y0]).toEqual([2, 2]);
+    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
+    expect(box.y1).toBeCloseTo(d.heightMm - 2, 3);
+    expect(added.layouts[0].panels).toHaveLength(1);
+    expect(last(added)).toBe('Added domain map');
   });
 
   it('has New panel ▸ Drawing: an empty drawing in a panel of its size, one step, and its page open to draw on', async () => {

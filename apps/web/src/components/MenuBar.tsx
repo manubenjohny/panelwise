@@ -378,6 +378,11 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-topology',
         },
         {
+          label: 'Domain Map of a Protein…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'domains'),
+          testId: 'menu-insert-domains',
+        },
+        {
           label: 'Place Existing Graph in Figure',
           disabled: !figureTarget || placeableGraphs.length === 0,
           submenu: placeableGraphs.map((p) => ({

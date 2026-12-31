@@ -28,14 +28,14 @@ import {
 import { FigureComposer } from '../src/components/FigureComposer';
 import { NewPanelDialog } from '../src/components/NewPanelDialog';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
-import { DrawingWelcomeCard, IllustrationWelcomeCard, TopologyWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
+import { DomainMapWelcomeCard, DrawingWelcomeCard, IllustrationWelcomeCard, TopologyWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
 import { MoleculeFileDialog, type MoleculeFileDialogProps } from '../src/components/figure/MoleculeFileDialog';
 import { PanelPropertiesCard } from '../src/components/figure/PanelPropertiesCard';
 import { requestFigurePicture } from '../src/store/figurePicture';
 import { illustrationPanelSize, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../src/store/moleculePanel';
 import { ProjectUiProvider } from '../src/store/projectUi';
 import { StudioProvider, useStudio, type StudioContextValue } from '../src/store/workspaceStore';
-import { BARREL_PDB, PAIR_PDB, PORE_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
+import { BARREL_PDB, BOUND_PDB, PAIR_PDB, PORE_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
 import { installStandInPage, type StandInPage } from './stand-in-page';
 
 /** The drawing method, counted. */
@@ -353,6 +353,48 @@ describe('Molecule dialog: a new molecule', () => {
     expect(page.made[0].params).toMatchObject({ size: { widthMm: 60 }, ions: false });
   });
 
+  it('draws ligands as sticks or shapes, some or all, in a color; and DNA with backbone and bases, which can be switched off', async () => {
+    const page = open();
+    await page.until(() => page.find('molecule-file-input'));
+    page.choose(fileOf('bound.pdb', BOUND_PDB));
+    await page.drawn();
+    // a file with DNA begins with the ladder; its ligands are not drawn until asked for
+    expect(page.find('molecule-nucleic')!.checked).toBe(true);
+    expect(page.text('molecule-ligands')).toContain('Ligands (2 kinds)');
+    expect(page.find('molecule-ligands-show')!.options.map((o) => o.textContent)).toEqual(['Not drawn', 'As sticks', 'As shapes']);
+    expect(page.find('molecule-ligands-color')).toBeUndefined();
+    expect(page.find('molecule-ligand-LIG')).toBeUndefined();
+    const picture = (): string => page.container.all().find((n) => n.attributes.get('class') === 'mfd-picture')!.innerHTML;
+    expect(picture()).not.toContain('#d9a514');
+    page.fire('molecule-ligands-show', 'onChange', { target: { value: 'sticks' } });
+    await page.until(() => page.find('molecule-ligand-LIG'), 'the names of the ligands');
+    await page.drawn();
+    await page.until(() => picture().includes('#d9a514'), 'the ligands in the picture');
+    expect([page.find('molecule-ligand-HEX')!.checked, page.find('molecule-ligand-LIG')!.checked]).toEqual([true, true]);
+    // one of the two only
+    set(page, 'molecule-ligand-HEX', false);
+    await page.until(() => page.find('molecule-ligand-HEX')!.checked === false);
+    page.fire('molecule-ligands-show', 'onChange', { target: { value: 'shape' } });
+    await page.until(() => page.find('molecule-ligands-show')!.options.find((o) => o.selected)?.textContent === 'As shapes');
+    set(page, 'molecule-nucleic', false);
+    await page.until(() => page.find('molecule-nucleic')!.checked === false);
+    await page.drawn();
+    page.fire('molecule-done', 'onClick');
+    expect(page.made[0].params.ligands).toEqual({ show: 'shape', names: ['LIG'] });
+    expect('nucleic' in page.made[0].params).toBe(false);
+  });
+
+  it('shows no ligand or DNA settings for a file that has neither', async () => {
+    const page = open();
+    await page.until(() => page.find('molecule-file-input'));
+    page.choose(fileOf('made-up.pdb', TEXT));
+    await page.drawn();
+    expect(page.find('molecule-ligands')).toBeUndefined();
+    expect(page.find('molecule-nucleic')).toBeUndefined();
+    page.fire('molecule-done', 'onClick');
+    expect('ligands' in page.made[0].params || 'nucleic' in page.made[0].params).toBe(false);
+  });
+
   it('opens a window in one chain to show the inside, of a shape, to a depth or through, and closes it again', async () => {
     const page = open();
     await page.until(() => page.find('molecule-file-input'));
@@ -582,6 +624,10 @@ describe('New panel ▸ Illustration', () => {
     expect(topology).toContain('data-testid="welcome-kind-topology"');
     expect(topology).toContain('Topology <span class="pw-kind-table">Membrane protein</span>');
     expect(topology).toContain('No structure file is needed');
+    const domains = renderToStaticMarkup(<DomainMapWelcomeCard onOpen={() => {}} />);
+    expect(domains).toContain('data-testid="welcome-kind-domains"');
+    expect(domains).toContain('Domain map <span class="pw-kind-table">Protein</span>');
+    expect(domains).toContain('No structure file is needed');
     const drawing = renderToStaticMarkup(<DrawingWelcomeCard onOpen={() => {}} />);
     expect(drawing).toContain('data-testid="welcome-kind-drawing"');
     expect(drawing).toContain('Drawing <span class="pw-kind-table">Scheme</span>');
@@ -597,6 +643,8 @@ describe('New panel ▸ Illustration', () => {
     expect(html.match(/data-testid="welcome-kind-illustration"/g)).toHaveLength(1);
     // the picture card comes first, then the illustration
     expect(html.indexOf('data-testid="welcome-kind-illustration"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-image"'));
+    // the domain map stands after the topology diagram
+    expect(html.indexOf('data-testid="welcome-kind-domains"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-topology"'));
   });
 });
 

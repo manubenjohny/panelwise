@@ -5,6 +5,7 @@
  * Every change is one step that can be undone. Numbers and text are stored on Enter or when their field is
  * left, not at every key.
  */
+import { DomainMapSection } from './DomainMapSection';
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
 import { ArtworkFields, OriginNote } from './ArtworkSection';
 import { useRef, useState } from 'react';
@@ -14,7 +15,13 @@ import {
   ARROW_LINE_PT,
   attachPart,
   changeDrawnPart,
+  addMoleculeView,
+  domainMapPatch,
+  MOLECULE_SIDES,
   topologyPatch,
+  type MoleculePart,
+  type MoleculeSide,
+  type DomainMapParams,
   type TopologyParams,
   findIllustration,
   LABEL_SIZE_PT,
@@ -522,6 +529,12 @@ function KindFields(props: KindProps) {
     return props.onTopologyPiece ? <TopologySection part={part} set={store} chosen={props.topologyPiece ?? null} onChoose={props.onTopologyPiece} /> : <TopologyFields key={part.id} part={part} store={store} />;
   }
 
+  if (part.type === 'domains') {
+    // a map that got longer, or more names and marks, than its page holds takes the page along
+    const store = (params: DomainMapParams, summary: string, fresh?: boolean) => void apply((ws) => pageGrownForPart(changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) }), id, part.id, 2, fresh === true), summary);
+    return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} />;
+  }
+
   if (part.type === 'artwork') return <ArtworkFields illustration={illustration} part={part} apply={apply} onSelect={props.onSelect} onTell={props.onTell} />;
 
   // a molecule
@@ -534,6 +547,7 @@ function KindFields(props: KindProps) {
         <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-molecule-edit" title="Turn it, change its groups, Detail, fold layer or size" onClick={() => onEditMolecule(part.id)}>
           Molecule settings…
         </button>
+        <OtherView part={part} illustration={illustration} apply={apply} onSelect={props.onSelect} onTell={props.onTell} />
       </Section>
       <MoleculeSections
         workspace={props.workspace}
@@ -548,6 +562,35 @@ function KindFields(props: KindProps) {
         onAddConformation={() => props.onAddConformation?.(part.id)}
       />
       <Sites {...props} />
+    </>
+  );
+}
+
+/** A second picture of a molecule from another side, put beside it. */
+function OtherView({ part, illustration, apply, onSelect, onTell }: { part: MoleculePart; illustration: Illustration; apply: Change; onSelect: (ids: string[]) => void; onTell?: (text: string) => void }) {
+  const [side, setSide] = useState<MoleculeSide>('above');
+  const add = () => {
+    const name = MOLECULE_SIDES.find((s) => s.id === side)!.name.toLowerCase();
+    // the three new parts get the next numbers of the drawing
+    const made = [0, 1, 2].map((k) => `part-${illustration.nextPart + k}`);
+    try {
+      const done = apply((ws) => {
+        const next = addMoleculeView(ws, illustration.id, part.id, side);
+        return pageGrownForPart(next.workspace, illustration.id, next.partId, 2);
+      }, `Added ${part.name} ${name}`);
+      if (done) onSelect(made);
+    } catch (e) {
+      onTell?.(e instanceof Error ? e.message : 'The second picture could not be drawn.');
+    }
+  };
+  return (
+    <>
+      <Row label="Other side" title="A second picture of this molecule from another side, at the same scale, to the right of this one, with a turn mark between the two">
+        <SelectField value={side} ariaLabel="The side the second picture is seen from" testId="drawing-molecule-side" options={MOLECULE_SIDES.map((s) => ({ id: s.id, label: s.name }))} onChange={setSide} />
+      </Row>
+      <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-molecule-view" title="The second picture is a molecule of its own: what is changed in one later is not changed in the other" onClick={add}>
+        Add this view
+      </button>
     </>
   );
 }

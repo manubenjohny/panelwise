@@ -27,6 +27,8 @@ interface Builders {
   idealHelix: (residues: number, options?: { chain?: string; at?: [number, number, number] }) => Atom[];
   helixBundle: (residues?: number) => object[];
   barrel: () => object[];
+  duplex: (pairs?: number) => Atom[];
+  ringLigand: (at: [number, number, number], options?: { number?: number; residue?: string }) => Atom[];
   pdbText: (file: object) => string;
 }
 const made = await vi.importActual<Builders>('../../../packages/stat-core/test/support/made-up-structures');
@@ -110,4 +112,9 @@ export const BARREL_PDB = made.pdbText({ atoms: made.barrel() });
 /** The same barrel with three ions on its axis: a pore. */
 export const PORE_PDB = made.pdbText({
   atoms: [...made.barrel(), ...[-8, 0, 8].map((z, i) => ({ chain: 'A', number: 901 + i, residue: 'CA', name: 'CA', element: 'CA', at: [0, 0, z], hetero: true, ligand: true }))],
+});
+
+/** A helix (chain A) beside a short double strand of DNA (chains D and E), with two small ligands, LIG and HEX. */
+export const BOUND_PDB = made.pdbText({
+  atoms: [...made.idealHelix(20, { chain: 'A', at: [26, 0, 4] }), ...made.duplex(10), ...made.ringLigand([14, 0, 12]), ...made.ringLigand([14, 2, 26], { number: 202, residue: 'HEX' })],
 });

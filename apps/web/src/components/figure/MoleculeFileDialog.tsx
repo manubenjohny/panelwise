@@ -27,6 +27,8 @@ import {
   storedDrawing,
   turnPoint,
   turnView,
+  LIGAND_COLOR,
+  ligandNames,
   type MembraneSlab,
   type MoleculeDrawing,
   type MoleculeFile,
@@ -550,6 +552,8 @@ export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel
   const sharedDetail = settings ? sharedByGroups(settings, 'detail') : null;
   const sharedFold = settings ? sharedByGroups(settings, 'foldLayer') : null;
   const ions = shown ? ionCount(shown) : 0;
+  const ligands = useMemo(() => (shown ? ligandNames(shown) : []), [shown]);
+  const hasNucleic = shown ? shown.chains.some((c) => c.kind === 'nucleic') : false;
   const cutInfo = useMemo(() => (shown && params ? cutFacts(shown, params.view, params.cut) : null), [shown, params]);
   const assemblies = loaded ? loaded.model.assemblies.filter((a) => !isTheFileItself(loaded.model, a)) : [];
   const source = loaded?.source ?? part?.source;
@@ -1148,6 +1152,70 @@ export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel
                     <input type="checkbox" checked={settings.ions && ions > 0} disabled={ions === 0} data-testid="molecule-ions" onChange={(e) => change({ ...settings, ions: e.target.checked })} />
                     {ions > 0 ? `Draw the ions (${ions})` : 'Draw the ions (this file has none)'}
                   </label>
+                  {ligands.length > 0 && (
+                    <div className="mfd-ligands" data-testid="molecule-ligands">
+                      <label className="mfd-ligands-row">
+                        <span title={ligands.map((l) => `${l.name}${l.count > 1 ? ` ×${l.count}` : ''}`).join(', ')}>
+                          Ligands ({ligands.length === 1 ? ligands[0]!.name : `${ligands.length} kinds`})
+                        </span>
+                        <select
+                          className="pw-select mfd-select"
+                          aria-label="How the ligands are drawn"
+                          data-testid="molecule-ligands-show"
+                          value={settings.ligands?.show ?? 'none'}
+                          onChange={(e) => {
+                            const { ligands: before, ...rest } = settings;
+                            const show = e.target.value;
+                            change(show === 'sticks' || show === 'shape' ? { ...rest, ligands: { ...before, show } } : rest);
+                          }}
+                        >
+                          <option value="none">Not drawn</option>
+                          <option value="sticks">As sticks</option>
+                          <option value="shape">As shapes</option>
+                        </select>
+                        {settings.ligands && <ColorChip color={settings.ligands.color ?? LIGAND_COLOR} label="Color of the ligands" testId="molecule-ligands-color" onChange={(color) => change({ ...settings, ligands: { ...settings.ligands!, color } })} />}
+                      </label>
+                      {settings.ligands && ligands.length > 1 && (
+                        <div className="mfd-ligand-names" role="group" aria-label="Which ligands are drawn">
+                          {ligands.map((l) => {
+                            const on = !settings.ligands!.names || settings.ligands!.names.includes(l.name);
+                            return (
+                              <label key={l.name} className="pw-check" title={`${l.count} in the file, ${l.atoms} atoms`}>
+                                <input
+                                  type="checkbox"
+                                  checked={on}
+                                  data-testid={`molecule-ligand-${l.name}`}
+                                  onChange={(e) => {
+                                    const all = ligands.map((x) => x.name);
+                                    const now = (settings.ligands!.names ?? all).filter((n) => n !== l.name);
+                                    const names = e.target.checked ? all.filter((n) => n === l.name || now.includes(n)) : now;
+                                    const { names: _old, ...look } = settings.ligands!;
+                                    // all of them: the list is not kept, so a ligand of another model is drawn too
+                                    change({ ...settings, ligands: names.length === all.length ? look : { ...look, names } });
+                                  }}
+                                />
+                                {l.name}
+                              </label>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                  {hasNucleic && (
+                    <label className="pw-check mfd-ions" title="A cord along each backbone and a rung for each base, inside a pale body">
+                      <input
+                        type="checkbox"
+                        checked={settings.nucleic === 'ladder'}
+                        data-testid="molecule-nucleic"
+                        onChange={(e) => {
+                          const { nucleic: _old, ...rest } = settings;
+                          change(e.target.checked ? { ...rest, nucleic: 'ladder' } : rest);
+                        }}
+                      />
+                      Draw DNA and RNA with backbone and bases
+                    </label>
+                  )}
                 </section>
               </>
             )}

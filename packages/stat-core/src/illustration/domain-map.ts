@@ -199,7 +199,8 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
     b.y1 = Math.max(b.y1, y1);
   };
   for (const t of layout.texts) {
-    const w = widthOf(t.text);
+    // a little more than the estimate: a letter drawn wider than that must not be cut off at the edge of the box
+    const w = widthOf(t.text) * 1.1 + 0.5;
     const a = t.anchor === 'start' ? t.at[0] : t.anchor === 'end' ? t.at[0] - w : t.at[0] - w / 2;
     grow(a, t.at[1] - ROW / 2, a + w, t.at[1] + ROW / 2);
   }
@@ -407,4 +408,14 @@ export function domainMapFromChain(model: StructureModel, chainId: string, group
       });
   }
   return { first, last, widthMm: DOMAIN_MAP_DEFAULTS.widthMm, heightMm: DOMAIN_MAP_DEFAULTS.heightMm, domains, ...(color ? { color } : {}) };
+}
+
+/** The settings as a change for `changeDrawnPart`, which keeps what a change does not name: what these settings do not have is taken away. */
+export function domainMapPatch(params: DomainMapParams): Record<string, unknown> {
+  return { markers: undefined, color: undefined, names: undefined, source: undefined, ...params };
+}
+/** New residues and domains with the look of a map that is there: its size on the page, what is written, and its marks that still lie on the chain. */
+export function domainMapWithLook(fresh: DomainMapParams, look: DomainMapParams): DomainMapParams {
+  const markers = (look.markers ?? []).filter((m) => m.residue >= fresh.first && m.residue <= fresh.last);
+  return { ...fresh, widthMm: look.widthMm, heightMm: look.heightMm, ...(look.names ? { names: look.names } : {}), ...(markers.length ? { markers } : {}), ...(fresh.color ? {} : look.color ? { color: look.color } : {}) };
 }

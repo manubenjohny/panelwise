@@ -1039,7 +1039,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   };
 
   // Insert ▸ Image…, the navigator and the New panel dialog open this figure and ask for the picker.
-  const createDrawingRef = useRef<(start?: 'topology') => void>(() => undefined);
+  const createDrawingRef = useRef<(start?: 'topology' | 'domains') => void>(() => undefined);
   const openPickerRef = useRef(openFigureFilePicker);
   openPickerRef.current = openFigureFilePicker;
   useEffect(() => {
@@ -1047,7 +1047,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       const kind = takeFigurePictureRequest(layout.id);
       if (kind === 'structure') setStructureDialog({ mode: 'add', onPanelId: structureHostRef.current ?? undefined });
       else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
-      else if (kind === 'drawing' || kind === 'topology') createDrawingRef.current(kind === 'topology' ? 'topology' : undefined);
+      else if (kind === 'drawing' || kind === 'topology' || kind === 'domains') createDrawingRef.current(kind === 'drawing' ? undefined : kind);
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1801,17 +1801,18 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   };
   /**
    * New panel ▸ Drawing: an empty drawing in a panel of its size, and its page opened to draw on.
-   * With `topology` the drawing begins with a topology diagram of six helices, which needs no structure file.
+   * With `topology` the drawing begins with a topology diagram of six helices, with `domains` with a domain
+   * map of two domains. Neither needs a structure file.
    */
-  const createDrawing = (start?: 'topology') => {
+  const createDrawing = (start?: 'topology' | 'domains') => {
     const illustrationId = newIllustrationId();
-    const page = start === 'topology' ? { widthMm: 72, heightMm: 40 } : { widthMm: 80, heightMm: 60 };
+    const page = start === 'topology' ? { widthMm: 72, heightMm: 40 } : start === 'domains' ? { widthMm: 84, heightMm: 16 } : { widthMm: 80, heightMm: 60 };
     try {
-      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), start === 'topology' ? 'Added topology diagram' : 'Added drawing', {
+      const panelId = addContentPanel({ kind: 'illustration', illustrationId }, illustrationPanelSize(layout, page), start === 'topology' ? 'Added topology diagram' : start === 'domains' ? 'Added domain map' : 'Added drawing', {
         cellIndex: addTargetCell,
         first: (ws) => {
-          const made = addIllustration(ws, { id: illustrationId, name: start === 'topology' ? 'Topology' : 'Drawing', ...page });
-          return start === 'topology' ? fitPageToParts(addDrawnPart(made, illustrationId, defaultPart('topology', [page.widthMm / 2, page.heightMm / 2])).workspace, illustrationId, 2) : made;
+          const made = addIllustration(ws, { id: illustrationId, name: start === 'topology' ? 'Topology' : start === 'domains' ? 'Domain map' : 'Drawing', ...page });
+          return start ? fitPageToParts(addDrawnPart(made, illustrationId, defaultPart(start, [page.widthMm / 2, page.heightMm / 2])).workspace, illustrationId, 2) : made;
         },
       });
       setDrawingPage({ panelId });
@@ -2213,6 +2214,16 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     onClick={() => createDrawing('topology')}
                   >
                     Topology of a membrane protein…
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    className="sc-btn sc-btn-sm"
+                    data-testid="composer-add-domains"
+                    title="A protein as a bar with its domains at their residue numbers, and marks at single residues. No structure file is needed; it can be filled in from a UniProt file"
+                    onClick={() => createDrawing('domains')}
+                  >
+                    Domain map of a protein…
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text

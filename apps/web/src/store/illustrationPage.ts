@@ -107,6 +107,8 @@ export function kindName(part: IllustrationPart): string {
       return 'Marker';
     case 'topology':
       return 'Topology';
+    case 'domains':
+      return 'Domain map';
     case 'artwork':
       return 'Art';
     case 'membrane':
@@ -755,7 +757,7 @@ export function pageGrownForChanges(before: SigCurveWorkspace, after: SigCurveWo
     return [b.x1 - b.x0, b.y1 - b.y0];
   };
   const outgrew = d.parts.some((p) => {
-    if (p.type !== 'molecule' && p.type !== 'topology') return false;
+    if (p.type !== 'molecule' && p.type !== 'topology' && p.type !== 'domains') return false;
     const b = partPageBox(p);
     if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return false;
     const before = old.get(p.id);

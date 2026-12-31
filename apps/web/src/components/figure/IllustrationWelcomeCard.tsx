@@ -67,6 +67,29 @@ export function TopologyWelcomeCard({ onOpen }: { onOpen: () => void }) {
   );
 }
 
+export function DomainMapWelcomeCard({ onOpen }: { onOpen: () => void }) {
+  return (
+    <button type="button" className="pw-kind" data-testid="welcome-kind-domains" onClick={onOpen}>
+      <span className="pw-kind-thumb">
+        <svg viewBox="0 0 64 40" width="64" height="40" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" strokeLinejoin="round">
+          <path d="M5 22h6M25 22h7M51 22h8" strokeOpacity="0.5" />
+          <rect x="11" y="16" width="14" height="12" rx="2" fill="currentColor" fillOpacity="0.14" />
+          <rect x="32" y="16" width="19" height="12" rx="2" fill="currentColor" fillOpacity="0.3" />
+          <path d="M18 16v-6M42 16v-6" />
+          <circle cx="18" cy="8" r="2" fill="currentColor" fillOpacity="0.5" />
+          <circle cx="42" cy="8" r="2" />
+        </svg>
+      </span>
+      <span className="pw-kind-text">
+        <span className="pw-kind-title">
+          Domain map <span className="pw-kind-table">Protein</span>
+        </span>
+        <span className="pw-kind-use">A protein as a bar with its domains at their residue numbers, and marks for sites. No structure file is needed; a UniProt file can fill it in</span>
+      </span>
+    </button>
+  );
+}
+
 export function DrawingWelcomeCard({ onOpen }: { onOpen: () => void }) {
   return (
     <button type="button" className="pw-kind" data-testid="welcome-kind-drawing" onClick={onOpen}>
