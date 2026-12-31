@@ -414,7 +414,7 @@ export function standardFontName(
 }
 
 const textWidthIn = (weight?: 'normal' | 'bold', style?: 'normal' | 'italic', family?: string): TextWidth =>
-  (text, size, italic) => standardTextWidth(text, size, standardFontName(weight, italic ? 'italic' : style, family));
+  (text, size, italic, bold) => standardTextWidth(text, size, standardFontName(bold ? 'bold' : weight, italic ? 'italic' : style, family));
 
 /** Width of a label (same units as `fontSize`) in a standard-14 font, with its small and Greek letters. */
 export function labelWidth(
@@ -667,11 +667,14 @@ function emitPdfText(ctx: PdfEmitContext, item: VectorTextItem, opacity: number)
       matrix: [1, 0, 0, -1, item.x + dx, item.y],
       font,
       italicFont: () => sink.font(weight, 'italic', item.fontFamily),
+      boldFont: () => sink.font('bold', style, item.fontFamily),
+      boldItalicFont: () => sink.font('bold', 'italic', item.fontFamily),
       textWidth: textWidthIn(weight, style, item.fontFamily),
       symbolFont: () => sink.symbolFont(),
       encode: (t) => sink.encodeText(t),
       fmt: fmtVecNum,
       boldRgb: weight === 'bold' ? rgbOp(color.rgb, 'RG').slice(0, -3) : undefined,
+      rgb: rgbOp(color.rgb, 'RG').slice(0, -3),
     }),
   );
   out.push('Q');

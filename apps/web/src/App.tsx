@@ -236,8 +236,8 @@ const HELP_GUIDE_ENTRIES: readonly HelpGuideEntry[] = [
     id: 'help-small-characters',
     tab: 'plot',
     icon: 'wand',
-    title: 'Subscripts, Superscripts, Italics and Greek Letters',
-    description: 'Click any text drawn on a graph or figure (titles, group names, labels, notes) and a small bar opens above it. Select letters and press x₂, x² or I (italic, for variables), or press it first and type; Ω opens Greek letters and symbols. Every export keeps them.',
+    title: 'Bold, Italic, Underline, Small Characters and Greek Letters',
+    description: 'Click any text drawn on a graph or figure (titles, axis titles, group names, labels, notes) and a small bar opens above it. Select characters and press B (bold), I (italic), U (underline), x₂ or x², or press it first and type; Ω opens Greek letters and symbols. Every export keeps them.',
     shortcut: '⌘=',
   },
   {

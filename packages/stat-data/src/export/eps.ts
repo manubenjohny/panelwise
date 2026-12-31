@@ -439,6 +439,8 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         const weight = isBold ? 'bold' : 'normal';
         const fontName = standardFontName(weight, node.fontStyle);
         const italicName = standardFontName(weight, 'italic');
+        const boldName = standardFontName('bold', node.fontStyle);
+        const boldItalicName = standardFontName('bold', 'italic');
         const runs = fontRuns(node.text, '−');
         const align = node.textAnchor === 'middle' ? 0.5 : node.textAnchor === 'end' ? 1.0 : 0.0;
         let dy = 0;
@@ -450,11 +452,13 @@ export function exportSceneToEps(docIn: SceneDocument): string {
         lines.push('gsave');
         lines.push(`${colorToPsRgb(node.fill ?? '#111114', (node.opacity ?? 1) * parentOp)} setrgbcolor`);
         // Plain text keeps the font as it is; anything else needs its Latin-1 (and Symbol) characters.
-        const ascii = /^[\x20-\x7e]*$/.test(node.text) && !isFormattedText(node.text);
+        const ascii = /^[\x20-\x7e]*$/.test(node.text) && !isFormattedText(node.text) && !node.underline;
         if (ascii) lines.push(`/${fontName} findfont ${fmtPs(node.fontSizePt)} scalefont setfont`);
         else {
           latin1Fonts.add(fontName);
           if (runs.some((r) => r.italic)) latin1Fonts.add(italicName);
+          if (runs.some((r) => r.bold && !r.italic)) latin1Fonts.add(boldName);
+          if (runs.some((r) => r.bold && r.italic)) latin1Fonts.add(boldItalicName);
         }
         lines.push(`${fmtPs(toX(node.x + ox))} ${fmtPs(toY(node.y + oy))} translate`);
         if (node.rotateDeg && Math.abs(node.rotateDeg) > 1e-6) {
@@ -469,9 +473,12 @@ export function exportSceneToEps(docIn: SceneDocument): string {
                 align,
                 font: latin1FontName(fontName),
                 italicFont: latin1FontName(italicName),
+                boldFont: latin1FontName(boldName),
+                boldItalicFont: latin1FontName(boldItalicName),
                 encode: encodePsLatin1,
                 fmt: fmtPs,
                 bold: isBold,
+                underline: node.underline === true,
               }),
         );
         lines.push('grestore');

@@ -748,7 +748,9 @@ const STROKE_FONT_EM = 0.78;
 
 /** One label to draw: pieces of text placed after each other along a line. */
 export interface RasterTextRequest {
-  runs: ReadonlyArray<{ text: string; sizePx: number; risePx: number; italic: boolean }>;
+  runs: ReadonlyArray<{ text: string; sizePx: number; risePx: number; italic: boolean; bold?: boolean; underline?: boolean }>;
+  /** A line under the whole label. */
+  underline?: boolean;
   /** Anchor point and direction (radians, clockwise) in pixels of the picture. */
   xPx: number;
   yPx: number;
@@ -1481,6 +1483,7 @@ class SoftwareCanvas {
     options: {
       bold?: boolean;
       italic?: boolean;
+      underline?: boolean;
       textAnchor?: 'start' | 'middle' | 'end';
       dominantBaseline?: 'auto' | 'middle' | 'hanging' | 'central';
       rotateDeg?: number;
@@ -1503,7 +1506,13 @@ class SoftwareCanvas {
     const rad = ((options.rotateDeg ?? 0) * Math.PI) / 180;
     const cos = Math.cos(rad);
     const sin = Math.sin(rad);
-    const strokeW = Math.max(1.0, heightPx * (options.bold ? 0.145 : 0.105));
+    const strokeOf = (bold: boolean | undefined): number => Math.max(1.0, heightPx * (bold ? 0.145 : 0.105));
+    /** A line under the letters from `from` to `to` along the text, `below` the top of the label's box. */
+    const underlineAt = (from: number, to: number, below: number, width: number): void => {
+      const [ax, ay] = xform(from, below);
+      const [bx, by] = xform(to, below);
+      this.drawSegment(ax, ay, bx, by, width, rgb, alpha, 'butt', clip);
+    };
 
     const xform = (lx: number, ly: number): [number, number] => {
       const rx = lx * cos - ly * sin;
@@ -1515,6 +1524,8 @@ class SoftwareCanvas {
     for (const run of textRuns(text)) {
       const scale = run.script ? SCRIPT_SCALE : 1;
       const slant = run.italic || options.italic;
+      const strokeW = strokeOf(options.bold || run.bold);
+      const runStart = cursor;
       // The baseline lies at y = 1 of a letter's box.
       const top = dy + heightPx * (1 - scale) - (run.script ? (SCRIPT_RISE_EM[run.script] * heightPx) / STROKE_FONT_EM : 0);
       const at = ([gx, gy]: readonly [number, number]): [number, number] =>
@@ -1535,6 +1546,13 @@ class SoftwareCanvas {
         }
         cursor += glyph.advance * heightPx * scale;
       }
+      // (The built-in letters are `heightPx` tall, which is STROKE_FONT_EM of the text's size.)
+      if (run.underline && !options.underline) {
+        underlineAt(runStart, cursor, top + heightPx * scale * (1 + 0.11 / STROKE_FONT_EM), Math.max(1, (heightPx * scale * 0.055) / STROKE_FONT_EM));
+      }
+    }
+    if (options.underline) {
+      underlineAt(dx, dx + totalW, dy + heightPx * (1 + 0.11 / STROKE_FONT_EM), Math.max(1, (heightPx * 0.055) / STROKE_FONT_EM));
     }
   }
 
@@ -1871,7 +1889,10 @@ export function rasterizeScene(
             sizePx: emPx * (r.script ? SCRIPT_SCALE : 1),
             risePx: r.script ? SCRIPT_RISE_EM[r.script] * emPx : 0,
             italic: r.italic === true || node.fontStyle === 'italic',
+            bold: r.bold === true,
+            underline: r.underline === true,
           })),
+          underline: node.underline === true,
           xPx: (node.x + ox) * pxPerMm,
           yPx: (node.y + oy) * pxPerMm,
           angle: ((node.rotateDeg ?? 0) * Math.PI) / 180,
@@ -1895,6 +1916,7 @@ export function rasterizeScene(
           {
             bold: isBold,
             italic: node.fontStyle === 'italic',
+            underline: node.underline === true,
             textAnchor: node.textAnchor,
             dominantBaseline: node.dominantBaseline,
             rotateDeg: node.rotateDeg,

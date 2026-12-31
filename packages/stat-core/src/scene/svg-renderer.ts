@@ -85,7 +85,7 @@ export function escapeXmlText(value: string): string {
 /** How far below the text's `y` its baseline lies, in em, as browsers place Arial. */
 export const BASELINE_EM: Record<string, number> = { central: 0.3465, middle: 0.26, hanging: 0.724 };
 
-/** Text with small and italic characters as `<tspan>`s: still one line of live, editable text. */
+/** Text with small, italic, bold and underlined characters as `<tspan>`s: still one line of live, editable text. */
 function scriptSpans(text: string, fontSizePt: number, sizeAttr: (pt: number) => string): string {
   let out = '';
   let shift = 0;
@@ -95,7 +95,11 @@ function scriptSpans(text: string, fontSizePt: number, sizeAttr: (pt: number) =>
     shift = want;
     const size = run.script ? ` font-size="${sizeAttr(fontSizePt * SCRIPT_SCALE)}"` : '';
     const italic = run.italic ? ' font-style="italic"' : '';
-    out += size || dy || italic ? `<tspan${size}${italic}${dy}>${escapeXmlText(run.text)}</tspan>` : escapeXmlText(run.text);
+    const bold = run.bold ? ' font-weight="bold"' : '';
+    const underline = run.underline ? ' text-decoration="underline"' : '';
+    out += size || dy || italic || bold || underline
+      ? `<tspan${size}${italic}${bold}${underline}${dy}>${escapeXmlText(run.text)}</tspan>`
+      : escapeXmlText(run.text);
   }
   return out;
 }
@@ -362,6 +366,7 @@ function renderNode(
       if (node.fontStyle && node.fontStyle !== 'normal') {
         attrs.push(`font-style="${node.fontStyle}"`);
       }
+      if (node.underline) attrs.push('text-decoration="underline"');
       attrs.push(`fill="${escapeXmlAttr(node.fill ?? '#111114')}"`);
       if (node.opacity !== undefined && node.opacity < 1) {
         attrs.push(`opacity="${fmt(node.opacity)}"`);

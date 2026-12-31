@@ -1,5 +1,5 @@
 /**
- * Live text for the PDF and EPS writers: subscripts, superscripts, italic and Greek letters.
+ * Live text for the PDF and EPS writers: subscripts, superscripts, italic, bold, underlined and Greek letters.
  *
  * Both formats use the standard fonts every viewer has. Helvetica (Times, Courier) covers Latin-1;
  * Greek letters and the common mathematical signs come from the standard Symbol font. Small
@@ -40,12 +40,18 @@ export interface FontRun {
   /** Baseline shift in em of the label's size (positive = up). */
   riseEm: number;
   italic: boolean;
+  bold: boolean;
+  underline: boolean;
 }
+
+/** Where an underline lies below the baseline, and how thick it is, in em (as Helvetica states them). */
+export const UNDERLINE_DROP_EM = 0.11;
+export const UNDERLINE_WIDTH_EM = 0.055;
 
 /** Symbol has no italic: its letters are slanted by the 12° of Helvetica-Oblique. */
 const SLANT = Math.tan((12 * Math.PI) / 180);
 
-export type TextWidth = (text: string, size: number, italic: boolean) => number;
+export type TextWidth = (text: string, size: number, italic: boolean, bold?: boolean) => number;
 
 /** Split a label by font, size and height above the line. `inText` lists characters to keep in the text font. */
 export function fontRuns(text: string, inText = ''): FontRun[] {
@@ -54,12 +60,23 @@ export function fontRuns(text: string, inText = ''): FontRun[] {
     const scale = run.script ? SCRIPT_SCALE : 1;
     const riseEm = run.script ? SCRIPT_RISE_EM[run.script] : 0;
     const italic = run.italic === true;
+    const bold = run.bold === true;
+    const underline = run.underline === true;
     for (const raw of run.text) {
       const ch = raw === 'μ' ? 'µ' : raw;
       const font = SYMBOL.has(ch) && !inText.includes(ch) ? 'symbol' : 'text';
       const last = out[out.length - 1];
-      if (last && last.font === font && last.scale === scale && last.riseEm === riseEm && last.italic === italic) last.text += ch;
-      else out.push({ font, text: ch, scale, riseEm, italic });
+      if (
+        last &&
+        last.font === font &&
+        last.scale === scale &&
+        last.riseEm === riseEm &&
+        last.italic === italic &&
+        last.bold === bold &&
+        last.underline === underline
+      ) {
+        last.text += ch;
+      } else out.push({ font, text: ch, scale, riseEm, italic, bold, underline });
     }
   }
   return out;
@@ -79,7 +96,7 @@ export function encodeSymbol(text: string): string {
 export function fontRunsWidth(runs: readonly FontRun[], size: number, textWidth: TextWidth): number {
   let w = 0;
   for (const r of runs) {
-    if (r.font === 'text') w += textWidth(r.text, size * r.scale, r.italic);
+    if (r.font === 'text') w += textWidth(r.text, size * r.scale, r.italic, r.bold);
     else for (const ch of r.text) w += ((SYMBOL.get(ch)?.width ?? 0) / 1000) * size * r.scale;
   }
   return w;
@@ -93,7 +110,7 @@ export function withoutAccent(ch: string): string {
 
 /**
  * PDF text object for one label: `BT … Tm (…) Tj … ET`. Small runs use a text rise (`Ts`), so each run
- * starts exactly where the viewer's own font ends the one before.
+ * starts exactly where the viewer's own font ends the one before. Underlines are lines drawn after it.
  */
 export function pdfTextObject(
   runs: readonly FontRun[],
@@ -103,12 +120,19 @@ export function pdfTextObject(
     matrix: readonly [a: number, b: number, c: number, d: number, e: number, f: number];
     font: string;
     italicFont: () => string;
+    /** For bold letters inside a label that is not bold itself. Without them such letters keep the label's font. */
+    boldFont?: () => string;
+    boldItalicFont?: () => string;
     symbolFont: () => string;
     textWidth: TextWidth;
     encode: (text: string) => string;
     fmt: (n: number) => string;
     /** Set for bold text (`r g b`): Symbol has no bold, so its letters get a thin outline in this colour. */
     boldRgb?: string;
+    /** The text colour (`r g b`): for underlines, and for the outline of bold Symbol letters in a label that is not bold. */
+    rgb?: string;
+    /** A line under the whole label. */
+    underline?: boolean;
   },
 ): string {
   const parts: string[] = [];
@@ -118,7 +142,8 @@ export function pdfTextObject(
   let slanted = false;
   runs.forEach((r, i) => {
     const symbol = r.font === 'symbol';
-    parts.push(`/${symbol ? o.symbolFont() : r.italic ? o.italicFont() : o.font} ${o.fmt(o.size * r.scale)} Tf`);
+    const textFont = r.bold && o.boldFont ? (r.italic ? (o.boldItalicFont ?? o.boldFont)() : o.boldFont()) : r.italic ? o.italicFont() : o.font;
+    parts.push(`/${symbol ? o.symbolFont() : textFont} ${o.fmt(o.size * r.scale)} Tf`);
     const slant = symbol && r.italic;
     if (i === 0 || slant || slanted) {
       const x = i === 0 ? 0 : fontRunsWidth(runs.slice(0, i), o.size, o.textWidth);
@@ -128,12 +153,33 @@ export function pdfTextObject(
     slanted = slant;
     if (r.riseEm !== rise) parts.push(`${o.fmt(r.riseEm * o.size)} Ts`);
     rise = r.riseEm;
-    const outline = symbol && Boolean(o.boldRgb);
-    if (outline !== outlined) parts.push(outline ? `2 Tr ${o.boldRgb} RG ${o.fmt(o.size * r.scale * 0.03)} w` : '0 Tr');
+    const outlineRgb = o.boldRgb ?? (r.bold ? o.rgb : undefined);
+    const outline = symbol && Boolean(outlineRgb);
+    if (outline !== outlined) parts.push(outline ? `2 Tr ${outlineRgb} RG ${o.fmt(o.size * r.scale * 0.03)} w` : '0 Tr');
     outlined = outline;
     parts.push(`(${symbol ? encodeSymbol(r.text) : o.encode(r.text)}) Tj`);
   });
-  return `BT ${parts.join(' ')} ET`;
+  const text = `BT ${parts.join(' ')} ET`;
+  const lineRgb = o.rgb ?? o.boldRgb;
+  if (!lineRgb || !(o.underline || runs.some((r) => r.underline))) return text;
+  // Underlines, in the label's own frame: x along the text, y up from the baseline.
+  const along = Math.hypot(a, b);
+  const lines: string[] = [];
+  const line = (x0: number, x1: number, y: number, width: number): void => {
+    if (!(x1 > x0)) return;
+    const at = (x: number): string => `${o.fmt(a * x + c * y + e)} ${o.fmt(b * x + d * y + f)}`;
+    lines.push(`${o.fmt(width * along)} w ${at(x0)} m ${at(x1)} l S`);
+  };
+  if (o.underline) line(0, fontRunsWidth(runs, o.size, o.textWidth), -UNDERLINE_DROP_EM * o.size, UNDERLINE_WIDTH_EM * o.size);
+  else {
+    let x = 0;
+    for (const r of runs) {
+      const w = fontRunsWidth([r], o.size, o.textWidth);
+      if (r.underline) line(x, x + w, (r.riseEm - UNDERLINE_DROP_EM * r.scale) * o.size, UNDERLINE_WIDTH_EM * o.size * r.scale);
+      x += w;
+    }
+  }
+  return lines.length ? `${text} q ${lineRgb} RG 0 J [] 0 d ${lines.join(' ')} Q` : text;
 }
 
 /**
@@ -142,17 +188,36 @@ export function pdfTextObject(
  */
 export function psTextShow(
   runs: readonly FontRun[],
-  o: { size: number; y: number; align: number; font: string; italicFont: string; encode: (text: string) => string; fmt: (n: number) => string; bold?: boolean },
+  o: {
+    size: number;
+    y: number;
+    align: number;
+    font: string;
+    italicFont: string;
+    /** For bold letters inside a label that is not bold itself. */
+    boldFont?: string;
+    boldItalicFont?: string;
+    encode: (text: string) => string;
+    fmt: (n: number) => string;
+    bold?: boolean;
+    /** A line under the whole label. */
+    underline?: boolean;
+  },
 ): string {
   const set = (r: FontRun): string => {
     const pt = o.fmt(o.size * r.scale);
-    if (r.font === 'text') return `/${r.italic ? o.italicFont : o.font} findfont ${pt} scalefont setfont`;
+    const textFont = r.bold && o.boldFont ? (r.italic ? (o.boldItalicFont ?? o.boldFont) : o.boldFont) : r.italic ? o.italicFont : o.font;
+    if (r.font === 'text') return `/${textFont} findfont ${pt} scalefont setfont`;
     if (!r.italic) return `/Symbol findfont ${pt} scalefont setfont`;
     return `/Symbol findfont [${pt} 0 ${o.fmt(o.size * r.scale * SLANT)} ${pt} 0 0] makefont setfont`;
   };
   const str = (r: FontRun): string => `(${r.font === 'symbol' ? encodeSymbol(r.text) : o.encode(r.text)})`;
-  const outline = (r: FontRun): boolean => Boolean(o.bold) && r.font === 'symbol';
-  if (runs.length === 1 && !runs[0].riseEm && !outline(runs[0])) {
+  const outline = (r: FontRun): boolean => (Boolean(o.bold) || r.bold) && r.font === 'symbol';
+  /** A line under one run, from where it starts: the font is set and the point is on the run's baseline. */
+  const under = (r: FontRun, em: number): string =>
+    `gsave currentpoint newpath moveto 0 ${o.fmt(-UNDERLINE_DROP_EM * em)} rmoveto ${str(r)} stringwidth rlineto ${o.fmt(UNDERLINE_WIDTH_EM * em)} setlinewidth 0 setlinecap [] 0 setdash stroke grestore`;
+  const lined = Boolean(o.underline) || runs.some((r) => r.underline);
+  if (runs.length === 1 && !runs[0].riseEm && !outline(runs[0]) && !lined) {
     const shift = o.align > 0 ? ` dup stringwidth pop ${o.fmt(-o.align)} mul 0 rmoveto` : '';
     return `${set(runs[0])} 0 ${o.fmt(o.y)} moveto ${str(runs[0])}${shift} show`;
   }
@@ -163,7 +228,10 @@ export function psTextShow(
   for (const r of runs) {
     const rise = r.riseEm * o.size;
     parts.push(set(r));
+    // A line under the whole label stays level; a line under single characters follows them up or down.
+    if (o.underline) parts.push(under(r, o.size));
     if (rise) parts.push(`0 ${o.fmt(rise)} rmoveto`);
+    if (!o.underline && r.underline) parts.push(under(r, o.size * r.scale));
     if (outline(r)) {
       parts.push(`gsave currentpoint newpath moveto ${str(r)} false charpath ${o.fmt(o.size * r.scale * 0.03)} setlinewidth stroke grestore`);
     }

@@ -141,6 +141,8 @@ export interface SceneTextNode {
   fontSizePt: number;
   fontWeight?: FontWeight;
   fontStyle?: FontStyle;
+  /** A line under the whole text. (Single underlined characters are written in `text` itself.) */
+  underline?: boolean;
   fill?: string;
   opacity?: number;
   textAnchor?: TextAnchor;

@@ -11,8 +11,11 @@ import {
   renderSceneToSvg,
   sliceText,
   textRuns,
+  toggleTextBold,
   toggleTextItalic,
   toggleTextScript,
+  toggleTextUnderline,
+  visibleTextLength,
   wrapTextToWidthMm,
 } from '../src/index.js';
 
@@ -156,5 +159,102 @@ describe('subscripts and superscripts in labels', () => {
     expect(rich).not.toContain('dominant-baseline');
     expect(plain).toContain('dominant-baseline="central"');
     expect(plain).not.toContain('tspan');
+  });
+});
+
+/** The Unicode bold letters and digits a text box shows: what is written for bold. */
+const bold = (t: string): string =>
+  [...t]
+    .map((ch) =>
+      /[A-Z]/.test(ch) ? String.fromCodePoint(0x1d5d4 + ch.charCodeAt(0) - 65)
+        : /[a-z]/.test(ch) ? String.fromCodePoint(0x1d5ee + ch.charCodeAt(0) - 97)
+        : /\d/.test(ch) ? String.fromCodePoint(0x1d7ec + Number(ch))
+        : ch,
+    )
+    .join('');
+/** Underlined: every character followed by the combining low line. */
+const under = (t: string): string => [...t].map((ch) => `${ch}\u0332`).join('');
+
+describe('bold and underlined characters in labels', () => {
+  const runs = (t: string) =>
+    textRuns(t).map((r) => [r.script, r.bold && 'bold', r.italic && 'italic', r.underline && 'underline', r.text].filter(Boolean).join(' '));
+
+  it('sets the selected letters and digits bold, and back; brackets and signs follow the letters around them', () => {
+    const on = toggleTextBold('Current (pA/pF) 5', 0, 17);
+    expect(on.text).toBe(bold('Current (pA/pF) 5'));
+    expect(runs(on.text)).toEqual(['bold Current (pA/pF) 5']);
+    expect(toggleTextBold(on.text, 0, on.text.length).text).toBe('Current (pA/pF) 5');
+    const word = toggleTextBold('Peak current', 0, 4);
+    expect(runs(word.text)).toEqual(['bold Peak', ' current']);
+    expect([word.selectionStart, word.selectionEnd]).toEqual([0, 8]);
+    // A space or sign between a bold and a regular word stays regular; nothing with a bold form, nothing changes.
+    expect(runs(`${bold('a')}-b`)).toEqual(['bold a', '-b']);
+    expect(toggleTextBold('( % )', 0, 5).text).toBe('( % )');
+  });
+
+  it('goes together with italic and with small letters', () => {
+    const both = toggleTextItalic(bold('Kd'), 0, 2);
+    expect(both.text).toBe(String.fromCodePoint(0x1d63c + 10) + bold('d'));
+    expect(runs(both.text)).toEqual(['bold italic K', 'bold d']);
+    expect(toggleTextBold(both.text, 0, both.text.length).text).toBe('𝘒d');
+    const small = toggleTextBold('IC₅₀', 0, 4);
+    expect(small.text).toBe(`${bold('IC')}_{${bold('50')}}`);
+    expect(runs(small.text)).toEqual(['bold IC', 'sub bold 50']);
+    expect(toggleTextBold(small.text, 0, small.text.length).text).toBe('IC₅₀');
+    const ion = toggleTextBold('Ca²⁺', 0, 4);
+    expect(ion.text).toBe(`${bold('Ca')}^{${bold('2')}+}`);
+    expect(runs(ion.text)).toEqual(['bold Ca', 'sup bold 2+']);
+    // Small digits typed as such have no bold form: they stay as they are next to bold letters.
+    expect(runs(`${bold('Ca')}²⁺`)).toEqual(['bold Ca', 'sup 2+']);
+    expect(runs(toggleTextBold('αβ', 0, 1).text)).toEqual(['bold α', 'β']);
+  });
+
+  it('underlines the selected characters, spaces and signs too, and back', () => {
+    const on = toggleTextUnderline('Dose (nM)', 0, 4);
+    expect(on.text).toBe(`${under('Dose')} (nM)`);
+    expect(runs(on.text)).toEqual(['underline Dose', ' (nM)']);
+    expect([on.selectionStart, on.selectionEnd]).toEqual([0, 8]);
+    expect(toggleTextUnderline(on.text, 0, 8).text).toBe('Dose (nM)');
+    // Part of it underlined already: the rest joins.
+    expect(toggleTextUnderline(on.text, 0, on.text.length).text).toBe(under('Dose (nM)'));
+    expect(runs(toggleTextUnderline('x₁', 0, 2).text)).toEqual(['underline x', 'sub underline 1']);
+    expect(runs(toggleTextUnderline(bold('Kd'), 0, 4).text)).toEqual(['bold underline Kd']);
+    expect(runs(toggleTextUnderline('Ca_{V}1.2', 0, 9).text)).toEqual(['underline Ca', 'sub underline V', 'underline 1.2']);
+  });
+
+  it('types and deletes them one character at a time', () => {
+    expect(insertTextScript('E', 1, 1, 'k5', undefined, false, true).text).toBe(`E${bold('k5')}`);
+    const typed = insertTextScript('E', 1, 1, 'k ', undefined, false, false, true);
+    expect(typed).toEqual({ text: `E${under('k ')}`, selectionStart: 5, selectionEnd: 5 });
+    expect(deleteTextCharacter(`${under('ab')}c`, 4, -1)!.text).toBe(`${under('a')}c`);
+    expect(sliceText(`${under('ab')}c`, 1)).toBe(under('a'));
+    expect(visibleTextLength(`${under('ab')}${bold('c')}`)).toBe(3);
+    // Pasted text keeps its lines; a line with nothing to stand under is dropped.
+    expect(insertTextScript('x', 1, 1, under('ab')).text).toBe(`x${under('ab')}`);
+    expect(runs(`\u0332${bold('mV')}`)).toEqual(['bold mV']);
+  });
+
+  it('reads the bold of Word and LaTeX, and writes plain characters where only those fit', () => {
+    expect(runs('𝐊𝟏 𝑲')).toEqual(['bold K1 ', 'bold italic K']);
+    expect(plainText(`${bold('Peak 5')} ${under('nM')} 𝘒_{d}`)).toBe('Peak 5 nM Kd');
+    expect(plainTextDeep({ name: bold('WT'), n: [1, 2] })).toEqual({ name: 'WT', n: [1, 2] });
+    expect(isFormattedText(bold('a'))).toBe(true);
+    expect(isFormattedText(under('a'))).toBe(true);
+    expect(estimateTextWidthMm(bold('Kd'), 8)).toBeCloseTo(estimateTextWidthMm('Kd', 8, true));
+    expect(estimateTextWidthMm(under('Kd'), 8)).toBeCloseTo(estimateTextWidthMm('Kd', 8));
+    // A long label breaks at its spaces, underlined ones too, and no line begins with a stray underline.
+    const lines = wrapTextToWidthMm(under('one two three four five six'), 8, 14, { maxLines: 6 });
+    expect(lines.length).toBeGreaterThan(1);
+    expect(lines.flatMap((l) => runs(l))).toEqual(lines.map((l) => `underline ${plainText(l)}`));
+  });
+
+  it('are drawn as the bold of the label’s own font and with a line under them', () => {
+    const doc = createEmptySceneDocument(40, 10);
+    const layer = getOrCreateLayer(doc, 'axes');
+    layer.nodes.push({ kind: 'text', x: 1, y: 3, text: `${bold('Peak')} ${under('nM')}`, fontSizePt: 8 });
+    layer.nodes.push({ kind: 'text', x: 1, y: 7, text: 'Whole', fontSizePt: 8, underline: true });
+    const svg = renderSceneToSvg(doc);
+    expect(svg).toContain('><tspan font-weight="bold">Peak</tspan> <tspan text-decoration="underline">nM</tspan></text>');
+    expect(svg).toMatch(/<text [^>]*text-decoration="underline"[^>]*>Whole<\/text>/);
   });
 });

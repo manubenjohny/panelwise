@@ -191,9 +191,13 @@ function emitPsText(ctx: PsCtx, item: VectorTextItem, opacity: number): void {
   const weight = item.fontWeight === 'bold' ? 'bold' : 'normal';
   const base = standardFontName(weight, item.fontStyle === 'italic' ? 'italic' : 'normal', item.fontFamily);
   const italic = standardFontName(weight, 'italic', item.fontFamily);
+  const bold = standardFontName('bold', item.fontStyle === 'italic' ? 'italic' : 'normal', item.fontFamily);
+  const boldItalic = standardFontName('bold', 'italic', item.fontFamily);
   const runs = fontRuns(text, '−');
   ctx.fonts.add(base);
   if (runs.some((r) => r.italic)) ctx.fonts.add(italic);
+  if (runs.some((r) => r.bold && !r.italic)) ctx.fonts.add(bold);
+  if (runs.some((r) => r.bold && r.italic)) ctx.fonts.add(boldItalic);
   const align = item.anchor === 'middle' ? 0.5 : item.anchor === 'end' ? 1 : 0;
   const show = psTextShow(runs, {
     size,
@@ -201,6 +205,8 @@ function emitPsText(ctx: PsCtx, item: VectorTextItem, opacity: number): void {
     align,
     font: latin1FontName(base),
     italicFont: latin1FontName(italic),
+    boldFont: latin1FontName(bold),
+    boldItalicFont: latin1FontName(boldItalic),
     encode: encodePsLatin1,
     fmt: fmtVecNum,
     bold: item.fontWeight === 'bold',

@@ -242,7 +242,7 @@ export function TimelineSection({ part, recordings, store }: TimelineSectionProp
       {p.rows.map((row, n) => (
         <Section key={row.id} title={`Row ${n + 1}: ${kindName(row.kind).toLowerCase()}`} testId={`timeline-row-${row.id}`}>
           <Row label="Name">
-            <TextField value={row.name ?? ''} ariaLabel={`Name of row ${n + 1}`} placeholder="no name" max={200} testId={`timeline-${row.id}-name`} onCommit={(v) => store(changeTimelineRow(p, row.id, { name: v.trim() }), 'Row named')} />
+            <TextField value={row.name ?? ''} ariaLabel={`Name of row ${n + 1}`} placeholder="no name" max={200} drawn testId={`timeline-${row.id}-name`} onCommit={(v) => store(changeTimelineRow(p, row.id, { name: v.trim() }), 'Row named')} />
           </Row>
           <Row label="Kind" title={TIMELINE_ROW_KINDS.find((k) => k.id === row.kind)!.note}>
             <SelectField value={row.kind} ariaLabel={`Kind of row ${n + 1}`} testId={`timeline-${row.id}-kind`} options={TIMELINE_ROW_KINDS.map((k) => ({ id: k.id, label: k.name }))} onChange={(v) => store(changeTimelineRowKind(p, row.id, v), `Row made ${kindName(v).toLowerCase()}`)} />

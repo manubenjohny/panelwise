@@ -483,6 +483,7 @@ function KindFields(props: KindProps) {
             value={p.text}
             ariaLabel="Text of the label"
             testId="drawing-label-text"
+            drawn
             max={ILLUSTRATION_TEXT_LIMITS.labelText}
             focus={focusText?.partId === part.id ? focusText.n : undefined}
             onLive={(v) => show(v === null ? null : (ws) => changeDrawnPart(ws, id, part.id, { params: { text: v } }))}
@@ -641,7 +642,7 @@ function KindFields(props: KindProps) {
         </Row>
         {!cloud && (
           <Row label="Name" title="Written to the right of the ion">
-            <TextField value={p.label ?? ''} ariaLabel="Name written beside the ion" placeholder="none" testId="drawing-ion-name" max={ILLUSTRATION_TEXT_LIMITS.ionLabel} onCommit={(v) => change({ params: { label: v.trim() ? v : undefined } })} />
+            <TextField value={p.label ?? ''} ariaLabel="Name written beside the ion" placeholder="none" testId="drawing-ion-name" drawn max={ILLUSTRATION_TEXT_LIMITS.ionLabel} onCommit={(v) => change({ params: { label: v.trim() ? v : undefined } })} />
           </Row>
         )}
         {!cloud && sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }, { onto: true }), `Put ${part.name} on a site`)} />}

@@ -16,6 +16,7 @@ import {
   exportSceneToPng,
   exportSceneToSvg,
   exportWorkspaceToXlsx,
+  rasterizeScene,
   readXlsxWorkbook,
   serializeTableToTidyCsv,
   writePzfx,
@@ -148,6 +149,43 @@ describe('small characters and Greek letters', () => {
     expect(eps).toMatch(/\/Symbol findfont \[8 0 1\.7\d* 8 0 0\] makefont setfont \(a\) show/);
     for (const file of [pdf, eps]) expect(file).not.toMatch(/[\ud800-\udfff]|\?\?/);
     expect(serializeTableToTidyCsv({ ...g.table, yTitle: '𝘒_{d}', series: (g.table as unknown as { series: Array<{ name: string }> }).series.map((s) => ({ ...s, name: `𝘝${s.name}` })) } as unknown as DataTable)).not.toMatch(/[\ud800-\udfff]/);
+  });
+
+  it('set bold and underlined characters in SVG, PDF, EPS and PNG', () => {
+    const g = samples['XY']!;
+    const bold = (t: string): string =>
+      [...t].map((ch) => (/[A-Z]/.test(ch) ? String.fromCodePoint(0x1d5d4 + ch.charCodeAt(0) - 65) : /[a-z]/.test(ch) ? String.fromCodePoint(0x1d5ee + ch.charCodeAt(0) - 97) : ch)).join('');
+    const under = (t: string): string => [...t].map((ch) => `${ch}\u0332`).join('');
+    const title = `${bold('Peak')} ${under('nM')} α`;
+    const plot = { ...g.plot, xAxis: { ...g.plot.xAxis, title: 'Dose' }, yAxis: { ...g.plot.yAxis, title } };
+    const doc = buildPlotScene(plot, g.table, g.results);
+    const plain = buildPlotScene({ ...plot, yAxis: { ...plot.yAxis, title: 'Peak nM α' } }, g.table, g.results);
+    const svg = exportSceneToSvg(doc);
+    expect(svg).toContain('<tspan font-weight="bold">Peak</tspan> <tspan text-decoration="underline">nM</tspan> α</text>');
+    const pdf = pdfText(doc);
+    // Helvetica-Bold for the bold word, the label's own font again after it, then the line under "nM".
+    expect(pdf).toContain('/BaseFont /Helvetica-Bold');
+    expect(pdf).toMatch(/\/F(\d+) 8 Tf [-\d. ]+ Tm \(Peak\) Tj \/F(?!\1 )\d+ 8 Tf \( \) Tj/);
+    expect(pdf).toMatch(/ET q [\d. ]+ RG 0 J \[\] 0 d 0\.44 w [\d.]+ [\d.]+ m [\d.]+ [\d.]+ l S Q/);
+    expect(pdfText(plain)).not.toMatch(/ l S Q\s*Q/);
+    const eps = exportSceneToEps(doc);
+    expect(eps).toContain('/SigCurveL1-Helvetica-Bold exch definefont');
+    expect(eps).toMatch(/\/SigCurveL1-Helvetica-Bold findfont 8 scalefont setfont \(Peak\) show/);
+    expect(eps).toMatch(/0 -0\.88 rmoveto \(nM\) stringwidth rlineto 0\.44 setlinewidth 0 setlinecap \[\] 0 setdash stroke grestore \(nM\) show/);
+    for (const file of [pdf, eps]) expect(file).not.toMatch(/[\ud800-\udfff]|\u0332|\?\?/);
+    // The picture has more ink with the bold word and the line than without.
+    const ink = (d: SceneDocument): number => rasterizeScene(d, { dpi: 300 }).rgba.reduce((n, v, i) => n + (i % 4 === 0 && v < 128 ? 1 : 0), 0);
+    expect(ink(doc)).toBeGreaterThan(ink(plain) + 40);
+    expect(exportSceneToPng(doc, { dpi: 72 }).length).toBeGreaterThan(500);
+    // A line under a whole text: the scene node says so.
+    const whole = structuredClone(plain);
+    for (const n of nodesOf(whole)) if (n.kind === 'text' && n.text === 'Dose') n.underline = true;
+    expect(exportSceneToSvg(whole)).toMatch(/<text [^>]*text-decoration="underline"[^>]*>Dose<\/text>/);
+    expect(pdfText(whole)).toMatch(/\(Dose\) Tj ET q [\d. ]+ RG 0 J \[\] 0 d 0\.44 w/);
+    expect(exportSceneToEps(whole)).toMatch(/\(Dose\) stringwidth rlineto 0\.44 setlinewidth/);
+    expect(ink(whole)).toBeGreaterThan(ink(plain) + 20);
+    // Tables and scripts get the plain letters.
+    expect(serializeTableToTidyCsv({ ...g.table, yTitle: title } as unknown as DataTable)).not.toMatch(/[\ud800-\udfff]|\u0332/);
   });
 
   it('come back from our own PDF as the same letters', () => {

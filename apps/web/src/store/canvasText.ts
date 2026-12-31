@@ -24,7 +24,7 @@ export function paintTextWithCanvas(q: RasterTextRequest): RasterTextMask | null
   const ctx = getContext();
   if (!ctx || typeof ctx.measureText !== 'function') return null;
   const setFont = (r: RasterTextRequest['runs'][number]): void => {
-    ctx.font = `${r.italic ? 'italic ' : ''}${q.fontWeight} ${r.sizePx}px ${q.fontFamily}`;
+    ctx.font = `${r.italic ? 'italic ' : ''}${r.bold ? Math.max(700, q.fontWeight) : q.fontWeight} ${r.sizePx}px ${q.fontFamily}`;
   };
   const widths = q.runs.map((r) => {
     setFont(r);
@@ -60,8 +60,11 @@ export function paintTextWithCanvas(q: RasterTextRequest): RasterTextMask | null
   q.runs.forEach((r, i) => {
     setFont(r);
     ctx.fillText(r.text, x, q.baselinePx - r.risePx);
+    // A line under single characters follows them up or down; a line under the whole label stays level.
+    if (r.underline && !q.underline) ctx.fillRect(x, q.baselinePx - r.risePx + 0.0825 * r.sizePx, widths[i], Math.max(1, 0.055 * r.sizePx));
     x += widths[i];
   });
+  if (q.underline) ctx.fillRect(left, q.baselinePx + 0.0825 * em, total, Math.max(1, 0.055 * em));
 
   const { data } = ctx.getImageData(0, 0, width, height);
   const coverage = new Uint8Array(width * height);

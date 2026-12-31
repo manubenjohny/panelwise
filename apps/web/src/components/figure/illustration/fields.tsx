@@ -210,9 +210,12 @@ export function TextField({
   testId,
   focus,
   max,
+  drawn,
 }: {
   value: string;
   onCommit: (v: string) => void;
+  /** The text is drawn on the page as it is typed, so it can hold bold, italic, underlined and small characters and Greek letters. */
+  drawn?: boolean;
   /** The most characters that can be kept. A longer text stays in the field, with a count, until it is shortened. */
   max?: number;
   /** Called with what is typed while it is typed, and with null when typing ends. */
@@ -260,6 +263,7 @@ export function TextField({
       aria-label={ariaLabel}
       title={title}
       data-testid={testId}
+      data-formatted-text={drawn ? '' : undefined}
       placeholder={placeholder}
       value={draft ?? value}
       onChange={(e) => {

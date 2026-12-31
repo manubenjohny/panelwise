@@ -706,7 +706,7 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
         const isItalic = node.fontStyle === 'italic';
         const weight = isBold ? 'bold' : 'normal';
         const runs = fontRuns(node.text, '−');
-        const textWidth: TextWidth = (t, pt) => standardTextWidth(t, pt, isBold ? 'Helvetica-Bold' : 'Helvetica');
+        const textWidth: TextWidth = (t, pt, _italic, bold) => standardTextWidth(t, pt, isBold || bold ? 'Helvetica-Bold' : 'Helvetica');
         const sizePt = Math.max(2, node.fontSizePt);
         const textW = fontRunsWidth(runs, sizePt, textWidth);
 
@@ -743,11 +743,15 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
             matrix: [cos, sin, -sin, cos, tx, ty],
             font: sink.font(weight, isItalic ? 'italic' : 'normal'),
             italicFont: () => sink.font(weight, 'italic'),
+            boldFont: () => sink.font('bold', isItalic ? 'italic' : 'normal'),
+            boldItalicFont: () => sink.font('bold', 'italic'),
             textWidth,
             symbolFont: () => sink.symbolFont(),
             encode: encodePdfWinAnsi,
             fmt: fmtPdf,
             boldRgb: isBold ? rgb : undefined,
+            rgb,
+            underline: node.underline === true,
           }),
         );
         cmds.push('Q');
