@@ -5,7 +5,7 @@
  * Pure TypeScript (zero DOM, zero Node builtins).
  */
 
-import type { AxisDisplayStyle, AxisScaleBarSpec } from '../schema/types.js';
+import type { AxisDisplayStyle, AxisScaleBarSpec, AxisTextStyle } from '../schema/types.js';
 import { renderScaleBars } from './scale-bars.js';
 import { SCRIPT_RISE_EM, SCRIPT_SCALE, isFormattedText, sliceText, textRuns, visibleTextLength } from './rich-text.js';
 import {
@@ -88,6 +88,10 @@ export interface SceneAxisSpec {
     align?: 'start' | 'center' | 'end';
     offsetMm?: { x: number; y: number };
   };
+  /** How the numbers are written: direction, bold, italic, underlined. Unset: as usual. */
+  numbersText?: AxisTextStyle;
+  /** How the title is written. Unset: as usual. */
+  titleText?: AxisTextStyle;
 }
 
 export interface ComputedTick {
@@ -1110,6 +1114,73 @@ function drawnAxisStyle(style: AxisDisplayStyle | undefined, axis: AxisMapper | 
  * Render clean publication L-axes (X bottom, Y left) with round caps, so line ends and the
  * bottom-left origin corner are rounded (and never notch in Adobe Illustrator / Figma).
  */
+/** The turn a style asks for, as a scene counts it (degrees clockwise); null: the usual direction. */
+export function axisTextTurnDeg(style: AxisTextStyle | undefined): number | null {
+  switch (style?.direction) {
+    case 'horizontal':
+      return 0;
+    case 'up':
+      return -90;
+    case 'down':
+      return 90;
+    case 'angle': {
+      const a = style.angleDeg;
+      return typeof a === 'number' && Number.isFinite(a) ? 0 - Math.max(-90, Math.min(90, a)) : null;
+    }
+    default:
+      return null;
+  }
+}
+
+type AxisTextLook = Pick<Extract<SceneNode, { kind: 'text' }>, 'fontWeight' | 'fontStyle' | 'underline'>;
+
+/** What a style sets: its turn, whether it is bold (wider), and what it adds to the drawn text. Nothing set: nothing added. */
+function axisTextOf(style: AxisTextStyle | undefined): { turnDeg: number | null; bold: boolean; look: AxisTextLook } {
+  return {
+    turnDeg: axisTextTurnDeg(style),
+    bold: style?.bold === true,
+    look: {
+      ...(style?.bold ? { fontWeight: 'bold' as const } : {}),
+      ...(style?.italic ? { fontStyle: 'italic' as const } : {}),
+      ...(style?.underline ? { underline: true } : {}),
+    },
+  };
+}
+
+/** Half of what a text of this width and height covers once turned: along x and along y. */
+function turnedHalfExtent(widthMm: number, heightMm: number, turnDeg: number): { x: number; y: number } {
+  const rad = (turnDeg * Math.PI) / 180;
+  const [c, s] = [Math.abs(Math.cos(rad)), Math.abs(Math.sin(rad))];
+  return { x: (widthMm / 2) * c + (heightMm / 2) * s, y: (widthMm / 2) * s + (heightMm / 2) * c };
+}
+
+/**
+ * Where a turned axis number is drawn (about its middle line). `(px, py)`: the point beside its tick where
+ * the numbers begin; `out`: the unit direction away from the axis line. A number that runs along its axis
+ * is centered on its tick; any other has its near end there. The text is moved out so that no corner of it
+ * comes nearer the line than that point. `reachMm`: how far it reaches from the point.
+ */
+function turnedAxisText(
+  px: number,
+  py: number,
+  out: readonly [number, number],
+  turnDeg: number,
+  widthMm: number,
+  heightMm: number,
+): { x: number; y: number; textAnchor: 'start' | 'middle' | 'end'; reachMm: number } {
+  const rad = (turnDeg * Math.PI) / 180;
+  const along = Math.cos(rad) * out[0] + Math.sin(rad) * out[1];
+  const across = Math.sqrt(Math.max(0, 1 - along * along));
+  const level = Math.abs(along) < 0.2;
+  const shift = (heightMm / 2) * across + (level ? (widthMm / 2) * Math.abs(along) : 0);
+  return {
+    x: px + out[0] * shift,
+    y: py + out[1] * shift,
+    textAnchor: level ? 'middle' : along > 0 ? 'start' : 'end',
+    reachMm: heightMm * across + widthMm * Math.abs(along),
+  };
+}
+
 export function renderAxesToScene(
   doc: SceneDocument,
   plotBox: PlotBoxMm,
@@ -1375,6 +1446,21 @@ export function renderAxesToScene(
 
   const xSpineEnd = axesLayer.nodes.length;
 
+  // How the numbers and titles are written, where the user set it (see AxisTextStyle).
+  const yNum = axisTextOf(ySpec.numbersText);
+  const yTitle = axisTextOf(ySpec.titleText);
+  const xNum = axisTextOf(xSpec.numbersText);
+  const xTitle = axisTextOf(xSpec.titleText);
+  const yNumTurned = yNum.turnDeg !== null && yNum.turnDeg !== 0;
+  const yTitleTurned = yTitle.turnDeg !== null && yTitle.turnDeg !== -90;
+  const xTitleTurned = xTitle.turnDeg !== null && xTitle.turnDeg !== 0;
+  // Names of groups lean by themselves when they are long; a direction that was set replaces that.
+  const xUsualTurn = options.xCategories && options.xCategories.length > 0 ? (options.rotateXLabelsDeg ?? 0) : 0;
+  const xNumTurned = xNum.turnDeg !== null && xNum.turnDeg !== 0;
+  // Turned or bold text needs room of its own: the graph is then laid out again with it (see axisStyleInsets).
+  const yStyled = yNumTurned || yNum.bold || yTitleTurned || yTitle.bold;
+  const xStyled = (xNum.turnDeg !== null && xNum.turnDeg !== xUsualTurn) || xNum.bold || xTitleTurned || xTitle.bold;
+
   // Y ticks & labels
   let maxYTickWidthMm = 0;
   for (const t of yAxis.ticks) {
@@ -1391,10 +1477,29 @@ export function renderAxesToScene(
       strokeLinecap: 'round',
     });
     if (t.major && t.label && !(crossInside && Math.abs(t.positionMm - xLineY) < 0.3)) {
-      maxYTickWidthMm = Math.max(
-        maxYTickWidthMm,
-        axisNumberWidthMm(t.label, typo.tickLabelSizePt),
-      );
+      const numberW = yNum.bold
+        ? Math.max(axisNumberWidthMm(t.label, typo.tickLabelSizePt), estimateTextWidthMm(t.label, typo.tickLabelSizePt, true))
+        : axisNumberWidthMm(t.label, typo.tickLabelSizePt);
+      if (yNumTurned) {
+        const at = turnedAxisText(yLineX + yDir * (tickLen + 1.1), t.positionMm, [yDir, 0], yNum.turnDeg!, numberW, typo.tickLabelSizePt * PT_TO_MM);
+        // (A little more than their reach: level numbers are measured with the same allowance.)
+        maxYTickWidthMm = Math.max(maxYTickWidthMm, at.reachMm + 0.6);
+        axesLayer.nodes.push({
+          kind: 'text',
+          x: at.x,
+          y: at.y,
+          text: t.label,
+          fontFamily: typo.fontFamily,
+          fontSizePt: typo.tickLabelSizePt,
+          ...yNum.look,
+          fill: typo.inkColor,
+          textAnchor: at.textAnchor,
+          dominantBaseline: 'central',
+          rotateDeg: yNum.turnDeg!,
+        });
+        continue;
+      }
+      maxYTickWidthMm = Math.max(maxYTickWidthMm, numberW);
       axesLayer.nodes.push({
         kind: 'text',
         x: yLineX + yDir * (tickLen + 1.1),
@@ -1402,6 +1507,7 @@ export function renderAxesToScene(
         text: t.label,
         fontFamily: typo.fontFamily,
         fontSizePt: typo.tickLabelSizePt,
+        ...yNum.look,
         fill: typo.inkColor,
         textAnchor: yDir < 0 ? 'end' : 'start',
         dominantBaseline: 'central',
@@ -1410,7 +1516,45 @@ export function renderAxesToScene(
   }
 
   // Y-axis title (rotated -90 deg), auto-shrunk / wrapped so it never pokes above y=0 or hits the plot title
-  if (ySpec.label) {
+  if (ySpec.label && yTitleTurned) {
+    // Turned by the user: one line at its full size, turned about its middle, beyond the numbers.
+    const labelText = ySpec.unit ? `${ySpec.label} (${ySpec.unit})` : ySpec.label;
+    const pt = typo.axisTitleSizePt;
+    const half = turnedHalfExtent(estimateTextWidthMm(labelText, pt, true), pt * PT_TO_MM, yTitle.turnDeg!);
+    const tp = ySpec.titlePlacement;
+    const tSide = tp?.side === 'left' ? -1 : tp?.side === 'right' ? 1 : yDir;
+    const align = tp?.align ?? 'center';
+    const followLine = yLineCrossX !== null && ((tp?.side !== undefined && tp.side !== 'auto') || align !== 'center');
+    let cx: number;
+    if (tSide === yDir) {
+      const ref = followLine || yLineCrossX === null ? yLineX : tSide < 0 ? box.x : rightX;
+      cx = ref + tSide * (tickLen + maxYTickWidthMm + 1.6 + half.x);
+    } else {
+      cx = yLineX + tSide * (1.2 + half.x);
+    }
+    let cy = align === 'start' ? plotBox.y + plotBox.height - half.y : align === 'end' ? plotBox.y + half.y : box.y + box.height / 2;
+    const off = tp?.offsetMm;
+    if (off) {
+      cx += Number.isFinite(off.x) ? off.x : 0;
+      cy += Number.isFinite(off.y) ? off.y : 0;
+    }
+    axesLayer.nodes.push({
+      kind: 'text',
+      id: 'axis-y-title',
+      x: cx,
+      y: cy,
+      text: labelText,
+      fontFamily: typo.fontFamily,
+      fontSizePt: pt,
+      fontWeight: 'normal',
+      ...yTitle.look,
+      fill: typo.inkColor,
+      textAnchor: 'middle',
+      dominantBaseline: 'central',
+      ...(yTitle.turnDeg !== 0 ? { rotateDeg: yTitle.turnDeg! } : {}),
+      dataAttr: { role: 'axis-y-title' },
+    });
+  } else if (ySpec.label) {
     const labelText = ySpec.unit ? `${ySpec.label} (${ySpec.unit})` : ySpec.label;
     const topBound = Math.max(1.5, box.y - 0.5);
     const botBound = Math.min(doc.heightMm - 1.5, box.y + box.height + 1.5);
@@ -1444,7 +1588,7 @@ export function renderAxesToScene(
       const ref = followLine || yLineCrossX === null ? yLineX : tSide < 0 ? box.x : rightX;
       // (On the right it may run past the edge: the graph is then laid out again with room for it.)
       baseTitleX = tSide < 0
-        ? Math.max(edgePad, ref - tickLen - maxYTickWidthMm - 3.0 - subscriptDropMm(yLines[yLines.length - 1], yTitlePt))
+        ? Math.max(yStyled ? -Infinity : edgePad, ref - tickLen - maxYTickWidthMm - 3.0 - subscriptDropMm(yLines[yLines.length - 1], yTitlePt))
         : ref + tickLen + maxYTickWidthMm + 3.0;
     } else {
       // On the other side of the line from the numbers, next to the line.
@@ -1482,6 +1626,7 @@ export function renderAxesToScene(
         fontFamily: typo.fontFamily,
         fontSizePt: yTitlePt,
         fontWeight: 'normal',
+        ...yTitle.look,
         fill: typo.inkColor,
         textAnchor: titleAnchor,
         dominantBaseline: 'central',
@@ -1504,11 +1649,13 @@ export function renderAxesToScene(
   /** How far the tick labels reach from their line (to the baseline below, to the top above). */
   let xLabelReach = tickLen + xFontMm * 1.15 + 0.5;
   if (options.xCategories && options.xCategories.length > 0) {
-    const rot = options.rotateXLabelsDeg ?? 0;
+    const rot = xNum.turnDeg === null ? (options.rotateXLabelsDeg ?? 0) : 0;
     const rad = (Math.abs(rot) * Math.PI) / 180;
     let maxCatW = 0;
+    let maxReach = 0;
     for (const cat of options.xCategories) {
-      maxCatW = Math.max(maxCatW, estimateTextWidthMm(cat.label, xTickFontPt));
+      const catW = estimateTextWidthMm(cat.label, xTickFontPt, xNum.bold);
+      maxCatW = Math.max(maxCatW, catW);
       axesLayer.nodes.push({
         kind: 'line',
         x1: cat.xMm,
@@ -1518,6 +1665,24 @@ export function renderAxesToScene(
         stroke: typo.inkColor,
         strokeWidth: typo.axisLineWidthMm,
       });
+      if (xNumTurned) {
+        const at = turnedAxisText(cat.xMm, xCatRefY + xDir * (tickLen + 0.9), [0, xDir], xNum.turnDeg!, catW, xFontMm);
+        maxReach = Math.max(maxReach, at.reachMm);
+        axesLayer.nodes.push({
+          kind: 'text',
+          x: at.x,
+          y: at.y,
+          text: cat.label,
+          fontFamily: typo.fontFamily,
+          fontSizePt: xTickFontPt,
+          ...xNum.look,
+          fill: typo.inkColor,
+          textAnchor: at.textAnchor,
+          dominantBaseline: 'central',
+          rotateDeg: xNum.turnDeg!,
+        });
+        continue;
+      }
       axesLayer.nodes.push({
         kind: 'text',
         x: cat.xMm,
@@ -1525,16 +1690,20 @@ export function renderAxesToScene(
         text: cat.label,
         fontFamily: typo.fontFamily,
         fontSizePt: xTickFontPt,
+        ...xNum.look,
         fill: typo.inkColor,
         textAnchor: rot === 0 ? 'middle' : (rot < 0) === (xDir > 0) ? 'end' : 'start',
         dominantBaseline: rot && xDir > 0 ? 'hanging' : 'auto',
         rotateDeg: rot || undefined,
       });
     }
-    if (rot !== 0) {
+    if (xNumTurned) {
+      xLabelReach = tickLen + 0.9 + maxReach;
+    } else if (rot !== 0) {
       xLabelReach = tickLen + 1.4 + maxCatW * Math.sin(rad) + xFontMm * Math.cos(rad);
     }
   } else if (xAxis) {
+    let maxReach = 0;
     for (const t of xAxis.ticks) {
       if (t.positionMm < box.x - 0.25 || t.positionMm > box.x + box.width + 0.25) continue;
       const len = t.major ? tickLen : minorTickLen;
@@ -1548,6 +1717,25 @@ export function renderAxesToScene(
         strokeWidth: t.major ? typo.axisLineWidthMm : minorTickWidth,
       });
       if (t.major && t.label && !(crossInside && Math.abs(t.positionMm - yLineX) < 0.3)) {
+        if (xNumTurned) {
+          const numberW = estimateTextWidthMm(t.label, typo.tickLabelSizePt, xNum.bold);
+          const at = turnedAxisText(t.positionMm, xLineY + xDir * (tickLen + 0.9), [0, xDir], xNum.turnDeg!, numberW, typo.tickLabelSizePt * PT_TO_MM);
+          maxReach = Math.max(maxReach, at.reachMm);
+          axesLayer.nodes.push({
+            kind: 'text',
+            x: at.x,
+            y: at.y,
+            text: t.label,
+            fontFamily: typo.fontFamily,
+            fontSizePt: typo.tickLabelSizePt,
+            ...xNum.look,
+            fill: typo.inkColor,
+            textAnchor: at.textAnchor,
+            dominantBaseline: 'central',
+            rotateDeg: xNum.turnDeg!,
+          });
+          continue;
+        }
         axesLayer.nodes.push({
           kind: 'text',
           x: t.positionMm,
@@ -1555,16 +1743,57 @@ export function renderAxesToScene(
           text: t.label,
           fontFamily: typo.fontFamily,
           fontSizePt: typo.tickLabelSizePt,
+          ...xNum.look,
           fill: typo.inkColor,
           textAnchor: 'middle',
         });
       }
     }
+    if (xNumTurned) xLabelReach = tickLen + 0.9 + maxReach;
   }
 
   // X-axis title (auto-shrunk and centered within artboard bounds so it never overflows)
   let xTitleNodeY: number | null = null;
-  if (xSpec.label) {
+  if (xSpec.label && xTitleTurned) {
+    // Turned by the user: one line at its full size, turned about its middle, beyond the numbers.
+    const labelText = xSpec.unit ? `${xSpec.label} (${xSpec.unit})` : xSpec.label;
+    const pt = typo.axisTitleSizePt;
+    const half = turnedHalfExtent(estimateTextWidthMm(labelText, pt, true), pt * PT_TO_MM, xTitle.turnDeg!);
+    const tp = xSpec.titlePlacement;
+    const tSide = tp?.side === 'above' ? -1 : tp?.side === 'below' ? 1 : xDir;
+    const align = tp?.align ?? 'center';
+    const followLine = xLineCrossY !== null && ((tp?.side !== undefined && tp.side !== 'auto') || align !== 'center');
+    let cy: number;
+    if (tSide === xDir) {
+      const ref = followLine || xLineCrossY === null ? xLineY : tSide > 0 ? bottomY : box.y;
+      cy = ref + tSide * (xLabelReach + 1.4 + half.y);
+    } else {
+      cy = xLineY + tSide * (1.2 + half.y);
+    }
+    let cx = align === 'start' ? plotBox.x + half.x : align === 'end' ? plotBox.x + plotBox.width - half.x : box.x + box.width / 2;
+    const off = tp?.offsetMm;
+    if (off) {
+      cx += Number.isFinite(off.x) ? off.x : 0;
+      cy += Number.isFinite(off.y) ? off.y : 0;
+    }
+    xTitleNodeY = cy;
+    axesLayer.nodes.push({
+      kind: 'text',
+      id: 'axis-x-title',
+      x: cx,
+      y: cy,
+      text: labelText,
+      fontFamily: typo.fontFamily,
+      fontSizePt: pt,
+      fontWeight: 'normal',
+      ...xTitle.look,
+      fill: typo.inkColor,
+      textAnchor: 'middle',
+      dominantBaseline: 'central',
+      rotateDeg: xTitle.turnDeg!,
+      dataAttr: { role: 'axis-x-title' },
+    });
+  } else if (xSpec.label) {
     const labelText = xSpec.unit ? `${xSpec.label} (${xSpec.unit})` : xSpec.label;
     const maxTitleW = Math.max(16, doc.widthMm - 3.0);
     let xTitlePt = typo.axisTitleSizePt;
@@ -1583,8 +1812,9 @@ export function renderAxesToScene(
       // Beyond the tick labels.
       const ref = followLine || xLineCrossY === null ? xLineY : tSide > 0 ? bottomY : box.y;
       if (tSide > 0) {
-        const extraOffset = options.rotateXLabelsDeg ? 2.4 : 4.2;
-        xTitleY = Math.min(doc.heightMm - 1.5, ref + xLabelReach + extraOffset);
+        const extraOffset = xNumTurned ? 3.0 : xNum.turnDeg === null && options.rotateXLabelsDeg ? 2.4 : 4.2;
+        // (Past the edge where the text was styled: the graph is then laid out again with room for it.)
+        xTitleY = Math.min(xStyled ? Infinity : doc.heightMm - 1.5, ref + xLabelReach + extraOffset);
       } else {
         xTitleY = ref - xLabelReach - 1.4 - 0.2 * titleMm;
       }
@@ -1615,6 +1845,7 @@ export function renderAxesToScene(
       fontFamily: typo.fontFamily,
       fontSizePt: xTitlePt,
       fontWeight: 'normal',
+      ...xTitle.look,
       fill: typo.inkColor,
       textAnchor: titleAnchor,
       dataAttr: { role: 'axis-x-title' },
@@ -1625,9 +1856,9 @@ export function renderAxesToScene(
   // can be laid out again with the room moved to the top / right (see axisStyleInsets), and so
   // a legend beside or above the plot stands clear of them.
   const xCustom =
-    xSpec.side !== undefined || (xSpec.numbersSide ?? 'auto') !== 'auto' || xSpec.titlePlacement !== undefined || xDir < 0;
+    xSpec.side !== undefined || (xSpec.numbersSide ?? 'auto') !== 'auto' || xSpec.titlePlacement !== undefined || xDir < 0 || xStyled;
   const yCustom =
-    ySpec.side !== undefined || (ySpec.numbersSide ?? 'auto') !== 'auto' || ySpec.titlePlacement !== undefined || yDir > 0;
+    ySpec.side !== undefined || (ySpec.numbersSide ?? 'auto') !== 'auto' || ySpec.titlePlacement !== undefined || yDir > 0 || yStyled;
   if ((xStyle === 'axis' && xCustom) || (yStyle === 'axis' && yCustom)) {
     const yTitleNode = axesLayer.nodes
       .slice(axesStartIdx)

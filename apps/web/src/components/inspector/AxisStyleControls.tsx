@@ -6,7 +6,7 @@
  * The components take the plot and an `onUpdate(updater, summary)` callback, so the Inspector
  * passes `s.updatePlot` through and every committed change is one undo step.
  */
-import { useEffect, useState, type CSSProperties } from 'react';
+import { useEffect, useState, type CSSProperties, type ReactNode } from 'react';
 import {
   graphSettings,
   normalizePlotAxisStyles,
@@ -14,6 +14,7 @@ import {
   type AxisDisplayStyle,
   type AxisScaleBarSpec,
   type AxisSpec,
+  type AxisTextStyle,
   type DataTable,
   type LegendSpec,
   type PlotKind,
@@ -290,6 +291,7 @@ export function AxisDisplayControls({
       <div style={blockStyle} data-testid={`${axisKey}-axis-display`}>
         <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
         <AxisPlacementControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+        <AxisTextControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
       </div>
     ) : null;
   }
@@ -369,6 +371,7 @@ export function AxisDisplayControls({
         <>
           <AxisCrossingRow plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
           <AxisPlacementControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
+          <AxisTextControls plot={plot} axisKey={axisKey} onUpdate={onUpdate} />
           <label
             className="sc-row"
             style={{ ...checkRowStyle, ...(crossing ? { opacity: 0.45, cursor: 'not-allowed' } : null) }}
@@ -854,6 +857,132 @@ export function AxisPlacementControls({
               Automatic
             </button>
           )}
+        </div>
+      )}
+    </div>
+  );
+}
+
+type TextDirection = NonNullable<AxisTextStyle['direction']>;
+
+/** Drop what says nothing (the usual direction, an angle without "angle", switches that are off) so an untouched axis saves as before. */
+export function tidyAxisText(style: AxisTextStyle | undefined): AxisTextStyle | undefined {
+  if (!style) return undefined;
+  const next: AxisTextStyle = {};
+  if (style.direction && style.direction !== 'auto') next.direction = style.direction;
+  if (next.direction === 'angle') next.angleDeg = Math.max(-90, Math.min(90, Number.isFinite(style.angleDeg) ? (style.angleDeg as number) : 45));
+  if (style.bold) next.bold = true;
+  if (style.italic) next.italic = true;
+  if (style.underline) next.underline = true;
+  return Object.keys(next).length > 0 ? next : undefined;
+}
+
+const DIRECTIONS: ReadonlyArray<{ id: TextDirection; label: string; title: string; said: string }> = [
+  { id: 'auto', label: 'Auto', title: 'The usual direction', said: 'the usual way' },
+  { id: 'horizontal', label: 'Level', title: 'Left to right', said: 'left to right' },
+  { id: 'up', label: 'Up', title: 'Bottom to top', said: 'bottom to top' },
+  { id: 'down', label: 'Down', title: 'Top to bottom', said: 'top to bottom' },
+  { id: 'angle', label: 'Angle', title: 'At an angle you set', said: 'at an angle' },
+];
+
+/**
+ * How the numbers and the title of an axis are written: left to right, bottom to top, top to bottom or at an
+ * angle, and bold, italic or underlined. (Single words or letters of a title are set in the small bar above
+ * the title box.) Everything is the usual until changed; the graph makes room for turned or bold text.
+ */
+export function AxisTextControls({
+  plot,
+  axisKey,
+  onUpdate,
+}: {
+  plot: PlotSpec;
+  axisKey: AxisKey;
+  onUpdate: PlotUpdate;
+}) {
+  const name = axisKey.toUpperCase();
+  const axis = axisKey === 'x' ? plot.xAxis : plot.yAxis;
+  const row = (which: 'numbers' | 'title') => {
+    const field = which === 'numbers' ? 'numbersText' : 'titleText';
+    const style = axis[field];
+    const what = `${name} axis ${which}`;
+    const set = (patch: Partial<AxisTextStyle>, summary: string) =>
+      onUpdate((p) => withAxis(p, axisKey, (a) => ({ ...a, [field]: tidyAxisText({ ...(a[field] ?? {}), ...patch }) })), summary);
+    const direction = style?.direction ?? 'auto';
+    const toggles: ReadonlyArray<{ id: 'bold' | 'italic' | 'underline'; face: ReactNode; word: string }> = [
+      { id: 'bold', face: <b>B</b>, word: 'bold' },
+      { id: 'italic', face: <i>I</i>, word: 'italic' },
+      { id: 'underline', face: <u>U</u>, word: 'underlined' },
+    ];
+    return (
+      <>
+        <Segmented
+          label={which === 'numbers' ? 'Numbers' : 'Title'}
+          ariaLabel={`Direction of the ${what}`}
+          testId={`${axisKey}-axis-${which}-text`}
+          value={direction}
+          options={DIRECTIONS}
+          onPick={(id) => set({ direction: id }, `${what} written ${DIRECTIONS.find((d) => d.id === id)!.said}`)}
+        />
+        <div className="sc-field-row-2">
+          <span className="sc-field-label">{direction === 'angle' ? 'Angle (°)' : ''}</span>
+          <div style={{ display: 'flex', gap: 4, alignItems: 'center' }}>
+            {direction === 'angle' && (
+              <span title="Degrees counterclockwise from level: 45 rises to the right, -45 falls. From -90 to 90." style={{ flex: '0 0 64px' }}>
+                <NumberInput
+                  value={style?.angleDeg ?? 45}
+                  min={-90}
+                  max={90}
+                  allowEmpty={false}
+                  ariaLabel={`Angle of the ${what}, degrees`}
+                  testId={`${axisKey}-axis-${which}-angle`}
+                  onCommit={(v) => v !== null && set({ angleDeg: v }, `${what} at ${v}°`)}
+                />
+              </span>
+            )}
+            <div className="sc-subtabs" role="group" aria-label={`Look of the ${what}`} style={{ padding: 2, marginLeft: 'auto' }}>
+              {toggles.map((t) => {
+                const on = style?.[t.id] === true;
+                return (
+                  <button
+                    key={t.id}
+                    type="button"
+                    aria-pressed={on}
+                    aria-label={`${what} ${t.word}`}
+                    title={`${on ? 'Not ' : ''}${t.word}: the whole of the ${what}`}
+                    data-testid={`${axisKey}-axis-${which}-${t.id}`}
+                    className={`sc-subtab ${on ? 'active' : ''}`}
+                    onClick={() => set({ [t.id]: !on }, `${what} ${on ? 'no longer ' : ''}${t.word}`)}
+                    style={{ minHeight: 22, minWidth: 26, padding: '0 6px', fontSize: 12 }}
+                  >
+                    {t.face}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+      </>
+    );
+  };
+  const set = axis.numbersText !== undefined || axis.titleText !== undefined;
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }} data-testid={`${axisKey}-axis-text`}>
+      <span className="sc-field-label" style={{ fontWeight: 600 }}>
+        Text direction and look
+      </span>
+      {row('numbers')}
+      {row('title')}
+      {set && (
+        <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+          <button
+            type="button"
+            className="sc-btn sc-btn-sm"
+            data-testid={`${axisKey}-axis-text-reset`}
+            title={`Write the numbers and the title of the ${name} axis the usual way again`}
+            onClick={() => onUpdate((p) => withAxis(p, axisKey, (a) => ({ ...a, numbersText: undefined, titleText: undefined })), `${name} axis text written the usual way`)}
+          >
+            Usual text
+          </button>
         </div>
       )}
     </div>

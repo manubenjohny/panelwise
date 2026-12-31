@@ -2251,6 +2251,28 @@ export interface AxisSpec {
   numbersSide?: AxisLabelSide;
   /** Where the axis title goes; every part is optional and unset means automatic. */
   titlePlacement?: AxisTitlePlacement;
+  /** How the numbers (tick labels, names of groups) are written: direction, bold, italic, underlined. */
+  numbersText?: AxisTextStyle;
+  /** How the axis title is written. */
+  titleText?: AxisTextStyle;
+}
+
+/**
+ * How one kind of text of an axis is written. Every part is optional, and unset means as Panelwise sets it
+ * (numbers level, or leaning where names of groups are long; the X title level; the Y title bottom to top).
+ */
+export interface AxisTextStyle {
+  /**
+   * The way the text reads: 'horizontal' left to right, 'up' bottom to top, 'down' top to bottom, 'angle' at
+   * `angleDeg`. 'auto' or unset: the usual direction.
+   */
+  direction?: 'auto' | 'horizontal' | 'up' | 'down' | 'angle';
+  /** For 'angle': degrees counterclockwise from level, -90 to 90 (45 rises to the right). */
+  angleDeg?: number;
+  bold?: boolean;
+  italic?: boolean;
+  /** A line under the whole text. */
+  underline?: boolean;
 }
 
 /** The plot edge an axis runs along: 'bottom' / 'top' for X, 'left' / 'right' for Y. */

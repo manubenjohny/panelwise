@@ -2028,6 +2028,15 @@ export const JournalPresetIdSchema = z.enum([
   'custom',
 ]);
 
+/** Direction and look of the numbers or the title of an axis. */
+export const AxisTextStyleSchema = z.object({
+  direction: z.enum(['auto', 'horizontal', 'up', 'down', 'angle']).optional(),
+  angleDeg: z.number().min(-90).max(90).finite().optional(),
+  bold: z.boolean().optional(),
+  italic: z.boolean().optional(),
+  underline: z.boolean().optional(),
+});
+
 export const AxisSpecSchema = z.object({
   title: z.string(),
   scale: z.enum(['linear', 'log10', 'log2', 'ln']),
@@ -2068,6 +2077,8 @@ export const AxisSpecSchema = z.object({
       offsetMm: z.object({ x: z.number().finite(), y: z.number().finite() }).optional(),
     })
     .optional(),
+  numbersText: AxisTextStyleSchema.optional(),
+  titleText: AxisTextStyleSchema.optional(),
 });
 
 export const SignificanceBracketOverrideSchema = z.object({

@@ -616,6 +616,8 @@ function toSceneAxisSpec(axis?: SchemaAxisSpec, fallbackLabel?: string): SceneAx
     side: axis.side,
     numbersSide: axis.numbersSide,
     titlePlacement: axis.titlePlacement,
+    numbersText: axis.numbersText,
+    titleText: axis.titleText,
   };
 }
 

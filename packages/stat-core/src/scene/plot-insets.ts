@@ -66,6 +66,18 @@ function textBounds(n: Extract<SceneNode, { kind: 'text' }>, tx: number, ty: num
     const xs = [x - sign * b1, x - sign * b0];
     return { minX: minOfAll(xs), maxX: maxOfAll(xs), minY: minOfAll(ys), maxY: maxOfAll(ys) };
   }
+  if (rot > 1 && rot < 359 && base === 'central') {
+    // Axis text turned by the user (the only text drawn about its middle line at such an angle): its own box.
+    const rad = (rot * Math.PI) / 180;
+    const [c, s] = [Math.cos(rad), Math.sin(rad)];
+    const xs: number[] = [];
+    const ys: number[] = [];
+    for (const [u, v] of [[a0, b0], [a1, b0], [a0, b1], [a1, b1]] as const) {
+      xs.push(x + u * c - v * s);
+      ys.push(y + u * s + v * c);
+    }
+    return { minX: minOfAll(xs), maxX: maxOfAll(xs), minY: minOfAll(ys), maxY: maxOfAll(ys) };
+  }
   if (rot > 1 && rot < 359) {
     const r = Math.max(w, h);
     return { minX: x - r, maxX: x + r, minY: y - r, maxY: y + r };
