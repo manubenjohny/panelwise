@@ -20,6 +20,7 @@ import {
   type Illustration,
   type IllustrationPart,
   type SigCurveWorkspace,
+  startFromStarterScene,
 } from '../src/index.js';
 
 const empty = (): SigCurveWorkspace => createEmptyWorkspace({ id: 'ws', name: 'Paper', now: '2026-01-01T00:00:00Z' });
@@ -106,5 +107,23 @@ describe('the starter set', () => {
     const read = parseWorkspace(JSON.parse(JSON.stringify(made.workspace)));
     expect(read.illustrations![0].states).toEqual(d.states);
     expect(read.illustrations![0].parts).toEqual(d.parts);
+  });
+});
+
+describe('a ready scene onto a drawing that is still empty', () => {
+  it('fills the drawing whole, with its page and its states, under the same id, and refuses a drawing that holds parts', () => {
+    for (const entry of STARTER_SET.filter((e) => e.kind === 'scene')) {
+      const fresh = addStarterScene(createEmptyWorkspace({ id: 'ws', name: 'Paper' }), entry.id, 'ill').workspace.illustrations![0]!;
+      const empty = addIllustration(createEmptyWorkspace({ id: 'ws', name: 'Paper' }), { id: 'ill', name: 'Drawing', widthMm: 80, heightMm: 60 });
+      const filled = startFromStarterScene(empty, entry.id, 'ill').workspace;
+      expect(filled.illustrations).toHaveLength(1);
+      const d = filled.illustrations![0]!;
+      expect(d.id).toBe('ill');
+      expect(d.name).toBe(fresh.name);
+      expect([d.widthMm, d.heightMm]).toEqual([fresh.widthMm, fresh.heightMm]);
+      expect(d.parts.map((p) => p.type)).toEqual(fresh.parts.map((p) => p.type));
+      expect(JSON.stringify(Object.keys(d).sort())).toBe(JSON.stringify(Object.keys(fresh).sort()));
+      expect(() => startFromStarterScene(filled, entry.id, 'ill')).toThrow(/already holds parts/);
+    }
   });
 });

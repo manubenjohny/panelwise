@@ -123,7 +123,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
       })}
       {empty && (
         <div className="ilp-empty" data-testid="drawing-empty-hint">
-          Pick a tool on the left, then click on the page
+          Pick a tool on the left, then click on the page. For a ready scene, open the library, the last tool
         </div>
       )}
       <svg className="ilp-overlay" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">

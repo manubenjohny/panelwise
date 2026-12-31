@@ -59,6 +59,7 @@ import {
   addArtwork,
   licenseWarning,
   placeLibraryItem,
+  startFromStarterScene,
   type ArtworkFile,
 } from '@sigcurve/stat-core';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
@@ -901,10 +902,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     notify(notes.length ? `Added ${file.name}. When it was read: ${notes.join('; ')}. State its source and license in the panel on the right` : `Added ${file.name}. State its source and license in the panel on the right`);
   };
   /** An item from the library, copied onto the page with everything it needs. */
-  const placeItemHere = (file: LibraryItemFile) => {
+  const placeItemHere = (file: LibraryItemFile, starter?: { id: string; scene: boolean }) => {
     setLibrary(false);
     let made: string[] = [];
     const done = apply((w) => {
+      // a ready scene onto a drawing that holds no parts yet comes whole, with its page and its states
+      if (starter?.scene && findIllustration(w, illustrationId)?.parts.length === 0) return startFromStarterScene(w, starter.id, illustrationId).workspace;
       const placed = placeLibraryItem(w, illustrationId, file.item, file.assets);
       made = placed.partIds;
       const d = findIllustration(placed.workspace, illustrationId)!;

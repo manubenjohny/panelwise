@@ -28,7 +28,7 @@ import {
 import { FigureComposer } from '../src/components/FigureComposer';
 import { NewPanelDialog } from '../src/components/NewPanelDialog';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
-import { DomainMapWelcomeCard, DrawingWelcomeCard, IllustrationWelcomeCard, TopologyWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
+import { SchematicWelcomeCard } from '../src/components/figure/IllustrationWelcomeCard';
 import { MoleculeFileDialog, type MoleculeFileDialogProps } from '../src/components/figure/MoleculeFileDialog';
 import { PanelPropertiesCard } from '../src/components/figure/PanelPropertiesCard';
 import { requestFigurePicture } from '../src/store/figurePicture';
@@ -612,27 +612,13 @@ describe('Molecule dialog: a molecule of the figure', () => {
 // ---- the New panel card and the panel's properties ------------------------------------------------------
 
 describe('New panel ▸ Schematic', () => {
-  it('is one clear choice that says what it makes, and does not call itself a chemical structure', () => {
-    const html = renderToStaticMarkup(<IllustrationWelcomeCard onOpen={() => {}} />);
-    expect(html).toContain('data-testid="welcome-kind-illustration"');
-    expect(html).toContain('Molecule cartoon <span class="pw-kind-table">Structure file</span>');
-    expect(html).toContain('A protein or a complex drawn as a cartoon from its structure file (PDB, mmCIF), turned and sized by you. A rendered structure from a structure viewer comes in as a picture instead');
-    // in the Schematic window the same card goes by that window's name for it
-    expect(renderToStaticMarkup(<IllustrationWelcomeCard testId="schematic-kind-illustration" onOpen={() => {}} />)).toContain('data-testid="schematic-kind-illustration"');
+  it('is one card that says it opens an empty page whose toolbar adds every kind, and does not call itself a chemical structure', () => {
+    const html = renderToStaticMarkup(<SchematicWelcomeCard onOpen={() => {}} />);
+    expect(html).toContain('data-testid="welcome-kind-schematic"');
+    expect(html).toContain('Schematic <span class="pw-kind-table">Drawing</span>');
+    expect(html).toContain('An empty drawing page for a mechanism, a cell or a molecule');
+    expect(html).toContain('all in one drawing');
     expect(html).not.toMatch(/chemical structure/i);
-  });
-  it('has a card for a topology diagram and one for an empty drawing, which need no structure file', () => {
-    const topology = renderToStaticMarkup(<TopologyWelcomeCard onOpen={() => {}} />);
-    expect(topology).toContain('data-testid="welcome-kind-topology"');
-    expect(topology).toContain('Topology <span class="pw-kind-table">Membrane protein</span>');
-    expect(topology).toContain('No structure file is needed');
-    const domains = renderToStaticMarkup(<DomainMapWelcomeCard onOpen={() => {}} />);
-    expect(domains).toContain('data-testid="welcome-kind-domains"');
-    expect(domains).toContain('Domain map <span class="pw-kind-table">Protein</span>');
-    expect(domains).toContain('No structure file is needed');
-    const drawing = renderToStaticMarkup(<DrawingWelcomeCard onOpen={() => {}} />);
-    expect(drawing).toContain('data-testid="welcome-kind-drawing"');
-    expect(drawing).toContain('Empty drawing <span class="pw-kind-table">Shapes</span>');
   });
   it('stands in the New panel dialog beside the other kinds of panel', () => {
     const html = renderToStaticMarkup(
@@ -721,7 +707,7 @@ describe('properties of an illustration panel', () => {
 // ---- the figure page ---------------------------------------------------------------------------------------
 
 describe('the figure page', () => {
-  it('opens the dialog for New panel ▸ Schematic ▸ Molecule cartoon, adds the molecule in one step, and opens it again on a double-click', async () => {
+  it('opens the dialog for a molecule cartoon as a panel of its own, adds the molecule in one step, and opens it again on a double-click', async () => {
     const page = installStandInPage();
     const start = project();
     const empty: SigCurveWorkspace = { ...start, illustrations: undefined, assets: [], layouts: [{ ...start.layouts[0], panels: [] }] };
@@ -733,8 +719,8 @@ describe('the figure page', () => {
       return layout ? <FigureComposer layout={layout} /> : null;
     }
     // what the New panel dialog and the Insert menu do
-    // New panel ▸ Schematic asks the figure page for its Schematic window, where the molecule cartoon is one of five ways to begin
-    requestFigurePicture('L', 'schematic');
+    // the request for a molecule cartoon as a panel of its own (New panel ▸ Schematic opens an empty page instead, whose Molecule tool adds one)
+    requestFigurePicture('L', 'illustration');
     root = createRoot(page.container as never);
     root.render(
       <StudioProvider initialWorkspace={empty}>
@@ -744,9 +730,6 @@ describe('the figure page', () => {
       </StudioProvider>,
     );
     const drawn = (): Promise<unknown> => page.until(() => page.find('molecule-preview')?.getAttribute('data-state') === 'drawn', 'the picture');
-    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
-    expect(page.findAll('schematic-kind-')).toHaveLength(5);
-    page.fire('schematic-kind-illustration', 'onClick');
     await page.until(() => page.find('molecule-file-dialog'), 'the Molecule dialog');
     page.fire('molecule-file-input', 'onChange', { target: { files: [fileOf('made-up.pdb', TEXT)], value: '' } });
     await drawn();

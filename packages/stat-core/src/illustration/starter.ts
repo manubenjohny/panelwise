@@ -373,3 +373,11 @@ export function addStarterScene(ws: SigCurveWorkspace, id: string, illustrationI
   return { workspace: next, illustrationId };
 }
 
+/**
+ * One of the starter set into a drawing that holds no parts yet: the drawing becomes the scene whole, with
+ * its page and its states, and keeps its id, so the panel that shows it shows the scene.
+ */
+export function startFromStarterScene(ws: SigCurveWorkspace, id: string, illustrationId: string): { workspace: SigCurveWorkspace; illustrationId: string } {
+  if (illustrationOf(ws, illustrationId).parts.length > 0) throw new Error('This drawing already holds parts: a scene comes whole only onto an empty one');
+  return addStarterScene({ ...ws, illustrations: (ws.illustrations ?? []).filter((d) => d.id !== illustrationId) }, id, illustrationId);
+}

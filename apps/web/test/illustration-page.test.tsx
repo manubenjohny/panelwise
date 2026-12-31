@@ -433,7 +433,7 @@ describe('the drawing page: tools', () => {
   it('shows an empty drawing with its name, its page and a hint, and has every tool', async () => {
     const page = await open(project());
     expect(page.find('drawing-page')!.getAttribute('aria-label')).toBe('Drawing: Drawing');
-    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page');
+    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page. For a ready scene, open the library, the last tool');
     expect(page.find('drawing-name')!.value).toBe('Drawing');
     expect([page.find('drawing-page-width')!.value, page.find('drawing-page-height')!.value]).toEqual(['80.000', '60.000']);
     expect(page.text('drawing-back')).toBe('Back to figure');
@@ -460,7 +460,7 @@ describe('the drawing page: tools', () => {
       ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
       ['molecule', 'Molecule from a structure file…'],
       ['artwork', 'Art from an SVG file…'],
-      ['library', 'My library: place a saved item, or save the selected parts'],
+      ['library', 'Library: ready scenes and items of the starter set, your own saved items, and saving the selected parts'],
     ]);
     expect(page.pressed('drawing-tool-select')).toBe('true');
     expect(page.pressed('drawing-snap')).toBe('true');
@@ -1667,56 +1667,59 @@ describe('the drawing page in the figure', () => {
   }
   const last = (ws: SigCurveWorkspace): string => ws.provenance[ws.provenance.length - 1].summary;
 
-  it('has New panel ▸ Topology: a six-helix diagram on a page of its size, one step, and its page open', async () => {
+  it('has New panel ▸ Schematic, then the Topology tool: a topology diagram on the page that opened empty', async () => {
     const begin = project();
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
     await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
-    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    expect(page.text('composer-add-schematic')).toBe('Schematic');
     page.fire('composer-add-schematic', 'onClick');
-    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
-    expect(page.text('schematic-kind-topology')).toContain('Topology');
-    page.fire('schematic-kind-topology', 'onClick');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
+    // the page opens empty; the tool puts its part where the page is clicked
+    expect(s().workspace.illustrations![0]).toMatchObject({ name: 'Drawing', parts: [] });
+    page.fire('drawing-zoom-100', 'onClick');
+    await page.until(() => page.text('drawing-zoom-value') === '100%');
+    page.fire('drawing-tool-topology', 'onClick');
+    await page.until(() => page.find('drawing-tool-topology')?.getAttribute('aria-pressed') === 'true');
+    const press = { clientX: 40 * MM_TO_PX, clientY: 30 * MM_TO_PX, button: 0 };
+    page.fire('drawing-canvas', 'onPointerDown', press);
+    page.fire('drawing-canvas', 'onPointerUp', press);
+    await page.until(() => s().workspace.illustrations?.[0].parts.length === 1, 'the diagram');
     const added = s().workspace;
     expect(added.illustrations).toHaveLength(1);
-    const d = added.illustrations![0];
-    expect(d).toMatchObject({ name: 'Topology', parts: [{ type: 'topology', name: 'Topology' }] });
-    // the page is the diagram and 2 mm around it
-    const box = partPageBox(d.parts[0]);
-    expect([box.x0, box.y0]).toEqual([2, 2]);
-    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
-    expect(box.y1).toBeCloseTo(d.heightMm - 2, 3);
+    expect(added.illustrations![0].parts).toMatchObject([{ type: 'topology' }]);
     expect(added.layouts[0].panels).toHaveLength(1);
-    expect(last(added)).toBe('Added topology diagram');
     expect(s().canUndo).toBe(true);
   });
 
-  it('has New panel ▸ Domain map: a map of two domains on a page of its size, one step, and its page open', async () => {
+  it('has New panel ▸ Schematic, then the Domain map tool: a domain map on the page that opened empty', async () => {
     const begin = project();
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
     await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
-    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    expect(page.text('composer-add-schematic')).toBe('Schematic');
     page.fire('composer-add-schematic', 'onClick');
-    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
-    expect(page.text('schematic-kind-domains')).toContain('Domain map');
-    page.fire('schematic-kind-domains', 'onClick');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
+    // the page opens empty; the tool puts its part where the page is clicked
+    expect(s().workspace.illustrations![0]).toMatchObject({ name: 'Drawing', parts: [] });
+    page.fire('drawing-zoom-100', 'onClick');
+    await page.until(() => page.text('drawing-zoom-value') === '100%');
+    page.fire('drawing-tool-domains', 'onClick');
+    await page.until(() => page.find('drawing-tool-domains')?.getAttribute('aria-pressed') === 'true');
+    const press = { clientX: 40 * MM_TO_PX, clientY: 30 * MM_TO_PX, button: 0 };
+    page.fire('drawing-canvas', 'onPointerDown', press);
+    page.fire('drawing-canvas', 'onPointerUp', press);
+    await page.until(() => s().workspace.illustrations?.[0].parts.length === 1, 'the map');
     const added = s().workspace;
-    const d = added.illustrations![0];
-    expect(d).toMatchObject({ name: 'Domain map', parts: [{ type: 'domains', name: 'Domain map' }] });
-    const box = partPageBox(d.parts[0]);
-    expect([box.x0, box.y0]).toEqual([2, 2]);
-    expect(box.x1).toBeCloseTo(d.widthMm - 2, 3);
-    expect(box.y1).toBeCloseTo(d.heightMm - 2, 3);
+    expect(added.illustrations).toHaveLength(1);
+    expect(added.illustrations![0].parts).toMatchObject([{ type: 'domains' }]);
     expect(added.layouts[0].panels).toHaveLength(1);
-    expect(last(added)).toBe('Added domain map');
+    expect(s().canUndo).toBe(true);
   });
 
-  it('has New panel ▸ Drawing: an empty drawing in a panel of its size, one step, and its page open to draw on', async () => {
+  it('has New panel ▸ Schematic: an empty drawing in a panel of its size, one step, and its page open to draw on', async () => {
     const begin = project();
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
@@ -1726,14 +1729,10 @@ describe('the drawing page in the figure', () => {
     const entries = page.findAll('composer-add-').map((n) => n.getAttribute('data-testid'));
     expect(entries.indexOf('composer-add-schematic')).toBe(entries.indexOf('composer-add-structure') + 1);
     for (const old of ['illustration', 'drawing', 'topology', 'domains', 'scene']) expect(entries).not.toContain('composer-add-' + old);
-    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    expect(page.text('composer-add-schematic')).toBe('Schematic');
+    // no window in between: the empty page opens at once
     page.fire('composer-add-schematic', 'onClick');
-    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
-    // the window offers the five ways to begin, the ready scene first
-    expect(page.findAll('schematic-kind-').map((n) => n.getAttribute('data-testid'))).toEqual(['schematic-kind-scene', 'schematic-kind-drawing', 'schematic-kind-illustration', 'schematic-kind-topology', 'schematic-kind-domains']);
-    expect(page.text('schematic-kind-drawing')).toContain('Empty drawing');
-    page.fire('schematic-kind-drawing', 'onClick');
-    await page.until(() => !page.find('schematic-dialog'), 'the Schematic window closed');
+    expect(page.find('schematic-dialog')).toBeUndefined();
     await page.until(() => page.find('drawing-page'), 'the drawing page');
     const added = s().workspace;
     expect(added.illustrations).toHaveLength(1);
@@ -1742,7 +1741,7 @@ describe('the drawing page in the figure', () => {
     expect(panel.content).toEqual({ kind: 'illustration', illustrationId: added.illustrations![0].id });
     expect({ widthMm: panel.widthMm, heightMm: panel.heightMm }).toEqual(illustrationPanelSize(added.layouts[0], { widthMm: 80, heightMm: 60 }));
     expect(last(added)).toBe('Added drawing');
-    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page');
+    expect(page.text('drawing-empty-hint')).toBe('Pick a tool on the left, then click on the page. For a ready scene, open the library, the last tool');
     // a part drawn on the page is a step of the project
     page.fire('drawing-zoom-100', 'onClick');
     await page.until(() => page.text('drawing-zoom-value') === '100%');
@@ -1821,31 +1820,32 @@ describe('the drawing page in the figure', () => {
     // with a second part beside the molecule, the double-click opens the drawing
   });
 
-  it('has New panel ▸ Ready scene: a window with the scenes, and the chosen one as a new panel with its states, one step', async () => {
+  it('has the ready scenes in the library of the page that opened empty: the chosen one fills the drawing, with its states', async () => {
     const begin = project();
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
     await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
-    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    expect(page.text('composer-add-schematic')).toBe('Schematic');
     page.fire('composer-add-schematic', 'onClick');
-    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
-    expect(page.text('schematic-kind-scene')).toContain('Ready scene');
-    page.fire('schematic-kind-scene', 'onClick');
-    await page.until(() => page.find('scene-dialog'), 'the window of scenes');
-    expect(page.findAll('starter-item').map((n) => n.getAttribute('data-starter'))).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal']);
-
-    page.fire('starter-choose-gating', 'onClick');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
+    expect(page.text('drawing-empty-hint')).toContain('For a ready scene, open the library');
+    page.fire('drawing-tool-library', 'onClick');
+    await page.until(() => page.find('library-dialog'), 'the library');
+    page.fire('library-starter', 'onClick');
+    await page.until(() => page.find('starter-choose-gating'), 'the starter set');
+    expect(page.text('library-starter-note')).toContain('A scene comes whole, with its states, onto a drawing that holds no parts yet');
+    page.fire('starter-choose-gating', 'onClick');
+    await page.until(() => (s().workspace.illustrations?.[0].parts.length ?? 0) > 0, 'the scene');
     const added = s().workspace;
     expect(added.illustrations).toHaveLength(1);
     const d = added.illustrations![0];
     expect(d.name).toBe('Ion channel: closed and open');
     expect(statesOf(d).map((x) => x.name)).toEqual(['Closed', 'Open']);
     expect(added.layouts[0].panels).toHaveLength(1);
-    expect(last(added)).toBe('Added the scene Ion channel: closed and open');
-    expect(page.find('scene-dialog')).toBeUndefined();
-    expect(page.text('drawing-state-0')).toBe('Closed');
+    expect(added.layouts[0].panels[0].content).toEqual({ kind: 'illustration', illustrationId: d.id });
+    await page.until(() => !page.find('library-dialog'), 'the library closed');
+    await page.until(() => page.text('drawing-state-0') === 'Closed', 'the states on the page');
     expect(page.text('drawing-state-1')).toBe('Open');
     expect(s().canUndo).toBe(true);
     // a state that changes much says the first two changes; the table has them all

@@ -102,7 +102,6 @@ import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
 import { ReadySceneDialog } from './figure/illustration/ReadySceneDialog';
-import { SchematicDialog } from './figure/illustration/SchematicDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
 import { fitPageToParts, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
@@ -281,7 +280,6 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const [drawingPage, setDrawingPage] = useState<{ panelId: string; stateId?: string } | null>(null);
   /** The window that offers the ready scenes of the starter set. */
   const [sceneDialog, setSceneDialog] = useState(false);
-  const [schematicDialog, setSchematicDialog] = useState(false);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
   const structureHostRef = useRef<string | null>(null);
@@ -1056,7 +1054,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
       else if (kind === 'drawing' || kind === 'topology' || kind === 'domains') createDrawingRef.current(kind === 'drawing' ? undefined : kind);
       else if (kind === 'scene') setSceneDialog(true);
-      else if (kind === 'schematic') setSchematicDialog(true);
+      else if (kind === 'schematic') createDrawingRef.current();
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1884,17 +1882,6 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       data-testid="figure-composer"
       style={{ position: 'relative' }}
     >
-      {schematicDialog && (
-        <SchematicDialog
-          onCancel={() => setSchematicDialog(false)}
-          onChoose={(start) => {
-            setSchematicDialog(false);
-            if (start === 'illustration') setMoleculeDialog({ mode: 'add', cellIndex: addTargetCell });
-            else if (start === 'scene') setSceneDialog(true);
-            else createDrawing(start === 'drawing' ? undefined : start);
-          }}
-        />
-      )}
       {sceneDialog && <ReadySceneDialog onCancel={() => setSceneDialog(false)} onChoose={(entry) => createScene(entry.id)} />}
       {moleculeDialog && (moleculeDialog.mode === 'add' || editedMolecule) && (
         <MoleculeFileDialog
@@ -2223,13 +2210,13 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     role="menuitem"
                     className="sc-btn sc-btn-sm"
                     data-testid="composer-add-schematic"
-                    title="A drawing of a mechanism, a cell or a molecule: a ready scene, a cartoon from a structure file (PDB, mmCIF), the topology or the domain map of a protein, or an empty page to draw on"
+                    title="An empty drawing page. Its toolbar adds everything a schematic can hold: molecule cartoons from structure files (PDB, mmCIF), the topology or the domain map of a protein, organelles and membranes, ready scenes, art from a file, shapes, arrows and labels. All of it can be combined in one drawing"
                     onClick={() => {
-                      setSchematicDialog(true);
                       setAddMenuOpen(false);
+                      createDrawing();
                     }}
                   >
-                    Schematic (cartoon, topology, drawing)…
+                    Schematic
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text

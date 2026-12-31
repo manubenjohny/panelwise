@@ -363,7 +363,7 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-structure',
         },
         {
-          label: 'Schematic (Cartoon, Topology, Drawing)…',
+          label: 'Schematic',
           onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'schematic'),
           testId: 'menu-insert-schematic',
         },

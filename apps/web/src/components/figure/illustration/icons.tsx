@@ -25,7 +25,7 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'domains', title: 'Domain map: a protein as a bar with its domains, no structure needed' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
   { id: 'artwork', title: 'Art from an SVG file…' },
-  { id: 'library', title: 'My library: place a saved item, or save the selected parts' },
+  { id: 'library', title: 'Library: ready scenes and items of the starter set, your own saved items, and saving the selected parts' },
 ];
 
 const frame = {
