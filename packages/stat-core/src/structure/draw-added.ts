@@ -51,7 +51,8 @@ export interface AddedShape {
   box?: Point[];
 }
 
-const COLORS: Record<AddedPieceType, string> = { tail: '#2a3140', loop: '#2a3140', lipid: '#5b6068', phosphate: '#f2c14e', motif: '#d9dfeb' };
+/** The color each kind is drawn in when it has none of its own. */
+export const ADDED_PIECE_COLORS: Readonly<Record<AddedPieceType, string>> = { tail: '#2a3140', loop: '#2a3140', lipid: '#5b6068', phosphate: '#f2c14e', motif: '#d9dfeb' };
 /** Å along the chain for one residue of a tail or a loop that is drawn loosely, not stretched out. */
 const PER_RESIDUE = 3.3;
 const WAVE = { length: 34, height: 5.5 };
@@ -89,7 +90,7 @@ export function addedShapes(model: StructureModel, screen: ScreenAtoms, bounds: 
       notes.push(`${piece.name} is not drawn: ${residueWords(piece.from)} is not in this structure`);
       continue;
     }
-    const color = piece.color ?? COLORS[piece.type];
+    const color = piece.color ?? ADDED_PIECE_COLORS[piece.type];
     const angle = piece.directionDeg;
     const d: Point = angle !== undefined && Number.isFinite(angle) ? [Math.cos((angle * Math.PI) / 180), Math.sin((angle * Math.PI) / 180)] : outward(at);
     const across: Point = [-d[1], d[0]];

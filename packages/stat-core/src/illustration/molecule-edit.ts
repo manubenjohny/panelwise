@@ -18,6 +18,7 @@
 import type { MoleculeAddedPiece, MoleculeConformation, MoleculePart, MoleculePartParams, MoleculePiece, MoleculePiecePlace, MoleculeRange } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { buildAssembly } from '../structure/assembly.js';
+export { ADDED_PIECE_COLORS } from '../structure/draw-added.js';
 import { combineTurns, NO_MOVE, NO_TURN, turnPoint, type Turn, type Vec3 } from '../structure/geometry.js';
 import { fitPoints, pairResidues, residueMovement } from '../structure/match.js';
 import { atomPosition, moveStructure, type StructureModel } from '../structure/model.js';

@@ -9,6 +9,7 @@
 import { useMemo, useRef, useState } from 'react';
 import {
   addAddedPiece,
+  ADDED_PIECE_COLORS,
   addConformation,
   addModelConformation,
   addPiece,
@@ -463,8 +464,6 @@ const ADDED_KINDS: ReadonlyArray<{ id: AddedType; label: string; what: string }>
   { id: 'lipid', label: 'Lipid anchor', what: 'a lipid anchor' },
   { id: 'motif', label: 'Motif', what: 'a motif' },
 ];
-/** The colors these are drawn in when they have none of their own. */
-const ADDED_COLORS: Record<AddedType, string> = { tail: '#2a3140', loop: '#2a3140', lipid: '#5b6068', phosphate: '#f2c14e', motif: '#d9dfeb' };
 const hasLength = (type: AddedType): boolean => type === 'tail' || type === 'loop';
 const DIRECTION_TITLE = 'Which way it leaves its residue, degrees clockwise from "to the right". Empty: away from the middle of the molecule';
 
@@ -561,7 +560,7 @@ function Added({ illustration, part, apply, structure, chains }: SectionProps) {
         </span>
       </Row>
       <Row label="Color">
-        <ColorField value={add.draft.color} fallback={ADDED_COLORS[type]} ariaLabel="Color of what is added" testId="drawing-added-color" onCommit={(v) => add.set({ color: v && v !== 'none' ? v : undefined })} />
+        <ColorField value={add.draft.color} fallback={ADDED_PIECE_COLORS[type]} ariaLabel="Color of what is added" testId="drawing-added-color" onCommit={(v) => add.set({ color: v && v !== 'none' ? v : undefined })} />
       </Row>
       <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-added-add" disabled={!chains.length} title="Draws it at the residue. It is not part of the structure, and the Source part says so" onClick={addOne}>
         Add
@@ -611,7 +610,7 @@ function AddedFields({ illustration, part, added: a, apply, chains }: { illustra
         <NumField value={a.directionDeg} tidy decimals={1} unit="°" placeholder="away" ariaLabel="Direction, degrees clockwise" title={DIRECTION_TITLE} testId="drawing-added-at-direction" onCommit={(v) => change({ directionDeg: v })} onClear={() => change({ directionDeg: undefined })} />
       </Row>
       <Row label="Color">
-        <ColorField value={a.color} fallback={ADDED_COLORS[a.type]} ariaLabel={`Color of ${a.name}`} testId="drawing-added-at-color" onCommit={(v) => change({ color: v && v !== 'none' ? v : undefined })} />
+        <ColorField value={a.color} fallback={ADDED_PIECE_COLORS[a.type]} ariaLabel={`Color of ${a.name}`} testId="drawing-added-at-color" onCommit={(v) => change({ color: v && v !== 'none' ? v : undefined })} />
       </Row>
     </div>
   );
