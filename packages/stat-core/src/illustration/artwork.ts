@@ -26,6 +26,7 @@ const words = (text: string | undefined): string | undefined => {
 /** The licenses offered for art, with what each asks for in a few words. The user may also type another. */
 export const ARTWORK_LICENSES: ReadonlyArray<{ license: string; means: string }> = [
   { license: 'CC0', means: 'No conditions' },
+  { license: 'Public domain', means: 'No conditions' },
   { license: 'CC BY 4.0', means: 'Credit the maker' },
   { license: 'CC BY-SA 4.0', means: 'Credit the maker; share changed versions under the same license' },
   { license: 'CC BY-NC 4.0', means: 'Credit the maker; no commercial use' },
@@ -88,15 +89,16 @@ export function artworkCounts(drawing: Pick<VectorDrawing, 'items'>): { paths: n
  */
 export function addArtwork(ws: SigCurveWorkspace, illustrationId: string, file: ArtworkFile, options: AddArtworkOptions = {}): { workspace: SigCurveWorkspace; partId: string } {
   const d: Illustration = illustrationOf(ws, illustrationId);
-  const { viewBox } = file.drawing;
-  const counts = artworkCounts(file.drawing);
+  const drawing = trimmedArtwork(file.drawing);
+  const { viewBox } = drawing;
+  const counts = artworkCounts(drawing);
   if (!(viewBox.width > 0) || !(viewBox.height > 0) || counts.paths + counts.texts + counts.pictures === 0) throw new Error(`There is nothing to see in ${file.fileName}`);
   const ratio = viewBox.height / viewBox.width;
-  const stated = file.drawing.intrinsicWidthMm && file.drawing.intrinsicWidthMm > 0 ? file.drawing.intrinsicWidthMm : 25;
+  const stated = drawing.intrinsicWidthMm && drawing.intrinsicWidthMm > 0 ? drawing.intrinsicWidthMm : 25;
   const widthMm = round3(Math.max(1, options.widthMm ?? Math.min(stated, d.widthMm * 0.6, (d.heightMm * 0.6) / ratio)));
-  const json = new TextEncoder().encode(JSON.stringify(file.drawing));
+  const json = new TextEncoder().encode(JSON.stringify(drawing));
   const asset = contentAsset('drawing', `${file.fileName} (art)`, VECTOR_DRAWING_MIME, json);
-  const notes = [...file.drawing.warnings, ...(file.drawing.rasterizedElements ?? []).map((r) => `Drawn as a picture: ${r}`)];
+  const notes = [...drawing.warnings, ...(drawing.rasterizedElements ?? []).map((r) => `Drawn as a picture: ${r}`)];
   const name = words(options.name) ?? file.fileName.replace(/\.[A-Za-z0-9]+$/, '');
   const terms = Object.fromEntries((['source', 'author', 'license', 'credit'] as const).flatMap((k) => (words(options[k]) ? [[k, words(options[k])]] : [])));
   const made = addDrawnPart(withContentAssets(ws, [asset]), illustrationId, {
@@ -276,4 +278,60 @@ export function artworkToShapes(ws: SigCurveWorkspace, illustrationId: string, p
     counts.texts ? 'Text became labels in the font of the figure.' : '',
   ].filter(Boolean);
   return { workspace: withIllustration(removePart(ws, illustrationId, partId), { ...without, nextPart: next, parts: all }), partIds: parts.map((p) => p.id), notes };
+}
+
+/**
+ * The art without the empty margins of its page. Art from a drawing program often sits in the middle of a
+ * large empty page, which would make the part far larger than what is seen of it. Only for a file that
+ * states no size of its own and holds outlines only: a stated size is kept as it is, and text, pictures
+ * and clipped groups have no outline to measure.
+ */
+export function trimmedArtwork(drawing: VectorDrawing): VectorDrawing {
+  if (drawing.intrinsicWidthMm && drawing.intrinsicWidthMm > 0) return drawing;
+  const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  let measurable = true;
+  const walk = (items: VectorDrawing['items'], parent: Matrix2D): void => {
+    for (const item of items) {
+      const m = item.transform ? multiplyMatrix2D(parent, item.transform) : parent;
+      if (item.type === 'group') {
+        if (item.clip) measurable = false;
+        walk(item.items, m);
+        continue;
+      }
+      if (item.type === 'image' || item.type === 'text') {
+        measurable = false;
+        continue;
+      }
+      const lined = !!item.stroke && item.stroke.width > 0 && !!item.stroke.paint;
+      if (!item.fill && !lined) continue;
+      // half the line, as wide as the transforms make it
+      const half = lined ? (item.stroke!.width / 2) * Math.sqrt(Math.abs(m[0] * m[3] - m[1] * m[2])) : 0;
+      const take = (x: number, y: number): void => {
+        const [ux, uy] = at(m, x, y);
+        box.x0 = Math.min(box.x0, ux - half);
+        box.y0 = Math.min(box.y0, uy - half);
+        box.x1 = Math.max(box.x1, ux + half);
+        box.y1 = Math.max(box.y1, uy + half);
+      };
+      for (const c of item.commands) {
+        if (c.op === 'Z') continue;
+        take(c.x, c.y);
+        // the handles of a curve lie around it, so they bound it
+        if (c.op === 'C') take(c.x2, c.y2);
+        if (c.op === 'C' || c.op === 'Q') take(c.x1, c.y1);
+      }
+    }
+  };
+  walk(drawing.items, IDENTITY);
+  if (!measurable || !(box.x1 > box.x0) || !(box.y1 > box.y0)) return drawing;
+  const v = drawing.viewBox;
+  const margin = 0.02 * Math.max(box.x1 - box.x0, box.y1 - box.y0);
+  const left = Math.max(v.x, box.x0 - margin);
+  const top = Math.max(v.y, box.y0 - margin);
+  const right = Math.min(v.x + v.width, box.x1 + margin);
+  const bottom = Math.min(v.y + v.height, box.y1 + margin);
+  if (!(right > left) || !(bottom > top)) return drawing;
+  // a page that the art nearly fills is left alone
+  if (right - left > 0.95 * v.width && bottom - top > 0.95 * v.height) return drawing;
+  return { ...drawing, viewBox: { ...v, x: round3(left), y: round3(top), width: round3(right - left), height: round3(bottom - top) } };
 }

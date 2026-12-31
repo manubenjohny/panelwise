@@ -275,3 +275,30 @@ describe('art from a file', () => {
     expect(nodes(placed.workspace, 'vector').length).toBe(1);
   });
 });
+describe('art that sits on a large empty page', () => {
+  const page = (inside: string, size = ''): string => `<svg xmlns="http://www.w3.org/2000/svg" ${size} viewBox="0 0 500 500">${inside}</svg>`;
+  const file = (svg: string) => ({ fileName: 'made-up.svg', drawing: parseSvgDiagram(svg).drawing, bytes: new TextEncoder().encode(svg) });
+  const BODY = '<rect x="100" y="200" width="200" height="100" fill="#7fb3d5"/>';
+  const seen = (ws: SigCurveWorkspace) => artworkPicture(ws, art(ws))!.viewBox;
+
+  it('is trimmed to what is seen of it when its file states no size', () => {
+    const made = addArtwork(project(), ID, file(page(BODY)));
+    expect(seen(made.workspace)).toMatchObject({ x: 96, y: 196, width: 208, height: 108 });
+    expect(art(made.workspace).art.ratio).toBeCloseTo(108 / 208, 3);
+    // the part is as wide as asked, so the art itself is larger than it would be with its empty page
+    expect(artworkSize(art(made.workspace)).heightMm).toBeCloseTo(artworkSize(art(made.workspace)).widthMm * (108 / 208), 2);
+    expect(artworkToShapes(made.workspace, ID, made.partId).partIds).toHaveLength(1);
+  });
+
+  it('keeps its page when the file states a size, or holds text', () => {
+    const sized = addArtwork(project(), ID, file(page(BODY, 'width="50mm" height="50mm"')));
+    expect(seen(sized.workspace)).toMatchObject({ x: 0, y: 0, width: 500, height: 500 });
+    const worded = addArtwork(project(), ID, file(page(BODY + '<text x="250" y="450" font-size="20">Word</text>')));
+    expect(seen(worded.workspace)).toMatchObject({ x: 0, y: 0, width: 500, height: 500 });
+  });
+
+  it('offers Public domain as a license, with no warning', () => {
+    expect(ARTWORK_LICENSES.map((l) => l.license)).toContain('Public domain');
+    expect(licenseWarning('Public domain')).toBe('');
+  });
+});
