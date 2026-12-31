@@ -165,10 +165,76 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
 
   return (
     <>
-      <Section title="Topology" testId="drawing-kind-topology">
-        <Row label="Start from" title="A ready diagram. It replaces the pieces of this one; the membrane stays.">
-          <SelectField value="" ariaLabel="Start from a ready diagram" testId="topology-start" options={[{ id: '', label: 'Choose…' }, ...TOPOLOGY_STARTS.map((s) => ({ id: s.id, label: s.name }))]} onChange={start} />
-        </Row>
+      <Section title="From UniProt" testId="drawing-topology-uniprot">
+        {p.source ? (
+          <p className="ilp-note" data-testid="topology-source">
+            {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Pieces were added or taken away by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : 'The file carries no license line: see the terms of UniProt before publishing.'}
+          </p>
+        ) : (
+          <p className="ilp-note">Start with your protein: get its entry by its accession below, or open it as a file. (Download the entry of the protein from UniProt as Text or JSON.) The helices, the sides and the loop lengths are read from it. Panelwise goes online only when you ask it to.</p>
+        )}
+        <div className="ilp-buttons">
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-uniprot-open" onClick={() => fileRef.current?.click()}>
+            {p.source ? 'Open another file…' : 'Open a UniProt file…'}
+          </button>
+        </div>
+        <OnlineFetch
+          source="uniprot"
+          label="accession"
+          placeholder="UniProt accession"
+          action="Get from UniProt"
+          testId="topology-uniprot-online"
+          run={async (typed, get) => {
+            const got = await get(uniProtRequest(typed));
+            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
+          }}
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept={UNIPROT_FILE_ACCEPT}
+          style={{ display: 'none' }}
+          data-testid="topology-uniprot-input"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void openFile(f);
+          }}
+        />
+        {problem && (
+          <p className="ilp-note ilp-problem" role="alert" data-testid="topology-uniprot-problem">
+            {problem}
+          </p>
+        )}
+        {read?.notes.map((n) => (
+          <p key={n} className="ilp-note" data-testid="topology-uniprot-note">
+            {n}
+          </p>
+        ))}
+        {read && read.sites.length > 0 && (
+          <div data-testid="topology-uniprot-sites">
+            <p className="ilp-note">Sites and variants named in the file. Mark puts one on the diagram.</p>
+            {read.sites.slice(0, 40).map((f) => (
+              <div key={`${f.key}-${f.first}-${f.note}`} className="ilp-topology-site">
+                <span title={f.note}>{siteLabel(f)}</span>
+                <button
+                  type="button"
+                  className="sc-btn sc-btn-sm"
+                  data-testid={`topology-site-${f.first}`}
+                  onClick={() => {
+                    const made = addTopologyResidueMarker(p, f.first, { label: siteLabel(f) });
+                    if (made) set(made.params, `Marker at residue ${f.first}`);
+                  }}
+                >
+                  Mark
+                </button>
+              </div>
+            ))}
+            {read.sites.length > 40 && <p className="ilp-note">And {read.sites.length - 40} more: use At residue under Markers.</p>}
+          </div>
+        )}
+      </Section>
+      <Section title="Set up by hand" testId="drawing-kind-topology">
         <Row label="Repeats" title="Repeats or subunits, drawn side by side">
           <NumField value={numbers.repeats} decimals={0} tidy min={1} max={12} ariaLabel="Repeats or subunits" testId="topology-repeats" onCommit={(v) => set(topologyWithNumbers(p, { repeats: v }), `Topology with ${Math.round(v)} repeat${Math.round(v) === 1 ? '' : 's'}`)} />
         </Row>
@@ -218,6 +284,9 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
               set(v === 'none' ? rest : { ...rest, membrane: { ...(old ?? TOPOLOGY_DEFAULTS.membrane), draw: v } }, v === 'none' ? 'Membrane of the diagram taken away' : `Membrane drawn as ${v}`);
             }}
           />
+        </Row>
+        <Row label="Example" title="A ready example to begin from, such as a channel of six helices. It replaces the pieces of this diagram; the membrane stays.">
+          <SelectField value="" ariaLabel="Begin from a ready example" testId="topology-start" options={[{ id: '', label: 'Choose…' }, ...TOPOLOGY_STARTS.map((s) => ({ id: s.id, label: s.name }))]} onChange={start} />
         </Row>
       </Section>
 
@@ -578,75 +647,6 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
         )}
       </Section>
 
-      <Section title="From a UniProt file" testId="drawing-topology-uniprot">
-        {p.source ? (
-          <p className="ilp-note" data-testid="topology-source">
-            {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Pieces were added or taken away by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : 'The file carries no license line: see the terms of UniProt before publishing.'}
-          </p>
-        ) : (
-          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON and open it here, or get it by its accession below. The helices, the sides and the loop lengths are read from it. Panelwise goes online only when you ask it to.</p>
-        )}
-        <div className="ilp-buttons">
-          <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-uniprot-open" onClick={() => fileRef.current?.click()}>
-            {p.source ? 'Open another file…' : 'Open a UniProt file…'}
-          </button>
-        </div>
-        <OnlineFetch
-          source="uniprot"
-          label="accession"
-          placeholder="UniProt accession"
-          action="Get from UniProt"
-          testId="topology-uniprot-online"
-          run={async (typed, get) => {
-            const got = await get(uniProtRequest(typed));
-            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
-          }}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept={UNIPROT_FILE_ACCEPT}
-          style={{ display: 'none' }}
-          data-testid="topology-uniprot-input"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void openFile(f);
-          }}
-        />
-        {problem && (
-          <p className="ilp-note ilp-problem" role="alert" data-testid="topology-uniprot-problem">
-            {problem}
-          </p>
-        )}
-        {read?.notes.map((n) => (
-          <p key={n} className="ilp-note" data-testid="topology-uniprot-note">
-            {n}
-          </p>
-        ))}
-        {read && read.sites.length > 0 && (
-          <div data-testid="topology-uniprot-sites">
-            <p className="ilp-note">Sites and variants named in the file. Mark puts one on the diagram.</p>
-            {read.sites.slice(0, 40).map((f) => (
-              <div key={`${f.key}-${f.first}-${f.note}`} className="ilp-topology-site">
-                <span title={f.note}>{siteLabel(f)}</span>
-                <button
-                  type="button"
-                  className="sc-btn sc-btn-sm"
-                  data-testid={`topology-site-${f.first}`}
-                  onClick={() => {
-                    const made = addTopologyResidueMarker(p, f.first, { label: siteLabel(f) });
-                    if (made) set(made.params, `Marker at residue ${f.first}`);
-                  }}
-                >
-                  Mark
-                </button>
-              </div>
-            ))}
-            {read.sites.length > 40 && <p className="ilp-note">And {read.sites.length - 40} more: use At residue under Markers.</p>}
-          </div>
-        )}
-      </Section>
     </>
   );
 }

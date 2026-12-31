@@ -169,6 +169,9 @@ interface PiecesOf {
 }
 type OpenDialog = { mode: 'add' } | { mode: 'edit'; partId: string } | { mode: 'conformation'; partId: string };
 
+/** Where the choice for the rulers of the drawing page is kept on this computer. */
+const RULERS_KEY = 'panelwise.drawing.rulers';
+
 /** What the mouse is doing between going down and being let go. */
 type Drag =
   | { kind: 'move'; ids: string[]; hit: string; wasChosen: boolean }
@@ -252,6 +255,23 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const [selection, setSelection] = useState<string[]>([]);
   const [zoom, setZoom] = useState(1);
   const [snapOn, setSnapOn] = useState(true);
+  // rulers along the four sides of the page; the choice is remembered on this computer
+  const [rulersOn, setRulersOn] = useState(() => {
+    try {
+      return globalThis.localStorage?.getItem(RULERS_KEY) !== 'off';
+    } catch {
+      return true;
+    }
+  });
+  const switchRulers = () =>
+    setRulersOn((on) => {
+      try {
+        globalThis.localStorage?.setItem(RULERS_KEY, on ? 'off' : 'on');
+      } catch {
+        // not remembered then
+      }
+      return !on;
+    });
   /** The project as a change in progress would leave it: shown, not stored. */
   const [preview, setPreview] = useState<SigCurveWorkspace | null>(null);
   const [extras, setExtras] = useState<SheetExtras>({});
@@ -1135,6 +1155,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         >
           Snap
         </button>
+        <button type="button" className={`sc-btn sc-btn-sm${rulersOn ? ' sc-btn-active' : ''}`} data-testid="drawing-rulers" aria-pressed={rulersOn} title="Rulers in millimeters along the four sides of the page" onClick={switchRulers}>
+          Rulers
+        </button>
         <span className="ilp-group" role="group" aria-label="Zoom">
           <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-zoom-fit" title="The whole page" onClick={fit}>
             Fit
@@ -1242,6 +1265,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
                 extras={extras}
                 piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : topologyCorners ? { corners: topologyCorners, moving: false } : null}
                 linkKnob={topologyKnob}
+                rulers={rulersOn}
                 sheetRef={sheetRef}
                 onGrab={onGrab}
               />

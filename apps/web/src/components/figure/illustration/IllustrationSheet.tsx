@@ -57,8 +57,72 @@ export interface IllustrationSheetProps {
   piece?: SheetPiece | null;
   /** The handle of the chosen loop or tail of a topology diagram, on the page: dragged up or down, the loop gets longer or shorter. */
   linkKnob?: Point2 | null;
+  /** Rulers in millimeters along all four sides of the page. */
+  rulers?: boolean;
   sheetRef: Ref<HTMLDivElement>;
   onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
+}
+
+/** The width of a ruler on the screen, px, and how far it stands off the page. */
+const RULER_PX = 15;
+/** How far apart the marks and the numbers of a ruler are, mm, for a zoom: a mark at every millimeter where there is room for it. */
+export function rulerSteps(pxPerMm: number): { mark: number; number: number } {
+  const mark = pxPerMm >= 2.2 ? 1 : pxPerMm >= 0.9 ? 5 : 10;
+  const number = pxPerMm >= 1.6 ? 10 : pxPerMm >= 0.8 ? 20 : pxPerMm >= 0.35 ? 50 : 100;
+  return { mark, number };
+}
+/** Rulers along the four sides of the page: millimeters from its left and its top edge. They are only looked at: a click goes through them. */
+function SheetRulers({ widthMm, heightMm, pxPerMm }: { widthMm: number; heightMm: number; pxPerMm: number }) {
+  const { mark, number } = rulerSteps(pxPerMm);
+  const marks = (most: number): number[] => Array.from({ length: Math.floor(most / mark + 1e-6) + 1 }, (_, i) => i * mark);
+  const long = (mm: number): number => (mm % 10 === 0 ? 8 : mm % 5 === 0 ? 5.5 : 3.5);
+  const [w, h] = [widthMm * pxPerMm, heightMm * pxPerMm];
+  const across = (side: 'top' | 'bottom') => (
+    <svg className={`ilp-ruler ilp-ruler-${side}`} data-testid={`drawing-ruler-${side}`} width={Math.max(1, w)} height={RULER_PX} aria-hidden="true">
+      {marks(widthMm).map((mm) => {
+        const x = mm * pxPerMm;
+        // the marks stand on the side of the ruler that faces the page
+        const [y1, y2] = side === 'top' ? [RULER_PX - long(mm), RULER_PX] : [0, long(mm)];
+        return (
+          <g key={mm}>
+            <line x1={x} y1={y1} x2={x} y2={y2} />
+            {mm % number === 0 && (
+              <text x={x + 2} y={side === 'top' ? 7 : RULER_PX - 0.5}>
+                {mm}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+  const down = (side: 'left' | 'right') => (
+    <svg className={`ilp-ruler ilp-ruler-${side}`} data-testid={`drawing-ruler-${side}`} width={RULER_PX} height={Math.max(1, h)} aria-hidden="true">
+      {marks(heightMm).map((mm) => {
+        const y = mm * pxPerMm;
+        const [x1, x2] = side === 'left' ? [RULER_PX - long(mm), RULER_PX] : [0, long(mm)];
+        const tx = side === 'left' ? 7 : RULER_PX - 1;
+        return (
+          <g key={mm}>
+            <line x1={x1} y1={y} x2={x2} y2={y} />
+            {mm % number === 0 && mm > 0 && (
+              <text x={tx} y={y - 2} transform={`rotate(-90 ${tx} ${y - 2})`}>
+                {mm}
+              </text>
+            )}
+          </g>
+        );
+      })}
+    </svg>
+  );
+  return (
+    <>
+      {across('top')}
+      {across('bottom')}
+      {down('left')}
+      {down('right')}
+    </>
+  );
 }
 
 const SVG = { xmlDeclaration: false, pretty: false } as const;
@@ -83,7 +147,7 @@ function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heigh
   return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
 }
 
-export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, sheetRef, onGrab }: IllustrationSheetProps) {
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, rulers = false, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
     () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
@@ -111,6 +175,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
 
   return (
     <div className="ilp-sheet" ref={sheetRef} data-testid="drawing-sheet" style={{ width, height, background: paper }}>
+      {rulers && <SheetRulers widthMm={illustration.widthMm} heightMm={illustration.heightMm} pxPerMm={pxPerMm} />}
       {layers.map((layer) => {
         if (layer.kind === 'drawn') return <DrawnLayer key={layer.key} widthMm={doc.widthMm} heightMm={doc.heightMm} font={doc.defaultFontFamily} nodes={layer.nodes} />;
         const n = layer.node;

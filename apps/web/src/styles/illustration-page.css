@@ -1324,3 +1324,39 @@
   font-size: 11.5px;
   line-height: 1.35;
 }
+
+/* Rulers along the four sides of the page, in millimeters. They stand a little off the page, and a click goes through them. */
+.ilp-ruler {
+  position: absolute;
+  overflow: visible;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--panel) 88%, transparent);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--ink) 9%, transparent);
+  border-radius: 2px;
+}
+.ilp-ruler line {
+  stroke: color-mix(in srgb, var(--ink) 45%, transparent);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.ilp-ruler text {
+  font-size: 8px;
+  fill: var(--mute);
+  font-variant-numeric: tabular-nums;
+}
+.ilp-ruler-top {
+  left: 0;
+  top: -21px;
+}
+.ilp-ruler-bottom {
+  left: 0;
+  bottom: -21px;
+}
+.ilp-ruler-left {
+  top: 0;
+  left: -21px;
+}
+.ilp-ruler-right {
+  top: 0;
+  right: -21px;
+}

@@ -85,6 +85,18 @@ describe('the topology section of the side panel', () => {
   });
 
 
+  it('begins with the entry of the protein at UniProt; setting it up by hand and the ready examples come after', () => {
+    const html = drawn(topologyFromNumbers({ repeats: 1, helices: 6 }));
+    const at = (testId: string): number => html.indexOf(`data-testid="${testId}"`);
+    expect(at('drawing-topology-uniprot')).toBeGreaterThan(-1);
+    expect(at('drawing-topology-uniprot')).toBeLessThan(at('drawing-kind-topology'));
+    expect(at('topology-uniprot-open')).toBeLessThan(at('topology-repeats'));
+    // the ready examples are the last thing of setting up by hand, not the first thing of the panel
+    expect(at('topology-start')).toBeGreaterThan(at('topology-membrane'));
+    expect(at('topology-start')).toBeLessThan(at('drawing-topology-pieces'));
+    expect(html).toContain('Start with your protein');
+  });
+
   it('offers the number of variants in the key only while the key is drawn', () => {
     const params = addTopologyVariants(addVariantClass(topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt').params).params, 'V57E, V57G', 'v1').params;
     const withKey = drawn(params);

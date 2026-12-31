@@ -138,7 +138,63 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
 
   return (
     <>
-      <Section title="Domain map" testId="drawing-kind-domains">
+      <Section title="From UniProt" testId="drawing-domains-uniprot">
+        {p.source ? (
+          <p className="ilp-note" data-testid="domain-source">
+            {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Changed by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : ''}
+          </p>
+        ) : (
+          <p className="ilp-note">Start with your protein: get its entry by its accession below, or open it as a file. (Download the entry of the protein from UniProt as Text or JSON.) Its length and its domains are read from it. Panelwise goes online only when you ask it to.</p>
+        )}
+        <div className="ilp-buttons ilp-buttons-1">
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="domain-uniprot-open" onClick={() => fileRef.current?.click()}>
+            {p.source ? 'Open another file…' : 'Open a UniProt file…'}
+          </button>
+        </div>
+        <OnlineFetch
+          source="uniprot"
+          label="accession"
+          placeholder="UniProt accession"
+          action="Get from UniProt"
+          testId="domain-uniprot-online"
+          run={async (typed, get) => {
+            const got = await get(uniProtRequest(typed));
+            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
+          }}
+        />
+        <input
+          ref={fileRef}
+          type="file"
+          accept={UNIPROT_FILE_ACCEPT}
+          style={{ display: 'none' }}
+          data-testid="domain-uniprot-input"
+          onChange={(e) => {
+            const f = e.target.files?.[0];
+            e.target.value = '';
+            if (f) void openFile(f);
+          }}
+        />
+        {read?.notes.map((n) => (
+          <p key={n} className="ilp-note" data-testid="domain-uniprot-note">
+            {n}
+          </p>
+        ))}
+        {read && read.sites.length > 0 && (
+          <div data-testid="domain-uniprot-sites">
+            <p className="ilp-note">Sites and variants named in the file. Mark puts one on the map.</p>
+            {read.sites.slice(0, 40).map((f) => (
+              <div key={`${f.key}-${f.first}-${f.note}`} className="ilp-topology-site">
+                <span title={f.note}>{siteLabel(f)}</span>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid={`domain-site-${f.first}`} onClick={() => store(addDomainMarker(p, f.first, { label: siteLabel(f) }).params, `Mark at residue ${f.first}`)}>
+                  Mark
+                </button>
+              </div>
+            ))}
+            {read.sites.length > 40 && <p className="ilp-note">And {read.sites.length - 40} more: use At residue under Marks.</p>}
+          </div>
+        )}
+      </Section>
+      <Section title="Set up by hand" testId="drawing-kind-domains">
         <Row label="Residues" title="The numbers of the first and the last residue of the chain">
           <span className="ilp-pair">
             <NumField value={p.first} decimals={0} tidy ariaLabel="Number of the first residue" testId="domain-first" onCommit={(v) => store(changeDomainMapEnds(p, v, Math.max(v, p.last)), 'First residue')} />
@@ -343,62 +399,6 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
         )}
       </Section>
 
-      <Section title="From a UniProt file" testId="drawing-domains-uniprot">
-        {p.source ? (
-          <p className="ilp-note" data-testid="domain-source">
-            {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Changed by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : ''}
-          </p>
-        ) : (
-          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON and open it here, or get it by its accession below. Its length and its domains are read from it. Panelwise goes online only when you ask it to.</p>
-        )}
-        <div className="ilp-buttons ilp-buttons-1">
-          <button type="button" className="sc-btn sc-btn-sm" data-testid="domain-uniprot-open" onClick={() => fileRef.current?.click()}>
-            {p.source ? 'Open another file…' : 'Open a UniProt file…'}
-          </button>
-        </div>
-        <OnlineFetch
-          source="uniprot"
-          label="accession"
-          placeholder="UniProt accession"
-          action="Get from UniProt"
-          testId="domain-uniprot-online"
-          run={async (typed, get) => {
-            const got = await get(uniProtRequest(typed));
-            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
-          }}
-        />
-        <input
-          ref={fileRef}
-          type="file"
-          accept={UNIPROT_FILE_ACCEPT}
-          style={{ display: 'none' }}
-          data-testid="domain-uniprot-input"
-          onChange={(e) => {
-            const f = e.target.files?.[0];
-            e.target.value = '';
-            if (f) void openFile(f);
-          }}
-        />
-        {read?.notes.map((n) => (
-          <p key={n} className="ilp-note" data-testid="domain-uniprot-note">
-            {n}
-          </p>
-        ))}
-        {read && read.sites.length > 0 && (
-          <div data-testid="domain-uniprot-sites">
-            <p className="ilp-note">Sites and variants named in the file. Mark puts one on the map.</p>
-            {read.sites.slice(0, 40).map((f) => (
-              <div key={`${f.key}-${f.first}-${f.note}`} className="ilp-topology-site">
-                <span title={f.note}>{siteLabel(f)}</span>
-                <button type="button" className="sc-btn sc-btn-sm" data-testid={`domain-site-${f.first}`} onClick={() => store(addDomainMarker(p, f.first, { label: siteLabel(f) }).params, `Mark at residue ${f.first}`)}>
-                  Mark
-                </button>
-              </div>
-            ))}
-            {read.sites.length > 40 && <p className="ilp-note">And {read.sites.length - 40} more: use At residue under Marks.</p>}
-          </div>
-        )}
-      </Section>
 
       {chains.length > 0 && (
         <Section title="From a molecule on this page" testId="drawing-domains-molecule">

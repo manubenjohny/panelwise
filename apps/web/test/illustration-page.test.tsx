@@ -101,6 +101,7 @@ import {
   zoomStep,
   type Point2,
 } from '../src/store/illustrationPage';
+import { rulerSteps } from '../src/components/figure/illustration/IllustrationSheet';
 import { illustrationPanelSize } from '../src/store/moleculePanel';
 import { ProjectUiProvider } from '../src/store/projectUi';
 import { StudioProvider, useStudio, type StudioContextValue } from '../src/store/workspaceStore';
@@ -1705,6 +1706,11 @@ describe('the drawing page: a domain map', () => {
     page.click(70, 100);
     await page.until(() => page.find('domain-uniprot-open'), 'the Domain map section');
     expect(page.text('drawing-domains-uniprot')).toContain('Panelwise goes online only when you ask it to.');
+    // the entry of the protein comes first in the panel, setting the map up by hand after it
+    const order = page.container.all().map((n) => n.getAttribute('data-testid'));
+    expect(order.indexOf('drawing-domains-uniprot')).toBeGreaterThan(-1);
+    expect(order.indexOf('drawing-domains-uniprot')).toBeLessThan(order.indexOf('drawing-kind-domains'));
+    expect(page.text('drawing-domains-uniprot')).toContain('Start with your protein');
     page.fire('domain-uniprot-input', 'onChange', { target: { files: [new File([ENTRY], 'made-up.txt')], value: '' } });
     await page.until(() => map(page).params.source?.accession === 'X0MADE9' && page.find('domain-site-505'), 'the entry read');
     expect(map(page).params).toMatchObject({ first: 1, last: 820, widthMm: 70, domains: [{ name: 'Ig-like', from: 40, to: 130 }, { name: 'Protein kinase', from: 420, to: 700 }] });
@@ -2914,5 +2920,53 @@ describe('drawing page: a diagram is made to fit the page, and the page stays', 
     const box = partPageBox(page.part('part-1'));
     expect(box.x0).toBeGreaterThanOrEqual(0.9);
     expect(box.x1).toBeLessThanOrEqual(49.1);
+  });
+});
+
+describe('drawing page: rulers along the page', () => {
+  it('has a ruler in millimeters on each of the four sides, which can be switched off', async () => {
+    const page = await open(project());
+    await page.until(() => page.findAll('drawing-ruler-').length === 4, 'the four rulers');
+    expect(page.findAll('drawing-ruler-').map((n) => n.getAttribute('data-testid')!.slice('drawing-ruler-'.length)).sort()).toEqual(['bottom', 'left', 'right', 'top']);
+    expect(page.pressed('drawing-rulers')).toBe('true');
+    // as long as the page: 80 mm across and 60 mm down, at 96 pixels to the inch
+    const top = page.find('drawing-ruler-top')!;
+    expect(Number(top.getAttribute('width'))).toBeCloseTo(80 * MM_TO_PX, 3);
+    expect(Number(page.find('drawing-ruler-bottom')!.getAttribute('width'))).toBeCloseTo(80 * MM_TO_PX, 3);
+    expect(Number(page.find('drawing-ruler-left')!.getAttribute('height'))).toBeCloseTo(60 * MM_TO_PX, 3);
+    expect(Number(page.find('drawing-ruler-right')!.getAttribute('height'))).toBeCloseTo(60 * MM_TO_PX, 3);
+    // a mark at every millimeter, each where that millimeter of the page is, and a number at every ten
+    const marks = top.all().filter((n) => n.nodeName.toLowerCase() === 'line');
+    expect(marks).toHaveLength(81);
+    expect(Number(marks[10].getAttribute('x1'))).toBeCloseTo(10 * MM_TO_PX, 3);
+    expect(top.all().filter((n) => n.nodeName.toLowerCase() === 'text').map((n) => n.textContent)).toEqual(['0', '10', '20', '30', '40', '50', '60', '70', '80']);
+    const down = page.find('drawing-ruler-left')!.all().filter((n) => n.nodeName.toLowerCase() === 'line');
+    expect(down).toHaveLength(61);
+    expect(Number(down[25].getAttribute('y1'))).toBeCloseTo(25 * MM_TO_PX, 3);
+    // the rulers are not parts of the drawing, and the sheet is as large as before
+    expect(page.ill().parts).toHaveLength(0);
+    expect((page.find('drawing-sheet')!.style as { width?: string }).width).toBe(`${80 * MM_TO_PX}px`);
+
+    page.fire('drawing-rulers', 'onClick');
+    await page.until(() => page.findAll('drawing-ruler-').length === 0, 'no rulers');
+    expect(page.pressed('drawing-rulers')).toBe('false');
+    page.fire('drawing-rulers', 'onClick');
+    await page.until(() => page.findAll('drawing-ruler-').length === 4, 'the rulers again');
+    expect(page.commits).toEqual([]);
+  });
+
+  it('follows the size of the page', async () => {
+    const page = await open(project({ widthMm: 50, heightMm: 40 }));
+    await page.until(() => page.findAll('drawing-ruler-').length === 4, 'the four rulers');
+    expect(Number(page.find('drawing-ruler-top')!.getAttribute('width'))).toBeCloseTo(50 * MM_TO_PX, 3);
+    expect(page.find('drawing-ruler-right')!.all().filter((n) => n.nodeName.toLowerCase() === 'line')).toHaveLength(41);
+  });
+
+  it('thins the marks and the numbers out as the page is shown smaller', () => {
+    expect(rulerSteps(MM_TO_PX)).toEqual({ mark: 1, number: 10 });
+    expect(rulerSteps(2)).toEqual({ mark: 5, number: 10 });
+    expect(rulerSteps(1)).toEqual({ mark: 5, number: 20 });
+    expect(rulerSteps(0.5)).toEqual({ mark: 10, number: 50 });
+    expect(rulerSteps(0.2)).toEqual({ mark: 10, number: 100 });
   });
 });
