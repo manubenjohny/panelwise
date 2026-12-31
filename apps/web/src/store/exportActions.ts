@@ -1,6 +1,7 @@
 import { exportReady } from './exportReady';
 import { buildLayoutScene, buildPlotScene, buildTracePlotScene, plotResults, type LayoutSpec, type PlotSpec, type SceneDocument } from '@sigcurve/stat-core';
 import { buildCytometryPlotScene } from '@sigcurve/stat-core';
+import { copySceneWithNotice, type CopyForm } from './copyPicture';
 import { downloadSceneExport, downloadWorkspaceExport, sceneExportLabel, type SceneExportFormat } from './importers';
 import { lowResolutionWarning } from './pictureResolution';
 import { useProjectUi } from './projectUi';
@@ -28,6 +29,28 @@ export function useExportActions() {
     }
   };
 
+  /** A graph as it leaves the app (never with a color-vision preview), or the reason it cannot be drawn. */
+  const sceneOfGraph = (plot: PlotSpec, to: 'export' | 'copy'): SceneDocument | string => {
+    if (plot.kind === 'trace') {
+      const traceSet = s.workspace.traceSets?.find((t) => t.id === plot.sourceId);
+      return traceSet ? buildTracePlotScene({ set: traceSet, spec: { ...plot, cvdSimulation: 'none' } }) : `This graph has no recording to ${to}`;
+    }
+    if (plot.kind === 'cytometry') {
+      const cytoSet = s.workspace.cytometrySets?.find((c) => c.id === plot.sourceId);
+      return cytoSet ? buildCytometryPlotScene({ set: cytoSet, spec: { ...plot, cvdSimulation: 'none' } }) : `This graph has no flow cytometry events to ${to}`;
+    }
+    const table = s.resolvedTables[plot.sourceId] ?? s.workspace.tables.find((t) => t.id === plot.sourceId);
+    if (!table) return `This graph has no data to ${to}`;
+    return buildPlotScene({ ...plot, cvdSimulation: 'none' }, table, plotResults(plot, s.workspace.analyses, s.snapshot.results));
+  };
+  /** A figure as it leaves the app. */
+  const sceneOfFigure = (layout: LayoutSpec): SceneDocument =>
+    buildLayoutScene(layout, {
+      ...s.workspace,
+      plots: s.workspace.plots.map((p) => ({ ...p, cvdSimulation: 'none' as const })),
+      computedSnapshot: s.snapshot,
+    });
+
   const exportGraph = (format: FigureFormat) => {
     if (!exportReady(s)) return;
     const plot = graph ?? s.workspace.plots[0];
@@ -35,34 +58,35 @@ export function useExportActions() {
       s.notify('Create a graph to export it');
       return;
     }
-    if (plot.kind === 'trace') {
-      const traceSet = s.workspace.traceSets?.find((t) => t.id === plot.sourceId);
-      if (!traceSet) {
-        s.notify('This graph has no recording to export');
-        return;
-      }
-      if (!saveGraph(buildTracePlotScene({ set: traceSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format)) return;
-      s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
+    const scene = sceneOfGraph(plot, 'export');
+    if (typeof scene === 'string') {
+      s.notify(scene);
       return;
     }
-    if (plot.kind === 'cytometry') {
-      const cytoSet = s.workspace.cytometrySets?.find((c) => c.id === plot.sourceId);
-      if (!cytoSet) {
-        s.notify('This graph has no flow cytometry events to export');
-        return;
-      }
-      if (!saveGraph(buildCytometryPlotScene({ set: cytoSet, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format)) return;
-      s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
-      return;
-    }
-    const table = s.resolvedTables[plot.sourceId] ?? s.workspace.tables.find((t) => t.id === plot.sourceId);
-    if (!table) {
-      s.notify('This graph has no data to export');
-      return;
-    }
-    const linked = plotResults(plot, s.workspace.analyses, s.snapshot.results);
-    if (!saveGraph(buildPlotScene({ ...plot, cvdSimulation: 'none' }, table, linked), plot.name, format)) return;
+    if (!saveGraph(scene, plot.name, format)) return;
     s.notify(`Exported graph "${plot.name}" as ${sceneExportLabel(format)}`);
+  };
+
+  /** Puts the graph in front on the clipboard: as a picture, or as an SVG drawing. */
+  const copyGraph = (form: CopyForm) => {
+    if (!exportReady(s)) return;
+    const plot = graph;
+    if (!plot) {
+      s.notify('Open a graph to copy it');
+      return;
+    }
+    void copySceneWithNotice(s.notify, 'graph', plot.name, () => sceneOfGraph(plot, 'copy'), form);
+  };
+
+  /** Puts the figure in front on the clipboard: as a picture, or as an SVG drawing. */
+  const copyFigure = (form: CopyForm) => {
+    if (!exportReady(s)) return;
+    const layout = figure;
+    if (!layout) {
+      s.notify('Open a figure to copy it');
+      return;
+    }
+    void copySceneWithNotice(s.notify, 'figure', layout.name, () => sceneOfFigure(layout), form);
   };
 
   const exportFigure = (format: FigureFormat) => {
@@ -72,11 +96,7 @@ export function useExportActions() {
       s.notify('Create a figure to export it');
       return;
     }
-    const scene = buildLayoutScene(layout, {
-      ...s.workspace,
-      plots: s.workspace.plots.map((p) => ({ ...p, cvdSimulation: 'none' as const })),
-      computedSnapshot: s.snapshot,
-    });
+    const scene = sceneOfFigure(layout);
     try {
       downloadSceneExport(scene, layout.name, format);
     } catch (err) {
@@ -117,5 +137,7 @@ export function useExportActions() {
     exportGraph,
     exportFigure,
     exportTables,
+    copyGraph,
+    copyFigure,
   };
 }

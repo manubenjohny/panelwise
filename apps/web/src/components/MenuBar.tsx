@@ -288,6 +288,18 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           : []),
         { label: `Delete ${sheetLabel}`, disabled: !hasSheet, onSelect: deleteSheet },
         { separator: true },
+        // onto the clipboard, to paste into a slide, a document or a message
+        { label: 'Copy Graph', disabled: !ex.graph, onSelect: () => ex.copyGraph('picture'), testId: 'menu-edit-copy-graph' },
+        { label: 'Copy Figure', disabled: !ex.figure, onSelect: () => ex.copyFigure('picture'), testId: 'menu-edit-copy-figure' },
+        {
+          label: 'Copy as SVG Drawing',
+          disabled: !ex.graph && !ex.figure,
+          submenu: [
+            { label: 'Graph', disabled: !ex.graph, onSelect: () => ex.copyGraph('drawing'), testId: 'menu-edit-copy-graph-svg' },
+            { label: 'Figure', disabled: !ex.figure, onSelect: () => ex.copyFigure('drawing'), testId: 'menu-edit-copy-figure-svg' },
+          ],
+        },
+        { separator: true },
         { label: 'Copy Graph Style', disabled: !s.activePlot, onSelect: () => s.copyPlotStyle() },
         {
           label: 'Paste Graph Style',

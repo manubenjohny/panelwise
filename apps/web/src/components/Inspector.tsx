@@ -36,6 +36,7 @@ import {
   SCIENTIFIC_PALETTES,
 } from '@sigcurve/stat-data';
 import { downloadSceneExport, downloadWorkspaceExport, sceneExportLabel, type SceneExportFormat } from '../store/importers';
+import { copySceneWithNotice, type CopyForm } from '../store/copyPicture';
 import { PictureExport } from './PictureExport';
 import { lowResolutionWarning } from '../store/pictureResolution';
 import { findFitModel, openNonlinearFitDialog, toSchemaEquationId } from '../store/fitModels';
@@ -894,6 +895,12 @@ function PlotInspector({
         ? { ...plot, cvdSimulation: 'none' }
         : plot;
     return buildPlotScene(exportSpec, sourceTable, results);
+  };
+
+  /** Put the graph on the clipboard: as a picture, or as an SVG drawing. */
+  const handleCopy = (form: CopyForm) => {
+    if (!exportReady(s)) return;
+    void copySceneWithNotice(s.notify, 'graph', plot.name, () => buildCurrentScene() ?? 'This graph has no data to copy', form);
   };
 
   const handleExport = (fmt: SceneExportFormat) => {
@@ -2755,6 +2762,14 @@ function PlotInspector({
                 </button>
               </div>
               <PictureExport widthMm={plot.widthMm} heightMm={plot.heightMm} onExport={handleExport} testId="graph-picture-export" />
+              <div className="sc-rep-grid">
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="graph-copy-picture" title="Put the graph on the clipboard as a picture (300 dpi), to paste into a slide, a document or a message" onClick={() => handleCopy('picture')}>
+                  Copy Picture
+                </button>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="graph-copy-drawing" title="Put the graph on the clipboard as an SVG drawing. In PowerPoint: paste, then Convert to Shape to change its parts" onClick={() => handleCopy('drawing')}>
+                  Copy SVG
+                </button>
+              </div>
             </div>
 
             <div
@@ -2795,16 +2810,23 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
       ? layout.panels.find((p) => p.id === s.selectedElement?.id)
       : layout.panels[0];
 
-  const exportLayout = (fmt: SceneExportFormat) => {
-    if (!exportReady(s)) return;
-    const cleanPlots = s.workspace.plots.map((p) =>
-      p.cvdSimulation && p.cvdSimulation !== 'none' ? { ...p, cvdSimulation: 'none' as const } : p,
-    );
-    const doc = buildLayoutScene(layout, {
+  /** The figure as it leaves the app: never with a color-vision preview. */
+  const layoutSceneToExport = () =>
+    buildLayoutScene(layout, {
       ...s.workspace,
-      plots: cleanPlots,
+      plots: s.workspace.plots.map((p) => (p.cvdSimulation && p.cvdSimulation !== 'none' ? { ...p, cvdSimulation: 'none' as const } : p)),
       computedSnapshot: s.snapshot,
     });
+
+  /** Put the figure on the clipboard: as a picture, or as an SVG drawing. */
+  const copyLayout = (form: CopyForm) => {
+    if (!exportReady(s)) return;
+    void copySceneWithNotice(s.notify, 'figure', layout.name, layoutSceneToExport, form);
+  };
+
+  const exportLayout = (fmt: SceneExportFormat) => {
+    if (!exportReady(s)) return;
+    const doc = layoutSceneToExport();
     try {
       downloadSceneExport(doc, layout.name, fmt);
     } catch (err) {
@@ -2980,6 +3002,14 @@ function LayoutInspector({ layout }: { layout: LayoutSpec }) {
           </button>
         </div>
         <PictureExport widthMm={layout.widthMm} heightMm={layout.heightMm} onExport={exportLayout} testId="figure-picture-export" />
+        <div className="sc-rep-grid">
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="figure-copy-picture" title="Put the figure on the clipboard as a picture (300 dpi), to paste into a slide, a document or a message" onClick={() => copyLayout('picture')}>
+            Copy Picture
+          </button>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="figure-copy-drawing" title="Put the figure on the clipboard as an SVG drawing. In PowerPoint: paste, then Convert to Shape to change its parts" onClick={() => copyLayout('drawing')}>
+            Copy SVG
+          </button>
+        </div>
       </CollapsibleSection>
     </div>
   );

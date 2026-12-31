@@ -113,6 +113,7 @@ import {
   type SnapTarget,
 } from '../store/geometry';
 import { downloadSceneExport, triggerFileDownload, sceneExportLabel, type SceneExportFormat } from '../store/importers';
+import { copySceneWithNotice, type CopyForm } from '../store/copyPicture';
 import { openPictureExport } from './PictureExport';
 import { lowResolutionPanels, lowResolutionWarning } from '../store/pictureResolution';
 import { applyPlotStylePatch, extractPlotStyle, useStudio } from '../store/workspaceStore';
@@ -553,6 +554,13 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     }
     const low = lowResolutionWarning(layout, scene);
     s.notify(`Exported figure as ${sceneExportLabel(format)}${low ? `. ${low}` : ''}`);
+  };
+
+  /** Put the figure on the clipboard: as a picture, or as an SVG drawing. */
+  const copyFigureAs = (form: CopyForm) => {
+    if (!exportReady(s)) return;
+    setExportMenuOpen(false);
+    void copySceneWithNotice(s.notify, 'figure', layout.name, buildExportLayoutScene, form);
   };
 
   const svgMarkup = useMemo(
@@ -3317,6 +3325,33 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               data-testid="composer-export-menu"
               style={{ minWidth: 214 }}
             >
+              <div className="sc-popover-label">Copy Figure</div>
+              <button
+                type="button"
+                role="menuitem"
+                className="sc-popover-item"
+                data-testid="composer-copy-picture"
+                title="Put the figure on the clipboard as a picture, to paste into a slide, a document or a message"
+                onClick={() => copyFigureAs('picture')}
+              >
+                <span>Copy as Picture</span>
+                <span className="sc-mono" style={{ fontSize: 10.5, color: 'var(--mute)' }}>
+                  300 dpi
+                </span>
+              </button>
+              <button
+                type="button"
+                role="menuitem"
+                className="sc-popover-item"
+                data-testid="composer-copy-drawing"
+                title="Put the figure on the clipboard as an SVG drawing. In PowerPoint: paste, then Convert to Shape to change its parts"
+                onClick={() => copyFigureAs('drawing')}
+              >
+                <span>Copy as SVG Drawing</span>
+                <span className="sc-mono" style={{ fontSize: 10.5, color: 'var(--mute)' }}>
+                  Editable
+                </span>
+              </button>
               <div className="sc-popover-label">Export Figure</div>
               <button
                 type="button"
