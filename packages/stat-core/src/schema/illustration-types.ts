@@ -470,8 +470,92 @@ export interface MarkerPart extends PartBase {
   };
 }
 
+/** The loop after a piece of a topology diagram, or one of its two tails. */
+export interface TopologyLink {
+  /** How far it reaches from the membrane, mm. Absent: from `residues`, or the usual size for its place. */
+  sizeMm?: number;
+  /** Its length in residues, when known (from a UniProt entry). */
+  residues?: number;
+  name?: string;
+  /** `#rrggbb`. */
+  color?: string;
+}
+/** One piece of a topology diagram: a helix that crosses the membrane, or a pore loop that dips in and comes back. */
+export interface TopologyElement {
+  id: string;
+  kind: 'helix' | 'pore';
+  /** Absent: numbered within its repeat (S1, S2). '' shows none. */
+  name?: string;
+  /** `#rrggbb`. Absent: the color of the diagram, or of its repeat. */
+  color?: string;
+  /** Charges drawn down a helix. */
+  marks?: 'plus' | 'minus';
+  /** The repeat or subunit it belongs to, from 1. Absent: the diagram has one. */
+  repeat?: number;
+  /** First and last residue, when known. */
+  residues?: [number, number];
+  /** The loop to the next piece; after the last piece, the C tail. */
+  after?: TopologyLink;
+}
+/** A mark at a place along the chain of a topology diagram: a mutation, a site. */
+export interface TopologyMarker {
+  id: string;
+  /** The piece it sits on, or `n` for the N tail. */
+  at: string;
+  /** It sits on the loop after that piece, not on the piece. */
+  link?: boolean;
+  /** How far along, 0 to 1. */
+  share: number;
+  mark: 'dot' | 'ring' | 'star' | 'triangle';
+  /** `#rrggbb`. */
+  color: string;
+  label?: string;
+  residue?: number;
+}
+/** The entry a topology diagram was read from. The file itself is not kept. */
+export interface TopologySource {
+  database: 'UniProt';
+  accession: string;
+  entryName?: string;
+  protein?: string;
+  gene?: string;
+  organism?: string;
+  length?: number;
+  fileName: string;
+  /** The license line the file itself carries. */
+  license?: string;
+}
+export interface TopologyParams {
+  /** The side the chain begins on. */
+  start: 'inside' | 'outside';
+  /** From the N end to the C end. */
+  elements: TopologyElement[];
+  nTail?: TopologyLink;
+  helixWidthMm: number;
+  helixHeightMm: number;
+  /** Between two pieces of one repeat, and between two repeats, mm. */
+  gapMm: number;
+  repeatGapMm: number;
+  /** The outside is drawn below. Absent: above. */
+  outsideDown?: boolean;
+  /** Its own membrane. Absent: none is drawn (the diagram sits on a membrane part). */
+  membrane?: { thicknessMm: number; draw: 'lipids' | 'band' | 'line'; color?: string };
+  /** `#rrggbb` of helices and of loops that have none of their own. */
+  color?: string;
+  loopColor?: string;
+  /** Which names are written; all unless set to false. `prefix` is written before the number of a helix ("S"). */
+  names?: { prefix?: string; helices?: boolean; repeats?: boolean; ends?: boolean; sides?: boolean };
+  markers?: TopologyMarker[];
+  source?: TopologySource;
+}
+/** The topology diagram of a membrane protein. It needs no structure; see `illustration/topology.ts`. */
+export interface TopologyPart extends PartBase {
+  type: 'topology';
+  params: TopologyParams;
+}
+
 /** The parts that are drawn from their inputs each time. */
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart;
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

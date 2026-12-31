@@ -7,7 +7,8 @@
  * export shows the same picture.
  */
 
-import type { ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart } from '../schema/illustration-types.js';
+import type { ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
+import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter } from '../structure/draw-colors.js';
 import { round3 } from '../structure/draw-paths.js';
@@ -368,6 +369,96 @@ function polyline(points: readonly Readonly<Point>[]): PathCommand[] {
   return points.map(([x, y], i): PathCommand => ({ op: i ? 'L' : 'M', x: round3(x), y: round3(y) }));
 }
 
+/** Line of the chain of a topology diagram, points. */
+export const TOPOLOGY_LINE_PT = 1;
+/** Dark enough that a name on it is written in the color of the paper. */
+const isDark = (hex: string): boolean => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
+  return 0.299 * r! + 0.587 * g! + 0.114 * b! < 0.45;
+};
+function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const layout = layoutTopology(part.params);
+  const to = (p: Readonly<Point>): Point => partToPage(place, p);
+  const opacity = part.style?.opacity;
+  const weight = part.style?.strokeWidthPt ?? TOPOLOGY_LINE_PT;
+  const out: SceneNode[] = [];
+  if (layout.membrane) {
+    const m = layout.membrane;
+    const sheet: MembranePart = { ...part, type: 'membrane', params: { form: 'sheet', points: [[m.x0, 0], [m.x1, 0]], thicknessMm: m.thicknessMm, draw: m.draw, ...(m.color ? { color: m.color } : {}) }, ...(opacity !== undefined ? { style: { opacity } } : { style: {} }) };
+    out.push(...membraneBody(sheet, place, { ...ctx, covered: undefined }));
+  }
+  const curve = (c: TopologyCurve): PathCommand[] => {
+    const [a, b, d, e] = c.map((p) => to(p).map(round3)) as [Point, Point, Point, Point];
+    return [{ op: 'M', x: a[0], y: a[1] }, { op: 'C', x1: b[0], y1: b[1], x2: d[0], y2: d[1], x: e[0], y: e[1] }];
+  };
+  for (const l of layout.links) out.push(...pathNode(curve(l.curve), { stroke: l.color, weight }, opacity));
+  for (const p of layout.pores) out.push(...pathNode(curve(p.curve), { stroke: p.color, weight }, opacity));
+  for (const h of layout.helices) {
+    // a box with slightly rounded corners: never a tube with round caps
+    const { x0, y0, x1, y1 } = h.box;
+    const r = Math.min(0.55, (x1 - x0) / 4);
+    const k = r * 0.448;
+    const corner = (cx: number, cy: number, ex: number, ey: number, fromX: number, fromY: number): PathCommand => {
+      const [c1, c2, e] = [to([fromX + (cx - fromX) * (1 - k / r), fromY + (cy - fromY) * (1 - k / r)]), to([ex + (cx - ex) * (1 - k / r), ey + (cy - ey) * (1 - k / r)]), to([ex, ey])];
+      return { op: 'C', x1: round3(c1[0]), y1: round3(c1[1]), x2: round3(c2[0]), y2: round3(c2[1]), x: round3(e[0]), y: round3(e[1]) };
+    };
+    const line = (x: number, y: number, op: 'M' | 'L' = 'L'): PathCommand => {
+      const p = to([x, y]);
+      return { op, x: round3(p[0]), y: round3(p[1]) };
+    };
+    const box: PathCommand[] = [
+      line(x0 + r, y0, 'M'),
+      line(x1 - r, y0),
+      corner(x1, y0, x1, y0 + r, x1 - r, y0),
+      line(x1, y1 - r),
+      corner(x1, y1, x1 - r, y1, x1, y1 - r),
+      line(x0 + r, y1),
+      corner(x0, y1, x0, y1 - r, x0 + r, y1),
+      line(x0, y0 + r),
+      corner(x0, y0, x0 + r, y0, x0, y0 + r),
+      { op: 'Z' },
+    ];
+    out.push(...pathNode(box, { fill: ctx.look === 'line' ? ctx.paper : h.color, stroke: darker(h.color, 0.42), weight: SHAPE_LINE_PT }, opacity));
+    if (h.marks) {
+      const cx = (x0 + x1) / 2;
+      const s = Math.min(0.55, (x1 - x0) / 4);
+      const signs: PathCommand[] = [];
+      for (const f of [0.13, 0.3, 0.7, 0.87]) {
+        const y = y0 + (y1 - y0) * f;
+        signs.push(line(cx - s, y, 'M'), line(cx + s, y));
+        if (h.marks === 'plus') signs.push(line(cx, y - s, 'M'), line(cx, y + s));
+      }
+      out.push(...pathNode(signs, { stroke: ctx.look === 'line' || !isDark(h.color) ? darker(h.color, 0.62) : ctx.paper, weight: 0.75 }, opacity));
+    }
+  }
+  for (const m of layout.markers) {
+    const [x, y] = to(m.at);
+    out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: 1.7, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
+  }
+  const helixWidth = part.params.helixWidthMm;
+  for (const t of layout.texts) {
+    const [x, y] = to(t.at);
+    const helix = t.role === 'helix' ? layout.helices.find((h) => h.id === t.on) : undefined;
+    // a name wider than its helix is written along it
+    const along = helix !== undefined && t.text.length * 1.5 > helixWidth - 0.3;
+    const turn = (place.turnDeg ?? 0) + (along ? -90 : 0);
+    out.push({
+      kind: 'text',
+      x: round3(x),
+      y: round3(y),
+      text: t.text,
+      fontSizePt: LABEL_SIZE_PT,
+      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      fill: helix && ctx.look !== 'line' && isDark(helix.color) ? ctx.paper : ctx.ink,
+      textAnchor: t.anchor,
+      dominantBaseline: 'central',
+      ...(turn ? { rotateDeg: turn } : {}),
+      ...(t.role === 'side' ? { opacity: 0.6 * (opacity ?? 1) } : opacity !== undefined && opacity < 1 ? { opacity } : {}),
+    });
+  }
+  return out;
+}
+
 /** One part as scene nodes on the page of its illustration (mm), at `place`. */
 export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
   switch (part.type) {
@@ -381,6 +472,8 @@ export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext
       return { art: drawMarker(part, place, ctx), top: [] };
     case 'membrane':
       return { art: drawMembrane(part, place, ctx), top: [] };
+    case 'topology':
+      return { art: drawTopology(part, place, ctx), top: [] };
     case 'label':
       return { art: [], top: drawLabel(part, place, ctx) };
   }

@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart } from './illustration-types.js';
+import type { ArrowPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -252,6 +252,54 @@ const MarkerPartSchema = z.object({
   params: z.object({ mark: z.enum(['dot', 'ring', 'star', 'triangle']), sizeMm: Positive, color: Color }),
 }) satisfies z.ZodType<MarkerPart>;
 
+const TopologyLinkSchema = z.object({ sizeMm: Positive.optional(), residues: z.number().int().nonnegative().optional(), name: z.string().optional(), color: Color.optional() });
+const Mark = z.enum(['dot', 'ring', 'star', 'triangle']);
+const TopologyPartSchema = z.object({
+  type: z.literal('topology'),
+  ...base,
+  params: z.object({
+    start: z.enum(['inside', 'outside']),
+    elements: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          kind: z.enum(['helix', 'pore']),
+          name: z.string().optional(),
+          color: Color.optional(),
+          marks: z.enum(['plus', 'minus']).optional(),
+          repeat: z.number().int().positive().optional(),
+          residues: z.tuple([z.number().int(), z.number().int()]).optional(),
+          after: TopologyLinkSchema.optional(),
+        }),
+      )
+      .min(1),
+    nTail: TopologyLinkSchema.optional(),
+    helixWidthMm: Positive,
+    helixHeightMm: Positive,
+    gapMm: z.number().nonnegative(),
+    repeatGapMm: z.number().nonnegative(),
+    outsideDown: z.boolean().optional(),
+    membrane: z.object({ thicknessMm: Positive, draw: z.enum(['lipids', 'band', 'line']), color: Color.optional() }).optional(),
+    color: Color.optional(),
+    loopColor: Color.optional(),
+    names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional() }).optional(),
+    markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), residue: z.number().int().optional() })).optional(),
+    source: z
+      .object({
+        database: z.literal('UniProt'),
+        accession: z.string(),
+        entryName: z.string().optional(),
+        protein: z.string().optional(),
+        gene: z.string().optional(),
+        organism: z.string().optional(),
+        length: z.number().int().positive().optional(),
+        fileName: z.string(),
+        license: z.string().optional(),
+      })
+      .optional(),
+  }),
+}) satisfies z.ZodType<TopologyPart>;
+
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   id: Id,
@@ -259,7 +307,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema])),
+  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema])),
   look: z.enum(['flat', 'line', 'soft']).optional(),
   stateName: z.string().optional(),
   states: z

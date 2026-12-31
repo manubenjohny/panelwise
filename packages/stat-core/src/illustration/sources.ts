@@ -1,5 +1,6 @@
 /** What the parts of an illustration came from, in plain words: for the Source part, Check Project and the figure legend. */
 
+import type { TopologySource } from '../schema/illustration-types.js';
 import type { Illustration, MoleculePart, MoleculePartParams, StructureSource } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { shownParts, storedDrawing } from '../scene/stored-drawing.js';
@@ -210,12 +211,30 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 
 /** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
-  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker']];
+  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram']];
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
     // the ions of a cloud are counted one by one
     const n = shown.reduce((sum, s) => sum + (s.part.type !== type ? 0 : s.part.type === 'ion' ? Math.max(1, Math.floor(s.part.params.count ?? 1)) : 1), 0);
     return n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [];
   });
-  return counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '';
+  const read = topologySources(illustration, stateId).map((s) => `Topology of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''}): a schematic, lengths not to scale.`);
+  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read].filter(Boolean).join(' ');
+}
+
+/** The entries that the visible topology diagrams of a drawing were read from, each once. */
+export function topologySources(illustration: Illustration, stateId?: string): TopologySource[] {
+  const seen = new Set<string>();
+  return shownParts(illustration, stateId).flatMap((s) => {
+    const source = !s.hidden && s.part.type === 'topology' ? s.part.params.source : undefined;
+    if (!source || seen.has(source.accession + source.fileName)) return [];
+    seen.add(source.accession + source.fileName);
+    return [source];
+  });
+}
+/** The credit line of those entries for the figure legend, or ''. */
+export function topologyCredit(illustration: Illustration, stateId?: string): string {
+  return topologySources(illustration, stateId)
+    .map((s) => `Topology after UniProt ${s.accession}${s.entryName ? ` (${s.entryName})` : ''}.`)
+    .join(' ');
 }

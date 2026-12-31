@@ -10,6 +10,7 @@
  * A part that was changed by hand stays attached to its host at its new distance; what rides on it follows.
  */
 
+import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { round3 } from '../structure/draw-paths.js';
@@ -23,7 +24,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -37,7 +38,7 @@ const TOOL_NAMES: Record<PartTool, string> = {
   membrane: 'Membrane',
   cell: 'Cell',
   vesicle: 'Vesicle',
-  marker: 'Marker',
+  marker: 'Marker', topology: 'Topology',
 };
 
 /**
@@ -86,6 +87,8 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'membrane', name, place, params: { form: 'vesicle', widthMm: 12, heightMm: 12, thicknessMm: 3, draw: 'lipids' } };
     case 'marker':
       return { type: 'marker', name, place, params: { mark: 'dot', sizeMm: 1.6, color: '#d1495b' } };
+    case 'topology':
+      return { type: 'topology', name, place, params: topologyFromNumbers(TOPOLOGY_STARTS[0]!.numbers) };
   }
 }
 
@@ -207,6 +210,22 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
     }
     case 'marker':
       return { ...part.params, sizeMm: round3(part.params.sizeMm * both) };
+    case 'topology': {
+      // helices and gaps get wider, helices, loops and the membrane higher; names keep their size
+      const p = part.params;
+      const [w, h] = [Math.abs(sx), Math.abs(sy)];
+      const link = <T extends { sizeMm?: number }>(l: T): T => (l.sizeMm !== undefined ? { ...l, sizeMm: round3(l.sizeMm * h) } : l);
+      return {
+        ...p,
+        helixWidthMm: round3(p.helixWidthMm * w),
+        gapMm: round3(p.gapMm * w),
+        repeatGapMm: round3(p.repeatGapMm * w),
+        helixHeightMm: round3(p.helixHeightMm * h),
+        ...(p.membrane ? { membrane: { ...p.membrane, thicknessMm: round3(p.membrane.thicknessMm * h) } } : {}),
+        ...(p.nTail ? { nTail: link(p.nTail) } : {}),
+        elements: p.elements.map((e) => (e.after ? { ...e, after: link(e.after) } : e)),
+      };
+    }
     case 'membrane': {
       const p = part.params;
       return {

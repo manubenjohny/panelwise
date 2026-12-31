@@ -6,6 +6,7 @@
  * `partToPage` goes from there to the page of the illustration, `pageToPart` back.
  */
 
+import { layoutTopology } from './topology.js';
 import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPlace, PartPoint } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { PT_TO_MM, type PathCommand } from '../scene/types.js';
@@ -379,6 +380,8 @@ export function partBox(part: IllustrationPart): PartBox {
       return isCloud(part.params) ? around(...cloudArea(part.params)) : around(2 * part.params.radiusMm, 2 * part.params.radiusMm);
     case 'marker':
       return around(part.params.sizeMm, part.params.sizeMm);
+    case 'topology':
+      return layoutTopology(part.params).box;
     case 'membrane': {
       const line = membraneLine(part.params);
       const t = part.params.thicknessMm / 2;
