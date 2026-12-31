@@ -6,7 +6,7 @@
 import { useState, type ReactNode } from 'react';
 import { ONLINE_HOSTS, ONLINE_SITES, type OnlineRequest, type OnlineSource } from '@sigcurve/stat-core';
 import { isDesktopRuntime } from '../../../store/desktopBridge';
-import { fetchOnlineText, setBrowserOnline, useBrowserOnline, type OnlineFile } from '../../../store/onlineFetch';
+import { fetchOnlineText, setBrowserOnline, useBrowserOnline, WEB_PAGES_REFUSED, type OnlineFile } from '../../../store/onlineFetch';
 import { useOfflineSwitch } from '../../../store/workspaceStore';
 
 interface OnlineFetchProps {
@@ -36,10 +36,10 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run, s
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
 
-  if (source === 'bioart' && !desktop) {
+  if (!desktop && WEB_PAGES_REFUSED.includes(source)) {
     return (
       <p className="ilp-note" data-testid={`${testId}-desktop-only`}>
-        NIH BioArt Source does not let a web page fetch its files. In the desktop app this is one button; here, download the SVG from the site, then use Art from an SVG file.
+        {ONLINE_SITES[source]} does not let a web page fetch its files. In the desktop app this is one button; here, download the SVG from the site, then use Art from an SVG file.
       </p>
     );
   }

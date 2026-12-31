@@ -7,10 +7,10 @@
  *
  * In the desktop app the request is made by the app itself (the page inside it may not reach the internet),
  * behind the same switch as its other connections. In a browser the page fetches directly, which UniProt, the
- * Protein Data Bank and Bioicons permit and BioArt does not; a site that refuses a web page is named as such.
+ * Protein Data Bank and Bioicons permit and BioArt and SciDraw do not; a site that refuses a web page is named as such.
  */
 import { useSyncExternalStore } from 'react';
-import { ONLINE_HOSTS, ONLINE_SITES, allowedOnlineUrl, type OnlineRequest } from '@sigcurve/stat-core';
+import { ONLINE_HOSTS, ONLINE_SITES, allowedOnlineUrl, type OnlineRequest, type OnlineSource } from '@sigcurve/stat-core';
 import { invokeDesktop, isDesktopRuntime } from './desktopBridge';
 
 /** In a browser there is no desktop switch: internet access is on for the session once the user says so. */
@@ -35,6 +35,13 @@ export function useBrowserOnline(): boolean {
 
 /** No file of these kinds comes near this size; a larger answer is refused. */
 export const ONLINE_LIMIT_CHARS = 64 * 1024 * 1024;
+
+/**
+ * The sites that answer a program but not a web page (they send no permission for other sites' pages to read
+ * their files; for SciDraw seen in a live trial on 2026-12-31). The desktop app fetches from them; in a browser
+ * the file is downloaded by hand.
+ */
+export const WEB_PAGES_REFUSED: readonly OnlineSource[] = ['bioart', 'scidraw'];
 
 export interface OnlineFile {
   request: OnlineRequest;
@@ -73,15 +80,11 @@ export async function fetchOnlineText(request: OnlineRequest, online: boolean, t
     if (!answer.ok) throw new Error(refusal(request, answer.status));
     text = answer.text;
   } else {
-    if (source === 'bioart') throw new Error('NIH BioArt Source does not let a web page fetch its files. Use the desktop app, or download the SVG from the site and use Art from an SVG file');
+    if (WEB_PAGES_REFUSED.includes(source)) throw new Error(`${site} does not let a web page fetch its files. Use the desktop app, or download the SVG from the site and use Art from an SVG file`);
     let answer: Response;
     try {
       answer = await fetch(request.url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
     } catch {
-      // (A browser gives one error for "no connection" and for "this site does not answer web pages".)
-      if (source === 'scidraw' || source === 'bioicons') {
-        throw new Error(`${site} could not be reached from this page. Check the internet connection; if it is fine, the site does not let a web page fetch its files: use the desktop app, or download the file from the site and use Art from an SVG file`);
-      }
       throw new Error(`${site} could not be reached. Check the internet connection and try again`);
     }
     // an answer that came from another site after a redirect is not taken

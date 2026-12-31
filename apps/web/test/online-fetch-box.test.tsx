@@ -42,12 +42,17 @@ describe('the box that fetches a public file', () => {
     expect(html).not.toContain('data-testid="box-typed"');
   });
 
-  it('for SciDraw asks for the address of the drawing and says where it goes', () => {
-    expect(box('scidraw', 'address of the drawing', 'Get from SciDraw')).toContain('sends nothing but the address of the drawing you type, to scidraw.io.');
+  it('says in a browser that SciDraw can only be fetched by the desktop app, and there asks for the address of the drawing', () => {
     setBrowserOnline(true);
-    const html = box('scidraw', 'address of the drawing', 'Get from SciDraw');
-    expect(html).toContain('data-testid="box-typed"');
-    expect(html).toContain('Sends only the address of the drawing to scidraw.io (SciDraw).');
+    const web = box('scidraw', 'address of the drawing', 'Get from SciDraw');
+    expect(web).toContain('data-testid="box-desktop-only"');
+    expect(web).toContain('SciDraw does not let a web page fetch its files');
+    expect(web).not.toContain('data-testid="box-typed"');
+    // the desktop app, with internet access off as it is at every start
+    vi.stubGlobal('window', { __TAURI__: { core: { invoke: vi.fn() } } });
+    const desktop = box('scidraw', 'address of the drawing', 'Get from SciDraw');
+    expect(desktop).not.toContain('data-testid="box-desktop-only"');
+    expect(desktop).toContain('sends nothing but the address of the drawing you type, to scidraw.io.');
   });
 
   it('for Bioicons says that the search is done on this computer and only the pick is sent', () => {
