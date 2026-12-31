@@ -27,7 +27,9 @@ import {
   type TopologyParams,
   type TopologyPart,
   type UniProtFeature,
+  uniProtRequest,
 } from '@sigcurve/stat-core';
+import { OnlineFetch } from './OnlineFetch';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 
 export type TopologyChoice = Pick<TopologyHit, 'kind' | 'id' | 'share'>;
@@ -453,13 +455,24 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
             {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Pieces were added or taken away by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : 'The file carries no license line: see the terms of UniProt before publishing.'}
           </p>
         ) : (
-          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON, then open it here. The helices, the sides and the loop lengths are read from it. The program itself does not go online.</p>
+          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON and open it here, or get it by its accession below. The helices, the sides and the loop lengths are read from it. Panelwise goes online only when you ask it to.</p>
         )}
         <div className="ilp-buttons">
           <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-uniprot-open" onClick={() => fileRef.current?.click()}>
             {p.source ? 'Open another file…' : 'Open a UniProt file…'}
           </button>
         </div>
+        <OnlineFetch
+          source="uniprot"
+          label="accession"
+          placeholder="UniProt accession"
+          action="Get from UniProt"
+          testId="topology-uniprot-online"
+          run={async (typed, get) => {
+            const got = await get(uniProtRequest(typed));
+            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
+          }}
+        />
         <input
           ref={fileRef}
           type="file"

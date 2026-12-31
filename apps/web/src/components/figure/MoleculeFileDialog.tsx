@@ -40,7 +40,9 @@ import {
   type StructureSource,
   type StructureView,
   type Turn,
+  pdbRequest,
 } from '@sigcurve/stat-core';
+import { OnlineFetch } from './illustration/OnlineFetch';
 import { MOLECULE_FILE_ACCEPT } from '@sigcurve/stat-data';
 import {
   chainName,
@@ -690,11 +692,22 @@ export function MoleculeFileDialog({ editing: given, seed, addLabel = 'Add panel
                   ) : (
                     <>
                       <strong>Open a structure file of a protein or a complex</strong>
-                      <span>PDB or mmCIF (.pdb, .ent, .cif, .mmcif), also gzipped (.gz). The file is read on this computer; nothing is sent anywhere.</span>
+                      <span>PDB or mmCIF (.pdb, .ent, .cif, .mmcif), also gzipped (.gz). A file you open is read on this computer; nothing is sent anywhere.</span>
                       <button type="button" className="pw-btn pw-btn-primary" data-testid="molecule-open-file" onClick={() => fileRef.current?.click()}>
                         Open a file…
                       </button>
                       <span className="mfd-quiet">or drop it here</span>
+                      <OnlineFetch
+                        source="pdb"
+                        label="PDB ID"
+                        placeholder="PDB ID, four characters"
+                        action="Get from the PDB"
+                        testId="molecule-pdb-online"
+                        run={async (typed, get) => {
+                          const got = await get(pdbRequest(typed));
+                          await openFile(new File([got.text], got.request.fileName, { type: 'chemical/x-cif' }));
+                        }}
+                      />
                     </>
                   )}
                 </div>

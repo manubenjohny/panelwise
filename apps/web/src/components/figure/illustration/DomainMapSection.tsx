@@ -25,7 +25,9 @@ import {
   type MoleculePart,
   type SigCurveWorkspace,
   type UniProtFeature,
+  uniProtRequest,
 } from '@sigcurve/stat-core';
+import { OnlineFetch } from './OnlineFetch';
 import { Check, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { siteLabel, UNIPROT_FILE_ACCEPT } from './TopologySection';
 
@@ -208,13 +210,24 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
             {[p.source.accession, p.source.entryName, p.source.protein].filter(Boolean).join(' · ')} (file {p.source.fileName}){p.source.edited ? '. Changed by hand since.' : '.'} {p.source.license ? `${p.source.license}.` : ''}
           </p>
         ) : (
-          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON, then open it here. Its length and its domains are read from it. The program itself does not go online.</p>
+          <p className="ilp-note">Download the entry of the protein from UniProt as Text or JSON and open it here, or get it by its accession below. Its length and its domains are read from it. Panelwise goes online only when you ask it to.</p>
         )}
         <div className="ilp-buttons ilp-buttons-1">
           <button type="button" className="sc-btn sc-btn-sm" data-testid="domain-uniprot-open" onClick={() => fileRef.current?.click()}>
             {p.source ? 'Open another file…' : 'Open a UniProt file…'}
           </button>
         </div>
+        <OnlineFetch
+          source="uniprot"
+          label="accession"
+          placeholder="UniProt accession"
+          action="Get from UniProt"
+          testId="domain-uniprot-online"
+          run={async (typed, get) => {
+            const got = await get(uniProtRequest(typed));
+            await openFile(new File([got.text], got.request.fileName, { type: 'text/plain' }));
+          }}
+        />
         <input
           ref={fileRef}
           type="file"

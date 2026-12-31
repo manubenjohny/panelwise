@@ -9,7 +9,7 @@
  * folder and nothing is fetched for it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ARTWORK_LICENSES, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, starterItem, type SigCurveWorkspace } from '@sigcurve/stat-core';
+import { ARTWORK_LICENSES, bioArtEntryRequest, bioArtFileRequest, type AddArtworkOptions, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, starterItem, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { LIBRARY_ITEM_EXTENSION, type LibraryItemFile } from '@sigcurve/stat-data';
 import {
   canKeepLibraryFolder,
@@ -25,6 +25,7 @@ import {
   type LibraryListing,
 } from '../../../store/illustrationLibrary';
 import { mm3 } from '../../../store/moleculePanel';
+import { OnlineFetch } from './OnlineFetch';
 import { StarterList } from './StarterList';
 
 export interface LibraryDialogProps {
@@ -36,6 +37,8 @@ export interface LibraryDialogProps {
   /** An item as it was read, to be placed on the drawing. */
   /** `starter`: the item is one of the starter set, and whether it is a scene. */
   onPlace: (file: LibraryItemFile, starter?: { id: string; scene: boolean }) => void;
+  /** Art fetched from a collection, with what the collection says of it, onto the drawing. Absent: not offered. */
+  onArt?: (file: File, terms: AddArtworkOptions) => Promise<void> | void;
   /** A folder to work with in place of the one the user chooses (for tests). */
   folder?: LibraryFolder;
 }
@@ -43,7 +46,7 @@ export interface LibraryDialogProps {
 const told = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 const OTHER = 'other';
 
-export function LibraryDialog({ workspace, illustrationId, selection, onCancel, onPlace, folder: given }: LibraryDialogProps) {
+export function LibraryDialog({ workspace, illustrationId, selection, onCancel, onPlace, onArt, folder: given }: LibraryDialogProps) {
   const [folder, setFolder] = useState<LibraryFolder | null>(given ?? null);
   const [again, setAgain] = useState<{ name: string; allow: () => Promise<boolean>; folder: LibraryFolder } | null>(null);
   const [list, setList] = useState<LibraryListing[] | null>(null);
@@ -235,6 +238,31 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
               }}
             />
           </div>
+          {onArt && !starter && (
+            <div className="ilp-window-quiet" data-testid="library-bioart">
+              Art from NIH BioArt Source (bioart.niaid.nih.gov): find the entry on the site, then paste its address or type its number here. It comes with its license and its credit line.
+              <OnlineFetch
+                source="bioart"
+                label="entry address or number"
+                placeholder="Address or number of the entry"
+                action="Get from BioArt"
+                testId="library-bioart-online"
+                run={async (typed, get) => {
+                  const entry = bioArtEntryRequest(typed);
+                  const page = await get(entry);
+                  const found = bioArtFileRequest(page.text, entry.entry);
+                  const svg = await get(found.request);
+                  await onArt(new File([svg.text], found.request.fileName, { type: 'image/svg+xml' }), {
+                    name: found.title,
+                    source: `NIH BioArt Source, bioart.niaid.nih.gov/bioart/${entry.entry}, fetched ${svg.fetchedOn}`,
+                    author: found.author,
+                    license: found.license,
+                    credit: found.credit,
+                  });
+                }}
+              />
+            </div>
+          )}
           <div className="ilp-window-quiet" data-testid="library-folder" hidden={starter}>
             {folder
               ? `Folder: ${folder.name}. Each item is one file in it; rename or delete items there. Nothing is sent anywhere.`

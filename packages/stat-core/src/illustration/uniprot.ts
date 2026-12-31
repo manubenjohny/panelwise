@@ -1,5 +1,5 @@
 /**
- * Reads a UniProt entry that the user downloaded (the program itself has no internet access) and makes a
+ * Reads a UniProt entry, one that the user downloaded or one fetched at their request, and makes a
  * topology diagram from what the entry says: membrane-crossing segments, the side of each stretch, segments
  * that dip into the membrane, repeats, and sites that can become markers.
  *

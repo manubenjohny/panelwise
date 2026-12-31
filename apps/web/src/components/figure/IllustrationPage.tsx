@@ -59,6 +59,7 @@ import {
   addArtwork,
   licenseWarning,
   placeLibraryItem,
+  type AddArtworkOptions,
   startFromStarterScene,
   type ArtworkFile,
 } from '@sigcurve/stat-core';
@@ -882,7 +883,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     setTool(id);
   };
   /** Art from an SVG file, put in the middle of the page at the size the file states. */
-  const addArtHere = async (file: File) => {
+  const addArtHere = async (file: File, terms?: AddArtworkOptions) => {
     let art: ArtworkFile;
     try {
       art = await readArtworkFile(file);
@@ -891,7 +892,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     }
     let made = '';
     const done = apply((w) => {
-      const added = addArtwork(w, illustrationId, art);
+      const added = addArtwork(w, illustrationId, art, terms ?? {});
       made = added.partId;
       return added.workspace;
     }, `Added art from ${file.name}`);
@@ -899,6 +900,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     select([made]);
     setTool('select');
     const notes = [...art.drawing.warnings, ...(art.drawing.rasterizedElements ?? []).map((r) => `drawn as a picture: ${r}`)];
+    if (terms && !notes.length) return notify(`Added ${terms.name ?? file.name}, with its source, license and credit line as the collection states them`);
     notify(notes.length ? `Added ${file.name}. When it was read: ${notes.join('; ')}. State its source and license in the panel on the right` : `Added ${file.name}. State its source and license in the panel on the right`);
   };
   /** An item from the library, copied onto the page with everything it needs. */
@@ -1139,7 +1141,14 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       {dialog?.mode === 'add' && <MoleculeFileDialog addLabel="Add to drawing" onCancel={() => setDialog(null)} onCreate={addMoleculeHere} onApply={() => setDialog(null)} />}
       {editing && <MoleculeFileDialog editing={{ workspace: world, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
       {table && <StatesTableDialog illustration={stored} stateId={stateId} onClose={() => setTable(false)} onShown={shownIn} onClear={clearOwn} />}
-      {library && <LibraryDialog workspace={world} illustrationId={illustrationId} selection={chosen} onCancel={() => setLibrary(false)} onPlace={placeItemHere} folder={libraryFolder} />}
+      {library && <LibraryDialog workspace={world} illustrationId={illustrationId} selection={chosen} onCancel={() => setLibrary(false)} onPlace={placeItemHere}
+          onArt={async (file, terms) => {
+            setLibrary(false);
+            await addArtHere(file, terms);
+          }}
+          folder={libraryFolder}
+        />
+      }
       <input
         ref={artRef}
         type="file"

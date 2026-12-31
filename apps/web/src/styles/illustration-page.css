@@ -942,3 +942,22 @@
 .ilp-states-table-words {
   color: var(--mute);
 }
+
+/* a box and a button that fetch a public file by an ID */
+.ilp-online {
+  display: grid;
+  gap: 6px;
+  margin-top: 8px;
+}
+.ilp-online-row {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+.ilp-online-row .pw-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.ilp-online-problem {
+  color: var(--pw-danger, #b3261e);
+}

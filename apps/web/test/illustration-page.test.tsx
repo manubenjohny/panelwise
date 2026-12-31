@@ -11,6 +11,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { flushSync } from 'react-dom';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { setBrowserOnline } from '../src/store/onlineFetch';
 import {
   statesOf,
   STARTER_SOURCE,
@@ -289,6 +290,7 @@ describe('drawing page: moving, points and the page', () => {
 
 let root: Root | null = null;
 afterEach(async () => {
+  setBrowserOnline(false);
   if (root) {
     flushSync(() => root!.unmount());
     // what React still has to tidy up needs the page
@@ -1480,6 +1482,37 @@ describe('the drawing page: a domain map', () => {
     await page.until(() => map(page).params.markers === undefined);
   });
 
+  it('gets the entry from UniProt by its accession once internet access is turned on, and sends nothing but the accession', async () => {
+    let start = changeIllustration(project(), ID, { widthMm: 140, heightMm: 120 });
+    start = put(start, 'domains', [70, 100]);
+    const page = await open(start);
+    page.click(70, 100);
+    await page.until(() => page.find('domain-uniprot-online-off'), 'the note that internet access is off');
+    expect(page.text('domain-uniprot-online-off')).toContain('Internet access is off.');
+    expect(page.text('domain-uniprot-online-off')).toContain('sends nothing but the accession you type, to rest.uniprot.org');
+    expect(page.find('domain-uniprot-online-typed')).toBeUndefined();
+    const fetched = vi.fn(async (_url: string, _how: unknown) => ({ ok: true, status: 200, url: '', text: async () => ENTRY }));
+    vi.stubGlobal('fetch', fetched);
+    page.fire('domain-uniprot-online-turn-on', 'onClick');
+    await page.until(() => page.find('domain-uniprot-online-typed'), 'the box for the accession');
+    expect(page.find('domain-uniprot-online-get')!.hasAttribute('disabled')).toBe(true);
+    page.fire('domain-uniprot-online-typed', 'onChange', { target: { value: ' x0made9 ' } });
+    await page.until(() => !page.find('domain-uniprot-online-get')!.hasAttribute('disabled'), 'the button');
+    page.fire('domain-uniprot-online-get', 'onClick');
+    await page.until(() => map(page).params.source?.accession === 'X0MADE9', 'the entry read');
+    expect(fetched.mock.calls).toEqual([['https://rest.uniprot.org/uniprotkb/X0MADE9.txt', { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' }]]);
+    expect(page.text('domain-source')).toContain('(file X0MADE9.txt)');
+    expect(page.commits[page.commits.length - 1]).toBe('Domains read from MADE_UPKIN');
+    // the box is empty again; a wrong accession says so in plain words, and nothing is asked of the site
+    await page.until(() => page.find('domain-uniprot-online-get')!.hasAttribute('disabled'), 'the box emptied');
+    page.fire('domain-uniprot-online-typed', 'onChange', { target: { value: '../x' } });
+    await page.until(() => !page.find('domain-uniprot-online-get')!.hasAttribute('disabled'), 'the button again');
+    page.fire('domain-uniprot-online-get', 'onClick');
+    await page.until(() => page.find('domain-uniprot-online-problem'), 'the problem');
+    expect(page.text('domain-uniprot-online-problem')).toContain('Type a UniProt accession');
+    expect(fetched).toHaveBeenCalledTimes(1);
+  });
+
   it('is filled in from a UniProt file with its sites to mark, and from a chain of a molecule on the same page', async () => {
     const read = readMoleculeFile({ name: 'made-up.pdb', text: SMALL_PDB });
     let start = changeIllustration(project(), ID, { widthMm: 140, heightMm: 120 });
@@ -1488,7 +1521,7 @@ describe('the drawing page: a domain map', () => {
     const page = await open(start);
     page.click(70, 100);
     await page.until(() => page.find('domain-uniprot-open'), 'the Domain map section');
-    expect(page.text('drawing-domains-uniprot')).toContain('The program itself does not go online.');
+    expect(page.text('drawing-domains-uniprot')).toContain('Panelwise goes online only when you ask it to.');
     page.fire('domain-uniprot-input', 'onChange', { target: { files: [new File([ENTRY], 'made-up.txt')], value: '' } });
     await page.until(() => map(page).params.source?.accession === 'X0MADE9' && page.find('domain-site-505'), 'the entry read');
     expect(map(page).params).toMatchObject({ first: 1, last: 820, widthMm: 70, domains: [{ name: 'Ig-like', from: 40, to: 130 }, { name: 'Protein kinase', from: 420, to: 700 }] });

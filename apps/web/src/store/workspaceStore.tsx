@@ -4151,7 +4151,7 @@ export function StudioProvider({
       if (!isDesktop) return;
       const val = await setDesktopStrictOffline(next);
       setStrictOfflineState(val);
-      notify(val ? 'Strict Offline Mode enabled' : 'Strict Offline Mode disabled (Notion API allowed)');
+      notify(val ? 'Strict Offline Mode enabled' : 'Strict Offline Mode disabled: Panelwise goes online only where you ask it to (Notion, UniProt, the Protein Data Bank, NIH BioArt Source)');
     },
     [isDesktop, notify],
   );
@@ -4738,6 +4738,15 @@ export function StudioProvider({
   );
 
   return <StudioContext.Provider value={value}>{children}</StudioContext.Provider>;
+}
+
+/**
+ * The switch that keeps the program offline, for a piece of the screen that is also shown outside the studio
+ * (in a test, in a preview). There it is null: offline, with nothing to switch.
+ */
+export function useOfflineSwitch(): Pick<StudioContextValue, 'strictOffline' | 'toggleStrictOffline'> | null {
+  const ctx = useContext(StudioContext);
+  return ctx ? { strictOffline: ctx.strictOffline, toggleStrictOffline: ctx.toggleStrictOffline } : null;
 }
 
 export function useStudio(): StudioContextValue {

@@ -132,7 +132,7 @@ describe('Molecule dialog: a new molecule', () => {
     expect(page.find('molecule-file-dialog')!.getAttribute('aria-label')).toBe('Molecule from a structure file');
     const text = page.text();
     expect(text).toContain('Open a structure file of a protein or a complex');
-    expect(text).toContain('PDB or mmCIF (.pdb, .ent, .cif, .mmcif), also gzipped (.gz). The file is read on this computer; nothing is sent anywhere.');
+    expect(text).toContain('PDB or mmCIF (.pdb, .ent, .cif, .mmcif), also gzipped (.gz). A file you open is read on this computer; nothing is sent anywhere.');
     expect(text).toContain('Open a file…');
     expect(page.find('molecule-file-input')!.getAttribute('accept')).toBe('.pdb,.ent,.cif,.mmcif,.gz');
     expect(page.text('molecule-done')).toBe('Add panel');
