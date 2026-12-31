@@ -112,6 +112,12 @@ const at = (ws: SigCurveWorkspace, chainId: string, number: number, d: Illustrat
 };
 const close = (a: readonly number[], b: readonly number[], digits = 2): void => a.forEach((v, i) => expect(v).toBeCloseTo(b[i], digits));
 const far = (a: readonly number[], b: readonly number[]): number => Math.hypot(a[0] - b[0], a[1] - b[1]);
+/** The pictures a drawing or one of its states names that are not in the project: none, when all is well. */
+const missingPictures = (ws: SigCurveWorkspace): string[] => {
+  const d = drawing(ws);
+  const named = [...d.parts.flatMap((p) => (p.type === 'molecule' ? [p.drawing.assetId] : [])), ...(d.states ?? []).flatMap((s) => s.overrides.flatMap((o) => (o.drawing ? [o.drawing.assetId] : [])))];
+  return named.filter((id) => !ws.assets?.some((a) => a.id === id));
+};
 const kinds = (ws: SigCurveWorkspace): string[] => (ws.assets ?? []).map((a) => a.id.split('-')[0]).sort();
 
 describe('pieces of a molecule', () => {
@@ -585,9 +591,13 @@ describe('states of a drawing', () => {
     const chosen = editInState(other.workspace, ID, other.stateId, (world) => changeMolecule(world, ID, 'part-1', { conformation: 'conformation-1' }).workspace);
     expect(mol(chosen).params.conformation).toBeUndefined();
     expect(drawing(chosen).states![1]).toMatchObject({ name: 'Closed', overrides: [{ partId: 'part-1', conformation: 'conformation-1' }] });
+    // the picture of the drawing itself stays in the project, beside the one the state has now
+    expect(picture(chosen)).toBe(picture(other.workspace));
+    expect(missingPictures(chosen)).toEqual([]);
     // and back to the first structure there: the state says nothing any more
     const back = editInState(chosen, ID, other.stateId, (world) => changeMolecule(world, ID, 'part-1', { conformation: undefined }).workspace);
     expect(drawing(back).states![1].overrides).toEqual([]);
+    expect(missingPictures(back)).toEqual([]);
     // a state can also show the first structure while the drawing shows the other
     const flipped = changeMolecule(ws, ID, 'part-1', { conformation: 'conformation-1' }).workspace;
     const first = setStateConformation(flipped, ID, stateId, 'part-1', '');

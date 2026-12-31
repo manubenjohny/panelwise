@@ -307,7 +307,10 @@ export function editInState(ws: SigCurveWorkspace, illustrationId: string, state
     }
     return next;
   });
-  stored = withContentAssets(after, assets);
+  // a picture the change took out of the project, because the drawing as this state shows it no longer uses it,
+  // may still be the picture of the drawing itself or of another state: those come back
+  const wanted = new Set([...parts.flatMap((p) => (isMolecule(p) ? [p.drawing.assetId] : [])), ...states.flatMap((x) => x.overrides.flatMap((o) => (o.drawing ? [o.drawing.assetId] : [])))]);
+  stored = withContentAssets(after, [...assets, ...(ws.assets ?? []).filter((a) => wanted.has(a.id))]);
   const { states: _old, ...rest } = edited;
   const next: Illustration = { ...rest, parts, ...(states.length ? { states } : {}) };
   // in the drawing itself, what is attached goes where its anchor is there
