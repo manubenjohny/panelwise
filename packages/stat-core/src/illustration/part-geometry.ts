@@ -40,6 +40,18 @@ export interface Line {
 
 const mix = (a: Readonly<Point>, b: Readonly<Point>, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
 
+/**
+ * The handle of a curve at b, toward c, with a before b: a third of the way the curve leaves b. The points
+ * count by the square root of their distances (a centripetal curve), so that a short step beside a long one
+ * neither bulges nor loops, which matters for points set by hand.
+ */
+function handle(a: Readonly<PartPoint>, b: Readonly<PartPoint>, c: Readonly<PartPoint>): Point {
+  const [d1, d2] = [Math.sqrt(Math.hypot(b[0] - a[0], b[1] - a[1])), Math.sqrt(Math.hypot(c[0] - b[0], c[1] - b[1]))];
+  if (d1 < 1e-9 || d2 < 1e-9) return [(c[0] - b[0]) / 3, (c[1] - b[1]) / 3];
+  const along = (k: 0 | 1): number => ((b[k] - a[k]) / d1 - (c[k] - a[k]) / (d1 + d2) + (c[k] - b[k]) / d2) * (d2 / 3);
+  return [along(0), along(1)];
+}
+
 /** A line through points: straight pieces, or one smooth curve that passes through every point. */
 export function lineThrough(points: readonly Readonly<PartPoint>[], curved: boolean, closed = false): Line {
   const P = points.filter((p, i) => i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
@@ -52,12 +64,8 @@ export function lineThrough(points: readonly Readonly<PartPoint>[], curved: bool
   for (let i = 0; i < last; i++) {
     const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
     if (smooth) {
-      pieces.push([
-        [p1[0], p1[1]],
-        [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
-        [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
-        [p2[0], p2[1]],
-      ]);
+      const [out, back] = [handle(p0, p1, p2), handle(p3, p2, p1)];
+      pieces.push([[p1[0], p1[1]], [p1[0] + out[0], p1[1] + out[1]], [p2[0] + back[0], p2[1] + back[1]], [p2[0], p2[1]]]);
     } else {
       pieces.push([[p1[0], p1[1]], mix(p1, p2, 1 / 3), mix(p1, p2, 2 / 3), [p2[0], p2[1]]]);
     }
@@ -255,7 +263,7 @@ export function insideLoop(loop: readonly Readonly<Point>[], x: number, y: numbe
 
 /** The middle line of a membrane in its own frame. */
 export function membraneLine(params: MembranePart['params']): Line {
-  if (params.form === 'sheet') return lineThrough(params.points ?? [], true);
+  if (params.form === 'sheet') return lineThrough(params.points ?? [], true, params.closed === true && (params.points?.length ?? 0) > 2);
   return ovalLine(params.widthMm ?? 20, params.heightMm ?? 20);
 }
 

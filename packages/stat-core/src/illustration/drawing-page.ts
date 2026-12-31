@@ -13,9 +13,9 @@
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { round3 } from '../structure/draw-paths.js';
-import { anchorPlace, settleAttachments, wouldCircle, type PartAnchor } from './attach.js';
+import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, type PartAnchor } from './attach.js';
 import type { MoleculeDrawing } from './molecule.js';
-import { partPageBox, partPoints, withPartPoints, type Point } from './part-geometry.js';
+import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, withPartPoints, type Point } from './part-geometry.js';
 import { changeIllustration, changeMolecule, illustrationOf, partOf, withChangedPart, withIllustration } from './project.js';
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -269,13 +269,98 @@ export function attachPart(ws: SigCurveWorkspace, illustrationId: string, partId
   if (!host) throw new Error('The part to attach to is not in the illustration');
   if (host.id === partId) throw new Error('A part cannot be attached to itself');
   if (wouldCircle(d, partId, host.id)) throw new Error(`${host.name} is attached to ${part.name}, so ${part.name} cannot be attached to it`);
-  if (!anchorPlace(ws, host, target.anchor)) throw new Error(`This place was not found on ${host.name}`);
+  if (!anchorPlace(ws, host, target.anchor)?.point.every(Number.isFinite)) throw new Error(`This place was not found on ${host.name}`);
   const attach: PartAttachment = { to: host.id, anchor: target.anchor, ...(options.onto ? { offsetMm: [0, 0] as [number, number] } : {}) };
   let next = (end ? { ...part, attachEnd: attach } : { ...part, attach }) as IllustrationPart;
   if (next.type === 'label' && next.params.leader === undefined && !options.onto) next = { ...next, params: { ...next.params, leader: true } };
   const replaced: Illustration = { ...d, parts: d.parts.map((p) => (p.id === partId ? next : p)) };
   // with `onto` the part goes to the anchor; otherwise the attachment is made to fit where the part is
   return options.onto ? withIllustration(ws, settleAttachments(ws, replaced)) : withChangedPart(withIllustration(ws, replaced), illustrationId, next);
+}
+
+export interface SitOptions {
+  /** How far along the membrane, 0 to 1. Default: the place of the membrane nearest to the molecule. */
+  at?: number;
+  /** The molecule stands with its top to the left of the way the membrane runs (outside, for a cell). `true` turns it over. */
+  otherSide?: boolean;
+  /** mm from the middle of the picture down to where the membrane crosses. Default: the oily band of the molecule, or its middle. */
+  belowMiddleMm?: number;
+}
+/**
+ * Seats a molecule or a shape in a membrane: upright to the membrane, with its oily band on the middle of the
+ * membrane, and attached, so that it rides the membrane from then on. The band is a suggestion: the part can
+ * be moved across the membrane and turned by hand afterwards.
+ */
+export function sitInMembrane(ws: SigCurveWorkspace, illustrationId: string, partId: string, membraneId: string, options: SitOptions = {}): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  const membrane = d.parts.find((p) => p.id === membraneId);
+  if (membrane?.type !== 'membrane') throw new Error('The part to sit in is not a membrane');
+  if (part.type !== 'molecule' && part.type !== 'shape') throw new Error('Only a molecule or a shape can sit in a membrane');
+  if (wouldCircle(d, partId, membraneId)) throw new Error(`${membrane.name} is attached to ${part.name}, so ${part.name} cannot sit in it`);
+  const line = partLine(membrane)!;
+  const at = options.at ?? nearestOnLine(line, pageToPart(membrane.place, [part.place.xMm, part.place.yMm]))?.share ?? 0.5;
+  const below = options.belowMiddleMm ?? (part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : 0);
+  const over = options.otherSide === true;
+  const attach: PartAttachment = { to: membraneId, anchor: { kind: 'path', at: Math.round(at * 1e6) / 1e6 }, offsetMm: [0, over ? below : -below], turnDeg: over ? 180 : 0 };
+  const next = { ...part, attach } as IllustrationPart;
+  return withIllustration(ws, settleAttachments(ws, { ...d, parts: d.parts.map((p) => (p.id === partId ? next : p)) }));
+}
+
+/** "A 12-15, A 40, B 7" as residues; a chain name may be left out after the first. Throws a sentence for the user when it cannot be read. */
+export function parseResidueList(text: string): { chainId: string; number: number }[] {
+  const out: { chainId: string; number: number }[] = [];
+  let chain: string | null = null;
+  for (const item of text.split(/[,;]/).map((s) => s.trim()).filter(Boolean)) {
+    const m = /^(?:([A-Za-z][A-Za-z0-9-]*?)\s*:?\s*)?(-?\d+)(?:\s*(?:-|to|–)\s*(-?\d+))?$/.exec(item);
+    if (!m) throw new Error(`"${item}" is not a residue: write a chain and a number, such as A 120, or a range, such as A 120-125`);
+    chain = m[1] ?? chain;
+    if (chain === null) throw new Error(`"${item}" has no chain: write it as A ${item}`);
+    const [first, last] = [Number(m[2]), Number(m[3] ?? m[2])];
+    if (last < first || last - first > 2000) throw new Error(`"${item}" is not a range of residues`);
+    for (let n = first; n <= last; n++) out.push({ chainId: chain, number: n });
+  }
+  if (!out.length) throw new Error('Name at least one residue, such as A 120');
+  return out;
+}
+
+/**
+ * Names a place on a molecule, a site: some residues that parts can be attached to as one (their middle). The
+ * picture is not drawn again. Returns the id of the site. Residues that are not in the structure are refused.
+ */
+export function addMoleculeSite(ws: SigCurveWorkspace, illustrationId: string, partId: string, name: string, residues: readonly { chainId: string; number: number; insertion?: string }[]): { workspace: SigCurveWorkspace; siteId: string } {
+  const part = partOf(ws, illustrationId, partId);
+  if (part.type !== 'molecule') throw new Error('Only a molecule has sites');
+  if (!name.trim()) throw new Error('A site needs a name');
+  if (!residues.length) throw new Error('A site needs at least one residue');
+  const sites = part.params.sites ?? [];
+  let n = sites.length + 1;
+  while (sites.some((s) => s.id === `site-${n}`)) n++;
+  const siteId = `site-${n}`;
+  const next = changeMolecule(ws, illustrationId, partId, { sites: [...sites, { id: siteId, name: name.trim(), residues: residues.map((r) => ({ ...r })) }] }).workspace;
+  if (!anchorPlace(next, partOf(next, illustrationId, partId), { kind: 'site', siteId })) throw new Error('None of these residues is in the structure of this molecule');
+  return { workspace: next, siteId };
+}
+/** Takes a site away; what was attached to it is set free where it is. */
+export function removeMoleculeSite(ws: SigCurveWorkspace, illustrationId: string, partId: string, siteId: string): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  if (part.type !== 'molecule' || !part.params.sites?.some((s) => s.id === siteId)) return ws;
+  const onSite = (a: PartAttachment | undefined): boolean => a?.to === partId && a.anchor.kind === 'site' && a.anchor.siteId === siteId;
+  const parts = d.parts.map((p): IllustrationPart => {
+    let next = p;
+    if (onSite(next.attach)) {
+      const { attach: _gone, ...rest } = next;
+      next = rest as IllustrationPart;
+    }
+    if (next.type === 'arrow' && onSite(next.attachEnd)) {
+      const { attachEnd: _gone, ...rest } = next;
+      next = rest;
+    }
+    return next;
+  });
+  const sites = part.params.sites.filter((s) => s.id !== siteId);
+  return changeMolecule(withIllustration(ws, { ...d, parts }), illustrationId, partId, { sites: sites.length ? sites : undefined }).workspace;
 }
 
 /** The look of the drawn parts of a drawing. */

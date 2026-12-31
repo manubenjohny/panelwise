@@ -18,6 +18,7 @@ import { round3 } from '../structure/draw-paths.js';
 import type { StructureModel, StructureResidue } from '../structure/model.js';
 import { createPicker, type ResiduePicker } from '../structure/pick.js';
 import { applyPieces } from '../structure/pieces.js';
+import { membraneLevel } from '../structure/membrane.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
 import { insideLoop, lineLoop, nearestOnLine, pageToPart, partBox, partLine, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
@@ -72,6 +73,26 @@ function residuesOnPage(part: MoleculePart, place: PartPlace, as: Seen, residues
   }
   const point = partToPage(place, [x - part.drawing.widthMm / 2, y - part.drawing.heightMm / 2]);
   return { point, far: as.bounds ? depthShare(as.bounds, w) < 0.5 : false };
+}
+
+/** How thick a membrane is from head to head, Å. */
+export const MEMBRANE_ANGSTROM = 38;
+/**
+ * Where a membrane would cross a molecule as it is drawn, for one that stands upright: the band with the most
+ * oily and the fewest charged residues. `belowMiddleMm` is the middle of the band, mm below the middle of the
+ * picture; `thicknessMm` is a membrane at the scale of the picture. Only a suggestion; null without the
+ * structure, or for a molecule without residues.
+ */
+export function suggestedMembraneBand(ws: Assets, part: MoleculePart): { belowMiddleMm: number; thicknessMm: number } | null {
+  const as = moleculeAsDrawn(ws, part);
+  const frame = part.drawing.frame;
+  if (!as || !frame) return null;
+  try {
+    const level = membraneLevel(as.model, as.screen, undefined, 32);
+    return { belowMiddleMm: round3(frame.top + level * frame.scale - part.drawing.heightMm / 2), thicknessMm: round3(MEMBRANE_ANGSTROM * frame.scale) };
+  } catch {
+    return null;
+  }
 }
 
 export interface AnchorPlace {

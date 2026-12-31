@@ -370,7 +370,8 @@ export interface IonPart extends PartBase {
 
 /**
  * A lipid bilayer. `sheet`: along a line through its points. `cell` and `vesicle`: closed, an oval of a width
- * and a height. Parts attached along it ride it (`PartAttachment`, anchor `path`).
+ * and a height. Parts attached along it ride it (`PartAttachment`, anchor `path`). A closed membrane with a
+ * fill in its `style` has its inside in that color.
  */
 export interface MembranePart extends PartBase {
   type: 'membrane';
@@ -378,6 +379,8 @@ export interface MembranePart extends PartBase {
     form: 'sheet' | 'cell' | 'vesicle';
     /** For a sheet: its middle line, two or more points, smooth through them. */
     points?: PartPoint[];
+    /** For a sheet: its ends are joined, which makes a cell of any outline. */
+    closed?: boolean;
     /** For a cell and a vesicle. */
     widthMm?: number;
     heightMm?: number;

@@ -214,6 +214,7 @@ const MembranePartSchema = z.object({
   params: z.object({
     form: z.enum(['sheet', 'cell', 'vesicle']),
     points: Points.optional(),
+    closed: z.boolean().optional(),
     widthMm: Positive.optional(),
     heightMm: Positive.optional(),
     thicknessMm: Positive,

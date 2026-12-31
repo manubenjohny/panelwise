@@ -8,6 +8,7 @@ import {
   addDrawnPart,
   addIllustration,
   addMolecule,
+  addMoleculeSite,
   alignParts,
   anchorPlace,
   attachPart,
@@ -28,6 +29,7 @@ import {
   nearestOnLine,
   orderPart,
   pageToPart,
+  parseResidueList,
   parseWorkspace,
   partAt,
   partBox,
@@ -36,12 +38,15 @@ import {
   pictureMask,
   pointOnLine,
   readMoleculeFile,
+  removeMoleculeSite,
   removePart,
   resizePart,
   scaleIllustration,
   setIllustrationLook,
+  sitInMembrane,
   snapAt,
   storedDrawing,
+  suggestedMembraneBand,
   trimLine,
   turnView,
   type ArrowPart,
@@ -220,9 +225,9 @@ describe('a drawn part', () => {
     // tails first, heads on top: one path each
     expect(lipids).toHaveLength(2);
     const heads = starts([lipids[1]]);
-    // a head is 1.12 mm wide and they stand shoulder to shoulder on both sides of 50 mm
-    expect(heads).toBeGreaterThan(70);
-    expect(heads).toBeLessThan(90);
+    // a head is 0.68 mm wide and they stand shoulder to shoulder on both sides of 50 mm
+    expect(heads).toBeGreaterThan(120);
+    expect(heads).toBeLessThan(136);
     expect(starts([lipids[0]])).toBe(2 * heads);
     for (const n of lipids) expect(pt((n as { strokeWidth: number }).strokeWidth)).toBeCloseTo(0.35, 3);
     const band = drawPart({ ...sheet, params: { ...sheet.params, draw: 'band' } }, sheet.place, CTX).art;
@@ -246,8 +251,8 @@ describe('a drawn part', () => {
     const covered = (x: number, _y: number, reach: number): boolean => Math.abs(x - 20) < 5 + reach;
     const open = drawPart(sheet, sheet.place, { ...CTX, covered });
     const left = starts([open.art[1]]);
-    expect(left).toBeLessThan(all - 14);
-    expect(left).toBeGreaterThan(all - 24);
+    expect(left).toBeLessThan(all - 24);
+    expect(left).toBeGreaterThan(all - 34);
     // no head reaches into it
     for (const n of open.art) if (n.kind === 'path') for (const c of n.commands) if (c.op !== 'Z') expect(Math.abs(c.x - 20)).toBeGreaterThan(4.9);
     // a band is opened there too
@@ -532,6 +537,83 @@ describe('parts that ride on other parts', () => {
     const gone = removePart(moved, 'ill', 'part-2');
     expect(part<ArrowPart>(gone, arrow.partId).attachEnd).toBeUndefined();
     expect(ends(gone)[1][1]).toBeCloseTo(60, 1);
+  });
+
+  it('seats a molecule in a membrane at its oily band, upright to the membrane', () => {
+    let ws = withPore();
+    const pore = part<MoleculePart>(ws, 'part-1');
+    const band = suggestedMembraneBand(ws, pore)!;
+    // the barrel is oily in its middle band, and a membrane at its scale is 38 Å thick
+    expect(Math.abs(band.belowMiddleMm)).toBeLessThan(pore.drawing.heightMm * 0.2);
+    expect(band.thicknessMm).toBeCloseTo(38 * pore.drawing.frame!.scale, 2);
+    const sheet = addDrawnPart(ws, 'ill', { ...defaultPart('membrane', [50, 60]), params: { form: 'sheet', points: [[-45, 0], [0, 0], [45, 0]], thicknessMm: band.thicknessMm, draw: 'lipids' } });
+    ws = sitInMembrane(sheet.workspace, 'ill', 'part-1', sheet.partId);
+    // the band is on the line of the membrane: the molecule's middle is that much above it
+    expect(part(ws, 'part-1').place.xMm).toBeCloseTo(50, 1);
+    expect(part(ws, 'part-1').place.yMm).toBeCloseTo(60 - band.belowMiddleMm, 2);
+    expect(part(ws, 'part-1').attach).toMatchObject({ to: sheet.partId, anchor: { kind: 'path' }, turnDeg: 0 });
+    // moved across the membrane by hand, it keeps that band and still rides
+    const across = changeDrawnPart(ws, 'ill', 'part-1', { place: { ...part(ws, 'part-1').place, yMm: 57 } });
+    expect(part(across, 'part-1').attach!.offsetMm![1]).toBeCloseTo(-3, 2);
+    const moved = changeDrawnPart(across, 'ill', sheet.partId, { place: { xMm: 50, yMm: 40 } });
+    expect(part(moved, 'part-1').place.yMm).toBeCloseTo(37, 2);
+    // the other way up, and at a chosen place along the membrane
+    const over = sitInMembrane(ws, 'ill', 'part-1', sheet.partId, { otherSide: true, at: 0.25 });
+    expect(part(over, 'part-1').place.turnDeg).toBeCloseTo(180, 2);
+    expect(part(over, 'part-1').place.xMm).toBeCloseTo(27.5, 0);
+    expect(() => sitInMembrane(ws, 'ill', sheet.partId, 'part-1')).toThrow('The part to sit in is not a membrane');
+    const label = addDrawnPart(ws, 'ill', defaultPart('label', [5, 5]));
+    expect(() => sitInMembrane(label.workspace, 'ill', label.partId, sheet.partId)).toThrow('Only a molecule or a shape can sit in a membrane');
+  });
+
+  it('closes a sheet of membrane into a cell of any outline', () => {
+    const made = addDrawnPart(empty(), 'ill', { ...defaultPart('membrane', [50, 40]), params: { form: 'sheet', points: [[-30, -10], [0, -16], [30, -8], [26, 12], [-28, 14]], closed: true, thicknessMm: 2, draw: 'band' } });
+    const cell = part<MembranePart>(made.workspace, made.partId);
+    const nodes = drawPart(cell, cell.place, CTX).art;
+    // a ring: the fill, and its outer and inner edge as closed lines
+    expect(nodes).toHaveLength(3);
+    for (const n of nodes) expect(n.kind === 'path' && n.commands[n.commands.length - 1]).toEqual({ op: 'Z' });
+    // with a fill, its inside is colored under the membrane; not in the look with lines only
+    const filled = { ...cell, style: { fill: '#f6ead9' } };
+    expect(drawPart(filled, cell.place, CTX).art).toHaveLength(4);
+    expect(drawPart(filled, cell.place, CTX).art[0]).toMatchObject({ fill: '#f6ead9', stroke: 'none' });
+    expect(drawPart(filled, cell.place, { ...CTX, look: 'line' }).art).toHaveLength(3);
+    // a part attached at the end of the line is at its start too
+    const a = anchorPlace(made.workspace, cell, { kind: 'path', at: 0 })!.point;
+    const b = anchorPlace(made.workspace, cell, { kind: 'path', at: 1 })!.point;
+    expect(Math.hypot(a[0] - b[0], a[1] - b[1])).toBeLessThan(0.05);
+    expect(parseWorkspace(JSON.parse(JSON.stringify(made.workspace))).illustrations).toEqual(made.workspace.illustrations);
+  });
+
+  it('names a site of a molecule, and holds a part on the middle of its residues', () => {
+    let ws = withPore();
+    const pore = part<MoleculePart>(ws, 'part-1');
+    const residues = parseResidueList('A 1-3, 21, A:41');
+    expect(residues).toEqual([{ chainId: 'A', number: 1 }, { chainId: 'A', number: 2 }, { chainId: 'A', number: 3 }, { chainId: 'A', number: 21 }, { chainId: 'A', number: 41 }]);
+    expect(parseResidueList('A12; B7 to 8')).toEqual([{ chainId: 'A', number: 12 }, { chainId: 'B', number: 7 }, { chainId: 'B', number: 8 }]);
+    expect(() => parseResidueList('12')).toThrow('"12" has no chain: write it as A 12');
+    expect(() => parseResidueList('A twelve')).toThrow('"A twelve" is not a residue');
+    expect(() => parseResidueList(' ')).toThrow('Name at least one residue, such as A 120');
+    const site = addMoleculeSite(ws, 'ill', 'part-1', 'Rim', residues);
+    ws = site.workspace;
+    expect(site.siteId).toBe('site-1');
+    // a site is a name, not a new picture
+    expect(part<MoleculePart>(ws, 'part-1').drawing).toEqual(pore.drawing);
+    expect(part<MoleculePart>(ws, 'part-1').params.sites).toEqual([{ id: 'site-1', name: 'Rim', residues }]);
+    const at = anchorPlace(ws, part(ws, 'part-1'), { kind: 'site', siteId: 'site-1' })!.point;
+    const one = residues.map((r) => anchorPlace(ws, part(ws, 'part-1'), { kind: 'residue', ...r })!.point);
+    expect(at[0]).toBeCloseTo(one.reduce((s, p) => s + p[0], 0) / one.length, 6);
+    expect(at[1]).toBeCloseTo(one.reduce((s, p) => s + p[1], 0) / one.length, 6);
+    const marker = addDrawnPart(ws, 'ill', defaultPart('marker', [5, 5]));
+    ws = attachPart(marker.workspace, 'ill', marker.partId, { hostId: 'part-1', anchor: { kind: 'site', siteId: 'site-1' } }, { onto: true });
+    expect(part(ws, marker.partId).place.xMm).toBeCloseTo(at[0], 2);
+    expect(() => addMoleculeSite(ws, 'ill', 'part-1', 'Nowhere', [{ chainId: 'Z', number: 5 }])).toThrow('None of these residues is in the structure of this molecule');
+    expect(() => addMoleculeSite(ws, 'ill', 'part-1', ' ', residues)).toThrow('A site needs a name');
+    // taken away, the marker is free where it was
+    const gone = removeMoleculeSite(ws, 'ill', 'part-1', 'site-1');
+    expect(part<MoleculePart>(gone, 'part-1').params.sites).toBeUndefined();
+    expect(part(gone, marker.partId).attach).toBeUndefined();
+    expect(part(gone, marker.partId).place).toEqual(part(ws, marker.partId).place);
   });
 
   it('refuses a circle and a place that is not there', () => {

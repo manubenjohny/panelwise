@@ -88,7 +88,7 @@ function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): Sce
       const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
       const [sx, sy] = [(w - 2 * inset) / w, (h - 2 * inset) / h];
       const inner = (p: Readonly<Point>): Point => to([cx + (p[0] - cx) * sx - inset * 0.3, cy + (p[1] - cy) * sy - inset * 0.3]);
-      out.push(...pathNode(linePath(line, inner), { fill: lighter(paint.fill, 0.4) }, part.style?.opacity));
+      out.push(...pathNode(linePath(line, inner), { fill: lighter(paint.fill, 0.26) }, part.style?.opacity));
     }
   }
   return out;
@@ -253,7 +253,15 @@ function drawLabel(part: LabelPart, place: PartPlace, ctx: DrawPartContext): Sce
   return out;
 }
 
+/** A closed membrane with a fill has its inside in that color (the lumen of a store, the inside of a cell), under the membrane itself. */
 function drawMembrane(part: MembranePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const inside = part.style?.fill;
+  const middle = membraneLine(part.params);
+  const lumen = middle.closed && inside && inside !== 'none' && ctx.look !== 'line' ? pathNode(linePath(middle, (p) => partToPage(place, p)), { fill: inside }, part.style?.opacity) : [];
+  return [...lumen, ...membraneBody(part, place, ctx)];
+}
+
+function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const { thicknessMm: thickness, draw } = part.params;
   const color = part.params.color ?? MEMBRANE_COLOR;
   const middle = membraneLine(part.params);
@@ -289,7 +297,8 @@ function drawMembrane(part: MembranePart, place: PartPlace, ctx: DrawPartContext
     return out;
   }
   // lipids: a row of heads on each side, each with two tails toward the middle
-  const head = Math.max(0.45, Math.min(1.6, thickness * 0.28));
+  // a head is about a third of its half of the membrane, so that a tail is longer than its head
+  const head = Math.max(0.5, Math.min(2.4, thickness * 0.17));
   const r = head / 2;
   const at = thickness / 2 - r;
   const tail = Math.max(0, at - r - thickness * 0.04);
@@ -298,8 +307,12 @@ function drawMembrane(part: MembranePart, place: PartPlace, ctx: DrawPartContext
   const tails: PathCommand[] = [];
   const bed: SceneNode[] = [];
   if (ctx.look === 'soft') {
-    // a pale band under the tails
-    for (const run of runs(middle, 0.3, (w) => !covered?.(...to(w.point), 0.2))) {
+    // a pale band under the tails, only where both rows of lipids stand
+    const open = (w: Walked[number]): boolean => {
+      if (!covered) return true;
+      return [0, at, -at].every((d) => !covered(...to([w.point[0] - w.along[1] * d, w.point[1] + w.along[0] * d]), d ? r + 0.15 : 0.2));
+    };
+    for (const run of runs(middle, 0.3, open)) {
       const side = (sign: number): Point[] => run.map((w) => to([w.point[0] - w.along[1] * (at - r) * sign, w.point[1] + w.along[0] * (at - r) * sign]));
       bed.push(...pathNode([...polyline([...side(1), ...side(-1).reverse()]), { op: 'Z' }], { fill: lighter(color, 0.6) }, opacity));
     }
