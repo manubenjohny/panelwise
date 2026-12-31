@@ -1,9 +1,9 @@
 /**
  * A box and a button that fetch one public file by what is typed: an accession (UniProt), an ID (the Protein
- * Data Bank) or an entry (NIH BioArt Source). While internet access is off it says so and offers to turn it
- * on. It says what is sent and where.
+ * Data Bank), an entry (NIH BioArt Source), the name of an icon (Bioicons) or the address of a drawing
+ * (SciDraw). While internet access is off it says so and offers to turn it on. It says what is sent and where.
  */
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ONLINE_HOSTS, ONLINE_SITES, type OnlineRequest, type OnlineSource } from '@sigcurve/stat-core';
 import { isDesktopRuntime } from '../../../store/desktopBridge';
 import { fetchOnlineText, setBrowserOnline, useBrowserOnline, type OnlineFile } from '../../../store/onlineFetch';
@@ -19,9 +19,15 @@ interface OnlineFetchProps {
   testId: string;
   /** Does the work with what was typed; `get` fetches one allowed file. Throws a plain sentence on a problem. */
   run: (typed: string, get: (request: OnlineRequest) => Promise<OnlineFile>) => Promise<void>;
+  /** What is sent, where it is not "the {label}" that is typed: "which icon you pick". */
+  sends?: string;
+  /** What is typed stays in the box after the button did its work (a search). */
+  keepTyped?: boolean;
+  /** Shown under the box while internet access is on: what was found, to pick from. */
+  children?: ReactNode;
 }
 
-export function OnlineFetch({ source, label, placeholder, action, testId, run }: OnlineFetchProps) {
+export function OnlineFetch({ source, label, placeholder, action, testId, run, sends, keepTyped, children }: OnlineFetchProps) {
   const s = useOfflineSwitch();
   const desktop = isDesktopRuntime();
   const browser = useBrowserOnline();
@@ -41,7 +47,7 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run }:
     return (
       <div className="ilp-online" data-testid={`${testId}-off`}>
         <p className="ilp-note">
-          Internet access is off. When it is on, Panelwise goes online only when you press a button such as “{action}”, and sends nothing but the {label} you type, to {ONLINE_HOSTS[source]}.
+          Internet access is off. When it is on, Panelwise goes online only when you press a button such as “{action}”, and sends nothing but {sends ?? `the ${label} you type`}, to {ONLINE_HOSTS[source]}.
         </p>
         <div className="ilp-buttons">
           <button type="button" className="sc-btn sc-btn-sm" data-testid={`${testId}-turn-on`} onClick={() => (desktop ? void s?.toggleStrictOffline(false) : setBrowserOnline(true))}>
@@ -57,7 +63,7 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run }:
     setProblem('');
     try {
       await run(typed, (request) => fetchOnlineText(request, true));
-      setTyped('');
+      if (!keepTyped) setTyped('');
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));
     } finally {
@@ -90,8 +96,9 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run }:
           {problem}
         </p>
       )}
+      {children}
       <p className="ilp-note">
-        Sends only the {label} to {ONLINE_HOSTS[source]} ({ONLINE_SITES[source]}).
+        Sends only {sends ?? `the ${label}`} to {ONLINE_HOSTS[source]} ({ONLINE_SITES[source]}).
       </p>
     </div>
   );

@@ -2490,7 +2490,7 @@ describe('the drawing page: art from a file and the library', () => {
     expect(page.part('part-1').params).toEqual({ widthMm: 40, source: 'A made-up art collection', author: 'A. Maker', license: 'CC BY-NC 4.0' });
     page.fire('drawing-artwork-license', 'onChange', { target: { value: 'CC BY 4.0' } });
     await page.until(() => !page.find('drawing-artwork-warning'), 'the warning to go');
-    expect(page.text('drawing-artwork-means')).toBe('Credit the maker.');
+    expect(page.text('drawing-artwork-means')).toBe('Credit the maker; say what you changed.');
     // another license is typed
     page.fire('drawing-artwork-license', 'onChange', { target: { value: 'other' } });
     await page.until(() => page.find('drawing-artwork-license-text'), 'the field for another license');

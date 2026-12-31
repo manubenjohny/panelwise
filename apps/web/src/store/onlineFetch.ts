@@ -1,12 +1,13 @@
 /**
  * The one way Panelwise goes online for a public file: an entry from UniProt, a structure from the Protein
- * Data Bank, a piece of art from NIH BioArt Source. Only when the user presses a button for it, only while
- * internet access is on, and only for the few addresses `allowedOnlineUrl` allows. A request carries the
- * accession, ID or entry number and nothing else.
+ * Data Bank, a piece of art from NIH BioArt Source, an icon from Bioicons, a drawing from SciDraw. Only when
+ * the user presses a button for it, only while internet access is on, and only for the few addresses
+ * `allowedOnlineUrl` allows. A request carries the accession, ID, entry number, icon or drawing and nothing
+ * else.
  *
  * In the desktop app the request is made by the app itself (the page inside it may not reach the internet),
- * behind the same switch as its other connections. In a browser the page fetches directly, which UniProt and
- * the Protein Data Bank permit and BioArt does not.
+ * behind the same switch as its other connections. In a browser the page fetches directly, which UniProt, the
+ * Protein Data Bank and Bioicons permit and BioArt does not; a site that refuses a web page is named as such.
  */
 import { useSyncExternalStore } from 'react';
 import { ONLINE_HOSTS, ONLINE_SITES, allowedOnlineUrl, type OnlineRequest } from '@sigcurve/stat-core';
@@ -47,7 +48,8 @@ const dayOf = (d: Date): string => `${d.getFullYear()}-${two(d.getMonth() + 1)}-
 
 function refusal(request: OnlineRequest, status: number): string {
   const site = ONLINE_SITES[request.source];
-  if (status === 400 || status === 404) return `${site[0]!.toUpperCase()}${site.slice(1)} has nothing under this ${request.source === 'uniprot' ? 'accession' : request.source === 'pdb' ? 'ID' : 'entry'}. Check it and try again`;
+  const thing = { uniprot: 'accession', pdb: 'ID', bioart: 'entry', bioicons: 'name', scidraw: 'address' }[request.source];
+  if (status === 400 || status === 404) return `${site[0]!.toUpperCase()}${site.slice(1)} has nothing under this ${thing}. Check it and try again`;
   return `${site[0]!.toUpperCase()}${site.slice(1)} answered with an error (${status}). Try again later`;
 }
 
@@ -76,6 +78,10 @@ export async function fetchOnlineText(request: OnlineRequest, online: boolean, t
     try {
       answer = await fetch(request.url, { method: 'GET', credentials: 'omit', referrerPolicy: 'no-referrer', cache: 'no-store' });
     } catch {
+      // (A browser gives one error for "no connection" and for "this site does not answer web pages".)
+      if (source === 'scidraw' || source === 'bioicons') {
+        throw new Error(`${site} could not be reached from this page. Check the internet connection; if it is fine, the site does not let a web page fetch its files: use the desktop app, or download the file from the site and use Art from an SVG file`);
+      }
       throw new Error(`${site} could not be reached. Check the internet connection and try again`);
     }
     // an answer that came from another site after a redirect is not taken

@@ -1344,8 +1344,9 @@ pub mod commands {
         execute_llm_request(&state, req).await
     }
 
-    /// One GET of one public file the user asked for by its accession, ID or entry number
-    /// (UniProt, the Protein Data Bank, NIH BioArt Source). Refused while Strict Offline Mode is on.
+    /// One GET of one public file the user asked for by its accession, ID, entry number, icon
+    /// or drawing (UniProt, the Protein Data Bank, NIH BioArt Source, Bioicons, SciDraw).
+    /// Refused while Strict Offline Mode is on.
     #[tauri::command]
     pub async fn public_file_request(
         window: tauri::WebviewWindow,

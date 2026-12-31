@@ -982,6 +982,22 @@
 .ilp-online-problem {
   color: var(--pw-danger, #b3261e);
 }
+/* what a search at a site found: a short list to pick from */
+.ilp-online-found {
+  display: grid;
+  gap: 4px;
+  max-height: 220px;
+  overflow: auto;
+  padding-right: 2px;
+}
+.ilp-online-found-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: grid;
+}
+.ilp-online-found-name .ilp-note {
+  margin: 0;
+}
 
 /* A class of variants: its name on a line of its own, then its mark, its color and the way to take it away. */
 .ilp-variant-class {

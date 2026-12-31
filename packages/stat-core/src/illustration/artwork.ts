@@ -27,12 +27,16 @@ const words = (text: string | undefined): string | undefined => {
 export const ARTWORK_LICENSES: ReadonlyArray<{ license: string; means: string }> = [
   { license: 'CC0', means: 'No conditions' },
   { license: 'Public domain', means: 'No conditions' },
-  { license: 'CC BY 4.0', means: 'Credit the maker' },
+  { license: 'CC BY 4.0', means: 'Credit the maker; say what you changed' },
+  { license: 'CC BY 3.0', means: 'Credit the maker; say what you changed' },
   { license: 'CC BY-SA 4.0', means: 'Credit the maker; share changed versions under the same license' },
+  { license: 'CC BY-SA 3.0', means: 'Credit the maker; share changed versions under the same license' },
   { license: 'CC BY-NC 4.0', means: 'Credit the maker; no commercial use' },
   { license: 'CC BY-ND 4.0', means: 'Credit the maker; no changed versions' },
   { license: 'CC BY-NC-SA 4.0', means: 'Credit the maker; no commercial use; same license for changed versions' },
   { license: 'CC BY-NC-ND 4.0', means: 'Credit the maker; no commercial use; no changed versions' },
+  { license: 'MIT', means: 'Keep the copyright notice and the license text with it' },
+  { license: 'BSD', means: 'Keep the copyright notice and the license text with it; no endorsement in the name of its owner' },
   { license: 'Own work', means: 'Made by you or your lab' },
   { license: 'With permission', means: 'The owner allowed this use: keep the letter' },
 ];

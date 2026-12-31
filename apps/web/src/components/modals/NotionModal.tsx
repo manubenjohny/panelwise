@@ -1161,7 +1161,7 @@ export function NotionModal({ close, initialEln, initialNotionTab }: NotionModal
                       checked={!s.strictOffline}
                       onChange={(e) => void s.toggleStrictOffline(!e.target.checked)}
                     />
-                    <span title="While this is off, Panelwise goes online only where you ask it to: Notion here, and the buttons that get an entry from UniProt, a structure from the Protein Data Bank or art from NIH BioArt Source">{s.strictOffline ? 'Strict Offline (blocked)' : 'Internet access on, only where you ask'}</span>
+                    <span title="While this is off, Panelwise goes online only where you ask it to: Notion here, and the buttons that get an entry from UniProt, a structure from the Protein Data Bank or art from NIH BioArt Source, Bioicons or SciDraw">{s.strictOffline ? 'Strict Offline (blocked)' : 'Internet access on, only where you ask'}</span>
                   </label>
                 ) : (
                   <span className="sc-badge">Web Mode · Use Desktop App or CLI</span>

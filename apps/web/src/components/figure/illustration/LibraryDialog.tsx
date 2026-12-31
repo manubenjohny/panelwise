@@ -9,7 +9,7 @@
  * folder and nothing is fetched for it.
  */
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { ARTWORK_LICENSES, bioArtEntryRequest, bioArtFileRequest, type AddArtworkOptions, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, starterItem, type SigCurveWorkspace } from '@sigcurve/stat-core';
+import { ARTWORK_LICENSES, bioArtEntryRequest, bioArtFileRequest, sciDrawEntryRequest, sciDrawFileRequest, type AddArtworkOptions, findIllustration, findLibraryItems, libraryItemFromParts, licenseWarning, starterItem, type SigCurveWorkspace } from '@sigcurve/stat-core';
 import { LIBRARY_ITEM_EXTENSION, type LibraryItemFile } from '@sigcurve/stat-data';
 import {
   canKeepLibraryFolder,
@@ -25,6 +25,7 @@ import {
   type LibraryListing,
 } from '../../../store/illustrationLibrary';
 import { mm3 } from '../../../store/moleculePanel';
+import { BioiconsFind } from './BioiconsFind';
 import { OnlineFetch } from './OnlineFetch';
 import { StarterList } from './StarterList';
 
@@ -261,6 +262,37 @@ export function LibraryDialog({ workspace, illustrationId, selection, onCancel, 
                   });
                 }}
               />
+            </div>
+          )}
+          {onArt && !starter && (
+            <div className="ilp-window-quiet" data-testid="library-scidraw">
+              Art from SciDraw (scidraw.io): find the drawing on the site, then paste the address of its page here. It comes with its license (CC BY 4.0, or CC0), its makers and a credit line with its DOI.
+              <OnlineFetch
+                source="scidraw"
+                label="address of the drawing"
+                placeholder="scidraw.io/drawing/…"
+                action="Get from SciDraw"
+                testId="library-scidraw-online"
+                run={async (typed, get) => {
+                  const entry = sciDrawEntryRequest(typed);
+                  const page = await get(entry);
+                  const found = sciDrawFileRequest(page.text, entry.slug);
+                  const svg = await get(found.request);
+                  await onArt(new File([svg.text], found.request.fileName, { type: 'image/svg+xml' }), {
+                    name: found.title,
+                    source: `SciDraw, scidraw.io/drawing/${entry.slug}${found.doi ? `, doi:${found.doi}` : ''}, fetched ${svg.fetchedOn}`,
+                    author: found.author,
+                    license: found.license,
+                    credit: found.credit,
+                  });
+                }}
+              />
+            </div>
+          )}
+          {onArt && !starter && (
+            <div className="ilp-window-quiet" data-testid="library-bioicons">
+              Icons from Bioicons (bioicons.com): type a name and pick the icon from the list. Each comes with its own license (CC0, CC BY, CC BY-SA, MIT or BSD), its maker and a credit line. Under CC BY, say in the credit what you changed.
+              <BioiconsFind onArt={onArt} />
             </div>
           )}
           <div className="ilp-window-quiet" data-testid="library-folder" hidden={starter}>

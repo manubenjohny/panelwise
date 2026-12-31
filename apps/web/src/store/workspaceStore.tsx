@@ -4153,7 +4153,7 @@ export function StudioProvider({
       if (!isDesktop) return;
       const val = await setDesktopStrictOffline(next);
       setStrictOfflineState(val);
-      notify(val ? 'Strict Offline Mode enabled' : 'Strict Offline Mode disabled: Panelwise goes online only where you ask it to (Notion, UniProt, the Protein Data Bank, NIH BioArt Source)');
+      notify(val ? 'Strict Offline Mode enabled' : 'Strict Offline Mode disabled: Panelwise goes online only where you ask it to (Notion, UniProt, the Protein Data Bank, NIH BioArt Source, Bioicons, SciDraw)');
     },
     [isDesktop, notify],
   );

@@ -2,10 +2,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { BioiconsFind } from '../src/components/figure/illustration/BioiconsFind';
 import { OnlineFetch } from '../src/components/figure/illustration/OnlineFetch';
 import { setBrowserOnline } from '../src/store/onlineFetch';
 
-const box = (source: 'uniprot' | 'pdb' | 'bioart', label: string, action: string): string =>
+const box = (source: 'uniprot' | 'pdb' | 'bioart' | 'scidraw', label: string, action: string): string =>
   renderToStaticMarkup(createElement(OnlineFetch, { source, label, placeholder: label, action, testId: 'box', run: async () => undefined }));
 
 describe('the box that fetches a public file', () => {
@@ -39,6 +40,29 @@ describe('the box that fetches a public file', () => {
     expect(html).toContain('data-testid="box-desktop-only"');
     expect(html).toContain('NIH BioArt Source does not let a web page fetch its files');
     expect(html).not.toContain('data-testid="box-typed"');
+  });
+
+  it('for SciDraw asks for the address of the drawing and says where it goes', () => {
+    expect(box('scidraw', 'address of the drawing', 'Get from SciDraw')).toContain('sends nothing but the address of the drawing you type, to scidraw.io.');
+    setBrowserOnline(true);
+    const html = box('scidraw', 'address of the drawing', 'Get from SciDraw');
+    expect(html).toContain('data-testid="box-typed"');
+    expect(html).toContain('Sends only the address of the drawing to scidraw.io (SciDraw).');
+  });
+
+  it('for Bioicons says that the search is done on this computer and only the pick is sent', () => {
+    const find = (): string => renderToStaticMarkup(createElement(BioiconsFind, { onArt: () => undefined }));
+    const off = find();
+    expect(off).toContain('data-testid="library-bioicons-online-off"');
+    expect(off).toContain('such as “Find at Bioicons”');
+    expect(off).toContain('sends nothing but which icon you pick (the search is done on this computer, in the site&#x27;s list of icons), to bioicons.com.');
+    setBrowserOnline(true);
+    const on = find();
+    expect(on).toContain('data-testid="library-bioicons-online-typed"');
+    expect(on).toContain('Find at Bioicons');
+    expect(on).toContain('to bioicons.com (Bioicons).');
+    // nothing is searched, and nothing listed, before the button is pressed
+    expect(on).not.toContain('library-bioicons-found');
   });
 
   it('in the desktop app stays off until the app itself is switched online', () => {

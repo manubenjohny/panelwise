@@ -21,7 +21,9 @@
 //!   5. Public files (`public_file_request`): GET only, no caller headers or body, strictly
 //!      allowlisted ONLY to one exact path shape on each of `https://rest.uniprot.org:443`
 //!      (`/uniprotkb/<accession>.txt`), `https://files.rcsb.org:443` (`/download/<ID>.cif`) and
-//!      `https://bioart.niaid.nih.gov:443` (`/bioart/<entry>`, `/api/bioarts/<entry>/files/<file>`).
+//!      `https://bioart.niaid.nih.gov:443` (`/bioart/<entry>`, `/api/bioarts/<entry>/files/<file>`),
+//!      `https://bioicons.com:443` (`/icons/icons.json`, `/icons/<license>/<category>/<maker>/<name>.svg`)
+//!      and `https://scidraw.io:443` (`/api/v1/drawings/<drawing>/`, `/files/<file>.svg`).
 //! - Blocks HTTPS->HTTP (or any non-HTTPS) redirect downgrades and ANY cross-origin redirect.
 //! - Strips sensitive credential headers (`Authorization`, `Cookie`, `X-API-Key`, `X-Goog-Api-Key`,
 //!   etc.) as defense-in-depth on any origin change.
@@ -46,6 +48,18 @@ pub const ALLOWED_GEMINI_HOST: &str = "generativelanguage.googleapis.com";
 pub const ALLOWED_UNIPROT_HOST: &str = "rest.uniprot.org";
 pub const ALLOWED_PDB_HOST: &str = "files.rcsb.org";
 pub const ALLOWED_BIOART_HOST: &str = "bioart.niaid.nih.gov";
+pub const ALLOWED_BIOICONS_HOST: &str = "bioicons.com";
+pub const ALLOWED_SCIDRAW_HOST: &str = "scidraw.io";
+/// The folders Bioicons files its icons under: one per license.
+pub const BIOICONS_LICENSE_FOLDERS: [&str; 7] = [
+    "bsd",
+    "cc-0",
+    "cc-by-3.0",
+    "cc-by-4.0",
+    "cc-by-sa-3.0",
+    "cc-by-sa-4.0",
+    "mit",
+];
 /// The only `User-Agent` a public file request carries: the app's name, nothing of the user or machine.
 pub const PUBLIC_FILE_USER_AGENT: &str = "Panelwise";
 pub const MAX_PROXY_REDIRECTS: usize = 5;
@@ -1466,12 +1480,30 @@ pub async fn llm_api_request(
     execute_llm_request(state, req).await
 }
 
-/// The three public sites `public_file_request` may fetch from: one kind of file from each.
+/// The public sites `public_file_request` may fetch from: one kind of thing from each.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PublicFileSource {
     UniProt,
     Pdb,
     BioArt,
+    Bioicons,
+    SciDraw,
+}
+
+/// One part of a path as the parser left it (percent-encoded): not empty, no longer than `max`
+/// bytes, and neither a backslash nor a step up or in place.
+fn is_plain_path_part(part: &str, max: usize) -> bool {
+    !part.is_empty() && part.len() <= max && !part.contains('\\') && part != "." && part != ".."
+}
+
+/// The last part of the address of a drawing at SciDraw: lowercase letters and digits in up to
+/// 41 runs joined by single hyphens.
+fn is_scidraw_slug(slug: &str) -> bool {
+    let runs: Vec<&str> = slug.split('-').collect();
+    runs.len() <= 41
+        && runs.iter().all(|r| {
+            !r.is_empty() && r.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit())
+        })
 }
 
 fn is_upper_alnum(b: u8) -> bool {
@@ -1488,6 +1520,8 @@ impl PublicFileSource {
             PublicFileSource::UniProt => "UniProt",
             PublicFileSource::Pdb => "the Protein Data Bank (RCSB)",
             PublicFileSource::BioArt => "NIH BioArt Source",
+            PublicFileSource::Bioicons => "Bioicons",
+            PublicFileSource::SciDraw => "SciDraw",
         }
     }
 
@@ -1496,6 +1530,8 @@ impl PublicFileSource {
             PublicFileSource::UniProt => ALLOWED_UNIPROT_HOST,
             PublicFileSource::Pdb => ALLOWED_PDB_HOST,
             PublicFileSource::BioArt => ALLOWED_BIOART_HOST,
+            PublicFileSource::Bioicons => ALLOWED_BIOICONS_HOST,
+            PublicFileSource::SciDraw => ALLOWED_SCIDRAW_HOST,
         }
     }
 
@@ -1504,6 +1540,8 @@ impl PublicFileSource {
             ALLOWED_UNIPROT_HOST => Some(PublicFileSource::UniProt),
             ALLOWED_PDB_HOST => Some(PublicFileSource::Pdb),
             ALLOWED_BIOART_HOST => Some(PublicFileSource::BioArt),
+            ALLOWED_BIOICONS_HOST => Some(PublicFileSource::Bioicons),
+            ALLOWED_SCIDRAW_HOST => Some(PublicFileSource::SciDraw),
             _ => None,
         }
     }
@@ -1514,6 +1552,12 @@ impl PublicFileSource {
     /// - PDB: `/download/<ID>.cif`, ID one digit then exactly 3 of A-Z or 0-9.
     /// - BioArt: `/bioart/<N>` (N of 1 to 7 digits) or `/api/bioarts/<N>/files/<M>` (M of 1 to
     ///   12 digits).
+    /// - Bioicons: `/icons/icons.json` (the list of icons) or
+    ///   `/icons/<license>/<category>/<maker>/<name>.svg`, the license one of the site's seven
+    ///   folders, the other parts of 1 to 200 bytes each.
+    /// - SciDraw: `/api/v1/drawings/<drawing>/` (the description of a drawing) or
+    ///   `/files/<file>.svg`, the file name of 1 to 200 letters, digits, dots, underscores and
+    ///   hyphens.
     pub fn allows_path(self, path: &str) -> bool {
         match self {
             PublicFileSource::UniProt => path
@@ -1543,12 +1587,46 @@ impl PublicFileSource {
                     .map(|(entry, file)| is_ascii_digits(entry, 1, 7) && is_ascii_digits(file, 1, 12))
                     .unwrap_or(false)
             }
+            PublicFileSource::Bioicons => {
+                if path == "/icons/icons.json" {
+                    return true;
+                }
+                let Some(rest) = path.strip_prefix("/icons/") else {
+                    return false;
+                };
+                let parts: Vec<&str> = rest.split('/').collect();
+                parts.len() == 4
+                    && BIOICONS_LICENSE_FOLDERS.contains(&parts[0])
+                    && is_plain_path_part(parts[1], 200)
+                    && is_plain_path_part(parts[2], 200)
+                    && parts[3]
+                        .strip_suffix(".svg")
+                        .map(|name| is_plain_path_part(name, 200))
+                        .unwrap_or(false)
+            }
+            PublicFileSource::SciDraw => {
+                if let Some(slug) = path
+                    .strip_prefix("/api/v1/drawings/")
+                    .and_then(|rest| rest.strip_suffix('/'))
+                {
+                    return is_scidraw_slug(slug);
+                }
+                path.strip_prefix("/files/")
+                    .and_then(|file| file.strip_suffix(".svg"))
+                    .map(|name| {
+                        (1..=200).contains(&name.len())
+                            && name.bytes().all(|b| {
+                                b.is_ascii_alphanumeric() || b == b'.' || b == b'_' || b == b'-'
+                            })
+                    })
+                    .unwrap_or(false)
+            }
         }
     }
 }
 
 /// Validates the one URL a `public_file_request` may carry: HTTPS on default port 443, no embedded
-/// credentials, no query, no fragment, and a host and path that are exactly one of the three kinds
+/// credentials, no query, no fragment, and a host and path that are exactly one of the kinds
 /// of public file (`PublicFileSource::allows_path`). The checks run on the parsed URL, which is the
 /// very text that is sent, so a spelling the parser would tidy up cannot pass as something else.
 pub fn validate_public_file_url(raw_url: &str) -> Result<(PublicFileSource, url::Url), String> {
@@ -1565,12 +1643,12 @@ pub fn validate_public_file_url(raw_url: &str) -> Result<(PublicFileSource, url:
         Some(url::Host::Domain(d)) => d.to_ascii_lowercase(),
         Some(url::Host::Ipv4(ip)) => {
             return Err(format!(
-                "Blocked raw IPv4 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+                "Blocked raw IPv4 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST}, {ALLOWED_BIOART_HOST}, {ALLOWED_BIOICONS_HOST} and {ALLOWED_SCIDRAW_HOST}"
             ));
         }
         Some(url::Host::Ipv6(ip)) => {
             return Err(format!(
-                "Blocked raw IPv6 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+                "Blocked raw IPv6 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST}, {ALLOWED_BIOART_HOST}, {ALLOWED_BIOICONS_HOST} and {ALLOWED_SCIDRAW_HOST}"
             ));
         }
         None => return Err("Public file URL is missing a host".to_string()),
@@ -1578,7 +1656,7 @@ pub fn validate_public_file_url(raw_url: &str) -> Result<(PublicFileSource, url:
 
     let Some(source) = PublicFileSource::for_host(&host) else {
         return Err(format!(
-            "Host '{host}' is not allowed: public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+            "Host '{host}' is not allowed: public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST}, {ALLOWED_BIOART_HOST}, {ALLOWED_BIOICONS_HOST} and {ALLOWED_SCIDRAW_HOST}"
         ));
     };
 
@@ -1657,7 +1735,7 @@ pub fn prepare_public_file_request(
 ) -> Result<(PublicFileSource, url::Url), String> {
     if state.is_strict_offline() {
         return Err(
-            "Strict Offline Mode is active: internet access is off, so no public file is fetched. Turn on internet access to fetch from UniProt, the Protein Data Bank or NIH BioArt Source."
+            "Strict Offline Mode is active: internet access is off, so no public file is fetched. Turn on internet access to fetch from UniProt, the Protein Data Bank, NIH BioArt Source, Bioicons or SciDraw."
                 .to_string(),
         );
     }
@@ -1666,7 +1744,8 @@ pub fn prepare_public_file_request(
 
 /// Core async execution routine for `public_file_request`: one GET of one allowlisted public
 /// file (an entry from UniProt, a structure from the Protein Data Bank, an entry page or SVG
-/// file from NIH BioArt Source), returned as text.
+/// file from NIH BioArt Source, the list of icons or an icon from Bioicons, the description or
+/// the SVG file of a drawing from SciDraw), returned as text.
 /// - Hard-blocked whenever `strict_offline = true`, up front and again before each hop.
 /// - Sends nothing of the caller's but the URL: fixed `User-Agent` and `Accept`, no credentials,
 ///   no body.
@@ -2584,8 +2663,25 @@ mod tests {
         );
     }
 
-    // Every identifier below is made up (X0MADE7, 9ZZZ, entry 123): none names a real entry.
-    const PUBLIC_FILE_URLS: [(&str, PublicFileSource); 4] = [
+    // Every identifier below is made up (X0MADE7, 9ZZZ, entry 123, the icon and the drawing):
+    // none names a real entry.
+    const PUBLIC_FILE_URLS: [(&str, PublicFileSource); 8] = [
+        (
+            "https://bioicons.com/icons/icons.json",
+            PublicFileSource::Bioicons,
+        ),
+        (
+            "https://bioicons.com/icons/cc-by-4.0/Made_Up/Some-Maker/made-up-icon.svg",
+            PublicFileSource::Bioicons,
+        ),
+        (
+            "https://scidraw.io/api/v1/drawings/made-up-drawing-0a1b2c3d/",
+            PublicFileSource::SciDraw,
+        ),
+        (
+            "https://scidraw.io/files/made_up_Ab12.svg",
+            PublicFileSource::SciDraw,
+        ),
         (
             "https://rest.uniprot.org/uniprotkb/X0MADE7.txt",
             PublicFileSource::UniProt,
@@ -2605,7 +2701,7 @@ mod tests {
     ];
 
     #[test]
-    fn public_file_validator_accepts_only_the_three_exact_kinds_of_file() {
+    fn public_file_validator_accepts_only_the_exact_kinds_of_file() {
         for (url, source) in PUBLIC_FILE_URLS {
             let (found, parsed) = validate_public_file_url(url)
                 .unwrap_or_else(|e| panic!("public file URL '{url}' must be accepted: {e}"));
@@ -2622,6 +2718,11 @@ mod tests {
             "https://bioart.niaid.nih.gov/bioart/1234567",
             "https://bioart.niaid.nih.gov/api/bioarts/1/files/1",
             "https://bioart.niaid.nih.gov/api/bioarts/1234567/files/123456789012",
+            // a name with a space and brackets, as the page writes it in an address
+            "https://bioicons.com/icons/cc-0/Made_Up/Some%20Maker/made%20up%20(two).svg",
+            "https://bioicons.com/icons/bsd/a/b/c.svg",
+            "https://scidraw.io/api/v1/drawings/a/",
+            "https://scidraw.io/files/a.svg",
         ] {
             assert!(
                 validate_public_file_url(url).is_ok(),
@@ -2696,6 +2797,39 @@ mod tests {
             "https://bioart.niaid.nih.gov/api/bioarts/123/files/1234567890123",
             "https://bioart.niaid.nih.gov/api/bioarts/123/files/456789/zip",
             "https://bioart.niaid.nih.gov/api/bioarts/123/files/456/files/789",
+            // Bioicons: any path but the list of icons or one icon in a license folder
+            "https://bioicons.com/",
+            "https://bioicons.com/icons/",
+            "https://bioicons.com/icons/icons.json/",
+            "https://bioicons.com/icons/authors.json",
+            "https://bioicons.com/_nuxt/app.js",
+            "https://bioicons.com/icons/cc-by-nc-4.0/Made_Up/Some-Maker/made-up-icon.svg",
+            "https://bioicons.com/icons/CC-0/Made_Up/Some-Maker/made-up-icon.svg",
+            "https://bioicons.com/icons/cc-0/Made_Up/made-up-icon.svg",
+            "https://bioicons.com/icons/cc-0/Made_Up/Some-Maker/more/made-up-icon.svg",
+            "https://bioicons.com/icons/cc-0/Made_Up/Some-Maker/made-up-icon.png",
+            "https://bioicons.com/icons/cc-0/Made_Up/Some-Maker/made-up-icon.svg/",
+            "https://bioicons.com/icons/cc-0/Made_Up/Some-Maker/.svg",
+            "https://bioicons.com/icons/cc-0/Made_Up//made-up-icon.svg",
+            "https://bioicons.com/icons/cc-0/Made_Up/Some-Maker/made-up-icon.svg?download=1",
+            // SciDraw: any path but the description of one drawing or one SVG file
+            "https://scidraw.io/",
+            "https://scidraw.io/drawing/made-up-drawing-0a1b2c3d",
+            "https://scidraw.io/api/v1/drawings/",
+            "https://scidraw.io/api/v1/drawings/made-up-drawing-0a1b2c3d",
+            "https://scidraw.io/api/v1/drawings/Made-Up/",
+            "https://scidraw.io/api/v1/drawings/made--up/",
+            "https://scidraw.io/api/v1/drawings/made-up/extra/",
+            "https://scidraw.io/api/v1/drawings/?ordering=-times_downloaded",
+            "https://scidraw.io/api/v1/stats/",
+            "https://scidraw.io/files/made_up.png",
+            "https://scidraw.io/files/sub/made_up.svg",
+            "https://scidraw.io/files/.svg",
+            "https://scidraw.io/files/made%20up.svg",
+            "https://www.scidraw.io/files/made_up.svg",
+            "https://www.bioicons.com/icons/icons.json",
+            "https://bioicons.com/files/made_up.svg",
+            "https://scidraw.io/icons/icons.json",
             // any other host, however alike
             "https://example.org/",
             "https://example.org/uniprotkb/X0MADE7.txt",
