@@ -1236,8 +1236,12 @@ function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<I
       <ul className="ilp-parts">
         {parts.map((p, i) => {
           const on = selection.includes(p.id);
+          // a modification is out of sight with its part, and back with it
+          const host = !p.hidden && p.type === 'ptm' && p.attach ? illustration.parts.find((h) => h.id === p.attach?.to) : undefined;
+          const withHost = host?.hidden === true;
+          const hasMarks = p.type !== 'ptm' && illustration.parts.some((m) => m.type === 'ptm' && m.attach?.to === p.id);
           return (
-            <li key={p.id} className={`ilp-part${on ? ' on' : ''}${p.hidden ? ' hidden' : ''}`}>
+            <li key={p.id} className={`ilp-part${on ? ' on' : ''}${p.hidden || withHost ? ' hidden' : ''}`}>
               <button
                 type="button"
                 className="ilp-part-name"
@@ -1249,8 +1253,8 @@ function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<I
                 <span className="ilp-part-title">{p.name}</span>
                 {kindName(p) !== p.name && <span className="ilp-part-kind">{kindName(p)}</span>}
               </button>
-              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden} aria-label={p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={`${p.hidden ? 'Show' : 'Hide'}${here}`} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
-                <Icon name={p.hidden ? 'eye-off' : 'eye'} size={14} />
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden && !withHost} disabled={withHost} aria-label={withHost ? `${p.name} is hidden with ${host?.name}` : p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={withHost ? `Hidden with ${host?.name}. Show ${host?.name} to see it again` : `${p.hidden ? 'Show' : hasMarks ? 'Hide, with its modifications' : 'Hide'}${here}`} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
+                <Icon name={p.hidden || withHost ? 'eye-off' : 'eye'} size={14} />
               </button>
               <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-up-${p.id}`} disabled={i === 0} aria-label={`Bring ${p.name} forward`} title="Forward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'forward'), `Moved ${p.name} forward`)}>
                 <StepIcon up />

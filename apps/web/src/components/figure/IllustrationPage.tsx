@@ -20,7 +20,7 @@ import {
   changeIllustration,
   copyState,
   defaultPart,
-  duplicatePart,
+  duplicateParts,
   changePart,
   clearStateOverride,
   editInState,
@@ -34,6 +34,7 @@ import {
   type AlignHow,
   type DistributeHow,
   partAt,
+  partHidden,
   removePart,
   removeState,
   renameState,
@@ -721,14 +722,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const duplicateChosen = () => {
     const ids = chosenIds();
     if (!ids.length) return;
+    // all at once: a modification that is chosen with its protein is copied once, with the protein
     let made: string[] = [];
     const done = apply((w) => {
-      made = [];
-      return ids.reduce((next, id) => {
-        const copy = duplicatePart(next, illustrationId, id);
-        made.push(copy.partId);
-        return copy.workspace;
-      }, w);
+      const copy = duplicateParts(w, illustrationId, ids);
+      made = copy.partIds;
+      return copy.workspace;
     }, `Duplicated ${called(ids)}`);
     if (done) select(made);
   };
@@ -789,7 +788,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (mod && key === 'd') duplicateChosen();
     else if (mod && key === ']') orderChosen(e.shiftKey ? 'front' : 'forward');
     else if (mod && key === '[') orderChosen(e.shiftKey ? 'back' : 'backward');
-    else if (mod && key === 'a') select(drawing()?.parts.filter((p) => !p.hidden).map((p) => p.id) ?? []);
+    else if (mod && key === 'a') {
+      const all = drawing();
+      select(all?.parts.filter((p) => !partHidden(all, p)).map((p) => p.id) ?? []);
+    }
     else if (mod || e.altKey) mine = false;
     else if (key === 'Delete' || key === 'Backspace') {
       if (!moving) removeChosen();

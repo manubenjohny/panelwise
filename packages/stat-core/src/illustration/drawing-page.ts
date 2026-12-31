@@ -181,22 +181,47 @@ export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId:
   return withIllustration(ws, { ...d, parts });
 }
 
-/** A second part like this one, a little to the right and down, on top. It is not attached to anything. */
-export function duplicatePart(ws: SigCurveWorkspace, illustrationId: string, partId: string, by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partId: string } {
+/**
+ * Copies of parts, a little to the right and down, on top, in the order of the drawing. The modifications of a
+ * part are copied with it, each on the copy where it was on the part; one that was chosen together with its part
+ * is therefore copied once, not twice. A copy stays attached where the part it was attached to is copied too (a
+ * protein with its membrane, a label with its molecule); any other copy is not attached to anything.
+ * `partIds`: the copies of the parts that were asked for, in the order of the drawing.
+ */
+export function duplicateParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partIds: string[] } {
   const d = illustrationOf(ws, illustrationId);
-  const part = partOf(ws, illustrationId, partId);
-  const copy = JSON.parse(JSON.stringify(part)) as IllustrationPart & { attachEnd?: PartAttachment };
-  delete copy.attach;
-  delete copy.attachEnd;
-  const id = `part-${d.nextPart}`;
-  const made = { ...copy, id, name: `${part.name} copy`, place: { ...copy.place, xMm: round3(part.place.xMm + by[0]), yMm: round3(part.place.yMm + by[1]) } } as IllustrationPart;
-  // the modifications of a part are copied with it, each on the copy where it was on the part
-  let next = d.nextPart + 1;
-  const marks = part.type === 'ptm' ? [] : d.parts.filter((p) => p.type === 'ptm' && p.attach?.to === part.id).map((p): IllustrationPart => {
-    const mark = JSON.parse(JSON.stringify(p)) as IllustrationPart;
-    return { ...mark, id: `part-${next++}`, place: { ...mark.place, xMm: round3(p.place.xMm + by[0]), yMm: round3(p.place.yMm + by[1]) }, attach: { ...p.attach!, to: id } } as IllustrationPart;
+  for (const id of partIds) partOf(ws, illustrationId, id);
+  const asked = new Set(partIds);
+  const chosen = d.parts.filter((p) => asked.has(p.id));
+  // a modification whose part is copied comes with that part
+  const withItsPart = (p: IllustrationPart): boolean => p.type === 'ptm' && p.attach !== undefined && asked.has(p.attach.to);
+  const originals = chosen
+    .filter((p) => !withItsPart(p))
+    .flatMap((p) => (p.type === 'ptm' ? [p] : [p, ...d.parts.filter((m) => m.type === 'ptm' && m.attach?.to === p.id)]));
+  let next = d.nextPart;
+  const copyOf = new Map(originals.map((p) => [p.id, `part-${next++}`]));
+  const kept = (a: PartAttachment | undefined): PartAttachment | undefined => (a && copyOf.has(a.to) ? { ...a, to: copyOf.get(a.to)! } : undefined);
+  const copies = originals.map((p): IllustrationPart => {
+    const { attach: _attach, attachEnd: _attachEnd, ...copy } = JSON.parse(JSON.stringify(p)) as IllustrationPart & { attachEnd?: PartAttachment };
+    const [attach, attachEnd] = [kept(p.attach), kept((p as { attachEnd?: PartAttachment }).attachEnd)];
+    // a modification that came with its part keeps its name, as the part's other settings do
+    const name = p.type === 'ptm' && attach ? p.name : `${p.name} copy`;
+    return {
+      ...copy,
+      id: copyOf.get(p.id)!,
+      name,
+      place: { ...copy.place, xMm: round3(p.place.xMm + by[0]), yMm: round3(p.place.yMm + by[1]) },
+      ...(attach ? { attach } : {}),
+      ...(attachEnd ? { attachEnd } : {}),
+    } as IllustrationPart;
   });
-  return { workspace: withIllustration(ws, { ...d, nextPart: next, parts: [...d.parts, made, ...marks] }), partId: id };
+  return { workspace: withIllustration(ws, { ...d, nextPart: next, parts: [...d.parts, ...copies] }), partIds: chosen.map((p) => copyOf.get(p.id)!) };
+}
+
+/** A second part like this one, a little to the right and down, on top, with its modifications. It is not attached to anything. */
+export function duplicatePart(ws: SigCurveWorkspace, illustrationId: string, partId: string, by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partId: string } {
+  const made = duplicateParts(ws, illustrationId, [partId], by);
+  return { workspace: made.workspace, partId: made.partIds[0] };
 }
 
 /** The other sides a molecule can be shown from. */

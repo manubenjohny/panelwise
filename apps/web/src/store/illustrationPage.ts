@@ -18,7 +18,6 @@ import {
   findFreePanelRect,
   findIllustration,
   isArrangeablePanel,
-  labelSize,
   lineLength,
   lineThrough,
   ORGANELLE_KINDS,
@@ -29,6 +28,8 @@ import {
   movePiece,
   pageToPart,
   partBox,
+  partHidden,
+  partInkBox,
   partLine,
   partPageBox,
   partPoints,
@@ -38,7 +39,6 @@ import {
   pieceBox,
   piecePlace,
   pieceWith,
-  PT_TO_MM,
   rangeText,
   resizePart,
   sitInMembrane,
@@ -428,7 +428,7 @@ export function seatedWhereItLies(ws: SigCurveWorkspace, illustrationId: string,
 export function freePlaceNear(illustration: Illustration, size: { widthMm: number; heightMm: number }, near: Readonly<Point2>, inMembrane: boolean): Point2 {
   const [hw, hh] = [size.widthMm / 2, size.heightMm / 2];
   const page = illustration.widthMm * illustration.heightMm;
-  const shown = illustration.parts.filter((p) => !p.hidden);
+  const shown = illustration.parts.filter((p) => !partHidden(illustration, p));
   const boxes = shown
     .map((p) => ({ part: p, box: partPageBox(p) }))
     .filter(({ part, box }) => !(part.type === 'membrane' && part.params.closed) && (box.x1 - box.x0) * (box.y1 - box.y0) < page / 3);
@@ -768,7 +768,10 @@ export function withStatePanel(ws: SigCurveWorkspace, layoutId: string, panelId:
 
 // ---- the page ------------------------------------------------------------------------------------------
 
-/** The box on the page that holds everything a drawing draws: its parts, the ends of free leaders, the names of ions. */
+/**
+ * The box on the page that holds everything a drawing draws: its parts with what reaches past them (the names of
+ * ions and of sites, the ends of arrows, shadows and glows) and the ends of free leaders.
+ */
 export function inkBox(illustration: Illustration): { x0: number; y0: number; x1: number; y1: number } | null {
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   const take = (x: number, y: number): void => {
@@ -778,18 +781,11 @@ export function inkBox(illustration: Illustration): { x0: number; y0: number; x1
     b.y1 = Math.max(b.y1, y);
   };
   for (const p of illustration.parts) {
-    const box = partPageBox(p);
-    // the ends of an arrow are wider than its line
-    const pad = p.type === 'arrow' ? ((4.5 + 3 * (p.style?.strokeWidthPt ?? 0.75)) * PT_TO_MM) / 2 : 0;
-    take(box.x0 - pad, box.y0 - pad);
-    take(box.x1 + pad, box.y1 + pad);
+    const box = partInkBox(p);
+    take(box.x0, box.y0);
+    take(box.x1, box.y1);
     const end = !p.attach ? leaderEnd(p) : null;
     if (end) take(end[0], end[1]);
-    if (p.type === 'ion' && !isCloud(p) && p.params.label?.trim()) {
-      const text = labelSize({ text: p.params.label });
-      take(p.place.xMm + p.params.radiusMm + 0.6 + text.widthMm, p.place.yMm + text.heightMm / 2);
-      take(p.place.xMm, p.place.yMm - text.heightMm / 2);
-    }
   }
   return Number.isFinite(b.x0) ? b : null;
 }

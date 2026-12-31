@@ -31,7 +31,9 @@ import {
   moleculeStructure,
   partAt,
   partBox,
+  partInkBox,
   partPageBox,
+  ptmSiteText,
   readMoleculeFile,
   type DomainMapPart,
   type Illustration,
@@ -1954,6 +1956,109 @@ describe('the drawing page: modifications of a protein', () => {
     page.key('Delete');
     await page.until(() => page.ill().parts.length === 2);
     expect(page.ill().parts.map((p) => p.id)).toEqual(['part-1', 'part-2']);
+  });
+
+  /** An antibody with one phosphate on it, the antibody selected. */
+  const withPhosphate = async (): Promise<Opened> => {
+    const page = await open(withAntibody());
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-ptm-add-phosphate'));
+    page.fire('drawing-ptm-add-phosphate', 'onClick');
+    await page.until(() => marks(page).length === 1);
+    return page;
+  };
+
+  it('copies a protein and its modification once when both are selected, by Ctrl+D and by the button', async () => {
+    const page = await withPhosphate();
+    // everything: the antibody and its phosphate
+    page.key('a', { ctrlKey: true });
+    await page.selected('part-1', 'part-2');
+    page.key('d', { ctrlKey: true });
+    await page.until(() => page.ill().parts.length > 2);
+    expect(page.ill().parts.map((p) => p.type)).toEqual(['protein', 'ptm', 'protein', 'ptm']);
+    expect(marks(page).map((m) => m.attach?.to)).toEqual(['part-1', 'part-3']);
+    expect(page.commits[page.commits.length - 1]).toBe('Duplicated 2 parts');
+    // the pair that was made is selected, and the button copies it the same way
+    await page.selected('part-3', 'part-4');
+    await page.until(() => page.find('drawing-duplicate'), 'the button for several parts');
+    page.fire('drawing-duplicate', 'onClick');
+    await page.until(() => page.ill().parts.length > 4);
+    expect(page.ill().parts.map((p) => p.type)).toEqual(['protein', 'ptm', 'protein', 'ptm', 'protein', 'ptm']);
+    expect(marks(page).map((m) => m.attach?.to)).toEqual(['part-1', 'part-3', 'part-5']);
+    // no two marks lie on each other
+    expect(new Set(marks(page).map((m) => `${m.place.xMm} ${m.place.yMm}`)).size).toBe(3);
+    // each copy is one step: undone, redone, and the copy deleted as a pair
+    const steps = page.steps();
+    page.key('z', { ctrlKey: true });
+    expect(page.ill().parts).toHaveLength(4);
+    page.key('y', { ctrlKey: true });
+    expect(page.ill().parts).toHaveLength(6);
+    expect(page.steps()).toBe(steps);
+    await page.selected('part-5', 'part-6');
+    page.key('Delete');
+    await page.until(() => page.ill().parts.length === 4);
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-1', 'part-2', 'part-3', 'part-4']);
+  });
+
+  it('fits the page around the name of a site too', async () => {
+    const page = await withPhosphate();
+    await page.until(() => page.find('drawing-ptm-site-part-2'), 'the field for the site');
+    page.type('drawing-ptm-site-part-2', 'S845');
+    await page.until(() => marks(page)[0]!.params.site === 'S845');
+    page.fire('drawing-fit-page', 'onClick');
+    await page.until(() => page.commits[page.commits.length - 1] === 'Fitted the page to its parts');
+    const d = page.ill();
+    const name = ptmSiteText(marks(page)[0]!)!;
+    // a whole millimeter of page on every side of the name (places are kept to a thousandth)
+    expect(name.at[0] - name.widthMm / 2).toBeGreaterThanOrEqual(1 - 2e-3);
+    expect(name.at[1] - name.heightMm / 2).toBeGreaterThanOrEqual(1 - 2e-3);
+    expect(name.at[0] + name.widthMm / 2).toBeLessThanOrEqual(d.widthMm - 1 + 2e-3);
+    expect(name.at[1] + name.heightMm / 2).toBeLessThanOrEqual(d.heightMm - 1 + 2e-3);
+    // and no more page than what is drawn needs
+    const ink = d.parts.map((p) => partInkBox(p));
+    expect(Math.min(...ink.map((b) => b.x0))).toBeCloseTo(1, 2);
+    expect(Math.min(...ink.map((b) => b.y0))).toBeCloseTo(1, 2);
+    expect(Math.max(...ink.map((b) => b.x1))).toBeCloseTo(d.widthMm - 1, 2);
+    expect(Math.max(...ink.map((b) => b.y1))).toBeCloseTo(d.heightMm - 1, 2);
+    // the page is larger than the boxes of the parts alone would make it
+    const plain = d.parts.map((p) => partPageBox(p));
+    const [w, h] = [Math.max(...plain.map((b) => b.x1)) - Math.min(...plain.map((b) => b.x0)) + 2, Math.max(...plain.map((b) => b.y1)) - Math.min(...plain.map((b) => b.y0)) + 2];
+    expect(d.widthMm * d.heightMm).toBeGreaterThan(w * h + 1);
+    page.fire('drawing-fit-page', 'onClick');
+    expect(page.notes[page.notes.length - 1]).toBe('The page fits its parts already');
+  });
+
+  it('hides a modification with its protein, says so in the list, and brings it back as it was', async () => {
+    const page = await withPhosphate();
+    await page.until(() => page.find('drawing-eye-part-2'), 'the phosphate in the list');
+    expect(page.find('drawing-eye-part-1')!.getAttribute('title')).toBe('Hide, with its modifications');
+    expect(page.find('drawing-eye-part-2')!.getAttribute('title')).toBe('Hide');
+    const mark = marks(page)[0]!;
+    const turn = ((mark.place.turnDeg ?? 0) * Math.PI) / 180;
+    const body: [number, number] = [mark.place.xMm + Math.sin(turn) * 0.7 * mark.params.sizeMm, mark.place.yMm - Math.cos(turn) * 0.7 * mark.params.sizeMm];
+    page.fire('drawing-eye-part-1', 'onClick');
+    await page.until(() => page.find('drawing-eye-part-1')?.getAttribute('aria-label') === 'Show Antibody');
+    // the phosphate keeps its own setting; the list says what hides it, and its own eye waits for the antibody
+    expect(page.part('part-2').hidden).toBeUndefined();
+    await page.until(() => page.find('drawing-eye-part-2')?.getAttribute('aria-label') === 'Phosphate is hidden with Antibody');
+    expect(page.find('drawing-eye-part-2')!.hasAttribute('disabled')).toBe(true);
+    expect(page.find('drawing-eye-part-2')!.getAttribute('title')).toBe('Hidden with Antibody. Show Antibody to see it again');
+    // nothing to click on where it stood, and nothing for Ctrl+A to take
+    page.key('Escape');
+    await page.selected();
+    page.click(body[0], body[1]);
+    await pause(20);
+    expect(page.chosen()).toEqual([]);
+    page.key('a', { ctrlKey: true });
+    await pause(20);
+    expect(page.chosen()).toEqual([]);
+    // back with the antibody
+    page.fire('drawing-eye-part-1', 'onClick');
+    await page.until(() => page.find('drawing-eye-part-2')?.getAttribute('aria-label') === 'Hide Phosphate');
+    expect(page.find('drawing-eye-part-2')!.hasAttribute('disabled')).toBe(false);
+    page.click(body[0], body[1]);
+    await page.selected('part-2');
+    expect(page.commits.slice(-2)).toEqual(['Hid Antibody', 'Showed Antibody']);
   });
 });
 

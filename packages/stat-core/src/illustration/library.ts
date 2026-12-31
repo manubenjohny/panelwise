@@ -13,7 +13,7 @@ import { IllustrationSchema } from '../schema/illustration-zod.js';
 import type { Illustration, IllustrationLook, IllustrationPart, LibraryRef } from '../schema/illustration-types.js';
 import { ILLUSTRATION_SCHEMA_VERSION, type SigCurveWorkspace, type WorkspaceAsset } from '../schema/types.js';
 import { withContentAssets } from './content-assets.js';
-import { partPageBox } from './part-geometry.js';
+import { partInkBox } from './part-geometry.js';
 import { addIllustration, findIllustration, illustrationOf, withIllustration } from './project.js';
 import { sha256Hex } from './sha256.js';
 import { illustrationInState } from './states.js';
@@ -105,7 +105,8 @@ export function libraryItemFromParts(
   const ids = new Set(chosen.map((p) => p.id));
   const box = chosen.reduce(
     (b, p) => {
-      const pb = partPageBox(p);
+      // with what reaches past the part: the name of a site, the end of an arrow, a shadow
+      const pb = partInkBox(p);
       return { x0: Math.min(b.x0, pb.x0), y0: Math.min(b.y0, pb.y0), x1: Math.max(b.x1, pb.x1), y1: Math.max(b.y1, pb.y1) };
     },
     { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity },

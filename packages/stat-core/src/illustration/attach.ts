@@ -436,13 +436,23 @@ function coversPoint(ws: Assets, part: MoleculePart, place: PartPlace, point: Re
   return maskCovers(pictureMask(drawing), point[0] - (place.xMm - drawing.viewBox.width / 2), point[1] - (place.yMm - drawing.viewBox.height / 2), 0.4);
 }
 
+/**
+ * Whether a part is not drawn: it is hidden itself, or it is a modification of a part that is hidden. A
+ * modification goes with its part: out of sight with it, and back with it as it was.
+ */
+export function partHidden(illustration: Pick<Illustration, 'parts'>, part: IllustrationPart): boolean {
+  if (part.hidden) return true;
+  const host = part.type === 'ptm' ? part.attach?.to : undefined;
+  return host !== undefined && illustration.parts.some((p) => p.id === host && p.hidden === true);
+}
+
 /** The frontmost part at a point of the page, for a click: its id, or null. `reachMm` is how near a line has to be. */
 export function partAt(ws: Assets, illustration: Illustration, point: Readonly<Point>, reachMm = 1): string | null {
   // text is drawn on top of everything, so it is looked at first
   const order = [...illustration.parts.filter((p) => p.type !== 'label'), ...illustration.parts.filter((p) => p.type === 'label')];
   for (let i = order.length - 1; i >= 0; i--) {
     const part = order[i];
-    if (part.hidden) continue;
+    if (partHidden(illustration, part)) continue;
     const local = pageToPart(part.place, point);
     if (part.type === 'molecule') {
       if (coversPoint(ws, part, part.place, point)) return part.id;

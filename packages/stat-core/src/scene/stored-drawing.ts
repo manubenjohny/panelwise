@@ -92,12 +92,19 @@ export interface ShownPart {
   drawing?: PartDrawing;
   hidden: boolean;
 }
-/** The parts of a drawing from back to front, as a state shows them. A state that is not there counts as none. */
+/**
+ * The parts of a drawing from back to front, as a state shows them. A state that is not there counts as none.
+ * A modification of a hidden part is hidden with it: it belongs to its part, and alone it would look like a
+ * mark of its own.
+ */
 export function shownParts(illustration: Illustration, stateId?: string): ShownPart[] {
   const overrides = illustration.states?.find((s) => s.id === stateId)?.overrides ?? [];
-  return illustration.parts.map((part) => {
+  const shown = illustration.parts.map((part): ShownPart => {
     const o: PartOverride | undefined = overrides.find((x) => x.partId === part.id);
     const drawing = part.type === 'molecule' ? (o?.drawing ?? part.drawing) : undefined;
     return { part, place: o?.place ?? part.place, ...(drawing ? { drawing } : {}), hidden: o?.hidden ?? part.hidden ?? false };
   });
+  const gone = new Set(shown.filter((s) => s.hidden).map((s) => s.part.id));
+  if (!gone.size) return shown;
+  return shown.map((s) => (!s.hidden && s.part.type === 'ptm' && s.part.attach && gone.has(s.part.attach.to) ? { ...s, hidden: true } : s));
 }

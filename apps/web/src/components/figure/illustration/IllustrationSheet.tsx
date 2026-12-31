@@ -9,6 +9,7 @@ import { useMemo, type PointerEvent as ReactPointerEvent, type Ref } from 'react
 import {
   buildIllustrationPanelScene,
   partCorners,
+  partHidden,
   renderSceneToSvg,
   type figureTypography,
   type Illustration,
@@ -94,7 +95,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
   const [width, height] = [illustration.widthMm * pxPerMm, illustration.heightMm * pxPerMm];
   const paper = typography.backgroundColor && /^#[0-9a-f]{6}$/i.test(typography.backgroundColor) ? typography.backgroundColor : '#ffffff';
 
-  const chosen = illustration.parts.filter((p) => selection.includes(p.id) && !p.hidden);
+  const chosen = illustration.parts.filter((p) => selection.includes(p.id) && !partHidden(illustration, p));
   const turning = extras.turning ?? null;
   // while the pieces of a molecule are moved, the handles are those of the piece
   const single = chosen.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;

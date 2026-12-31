@@ -245,6 +245,11 @@ export function layoutPtm(params: Params, paint: BioPaint): PtmLayout {
   return group === 'lipid' ? layoutLipid(params, paint) : group === 'glycan' ? layoutGlycan(params, paint) : layoutDiscs(params, paint);
 }
 
+/** How far a mark reaches from its foot, mm: the same whatever the look of the drawing. */
+export function ptmReach(params: Params): number {
+  return layoutPtm(params, { look: 'flat', ink: INK, paper: '#ffffff' }).reachMm;
+}
+
 /** The box around a mark in its own frame, without the name of its site. */
 export function ptmBox(params: Params): PartBox {
   const b = { x0: -0.2, y0: 0, x1: 0.2, y1: 0 };

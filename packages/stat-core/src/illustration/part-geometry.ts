@@ -8,10 +8,10 @@
 
 import { strandBox } from './biology.js';
 import { proteinOutline } from './proteins.js';
-import { ptmBox } from './ptm.js';
+import { ptmBox, ptmReach } from './ptm.js';
 import { layoutDomainMap } from './domain-map.js';
 import { layoutTopology } from './topology.js';
-import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint } from '../schema/illustration-types.js';
+import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint, PtmPart } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { PT_TO_MM, type PathCommand } from '../scene/types.js';
 import { QUARTER, round3 } from '../structure/draw-paths.js';
@@ -497,6 +497,62 @@ export function partCorners(part: IllustrationPart, place: PartPlace = part.plac
 /** The upright box on the page that holds a part. */
 export function partPageBox(part: IllustrationPart, place: PartPlace = part.place): PartBox {
   return boxOf(partCorners(part, place));
+}
+
+/** The name of the site of a modification as it is written: upright, beyond the far end of the mark. */
+export interface SiteText {
+  text: string;
+  /** The middle of the text on the page. */
+  at: Point;
+  widthMm: number;
+  heightMm: number;
+}
+/**
+ * Where the name of the site of a modification is written on the page, or null without one. What draws the name
+ * and what measures the drawing both ask here, so the two cannot differ. `reachMm`: how far the mark reaches
+ * from its foot.
+ */
+export function ptmSiteText(part: PtmPart, place: PartPlace = part.place, reachMm: number = ptmReach(part.params)): SiteText | null {
+  const text = part.params.site?.trim();
+  if (!text) return null;
+  const [foot, tip] = [partToPage(place, [0, 0]), partToPage(place, [0, -reachMm])];
+  const length = Math.hypot(tip[0] - foot[0], tip[1] - foot[1]) || 1;
+  const [ux, uy] = [(tip[0] - foot[0]) / length, (tip[1] - foot[1]) / length];
+  const widthMm = estimateTextWidthMm(text, LABEL_SIZE_PT, false);
+  // far enough for the text to clear the mark, whichever way the mark points
+  const far = 0.45 + (Math.abs(ux) * widthMm) / 2 + (Math.abs(uy) * LABEL_SIZE_PT * PT_TO_MM) / 2;
+  return { text, at: [tip[0] + ux * far, tip[1] + uy * far], widthMm, heightMm: LABEL_SIZE_PT * PT_TO_MM };
+}
+
+/**
+ * The upright box on the page that holds everything a part draws: its own box and what reaches past it. The ends
+ * of an arrow are wider than its line, the name of an ion stands beside it, the name of the site of a
+ * modification beyond it, and a shadow or a glow lies around the part. For the size of a page or of a library
+ * item; dragging and attaching go by `partPageBox`.
+ */
+export function partInkBox(part: IllustrationPart, place: PartPlace = part.place): PartBox {
+  const b = { ...partPageBox(part, place) };
+  const take = (x0: number, y0: number, x1: number, y1: number): void => {
+    [b.x0, b.y0, b.x1, b.y1] = [Math.min(b.x0, x0), Math.min(b.y0, y0), Math.max(b.x1, x1), Math.max(b.y1, y1)];
+  };
+  if (part.type === 'arrow') {
+    const pad = ((4.5 + 3 * (part.style?.strokeWidthPt ?? 0.75)) * PT_TO_MM) / 2;
+    take(b.x0 - pad, b.y0 - pad, b.x1 + pad, b.y1 + pad);
+  }
+  if (part.type === 'ion' && (part.params.count ?? 1) <= 1 && part.params.label?.trim()) {
+    const text = labelSize({ text: part.params.label });
+    take(place.xMm, place.yMm - text.heightMm / 2, place.xMm + part.params.radiusMm + 0.6 + text.widthMm, place.yMm + text.heightMm / 2);
+  }
+  if (part.type === 'ptm') {
+    const site = ptmSiteText(part, place);
+    if (site) take(site.at[0] - site.widthMm / 2, site.at[1] - site.heightMm / 2, site.at[0] + site.widthMm / 2, site.at[1] + site.heightMm / 2);
+  }
+  // around the part itself; a label has neither
+  const style = part.type === 'label' ? undefined : part.style;
+  const [own, glow, shadow] = [{ ...b }, style?.glow, style?.shadow];
+  if (glow && glow.strength > 0 && glow.sizeMm > 0) take(own.x0 - glow.sizeMm, own.y0 - glow.sizeMm, own.x1 + glow.sizeMm, own.y1 + glow.sizeMm);
+  if (shadow && shadow.strength > 0) take(own.x0 + shadow.dxMm - shadow.blurMm, own.y0 + shadow.dyMm - shadow.blurMm, own.x1 + shadow.dxMm + shadow.blurMm, own.y1 + shadow.dyMm + shadow.blurMm);
+  return b;
 }
 
 /** The points of a part that can be moved one by one (a line, a curve, an arrow, a sheet of membrane), or null. */

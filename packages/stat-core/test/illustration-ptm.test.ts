@@ -15,22 +15,30 @@ import {
   createEmptyWorkspace,
   defaultPart,
   duplicatePart,
+  duplicateParts,
   findIllustration,
   illustrationInState,
   IllustrationSchema,
   layoutPtm,
+  libraryItemFromParts,
   MOST_IN_CHAIN,
   partAt,
   partBox,
+  partHidden,
+  partInkBox,
+  partPageBox,
   PROTEIN_DEFAULTS,
   proteinBand,
   PTM_DEFAULTS,
   PTM_KINDS,
   ptmBox,
   ptmName,
+  ptmReach,
+  ptmSiteText,
   ptmsOn,
   removePart,
   setStateHidden,
+  shownParts,
   sitInMembrane,
   withProteinKind,
   withPtmKind,
@@ -421,5 +429,196 @@ describe('a modification and its host', () => {
     const broken = JSON.parse(JSON.stringify(findIllustration(turned, 'scheme')));
     broken.parts.find((p: { id: string }) => p.id === markId).params.count = 40;
     expect(IllustrationSchema.safeParse(broken).success).toBe(false);
+  });
+});
+
+// What an outside review of the drawing page found: a mark copied twice, a page that cut the name of a site, and
+// a mark left standing when its protein was hidden.
+describe('a modification in a selection, in the size of the page, and on a hidden protein', () => {
+  const marked = (): { ws: SigCurveWorkspace; hostId: string; markId: string } => {
+    const host = oval(page());
+    const made = addPtm(host.workspace, 'scheme', host.partId, 'phosphate', { near: [50, 10], site: 'S845' });
+    return { ws: made.workspace, hostId: host.partId, markId: made.partId };
+  };
+  const marks = (ws: SigCurveWorkspace): PtmPart[] => parts(ws).filter((p): p is PtmPart => p.type === 'ptm');
+
+  it('copies a protein that is chosen together with its mark once, whichever was chosen first', () => {
+    const { ws, hostId, markId } = marked();
+    for (const chosen of [[hostId, markId], [markId, hostId]]) {
+      const copied = duplicateParts(ws, 'scheme', chosen);
+      const d = findIllustration(copied.workspace, 'scheme')!;
+      expect(d.parts.map((p) => p.type)).toEqual(['shape', 'ptm', 'shape', 'ptm']);
+      // no mark without a protein, and no two marks at one place
+      expect(marks(copied.workspace).every((m) => m.attach !== undefined)).toBe(true);
+      expect(new Set(marks(copied.workspace).map((m) => `${m.place.xMm} ${m.place.yMm}`)).size).toBe(2);
+      // what comes back is the copy of each chosen part, in the order of the drawing
+      const [newHost, newMark] = copied.partIds as [string, string];
+      expect(partIn(copied.workspace, newHost)).toMatchObject({ type: 'shape', name: `${partIn(ws, hostId).name} copy` });
+      expect(partIn(copied.workspace, newMark)).toMatchObject({ type: 'ptm', attach: { to: newHost }, params: { kind: 'phosphate', site: 'S845' } });
+      expect(ptmsOn(d, hostId).map((m) => m.id)).toEqual([markId]);
+      expect(ptmsOn(d, newHost).map((m) => m.id)).toEqual([newMark]);
+      // the copy is a pair like the first: saved and opened again, moved and deleted together
+      expect(IllustrationSchema.parse(JSON.parse(JSON.stringify(d)))).toEqual(d);
+      const before = at(partIn(copied.workspace, newMark));
+      const moved = changeDrawnPart(copied.workspace, 'scheme', newHost, { place: { ...partIn(copied.workspace, newHost).place, xMm: partIn(copied.workspace, newHost).place.xMm + 10 } });
+      expect(at(partIn(moved, newMark))[0]).toBeCloseTo(before[0] + 10, 2);
+      expect(at(partIn(moved, markId))).toEqual(at(partIn(ws, markId)));
+      expect(parts(removePart(copied.workspace, 'scheme', newHost)).map((p) => p.id)).toEqual([hostId, markId]);
+    }
+  });
+
+  it('copies two proteins with several marks, one of them hidden, each mark once', () => {
+    const first = marked();
+    const again = addPtm(first.ws, 'scheme', first.hostId, 'ubiquitin', { count: 3, near: [50, 60] });
+    const hid = changeDrawnPart(again.workspace, 'scheme', again.partId, { hidden: true });
+    const other = addDrawnPart(hid, 'scheme', defaultPart('rect', [20, 20]));
+    const third = addPtm(other.workspace, 'scheme', other.partId, 'sumo');
+    const all = parts(third.workspace).map((p) => p.id);
+    const copied = duplicateParts(third.workspace, 'scheme', all);
+    const d = findIllustration(copied.workspace, 'scheme')!;
+    expect(d.parts).toHaveLength(10);
+    expect(copied.partIds).toHaveLength(5);
+    const copyOf = new Map(all.map((id, i) => [id, copied.partIds[i]!]));
+    expect(ptmsOn(d, copyOf.get(first.hostId)!).map((m) => [m.params.kind, m.hidden ?? false])).toEqual([['phosphate', false], ['ubiquitin', true]]);
+    expect(ptmsOn(d, copyOf.get(other.partId)!).map((m) => m.params.kind)).toEqual(['sumo']);
+    expect(marks(copied.workspace).filter((m) => !m.attach)).toHaveLength(0);
+    // every copy has an id of its own, and the next part gets a new one
+    expect(new Set(d.parts.map((p) => p.id)).size).toBe(10);
+    expect(d.parts.some((p) => p.id === `part-${d.nextPart}`)).toBe(false);
+  });
+
+  it('still copies a protein alone with its marks, and a mark alone without a protein', () => {
+    const { ws, hostId, markId } = marked();
+    const host = duplicateParts(ws, 'scheme', [hostId]);
+    expect(parts(host.workspace).map((p) => p.type)).toEqual(['shape', 'ptm', 'shape', 'ptm']);
+    expect(host.partIds).toEqual([duplicatePart(ws, 'scheme', hostId).partId]);
+    const mark = duplicateParts(ws, 'scheme', [markId]);
+    expect(parts(mark.workspace)).toHaveLength(3);
+    expect(partIn(mark.workspace, mark.partIds[0]!)).toMatchObject({ type: 'ptm', name: `${partIn(ws, markId).name} copy` });
+    expect(partIn(mark.workspace, mark.partIds[0]!).attach).toBeUndefined();
+    expect(() => duplicateParts(ws, 'scheme', [hostId, 'part-99'])).toThrow();
+  });
+
+  it('keeps a protein in its membrane when both are copied, and takes it out when it is copied alone', () => {
+    const membrane = addDrawnPart(page(), 'scheme', defaultPart('membrane', [50, 35]));
+    const receptor = protein(membrane.workspace, 'gpcr', [50, 35]);
+    const seated = sitInMembrane(receptor.workspace, 'scheme', receptor.partId, membrane.partId);
+    const sugar = addPtm(seated, 'scheme', receptor.partId, 'n-glycan');
+    const both = duplicateParts(sugar.workspace, 'scheme', [receptor.partId, membrane.partId]);
+    const [newMembrane, newReceptor] = both.partIds as [string, string];
+    expect(partIn(both.workspace, newMembrane).type).toBe('membrane');
+    expect(partIn(both.workspace, newReceptor)).toMatchObject({ type: 'protein', attach: { to: newMembrane } });
+    expect(ptmsOn(findIllustration(both.workspace, 'scheme')!, newReceptor)).toHaveLength(1);
+    // as far from the copy of the membrane as the first is from the first membrane
+    const gap = (ws: SigCurveWorkspace, a: string, b: string): number => partIn(ws, a).place.yMm - partIn(ws, b).place.yMm;
+    expect(gap(both.workspace, newReceptor, newMembrane)).toBeCloseTo(gap(sugar.workspace, receptor.partId, membrane.partId), 3);
+    const alone = duplicateParts(sugar.workspace, 'scheme', [receptor.partId]);
+    expect(partIn(alone.workspace, alone.partIds[0]!).attach).toBeUndefined();
+  });
+
+  it('measures a mark together with the name of its site, wherever the mark points', () => {
+    const sites: [[number, number], PtmKind, string][] = [
+      [[50, 10], 'phosphate', 'S845'],
+      [[50, 60], 'phosphate', 'S845'],
+      [[90, 35], 'phosphate', 'S845'],
+      [[10, 35], 'phosphate', 'S845'],
+      [[80, 12], 'ubiquitin', 'K48'],
+      [[22, 58], 'n-glycan', 'N297'],
+      [[70, 60], 'other', 'A made-up long name of a site'],
+    ];
+    for (const [near, kind, site] of sites) {
+      const host = oval(page());
+      const made = addPtm(host.workspace, 'scheme', host.partId, kind, { near, site });
+      const mark = partIn(made.workspace, made.partId) as PtmPart;
+      const where = ptmSiteText(mark)!;
+      // the name is drawn where the measure says it is, in every look
+      for (const look of ['flat', 'line', 'soft'] as const) expect(layoutPtm(mark.params, { ...FLAT, look }).reachMm, kind).toBe(ptmReach(mark.params));
+      const drawn = texts(made.workspace).find((t) => t.text === site)!;
+      expect([drawn.x, drawn.y]).toEqual([Math.round(where.at[0] * 1000) / 1000, Math.round(where.at[1] * 1000) / 1000]);
+      // the box of what is drawn holds the whole name; the box for dragging does not
+      const [ink, plain] = [partInkBox(mark), partPageBox(mark)];
+      expect(ink.x0).toBeLessThanOrEqual(where.at[0] - where.widthMm / 2 + 1e-9);
+      expect(ink.x1).toBeGreaterThanOrEqual(where.at[0] + where.widthMm / 2 - 1e-9);
+      expect(ink.y0).toBeLessThanOrEqual(where.at[1] - where.heightMm / 2 + 1e-9);
+      expect(ink.y1).toBeGreaterThanOrEqual(where.at[1] + where.heightMm / 2 - 1e-9);
+      expect(ink.x0 <= plain.x0 && ink.y0 <= plain.y0 && ink.x1 >= plain.x1 && ink.y1 >= plain.y1).toBe(true);
+      expect((ink.x1 - ink.x0) * (ink.y1 - ink.y0), `${kind} ${near}`).toBeGreaterThan((plain.x1 - plain.x0) * (plain.y1 - plain.y0));
+      // without a site the two are the same
+      const bare = { ...mark, params: { ...mark.params, site: '  ' } } as PtmPart;
+      expect(ptmSiteText(bare)).toBeNull();
+      expect(partInkBox(bare)).toEqual(partPageBox(bare));
+    }
+  });
+
+  it('measures a shadow, a glow, the ends of an arrow and the name of an ion with their part', () => {
+    const shape = addDrawnPart(page(), 'scheme', defaultPart('rect', [50, 35]));
+    const plain = partPageBox(partIn(shape.workspace, shape.partId));
+    expect(partInkBox(partIn(shape.workspace, shape.partId))).toEqual(plain);
+    const glowing = changeDrawnPart(shape.workspace, 'scheme', shape.partId, { style: { glow: { sizeMm: 2, color: '#ffcc00', strength: 0.6 } } });
+    expect(partInkBox(partIn(glowing, shape.partId))).toEqual({ x0: plain.x0 - 2, y0: plain.y0 - 2, x1: plain.x1 + 2, y1: plain.y1 + 2 });
+    const shaded = changeDrawnPart(shape.workspace, 'scheme', shape.partId, { style: { shadow: { dxMm: 1.5, dyMm: 1, blurMm: 0.5, color: '#000000', strength: 0.3 } } });
+    expect(partInkBox(partIn(shaded, shape.partId))).toEqual({ x0: plain.x0, y0: plain.y0, x1: plain.x1 + 2, y1: plain.y1 + 1.5 });
+    const arrow = addDrawnPart(page(), 'scheme', defaultPart('arrow', [20, 20], [40, 20]));
+    const [line, head] = [partPageBox(partIn(arrow.workspace, arrow.partId)), partInkBox(partIn(arrow.workspace, arrow.partId))];
+    expect(head.y1 - head.y0).toBeGreaterThan(line.y1 - line.y0 + 1);
+    const ion = addDrawnPart(page(), 'scheme', defaultPart('ion', [30, 30]));
+    const named = changeDrawnPart(ion.workspace, 'scheme', ion.partId, { params: { label: 'A made-up ion' } });
+    expect(partInkBox(partIn(named, ion.partId)).x1).toBeGreaterThan(partPageBox(partIn(named, ion.partId)).x1 + 5);
+  });
+
+  it('gives a library item room for the name of a site at its edge', () => {
+    const { ws } = marked();
+    const { item } = libraryItemFromParts(ws, 'scheme', undefined, { name: 'A made-up item', now: '2026-01-01T00:00:00Z' });
+    const mark = item.parts.find((p): p is PtmPart => p.type === 'ptm')!;
+    const where = ptmSiteText(mark)!;
+    // the name stands above the oval: a whole millimeter of the page lies above it (places are kept to a thousandth)
+    expect(where.at[1] - where.heightMm / 2).toBeGreaterThanOrEqual(1 - 1e-3);
+    expect(where.at[0] - where.widthMm / 2).toBeGreaterThanOrEqual(1 - 1e-3);
+    expect(where.at[0] + where.widthMm / 2).toBeLessThanOrEqual(item.widthMm - 1 + 1e-3);
+  });
+
+  it('is out of sight with its protein, and back with it as it was', () => {
+    const { ws, hostId, markId } = marked();
+    const second = addPtm(ws, 'scheme', hostId, 'sumo', { near: [50, 60] });
+    const own = changeDrawnPart(second.workspace, 'scheme', second.partId, { hidden: true });
+    const body = (w: SigCurveWorkspace): [number, number] => {
+      const mark = partIn(w, markId) as PtmPart;
+      const [dx, dy] = points(mark);
+      return [mark.place.xMm + dx * 0.7 * mark.params.sizeMm, mark.place.yMm + dy * 0.7 * mark.params.sizeMm];
+    };
+    expect(texts(own).map((t) => t.text).sort()).toEqual(['P', 'S845']);
+    expect(partAt(own, findIllustration(own, 'scheme')!, body(own))).toBe(markId);
+
+    const gone = changeDrawnPart(own, 'scheme', hostId, { hidden: true });
+    const d = findIllustration(gone, 'scheme')!;
+    // the mark keeps its own setting: it is the protein that hides it
+    expect(partIn(gone, markId).hidden).toBeUndefined();
+    expect(partHidden(d, partIn(gone, markId))).toBe(true);
+    expect(shownParts(d).every((s) => s.hidden)).toBe(true);
+    expect(texts(gone)).toEqual([]);
+    expect(partAt(gone, d, body(gone))).toBeNull();
+
+    const back = changeDrawnPart(gone, 'scheme', hostId, { hidden: false });
+    const again = findIllustration(back, 'scheme')!;
+    expect(shownParts(again).map((s) => [s.part.id, s.hidden])).toEqual([[hostId, false], [markId, false], [second.partId, true]]);
+    expect(partHidden(again, partIn(back, markId))).toBe(false);
+    expect(partHidden(again, partIn(back, second.partId))).toBe(true);
+    expect(texts(back).map((t) => t.text).sort()).toEqual(['P', 'S845']);
+  });
+
+  it('is hidden in the state that hides its protein, and only there', () => {
+    const { ws, hostId, markId } = marked();
+    const added = addState(ws, 'scheme', 'Without the protein');
+    const hidden = setStateHidden(added.workspace, 'scheme', added.stateId, hostId, true);
+    const stored = findIllustration(hidden, 'scheme')!;
+    const shownIn = (stateId?: string) => shownParts(illustrationInState(hidden, stored, stateId)).filter((s) => !s.hidden).map((s) => s.part.id);
+    expect(shownIn()).toEqual([hostId, markId]);
+    expect(shownIn(added.stateId)).toEqual([]);
+    const drawn = (stateId?: string): number => {
+      const scene = buildIllustrationPanelScene(hidden, 'panel', { kind: 'illustration', illustrationId: 'scheme', ...(stateId ? { stateId } : {}) }, 100, 70);
+      return JSON.stringify(scene.layers).split('"S845"').length - 1;
+    };
+    expect(drawn()).toBe(1);
+    expect(drawn(added.stateId)).toBe(0);
   });
 });

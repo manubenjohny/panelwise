@@ -20,7 +20,7 @@ import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '
 import { darker, lighter, mixColors } from '../structure/draw-colors.js';
 import { movedCommands, silhouetteOfNodes } from './silhouette.js';
 import { round3 } from '../structure/draw-paths.js';
-import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
+import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, ptmSiteText, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
 
 /** What is the same for every part of one drawing. */
 export interface DrawPartContext {
@@ -755,15 +755,8 @@ function drawPtm(part: PtmPart, place: PartPlace, ctx: DrawPartContext): SceneNo
     out.push(...piecesOnPage([piece], place, opacity));
     for (const l of layout.letters) if (l.on === i) out.push(text(partToPage(place, l.at), l.text, l.sizePt, l.color, true));
   });
-  const site = part.params.site?.trim();
-  if (site) {
-    const [foot, tip] = [partToPage(place, [0, 0]), partToPage(place, [0, -layout.reachMm])];
-    const length = Math.hypot(tip[0] - foot[0], tip[1] - foot[1]) || 1;
-    const [ux, uy] = [(tip[0] - foot[0]) / length, (tip[1] - foot[1]) / length];
-    // far enough for the text to clear the mark, whichever way the mark points
-    const far = 0.45 + (Math.abs(ux) * estimateTextWidthMm(site, LABEL_SIZE_PT, false)) / 2 + (Math.abs(uy) * LABEL_SIZE_PT * PT_TO_MM) / 2;
-    out.push(text([tip[0] + ux * far, tip[1] + uy * far], site, LABEL_SIZE_PT, ctx.ink, false));
-  }
+  const site = ptmSiteText(part, place, layout.reachMm);
+  if (site) out.push(text(site.at, site.text, LABEL_SIZE_PT, ctx.ink, false));
   return out;
 }
 
