@@ -7,7 +7,7 @@
  * form. Nothing is looked up: what the file does not say is not known.
  */
 import type { TopologyElement, TopologyParams, TopologySource } from '../schema/illustration-types.js';
-import { addTopologyMarker, TOPOLOGY_DEFAULTS, type TopologyHit } from './topology.js';
+import { addTopologyMarker, TOPOLOGY_DEFAULTS, TOPOLOGY_TIGHT, type TopologyHit } from './topology.js';
 
 export interface UniProtFeature {
   /** The key of the flat text form: TRANSMEM, TOPO_DOM, INTRAMEM, REPEAT, SIGNAL, MOD_RES, ... */
@@ -201,18 +201,22 @@ export function topologyFromUniProt(entry: UniProtEntry, fileName: string): UniP
   });
   // the side the chain begins on: from the first stretch whose side the entry names, counting the crossings before it
   let start: 'inside' | 'outside' | null = null;
+  /** The entry's own words for the two sides ("Cytoplasmic", "Lumenal"). */
+  const words: { inside?: string; outside?: string } = {};
   for (const d of by('TOPO_DOM')) {
     const side = INSIDE.test(d.note) ? 'inside' : OUTSIDE.test(d.note) ? 'outside' : null;
     if (!side) continue;
     const before = crossing.filter((c) => c.last < d.first).length;
-    start = before % 2 === 0 ? side : side === 'inside' ? 'outside' : 'inside';
-    break;
+    start ??= before % 2 === 0 ? side : side === 'inside' ? 'outside' : 'inside';
+    const word = d.note.split(';')[0]!.trim();
+    if (word && word.length <= 24) words[side] ??= word;
   }
   notes.push(`Read from ${entry.entryName || entry.accession}: ${crossing.length} membrane-crossing segment${crossing.length === 1 ? '' : 's'}${dips.length ? `, ${dips.length} that dip${dips.length === 1 ? 's' : ''} into the membrane` : ''}${repeats.length > 1 ? `, ${repeats.length} repeats` : ''}.`);
   if (!start) notes.push('The entry does not say which side the chain begins on: drawn as beginning inside. Change it under Begins.');
   const signal = by('SIGNAL')[0];
   if (signal) notes.push(`The entry has a signal peptide (residues ${signal.first} to ${signal.last}), which is cut off in the mature protein. It is not drawn.`);
-  const { helixWidthMm, helixHeightMm, gapMm, repeatGapMm, membrane } = TOPOLOGY_DEFAULTS;
+  const { helixHeightMm, membrane } = TOPOLOGY_DEFAULTS;
+  const { helixWidthMm, gapMm, repeatGapMm } = crossing.length > 14 ? TOPOLOGY_TIGHT : TOPOLOGY_DEFAULTS;
   const source: TopologySource = {
     database: 'UniProt',
     accession: entry.accession,
@@ -225,7 +229,7 @@ export function topologyFromUniProt(entry: UniProtEntry, fileName: string): UniP
     ...(entry.license ? { license: entry.license } : {}),
   };
   return {
-    params: { start: start ?? 'inside', elements, nTail: { residues: Math.max(0, pieces[0]!.f.first - 1) }, helixWidthMm, helixHeightMm, gapMm, repeatGapMm, membrane: { ...membrane }, source },
+    params: { start: start ?? 'inside', elements, nTail: { residues: Math.max(0, pieces[0]!.f.first - 1) }, helixWidthMm, helixHeightMm, gapMm, repeatGapMm, membrane: { ...membrane }, ...(words.inside || words.outside ? { names: words } : {}), source },
     notes,
   };
 }

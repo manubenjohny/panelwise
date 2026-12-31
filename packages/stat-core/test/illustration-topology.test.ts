@@ -11,6 +11,7 @@ import {
   changeDrawnPart,
   changeTopologyElement,
   changeTopologyLink,
+  changeTopologyMarker,
   createEmptyWorkspace,
   defaultPart,
   describeDrawnParts,
@@ -221,6 +222,14 @@ describe('the topology part, set up with numbers', () => {
     const h2 = layout.helices[1]!;
     expect(layout.markers[0]!.at[0]).toBeCloseTo((h2.box.x0 + h2.box.x1) / 2, 3);
     expect(layout.texts.filter((t) => t.role === 'marker').map((t) => t.text)).toEqual(['R123Q', 'site']);
+    // the label of a mark on a helix is written outside the membrane, with a thin line to the mark
+    const label = layout.texts.find((t) => t.text === 'R123Q')!;
+    expect(Math.abs(label.at[1])).toBeGreaterThan(params.helixHeightMm / 2);
+    expect(layout.leaders).toHaveLength(1);
+    expect(layoutTopology(changeTopologyMarker(params, 'm1', { labelAt: 'right' })).leaders).toHaveLength(0);
+    // four repeats of six fit across a two-column figure
+    const wide = layoutTopology(topologyFromNumbers({ repeats: 4, helices: 6, poreAfter: 5, chargedHelix: 4 })).box;
+    expect(wide.x1 - wide.x0).toBeLessThan(170);
     // taking the helix away takes its marker along; the other stays
     const fewer = removeTopologyElement(params, 'h2');
     expect(fewer.markers!.map((m) => m.id)).toEqual(['m2']);
@@ -247,6 +256,7 @@ describe('a topology read from a UniProt entry', () => {
   it('makes the diagram: sides, repeats, pore loops, loop lengths, source', () => {
     const { params, notes } = topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt');
     expect(params.start).toBe('inside');
+    expect(params.names).toEqual({ inside: 'Cytoplasmic', outside: 'Extracellular' });
     expect(params.elements.map((e) => `${e.kind}:${e.name ?? ''}:${e.repeat}`)).toEqual(['helix:S1:1', 'helix:S2:1', 'helix:S3:1', 'pore::1', 'helix:S1:2', 'helix:S2:2', 'helix:S3:2', 'pore::2']);
     // the two pieces of the first dip are one pore loop
     expect(params.elements[3]!.residues).toEqual([130, 150]);

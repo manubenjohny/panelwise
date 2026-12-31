@@ -510,6 +510,8 @@ export interface TopologyMarker {
   /** `#rrggbb`. */
   color: string;
   label?: string;
+  /** Where the label is written. Absent: beside a mark on a loop; above or below the diagram, with a thin line, for a mark on a helix. */
+  labelAt?: 'right' | 'left' | 'above' | 'below';
   residue?: number;
 }
 /** The entry a topology diagram was read from. The file itself is not kept. */
@@ -543,8 +545,8 @@ export interface TopologyParams {
   /** `#rrggbb` of helices and of loops that have none of their own. */
   color?: string;
   loopColor?: string;
-  /** Which names are written; all unless set to false. `prefix` is written before the number of a helix ("S"). */
-  names?: { prefix?: string; helices?: boolean; repeats?: boolean; ends?: boolean; sides?: boolean };
+  /** Which names are written; all unless set to false. `prefix` is written before the number of a helix ("S"); `outside` and `inside` are the words for the two sides. */
+  names?: { prefix?: string; helices?: boolean; repeats?: boolean; ends?: boolean; sides?: boolean; outside?: string; inside?: string };
   markers?: TopologyMarker[];
   source?: TopologySource;
 }

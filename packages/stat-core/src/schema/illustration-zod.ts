@@ -282,8 +282,8 @@ const TopologyPartSchema = z.object({
     membrane: z.object({ thicknessMm: Positive, draw: z.enum(['lipids', 'band', 'line']), color: Color.optional() }).optional(),
     color: Color.optional(),
     loopColor: Color.optional(),
-    names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional() }).optional(),
-    markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), residue: z.number().int().optional() })).optional(),
+    names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional(), outside: z.string().optional(), inside: z.string().optional() }).optional(),
+    markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), labelAt: z.enum(['right', 'left', 'above', 'below']).optional(), residue: z.number().int().optional() })).optional(),
     source: z
       .object({
         database: z.literal('UniProt'),

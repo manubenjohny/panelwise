@@ -431,6 +431,7 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
       out.push(...pathNode(signs, { stroke: ctx.look === 'line' || !isDark(h.color) ? darker(h.color, 0.62) : ctx.paper, weight: 0.75 }, opacity));
     }
   }
+  for (const [a, b] of layout.leaders) out.push(...pathNode(polyline([to(a), to(b)]), { stroke: ctx.ink, weight: LEADER_LINE_PT }, opacity));
   for (const m of layout.markers) {
     const [x, y] = to(m.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: 1.7, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));

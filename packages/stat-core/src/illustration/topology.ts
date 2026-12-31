@@ -31,6 +31,8 @@ export const TOPOLOGY_DEFAULTS = {
   tailMm: 7,
   loopMm: 2.4,
 };
+/** For a diagram of many helices. */
+export const TOPOLOGY_TIGHT = { helixWidthMm: 3.4, gapMm: 1.1, repeatGapMm: 5 };
 /** One color for each repeat, in turn, when a diagram has several and a helix has none of its own. */
 export const TOPOLOGY_REPEAT_COLORS = ['#8fa7cf', '#9fc3a8', '#d9b58a', '#c3a0c9', '#d99a9a', '#9cc4cc'];
 const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI', 'XII'];
@@ -65,7 +67,9 @@ export function topologyFromNumbers(n: TopologyNumbers): TopologyParams {
       if (n.poreAfter === k && k < helices) elements.push({ id: `p${r}`, kind: 'pore', ...(repeats > 1 ? { repeat: r } : {}) });
     }
   }
-  const { helixWidthMm, helixHeightMm, gapMm, repeatGapMm, membrane } = TOPOLOGY_DEFAULTS;
+  const { helixHeightMm, membrane } = TOPOLOGY_DEFAULTS;
+  // many helices are drawn closer, so that four repeats of six fit across a two-column figure
+  const { helixWidthMm, gapMm, repeatGapMm } = count > 14 ? TOPOLOGY_TIGHT : TOPOLOGY_DEFAULTS;
   return {
     start: n.start ?? 'inside',
     elements,
@@ -95,6 +99,8 @@ export interface TopologyLayout {
   links: { id: string; kind: 'loop' | 'ntail' | 'ctail'; curve: TopologyCurve; color: string; side: 'inside' | 'outside'; apex: P; name?: string }[];
   texts: { text: string; at: P; anchor: 'start' | 'middle' | 'end'; role: 'helix' | 'repeat' | 'end' | 'side' | 'marker' | 'link'; on?: string }[];
   markers: { id: string; at: P; mark: TopologyMarker['mark']; color: string }[];
+  /** Thin lines from a mark to its label. */
+  leaders: [P, P][];
   membrane?: { x0: number; x1: number; thicknessMm: number; draw: 'lipids' | 'band' | 'line'; color?: string };
   box: TopologyBox;
 }
@@ -144,7 +150,7 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
     p.exit = [round3(p.exit[0] + shift), round3(p.exit[1])];
   }
 
-  const layout: TopologyLayout = { helices: [], pores: [], links: [], texts: [], markers: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
+  const layout: TopologyLayout = { helices: [], pores: [], links: [], texts: [], markers: [], leaders: [], box: { x0: 0, y0: 0, x1: 0, y1: 0 } };
   const count = new Map<number, number>();
   for (const p of placed) {
     const { e } = p;
@@ -199,6 +205,25 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
       reach.top = Math.min(reach.top, y);
       reach.bottom = Math.max(reach.bottom, y);
     }
+  for (const m of params.markers ?? []) {
+    const at = topologyPoint(layout, m.at, m.link === true, m.share);
+    if (!at) continue;
+    layout.markers.push({ id: m.id, at, mark: m.mark, color: m.color });
+    if (!m.label?.trim()) continue;
+    // on a helix the label goes out of the membrane, to the nearer side, with a thin line to its mark
+    const where = m.labelAt ?? (m.link || m.at === 'n' ? 'right' : at[1] <= 0 ? 'above' : 'below');
+    if (where === 'right' || where === 'left') layout.texts.push({ text: m.label, at: [round3(at[0] + (where === 'right' ? 1.4 : -1.4)), at[1]], anchor: where === 'right' ? 'start' : 'end', role: 'marker', on: m.id });
+    else {
+      const up = where === 'above' ? -1 : 1;
+      const y = round3(up * (Math.max(half, Math.abs(at[1])) + TOPOLOGY_DEFAULTS.loopMm + TEXT_MM / 2 + 1.6));
+      layout.texts.push({ text: m.label, at: [at[0], y], anchor: 'middle', role: 'marker', on: m.id });
+      layout.leaders.push([[at[0], round3(at[1] + up * 1.1)], [at[0], round3(y - up * (TEXT_MM / 2 + 0.2))]]);
+      // the names of the repeats go beyond it
+      reach.top = Math.min(reach.top, y - TEXT_MM / 2);
+      reach.bottom = Math.max(reach.bottom, y + TEXT_MM / 2);
+    }
+  }
+
   if (several && names.repeats !== false) {
     const groups = new Map<number, { x0: number; x1: number }>();
     for (const p of placed) {
@@ -214,17 +239,12 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
     const ends = layout.links.filter((l) => l.kind !== 'loop').map((l) => l.curve[3][0]);
     layout.membrane = { x0: round3(Math.min(span.x0, ...ends) - air), x1: round3(Math.max(span.x1, ...ends) + air), ...params.membrane };
     if (names.sides !== false) {
-      const t = params.membrane.thicknessMm / 2 + TEXT_MM / 2 + 0.7;
-      layout.texts.push({ text: 'Outside', at: [layout.membrane.x0, round3(out * t)], anchor: 'start', role: 'side' }, { text: 'Inside', at: [layout.membrane.x0, round3(-out * t)], anchor: 'start', role: 'side' });
+      // beside the end of the membrane, clear of the chain
+      const t = params.membrane.thicknessMm / 2 - TEXT_MM / 2 + 0.4;
+      const x = round3(layout.membrane.x0 - 1);
+      layout.texts.push({ text: names.outside ?? 'Outside', at: [x, round3(out * t)], anchor: 'end', role: 'side' }, { text: names.inside ?? 'Inside', at: [x, round3(-out * t)], anchor: 'end', role: 'side' });
     }
   }
-  for (const m of params.markers ?? []) {
-    const at = topologyPoint(layout, m.at, m.link === true, m.share);
-    if (!at) continue;
-    layout.markers.push({ id: m.id, at, mark: m.mark, color: m.color });
-    if (m.label?.trim()) layout.texts.push({ text: m.label, at: [round3(at[0] + 1.4), at[1]], anchor: 'start', role: 'marker', on: m.id });
-  }
-
   const b = { x0: layout.membrane?.x0 ?? span.x0, y0: reach.top, x1: layout.membrane?.x1 ?? span.x1, y1: reach.bottom };
   const take = (px: number, py: number): void => {
     [b.x0, b.y0, b.x1, b.y1] = [Math.min(b.x0, px), Math.min(b.y0, py), Math.max(b.x1, px), Math.max(b.y1, py)];
