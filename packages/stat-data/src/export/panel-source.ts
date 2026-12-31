@@ -13,6 +13,8 @@
 import {
   describeDrawnParts,
   describeIllustration,
+  stateDifferences,
+  stateLabel,
   describePictureLevels,
   isSplicedPicture,
   layoutPanelLetters,
@@ -212,7 +214,9 @@ function panelSource(
     if (!illustration) return { ...found, problems: ['The illustration of this panel is not in the project.'] };
     const origins = describeIllustration(ws, illustration, c.stateId);
     const drawn = describeDrawnParts(illustration, c.stateId);
-    const notes = drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'];
+    const state = stateLabel(illustration, c.stateId);
+    const differs = stateDifferences(illustration, c.stateId);
+    const notes = [...(state ? [`State shown: ${state}${differs ? ` (${differs})` : ''}`] : []), ...(drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'])];
     return { ...found, origins, ...(notes.length ? { notes } : {}) };
   }
   if (c?.kind === 'diagram') {

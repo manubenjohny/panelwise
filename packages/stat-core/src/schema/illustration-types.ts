@@ -34,6 +34,8 @@ export interface Illustration {
   parts: IllustrationPart[];
   /** Named versions of the drawing. Absent: there is only the drawing itself. */
   states?: IllustrationState[];
+  /** What the drawing itself is called where its states are listed ("Resting"). Absent: "State 1". */
+  stateName?: string;
   /** The look of its drawn parts. Absent: `flat`. Molecules have their own look and keep it. */
   look?: IllustrationLook;
 }

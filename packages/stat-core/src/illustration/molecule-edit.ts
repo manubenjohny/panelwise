@@ -29,6 +29,18 @@ import { changeMolecule, illustrationOf, isMolecule, moleculeStructure, partOf, 
 
 type Changed = { workspace: SigCurveWorkspace; redrawn: boolean };
 
+/**
+ * The piece that holds a residue, for a screen where a click on a molecule picks "the piece under the pointer":
+ * every chain is a piece there, though only those that were changed are written down. When no piece holds the
+ * residue, its whole chain becomes one (`made`); the picture stays the same.
+ */
+export function pieceWith(ws: SigCurveWorkspace, illustrationId: string, partId: string, residue: { chainId: string; number: number; insertion?: string }): { workspace: SigCurveWorkspace; pieceId: string; made: boolean } {
+  const part = molecule(ws, illustrationId, partId);
+  const held = part.params.pieces?.find((p) => inRange(p.part, residue));
+  if (held) return { workspace: ws, pieceId: held.id, made: false };
+  return { ...addPiece(ws, illustrationId, partId, { part: { chainId: residue.chainId } }), made: true };
+}
+
 function molecule(ws: SigCurveWorkspace, illustrationId: string, partId: string): MoleculePart {
   const part = partOf(ws, illustrationId, partId);
   if (!isMolecule(part)) throw new Error('This part is not a molecule');

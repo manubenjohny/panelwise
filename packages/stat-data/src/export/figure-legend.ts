@@ -20,6 +20,7 @@ import {
   buildLayoutScene,
   channelColourName,
   describeIllustration,
+  stateLabel,
   evaluateWorkspace,
   illustrationCredit,
   isLetteredPanel,
@@ -228,7 +229,8 @@ function describePanel(ctx: LegendContext, panel: LayoutPanel, letter: string): 
     const illustration = ctx.ws.illustrations?.find((d) => d.id === c.illustrationId);
     const origins = illustration ? describeIllustration(ctx.ws, illustration, c.stateId) : [];
     const names = joinList([...new Set(origins.map((o) => o.partName).filter(Boolean))]);
-    return { ...base, kind: 'illustration', text: withInsets([`Illustration${names ? ` of ${names}` : ''}.`, illustrationCredit(origins)].filter(Boolean).join(' ')) };
+    const state = illustration ? stateLabel(illustration, c.stateId) : '';
+    return { ...base, kind: 'illustration', text: withInsets([`Illustration${names ? ` of ${names}` : ''}${state ? ` (${state})` : ''}.`, illustrationCredit(origins)].filter(Boolean).join(' ')) };
   }
   if (c?.kind === 'text') return { ...base, kind: 'text', text: sentence(c.text.split('\n')[0] ?? '') };
   if (c?.kind === 'shape') return { ...base, kind: 'shape', text: c.label?.trim() ? sentence(c.label) : '' };

@@ -250,6 +250,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   nextPart: z.number().int().positive(),
   parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema])),
   look: z.enum(['flat', 'line', 'soft']).optional(),
+  stateName: z.string().optional(),
   states: z
     .array(
       z.object({

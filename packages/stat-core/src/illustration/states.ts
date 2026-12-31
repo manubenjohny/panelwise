@@ -71,6 +71,17 @@ export function stateWorld(ws: SigCurveWorkspace, illustrationId: string, stateI
   return shown === d ? ws : { ...ws, illustrations: ws.illustrations!.map((x) => (x === d ? shown : x)) };
 }
 
+/** The drawing itself is the first state of the list; it has no id. */
+export const FIRST_STATE_NAME = 'State 1';
+/** The states a panel can show, the drawing itself first. One entry when the drawing has no states. */
+export function statesOf(illustration: Pick<Illustration, 'states' | 'stateName'>): { id: string | undefined; name: string }[] {
+  return [{ id: undefined, name: illustration.stateName?.trim() || FIRST_STATE_NAME }, ...(illustration.states ?? []).map((s) => ({ id: s.id as string | undefined, name: s.name }))];
+}
+/** The name of the state a panel shows; '' for a drawing without states, which has nothing to tell apart. */
+export function stateLabel(illustration: Pick<Illustration, 'states' | 'stateName'>, stateId: string | undefined): string {
+  if (!illustration.states?.length) return '';
+  return stateOf(illustration, stateId)?.name ?? (illustration.stateName?.trim() || FIRST_STATE_NAME);
+}
 const nextStateId = (states: readonly IllustrationState[]): string => `state-${1 + Math.max(0, ...states.map((s) => Number(/-(\d+)$/.exec(s.id)?.[1] ?? 0)))}`;
 
 /** A new state that shows the drawing as it is: nothing differs yet. */
@@ -78,7 +89,7 @@ export function addState(ws: SigCurveWorkspace, illustrationId: string, name?: s
   const d = illustrationOf(ws, illustrationId);
   const states = d.states ?? [];
   const stateId = nextStateId(states);
-  const made: IllustrationState = { id: stateId, name: name?.trim() || `State ${states.length + 1}`, overrides: [] };
+  const made: IllustrationState = { id: stateId, name: name?.trim() || `State ${states.length + 2}`, overrides: [] };
   return { workspace: withIllustration(ws, { ...d, states: [...states, made] }), stateId };
 }
 
@@ -91,11 +102,13 @@ export function copyState(ws: SigCurveWorkspace, illustrationId: string, fromSta
   return { workspace: withIllustration(added.workspace, { ...d, states: d.states!.map((s) => (s.id === added.stateId ? { ...s, overrides: from.overrides.map((o) => ({ ...o })) } : s)) }), stateId: added.stateId };
 }
 
-export function renameState(ws: SigCurveWorkspace, illustrationId: string, stateId: string, name: string): SigCurveWorkspace {
+/** Names a state; without a state id, the drawing itself as the first of its states. */
+export function renameState(ws: SigCurveWorkspace, illustrationId: string, stateId: string | undefined, name: string): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
+  const next = name.trim();
+  if (stateId === undefined) return !next || next === (d.stateName ?? '') ? ws : withIllustration(ws, { ...d, stateName: next });
   const state = stateOf(d, stateId);
   if (!state) throw new Error('This state is not one of the drawing');
-  const next = name.trim();
   return !next || next === state.name ? ws : withIllustration(ws, { ...d, states: d.states!.map((s) => (s === state ? { ...s, name: next } : s)) });
 }
 

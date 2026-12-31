@@ -41,6 +41,9 @@ import {
   setStateConformation,
   setStateHidden,
   stateDifferences,
+  stateLabel,
+  statesOf,
+  renameState,
   stateWorld,
   storedDrawing,
   suggestChainNames,
@@ -482,6 +485,13 @@ describe('states of a drawing', () => {
     const { ws, stateId } = withStates();
     const copy = copyState(ws, ID, stateId, 'Open, again');
     expect(copy.stateId).toBe('state-2');
+    // the drawing itself is the first state of the list, and can be named too
+    expect(statesOf(drawing(ws))).toEqual([{ id: undefined, name: 'State 1' }, { id: 'state-1', name: 'Open' }]);
+    expect(addState(ws, ID).workspace.illustrations![0].states![1].name).toBe('State 3');
+    const named = renameState(renameState(ws, ID, undefined, 'Closed'), ID, stateId, 'Wide open');
+    expect(statesOf(drawing(named)).map((s) => s.name)).toEqual(['Closed', 'Wide open']);
+    expect([stateLabel(drawing(named), undefined), stateLabel(drawing(named), stateId), stateLabel(mol(project()) && drawing(project()), undefined)]).toEqual(['Closed', 'Wide open', '']);
+    expect(parseWorkspace(JSON.parse(JSON.stringify(named))).illustrations![0].stateName).toBe('Closed');
     expect(drawing(copy.workspace).states![1]).toMatchObject({ name: 'Open, again', overrides: [{ partId: 'part-1', conformation: 'conformation-1' }] });
     const layouts = ws.layouts.map((l) => ({ ...l, panels: l.panels.map((p) => (p.id === 'two' ? { ...p, content: { kind: 'illustration' as const, illustrationId: ID, stateId } } : p)) }));
     const gone = removeState({ ...ws, layouts }, ID, stateId);

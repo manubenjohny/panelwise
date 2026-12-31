@@ -77,7 +77,7 @@ import {
 import { writeXlsxWorkbook, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from '../codecs/xlsx.js';
 import { cytometrySourceRows } from './source-data-cytometry.js';
 import { figureGraphErrorBars, figureGraphPanelData, heatmapClusterOrderRows } from './source-data-figures.js';
-import { describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, xyXErrorBarKind } from '@sigcurve/stat-core';
+import { describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, stateLabel, xyXErrorBarKind } from '@sigcurve/stat-core';
 
 // ============================================================================
 // Public API
@@ -1442,6 +1442,8 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
       rows.push(['Note', 'The illustration was not found in the project.']);
       return { rows, content: 'Illustration', itemName: '', tableName: '' };
     }
+    const state = stateLabel(illustration, content.stateId);
+    if (state) rows.push(['State shown', state], []);
     for (const o of describeIllustration(ctx.workspace, illustration, content.stateId)) {
       rows.push(['Part', o.partName], ['Structure file', o.fileName], ['Structure ID', o.entryId || 'None in the file'], ['Chains', o.chains], ['Drawn by', `${o.method}, version ${o.version}`]);
       for (const change of o.changes) rows.push(['Changed in Panelwise', change]);

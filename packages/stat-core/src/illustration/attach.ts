@@ -10,7 +10,7 @@
  *     if (target) next = attachPart(ws, illustrationId, label.id, target);       // refuses a circle
  */
 
-import type { ArrowPart, Illustration, IllustrationPart, MoleculePart, PartAttachment, PartPlace } from '../schema/illustration-types.js';
+import type { ArrowPart, Illustration, IllustrationPart, MoleculePart, MoleculeRange, PartAttachment, PartPlace } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { storedDrawing, turnedDrawing } from '../scene/stored-drawing.js';
 import { round3 } from '../structure/draw-paths.js';
@@ -100,10 +100,11 @@ export function residueAt(ws: Assets, part: MoleculePart, point: Readonly<Point>
  * The box around a piece of a molecule as it is drawn now, in the frame of the part: mm to the right of and
  * below its middle, before it is turned. Null when the piece has no residues there, or without the structure.
  */
-export function pieceBox(ws: Assets, part: MoleculePart, pieceId: string): { x0: number; y0: number; x1: number; y1: number } | null {
+export function pieceBox(ws: Assets, part: MoleculePart, pieceId: string | MoleculeRange): { x0: number; y0: number; x1: number; y1: number } | null {
   const as = moleculeAsDrawn(ws, part);
   const frame = part.drawing.frame;
-  const piece = part.params.pieces?.find((p) => p.id === pieceId);
+  // also for a chain or a stretch that is not written down as a piece yet
+  const piece = typeof pieceId === 'string' ? part.params.pieces?.find((p) => p.id === pieceId) : { part: pieceId };
   if (!as || !frame || !piece) return null;
   const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
   for (const r of as.model.residues) {
