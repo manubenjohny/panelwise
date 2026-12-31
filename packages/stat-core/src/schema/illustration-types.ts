@@ -592,7 +592,48 @@ export interface TopologyPart extends PartBase {
   params: TopologyParams;
 }
 
-/** The parts that are drawn from their inputs each time. */
+/** A stretch of the chain on a domain map, both residues included. */
+export interface DomainMapDomain {
+  id: string;
+  name?: string;
+  from: number;
+  to: number;
+  /** `#rrggbb`. */
+  color: string;
+  /** `oval`: an ellipse. Absent: a box. */
+  shape?: 'oval';
+}
+/** A mark at one residue of a domain map, on a stem above the bar: a mutation, a site. */
+export interface DomainMapMarker {
+  id: string;
+  residue: number;
+  mark: 'dot' | 'ring' | 'star' | 'triangle';
+  /** `#rrggbb`. */
+  color: string;
+  label?: string;
+}
+export interface DomainMapParams {
+  /** The residue numbers of the two ends of the chain. */
+  first: number;
+  last: number;
+  /** The length of the bar on the page, and the height of its domains, mm. */
+  widthMm: number;
+  heightMm: number;
+  domains: DomainMapDomain[];
+  markers?: DomainMapMarker[];
+  /** `#rrggbb` of the chain between the domains. */
+  color?: string;
+  /** What is written; all unless set to false. `numbers`: `ends` writes only the first and the last residue. */
+  names?: { domains?: boolean; numbers?: boolean | 'ends'; ends?: boolean };
+  /** The entry it was read from, when it was. */
+  source?: TopologySource;
+}
+/** A protein as a bar with its domains at their residue numbers. It needs no structure; see `illustration/domain-map.ts`. */
+export interface DomainMapPart extends PartBase {
+  type: 'domains';
+  params: DomainMapParams;
+}
+
 /**
  * Art brought in from a file (an SVG), drawn as it is at the width the user sets. It is moved, turned, mirrored
  * and resized as one thing; its lines and text grow and shrink with it.
@@ -621,7 +662,8 @@ export interface ArtworkPart extends PartBase {
   };
 }
 
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart | ArtworkPart;
+/** The parts that are drawn from their inputs each time. */
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart | DomainMapPart | ArtworkPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

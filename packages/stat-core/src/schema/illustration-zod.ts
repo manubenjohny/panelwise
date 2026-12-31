@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, ArtworkPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -270,6 +270,18 @@ const MarkerPartSchema = z.object({
   params: z.object({ mark: z.enum(['dot', 'ring', 'star', 'triangle']), sizeMm: Positive, color: Color }),
 }) satisfies z.ZodType<MarkerPart>;
 
+const UniProtSourceSchema = z.object({
+  database: z.literal('UniProt'),
+  accession: z.string(),
+  entryName: z.string().optional(),
+  protein: z.string().optional(),
+  gene: z.string().optional(),
+  organism: z.string().optional(),
+  length: z.number().int().positive().optional(),
+  fileName: z.string(),
+  license: z.string().optional(),
+  edited: z.boolean().optional(),
+});
 const TopologyLinkSchema = z.object({ sizeMm: Positive.optional(), residues: z.number().int().nonnegative().optional(), name: z.string().optional(), color: Color.optional() });
 const Mark = z.enum(['dot', 'ring', 'star', 'triangle']);
 const TopologyPartSchema = z.object({
@@ -302,22 +314,25 @@ const TopologyPartSchema = z.object({
     loopColor: Color.optional(),
     names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional(), outside: z.string().optional(), inside: z.string().optional() }).optional(),
     markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), labelAt: z.enum(['right', 'left', 'above', 'below']).optional(), residue: z.number().int().optional() })).optional(),
-    source: z
-      .object({
-        database: z.literal('UniProt'),
-        accession: z.string(),
-        entryName: z.string().optional(),
-        protein: z.string().optional(),
-        gene: z.string().optional(),
-        organism: z.string().optional(),
-        length: z.number().int().positive().optional(),
-        fileName: z.string(),
-        license: z.string().optional(),
-        edited: z.boolean().optional(),
-      })
-      .optional(),
+    source: UniProtSourceSchema.optional(),
   }),
 }) satisfies z.ZodType<TopologyPart>;
+
+const DomainMapPartSchema = z.object({
+  type: z.literal('domains'),
+  ...base,
+  params: z.object({
+    first: z.number().int(),
+    last: z.number().int(),
+    widthMm: Positive,
+    heightMm: Positive,
+    domains: z.array(z.object({ id: z.string().min(1), name: z.string().optional(), from: z.number().int(), to: z.number().int(), color: Color, shape: z.literal('oval').optional() })),
+    markers: z.array(z.object({ id: z.string().min(1), residue: z.number().int(), mark: Mark, color: Color, label: z.string().optional() })).optional(),
+    color: Color.optional(),
+    names: z.object({ domains: z.boolean().optional(), numbers: z.union([z.boolean(), z.literal('ends')]).optional(), ends: z.boolean().optional() }).optional(),
+    source: UniProtSourceSchema.optional(),
+  }),
+}) satisfies z.ZodType<DomainMapPart>;
 
 const ArtworkPartSchema = z.object({
   type: z.literal('artwork'),
@@ -333,7 +348,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema, ArtworkPartSchema])),
+  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema])),
   look: z.enum(['flat', 'line', 'soft']).optional(),
   stateName: z.string().optional(),
   states: z

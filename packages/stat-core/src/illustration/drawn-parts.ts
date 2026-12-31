@@ -9,7 +9,8 @@
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
 import type { VectorDrawing } from '../scene/vector.js';
-import type { ArtworkPart, ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
+import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter } from '../structure/draw-colors.js';
@@ -505,6 +506,67 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
   return out;
 }
 
+/** A domain map: the thin bar of the chain, the domains on it, marks on stems, names and residue numbers. */
+function drawDomainMap(part: DomainMapPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const layout = layoutDomainMap(part.params);
+  const to = (p: Readonly<Point>): Point => partToPage(place, p);
+  const opacity = part.style?.opacity;
+  const out: SceneNode[] = [];
+  const at = (x: number, y: number): Point => to([x, y]).map(round3) as Point;
+  const line = (x: number, y: number, op: 'M' | 'L' = 'L'): PathCommand => ({ op, x: at(x, y)[0], y: at(x, y)[1] });
+  const bend = (x1: number, y1: number, x2: number, y2: number, x: number, y: number): PathCommand => {
+    const [a, b, e] = [at(x1, y1), at(x2, y2), at(x, y)];
+    return { op: 'C', x1: a[0], y1: a[1], x2: b[0], y2: b[1], x: e[0], y: e[1] };
+  };
+  /** A box with slightly rounded corners, or an oval. */
+  const shape = ({ x0, y0, x1, y1 }: DomainMapBox, oval: boolean, corner: number): PathCommand[] => {
+    const [rx, ry] = oval ? [(x1 - x0) / 2, (y1 - y0) / 2] : [Math.min(corner, (x1 - x0) / 4), Math.min(corner, (y1 - y0) / 4)];
+    // how far a handle of the curve stands from its corner
+    const [kx, ky] = [rx * 0.448, ry * 0.448];
+    return [
+      line(x0 + rx, y0, 'M'),
+      line(x1 - rx, y0),
+      bend(x1 - kx, y0, x1, y0 + ky, x1, y0 + ry),
+      line(x1, y1 - ry),
+      bend(x1, y1 - ky, x1 - kx, y1, x1 - rx, y1),
+      line(x0 + rx, y1),
+      bend(x0 + kx, y1, x0, y1 - ky, x0, y1 - ry),
+      line(x0, y0 + ry),
+      bend(x0, y0 + ky, x0 + kx, y0, x0 + rx, y0),
+      { op: 'Z' },
+    ];
+  };
+  const chain = part.params.color ?? DOMAIN_MAP_DEFAULTS.color;
+  const filled = (color: string): { fill: string; stroke: string; weight: number } => ({ fill: ctx.look === 'line' ? ctx.paper : color, stroke: darker(color, 0.42), weight: SHAPE_LINE_PT });
+  out.push(...pathNode(shape(layout.chain, false, 0.3), filled(chain), opacity));
+  for (const d of layout.domains) out.push(...pathNode(shape(d.box, d.shape === 'oval', 0.55), filled(d.color), opacity));
+  for (const points of layout.leaders) out.push(...pathNode(polyline(points.map(to)), { stroke: ctx.ink, weight: LEADER_LINE_PT }, opacity));
+  for (const m of layout.markers) {
+    const [x, y] = to(m.at);
+    out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: DOMAIN_MARK.sizeMm, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
+  }
+  const turn = place.turnDeg ?? 0;
+  for (const t of layout.texts) {
+    const [x, y] = to(t.at);
+    const on = t.on ? layout.domains.find((d) => d.id === t.on) : undefined;
+    const faint = t.role === 'number' ? 0.7 : 1;
+    out.push({
+      kind: 'text',
+      x: round3(x),
+      y: round3(y),
+      text: t.text,
+      fontSizePt: LABEL_SIZE_PT,
+      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      fill: on && ctx.look !== 'line' && isDark(on.color) ? ctx.paper : ctx.ink,
+      textAnchor: t.anchor,
+      dominantBaseline: 'central',
+      ...(turn ? { rotateDeg: turn } : {}),
+      ...(faint * (opacity ?? 1) < 1 ? { opacity: round3(faint * (opacity ?? 1)) } : {}),
+    });
+  }
+  return out;
+}
+
 /** Art from a file at its width, turned and mirrored as its place says. Without its picture: an empty box that says so. */
 function drawArtwork(part: ArtworkPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const [w, h] = [part.params.widthMm, part.params.widthMm * part.art.ratio];
@@ -549,6 +611,8 @@ export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext
       return { art: drawMembrane(part, place, ctx), top: [] };
     case 'topology':
       return { art: drawTopology(part, place, ctx), top: [] };
+    case 'domains':
+      return { art: drawDomainMap(part, place, ctx), top: [] };
     case 'artwork':
       return { art: drawArtwork(part, place, ctx), top: [] };
     case 'label':

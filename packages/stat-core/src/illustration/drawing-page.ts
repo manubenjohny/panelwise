@@ -10,6 +10,7 @@
  * A part that was changed by hand stays attached to its host at its new distance; what rides on it follows.
  */
 
+import { defaultDomainMap } from './domain-map.js';
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
@@ -24,7 +25,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -38,7 +39,9 @@ const TOOL_NAMES: Record<PartTool, string> = {
   membrane: 'Membrane',
   cell: 'Cell',
   vesicle: 'Vesicle',
-  marker: 'Marker', topology: 'Topology',
+  marker: 'Marker',
+  topology: 'Topology',
+  domains: 'Domain map',
 };
 
 /**
@@ -89,6 +92,8 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'marker', name, place, params: { mark: 'dot', sizeMm: 1.6, color: '#d1495b' } };
     case 'topology':
       return { type: 'topology', name, place, params: topologyFromNumbers(TOPOLOGY_STARTS[0]!.numbers) };
+    case 'domains':
+      return { type: 'domains', name, place, params: defaultDomainMap() };
   }
 }
 
@@ -229,6 +234,9 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
       const k = Math.abs(Math.abs(sy) - 1) < 1e-9 ? Math.abs(sx) : Math.abs(Math.abs(sx) - 1) < 1e-9 ? Math.abs(sy) : both;
       return { ...p, widthMm: round3(p.widthMm * k) };
     }
+    case 'domains':
+      // the bar gets longer and its domains higher; names and numbers keep their size
+      return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };
     case 'topology': {
       // helices and gaps get wider, helices, loops and the membrane higher; names keep their size
       const p = part.params;

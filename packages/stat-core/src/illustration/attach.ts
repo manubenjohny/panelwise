@@ -450,7 +450,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
       if (inBox(reachMm) && pathCovers(part.params.commands, local, reachMm * 0.6 + weight / 2, (part.style?.fill ?? '') !== 'none')) return part.id;
       continue;
     }
-    if (part.type === 'topology') {
+    if (part.type === 'topology' || part.type === 'domains') {
       // the whole diagram is one thing to take hold of
       if (inBox(0.3)) return part.id;
       continue;

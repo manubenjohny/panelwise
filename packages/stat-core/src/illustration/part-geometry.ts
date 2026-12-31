@@ -6,6 +6,7 @@
  * `partToPage` goes from there to the page of the illustration, `pageToPart` back.
  */
 
+import { layoutDomainMap } from './domain-map.js';
 import { layoutTopology } from './topology.js';
 import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
@@ -439,6 +440,8 @@ export function partBox(part: IllustrationPart): PartBox {
       return around(part.params.sizeMm, part.params.sizeMm);
     case 'topology':
       return layoutTopology(part.params).box;
+    case 'domains':
+      return layoutDomainMap(part.params).box;
     case 'artwork':
       return around(part.params.widthMm, part.params.widthMm * part.art.ratio);
     case 'membrane': {

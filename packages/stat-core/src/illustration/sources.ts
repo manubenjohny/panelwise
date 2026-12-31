@@ -294,7 +294,7 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 
 /** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
-  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram']];
+  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map']];
   // art from a file is not drawn here: it is listed with its source
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
@@ -303,7 +303,19 @@ export function describeDrawnParts(illustration: Illustration, stateId?: string)
     return n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [];
   });
   const read = topologySources(illustration, stateId).map((s) => `Topology of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', pieces added or taken away by hand since' : ''}: a schematic, lengths not to scale.`);
-  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read].filter(Boolean).join(' ');
+  const maps = domainMapSources(illustration, stateId).map((s) => `Domains of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', changed by hand since' : ''}.`);
+  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read, ...maps].filter(Boolean).join(' ');
+}
+
+/** The entries that the visible domain maps of a drawing were read from, each once. */
+export function domainMapSources(illustration: Illustration, stateId?: string): TopologySource[] {
+  const seen = new Set<string>();
+  return shownParts(illustration, stateId).flatMap((s) => {
+    const source = !s.hidden && s.part.type === 'domains' ? s.part.params.source : undefined;
+    if (!source || seen.has(source.accession + source.fileName)) return [];
+    seen.add(source.accession + source.fileName);
+    return [source];
+  });
 }
 
 /** The entries that the visible topology diagrams of a drawing were read from, each once. */
@@ -316,9 +328,8 @@ export function topologySources(illustration: Illustration, stateId?: string): T
     return [source];
   });
 }
-/** The credit line of those entries for the figure legend, or ''. */
+/** The credit line for the figure legend of the entries that topology diagrams and domain maps were read from, or ''. */
 export function topologyCredit(illustration: Illustration, stateId?: string): string {
-  return topologySources(illustration, stateId)
-    .map((s) => `Topology after UniProt ${s.accession}${s.entryName ? ` (${s.entryName})` : ''}.`)
-    .join(' ');
+  const line = (word: string) => (s: TopologySource): string => `${word} after UniProt ${s.accession}${s.entryName ? ` (${s.entryName})` : ''}.`;
+  return [...topologySources(illustration, stateId).map(line('Topology')), ...domainMapSources(illustration, stateId).map(line('Domains'))].join(' ');
 }
