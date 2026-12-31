@@ -6,6 +6,11 @@ import { useRef, useState } from 'react';
 import {
   addDomain,
   addDomainMarker,
+  addDomainVariants,
+  addVariantClass,
+  changeVariantClass,
+  domainVariants,
+  removeVariantClass,
   changeDomain,
   changeDomainMapEnds,
   changeDomainMarker,
@@ -73,11 +78,31 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
   const chosenChain = chains.find((c) => c.id === chain) ?? chains[0];
   const names = p.names ?? {};
   const numbers = names.numbers === false ? 'none' : names.numbers === 'ends' ? 'ends' : 'all';
+  // variants: typed by the user, each a member of a class with a mark of its own
+  const [variantTyped, setVariantTyped] = useState('');
+  const [variantClass, setVariantClass] = useState('');
+  const [variantProblems, setVariantProblems] = useState<string[]>([]);
+  const classes = p.variantClasses ?? [];
+  const classId = classes.some((c) => c.id === variantClass) ? variantClass : (classes[0]?.id ?? '');
+  const variants = domainVariants(p);
+  const markVariants = () => {
+    if (!variantTyped.trim() || !classId) return;
+    try {
+      const made = addDomainVariants(p, variantTyped, classId);
+      setVariantProblems(made.problems);
+      if (!made.added.length) return;
+      store(made.params, made.added.length === 1 ? 'Variant marked' : `${made.added.length} variants marked`);
+      setVariantTyped('');
+    } catch (err) {
+      setVariantProblems([err instanceof Error ? err.message : String(err)]);
+    }
+  };
   const withNames = (change: NonNullable<DomainMapParams['names']>): DomainMapParams => {
     const next = { ...names, ...change };
     // what is written by default is not stored
     if (next.domains !== false) delete next.domains;
     if (next.ends !== false) delete next.ends;
+    if (next.marks !== false) delete next.marks;
     if (next.numbers === true || next.numbers === undefined) delete next.numbers;
     const { names: _old, ...rest } = p;
     return Object.keys(next).length ? { ...rest, names: next } : rest;
@@ -143,6 +168,7 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
         </Row>
         <Check checked={names.domains !== false} label="Names of the domains" testId="domain-names" title="On the domain where the name fits, otherwise beside the bar" onChange={(v) => store(withNames({ domains: v }), 'Names of the domains')} />
         <Check checked={names.ends !== false} label="N and C at the ends" testId="domain-ends" onChange={(v) => store(withNames({ ends: v }), 'N and C')} />
+        <Check checked={names.marks !== false} label="Labels of the marks" testId="domain-mark-names" title="What is written above each mark. Off: the marks alone" onChange={(v) => store(withNames({ marks: v }), v ? 'Labels of the marks shown' : 'Labels of the marks hidden')} />
       </Section>
 
       <Section title={`Domains${p.domains.length ? ` (${p.domains.length})` : ''}`} testId="drawing-domains-list">
@@ -188,12 +214,27 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
             <Row label="Label">
               <TextField value={m.label ?? ''} ariaLabel="Label of the mark" testId={`domain-mark-${m.id}-label`} onCommit={(v) => store(changeDomainMarker(p, m.id, { label: v.trim() }), 'Mark labeled')} />
             </Row>
-            <Row label="Mark">
-              <SelectField value={m.mark} ariaLabel="Shape of the mark" testId={`domain-mark-${m.id}-mark`} options={MARKS} onChange={(v) => store(changeDomainMarker(p, m.id, { mark: v }), 'Mark changed')} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={m.color} hasDefault={false} ariaLabel="Color of the mark" testId={`domain-mark-${m.id}-color`} onCommit={(v) => v && store(changeDomainMarker(p, m.id, { color: v }), 'Mark colored')} />
-            </Row>
+            {classes.length > 0 && (
+              <Row label="Class" title="A mark of a class of variants is drawn with the mark and the color of its class">
+                <SelectField
+                  value={m.variantClass && classes.some((c) => c.id === m.variantClass) ? m.variantClass : ''}
+                  ariaLabel="Class of variants of the mark"
+                  testId={`domain-mark-${m.id}-class`}
+                  options={[{ id: '', label: 'None' }, ...classes.map((c) => ({ id: c.id, label: c.name }))]}
+                  onChange={(v) => store(changeDomainMarker(p, m.id, { variantClass: v || undefined }), v ? 'Mark given a class' : 'Mark taken out of its class')}
+                />
+              </Row>
+            )}
+            {!(m.variantClass && classes.some((c) => c.id === m.variantClass)) && (
+              <>
+                <Row label="Mark">
+                  <SelectField value={m.mark} ariaLabel="Shape of the mark" testId={`domain-mark-${m.id}-mark`} options={MARKS} onChange={(v) => store(changeDomainMarker(p, m.id, { mark: v }), 'Mark changed')} />
+                </Row>
+                <Row label="Color">
+                  <ColorField value={m.color} hasDefault={false} ariaLabel="Color of the mark" testId={`domain-mark-${m.id}-color`} onCommit={(v) => v && store(changeDomainMarker(p, m.id, { color: v }), 'Mark colored')} />
+                </Row>
+              </>
+            )}
             <div className="ilp-buttons ilp-buttons-1">
               <button type="button" className="sc-btn sc-btn-sm" data-testid={`domain-mark-${m.id}-remove`} onClick={() => store(removeDomainMarker(p, m.id), 'Mark taken away')}>
                 Remove mark
@@ -204,6 +245,102 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
         <Row label="At residue" title="Puts a mark at this residue of the chain">
           <NumField value={undefined} decimals={0} tidy min={p.first} max={p.last} placeholder="number" ariaLabel="Residue number for a new mark" testId="domain-mark-at" onCommit={(v) => store(addDomainMarker(p, v).params, `Mark at residue ${Math.round(v)}`)} />
         </Row>
+        {(p.markers?.length ?? 0) > 0 && (
+          <Row label="Labels" title="Automatic: level, and upright where the marks stand too close for that">
+            <SelectField
+              value={p.markLabels ?? 'auto'}
+              ariaLabel="How the labels of the marks are written"
+              testId="domain-mark-labels"
+              options={[
+                { id: 'auto', label: 'Automatic' },
+                { id: 'level', label: 'Level' },
+                { id: 'upright', label: 'Upright' },
+              ]}
+              onChange={(v) => {
+                const { markLabels: _old, ...rest } = p;
+                store(v === 'auto' ? rest : { ...rest, markLabels: v as 'level' | 'upright' }, 'Labels of the marks');
+              }}
+            />
+          </Row>
+        )}
+      </Section>
+
+      <Section title={`Variants${variants.length ? ` (${variants.length})` : ''}`} testId="drawing-domains-variants">
+        <p className="ilp-note">Type a variant, such as V57E, and choose its class. It is marked at that residue with the mark of its class. Variants of one residue share a stem and a label.</p>
+        {classes.map((c) => (
+          <div key={c.id} className="ilp-variant-class" data-testid={`domain-class-${c.id}`}>
+            <TextField value={c.name} ariaLabel="Name of the class" testId={`domain-class-name-${c.id}`} onCommit={(v) => v.trim() && store(changeVariantClass(p, c.id, { name: v.trim() }), 'Class renamed')} />
+            <SelectField value={c.mark} ariaLabel="Mark of the class" testId={`domain-class-mark-${c.id}`} options={MARKS} onChange={(v) => store(changeVariantClass(p, c.id, { mark: v }), `Mark of ${c.name} changed`)} />
+            <ColorField value={c.color} hasDefault={false} ariaLabel="Color of the class" testId={`domain-class-color-${c.id}`} onCommit={(v) => v && store(changeVariantClass(p, c.id, { color: v }), `Color of ${c.name} changed`)} />
+            <button type="button" className="sc-btn sc-btn-sm" title="Takes the class away. Its variants stay on the chain as marks" data-testid={`domain-class-remove-${c.id}`} onClick={() => store(removeVariantClass(p, c.id), `Class ${c.name} removed`)}>
+              Remove
+            </button>
+          </div>
+        ))}
+        <div className="ilp-buttons">
+          <button
+            type="button"
+            className="sc-btn sc-btn-sm"
+            title="A class is a kind of variant with a mark of its own, such as loss of function with a star"
+            data-testid="domain-class-add"
+            onClick={() => {
+              const made = addVariantClass(p);
+              store(made.params, 'Class of variants added');
+              setVariantClass(made.id);
+            }}
+          >
+            Add class
+          </button>
+        </div>
+        {classes.length > 0 && (
+          <>
+            <div className="ilp-online-row ilp-variant-add">
+              <input
+                className="pw-input"
+                type="text"
+                value={variantTyped}
+                placeholder="V57E, or several: A30T, L80P"
+                aria-label="Variants to mark"
+                data-testid="domain-variant-typed"
+                onChange={(e) => setVariantTyped(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter') markVariants();
+                }}
+              />
+              <SelectField value={classId} ariaLabel="Class of the variants" testId="domain-variant-class" options={classes.map((c) => ({ id: c.id, label: c.name }))} onChange={setVariantClass} />
+              <button type="button" className="sc-btn sc-btn-sm" data-testid="domain-variant-add" disabled={!variantTyped.trim()} onClick={markVariants}>
+                Mark
+              </button>
+            </div>
+            {variantProblems.length > 0 && (
+              <div className="ilp-note ilp-problem" role="alert" data-testid="domain-variant-problem">
+                {variantProblems.map((line) => (
+                  <div key={line}>{line}</div>
+                ))}
+              </div>
+            )}
+            <Check
+              checked={p.variantKey !== false}
+              label="Key of the classes under the map"
+              testId="domain-variant-key"
+              onChange={(v) => {
+                const { variantKey: _old, ...rest } = p;
+                store(v ? rest : { ...rest, variantKey: false }, v ? 'Key of the classes shown' : 'Key of the classes hidden');
+              }}
+            />
+            {p.variantKey !== false && (
+              <Check
+                checked={p.variantKey === 'counts'}
+                label="With the number of variants of each class"
+                testId="domain-variant-counts"
+                onChange={(v) => {
+                  const { variantKey: _old, ...rest } = p;
+                  store(v ? { ...rest, variantKey: 'counts' } : rest, v ? 'Numbers of variants written in the key' : 'Numbers of variants left out of the key');
+                }}
+              />
+            )}
+          </>
+        )}
       </Section>
 
       <Section title="From a UniProt file" testId="drawing-domains-uniprot">

@@ -493,6 +493,18 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
                     set(v ? rest : { ...rest, variantKey: false }, v ? 'Key of the classes shown' : 'Key of the classes hidden');
                   }}
                 />
+                {p.variantKey !== false && (
+                  <Check
+                    checked={p.variantKey === 'counts'}
+                    label="With the number of variants of each class"
+                    testId="topology-variant-counts"
+                    onChange={(v) => {
+                      const { variantKey: _old, ...rest } = p;
+                      set(v ? { ...rest, variantKey: 'counts' } : rest, v ? 'Numbers of variants written in the key' : 'Numbers of variants left out of the key');
+                    }}
+                  />
+                )}
+                <p className="ilp-note">Variants of one residue stand side by side and share one label (V57E/G). Labels that would run into each other make room.</p>
               </>
             ) : null}
           </>

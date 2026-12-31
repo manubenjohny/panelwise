@@ -91,6 +91,10 @@ import {
   sitsTurnedOver,
   type PieceRef,
   pageGrownForPart,
+  bendOfPart,
+  fittedOnPage,
+  MOST_BEND_DEG,
+  withBend,
 } from '../../../store/illustrationPage';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { StepIcon } from './icons';
@@ -880,6 +884,24 @@ function KindFields(props: KindProps) {
         <Row label="Thickness">
           <NumField value={p.thicknessMm} min={0.2} max={50} unit="mm" ariaLabel="Thickness from head to head, mm" testId="drawing-membrane-thickness" onCommit={(v) => change({ params: { thicknessMm: round3(v) } })} />
         </Row>
+        {sheet && p.closed !== true && (
+          <Row label="Bend" title="How far the membrane curves between its two ends, in degrees of a circle: 0 is straight, 180 a half circle. Below zero it bends the other way">
+            <NumField
+              value={bendOfPart(part) ?? 0}
+              min={-MOST_BEND_DEG}
+              max={MOST_BEND_DEG}
+              unit="°"
+              ariaLabel="Bend of the membrane, degrees of a circle"
+              testId="drawing-membrane-bend"
+              onCommit={(v) => apply((ws) => withBend(ws, id, part.id, v), v ? `Bent ${part.name}` : `Straightened ${part.name}`)}
+            />
+            {bendOfPart(part) === null && (
+              <span className="ilp-unit" data-testid="drawing-membrane-byhand" title="Its points were moved by hand. A bend typed here lays them on an arc again">
+                by hand
+              </span>
+            )}
+          </Row>
+        )}
         {!sheet && (
           <>
             <Row label="Width">
@@ -908,7 +930,7 @@ function KindFields(props: KindProps) {
             <ColorField value={style?.fill === 'none' ? undefined : style?.fill} none hasDefault={false} ariaLabel="Color of the inside" testId="drawing-membrane-inside" onCommit={(v) => change({ style: { fill: v === 'none' ? undefined : v } })} />
           </Row>
         )}
-        {sheet && <div className="ilp-note">Double-click the membrane to add a point. With Alt, a click on a point takes it away.</div>}
+        {sheet && <div className="ilp-note">Drag the round handle at its middle to bend it. Its points can be dragged too: double-click the membrane to add one; with Alt, a click on a point takes it away.</div>}
       </Section>
     );
   }
@@ -924,8 +946,12 @@ function KindFields(props: KindProps) {
   }
 
   if (part.type === 'domains') {
-    // a map that got longer, or more names and marks, than its page holds takes the page along
-    const store = (params: DomainMapParams, summary: string, fresh?: boolean) => void apply((ws) => pageGrownForPart(changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) }), id, part.id, 2, fresh === true), summary);
+    // the page stays as it is: a map that was read from an entry is made to fit on it, and is resized by its handles from then on
+    const store = (params: DomainMapParams, summary: string, fresh?: boolean) =>
+      void apply((ws) => {
+        const next = changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) });
+        return fresh ? fittedOnPage(next, id, part.id) : next;
+      }, summary);
     return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} />;
   }
 

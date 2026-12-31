@@ -9,6 +9,8 @@
  * tests and markers all read the same layout.
  */
 import type { TopologyElement, TopologyLink, TopologyMarker, TopologyParams } from '../schema/illustration-types.js';
+import { boxesTouch, combinedLabel, spreadRow, textBoxAt, type MarkBox } from './mark-labels.js';
+import { estimateTextWidthMm } from '../scene/layout.js';
 
 type P = [number, number];
 /** A cubic curve: start, two control points, end. */
@@ -39,6 +41,13 @@ const ROMAN = ['I', 'II', 'III', 'IV', 'V', 'VI', 'VII', 'VIII', 'IX', 'X', 'XI'
 /** Width of a letter of the 8 pt names, mm: for the room they take in the box. */
 const LETTER_MM = 1.5;
 const TEXT_MM = 2.9;
+/** Marks nearer to each other than this are at one place of the chain: several variants of one residue. */
+const MARK_STACK_REACH = 0.45;
+/** From the middle of one mark of a stack to the next, and half a mark. */
+const MARK_STEP = 1.8;
+const MARK_HALF = 0.85;
+/** The width of the label of a mark as it is written, mm: capitals and numbers are wider than the usual estimate for names. */
+const labelWidth = (text: string): number => Math.max(text.length * LETTER_MM, estimateTextWidthMm(text, 8, false) * 1.06);
 const round3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
 
 export interface TopologyNumbers {
@@ -101,8 +110,8 @@ export interface TopologyLayout {
   markers: { id: string; at: P; mark: TopologyMarker['mark']; color: string }[];
   /** The key of the classes of variants in use, under the diagram: the mark of each class (`id` is the class's); its name is among the texts. */
   key: { id: string; at: P; mark: TopologyMarker['mark']; color: string }[];
-  /** Thin lines from a mark to its label. */
-  leaders: [P, P][];
+  /** Thin lines from a mark to its label, through two or three points. */
+  leaders: P[][];
   membrane?: { x0: number; x1: number; thicknessMm: number; draw: 'lipids' | 'band' | 'line'; color?: string };
   box: TopologyBox;
 }
@@ -208,25 +217,111 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
       reach.bottom = Math.max(reach.bottom, y);
     }
   const classes = new Map((params.variantClasses ?? []).map((c) => [c.id, c]));
+  // every mark at its place of the chain. Marks at one place (several variants of one residue) are one stack:
+  // side by side across a helix, one beyond the other away from a loop
+  const stacks: { at: P; marks: TopologyMarker[]; inHelix: boolean; way: P; places: P[] }[] = [];
   for (const m of params.markers ?? []) {
     const at = topologyPoint(layout, m.at, m.link === true, m.share);
     if (!at) continue;
-    // a variant is drawn with the mark and the color of its class
-    const cls = m.variantClass ? classes.get(m.variantClass) : undefined;
-    layout.markers.push({ id: m.id, at, mark: cls?.mark ?? m.mark, color: cls?.color ?? m.color });
-    if (!m.label?.trim()) continue;
+    const known = stacks.find((s) => Math.hypot(s.at[0] - at[0], s.at[1] - at[1]) < MARK_STACK_REACH);
+    if (known) {
+      known.marks.push(m);
+      continue;
+    }
+    const onLink = m.link === true || m.at === 'n';
+    const inHelix = !onLink && layout.helices.some((h) => h.id === m.at);
+    let way: P = [1, 0];
+    if (!inHelix) {
+      const [a, b] = [topologyPoint(layout, m.at, m.link === true, Math.max(0, m.share - 0.03)), topologyPoint(layout, m.at, m.link === true, Math.min(1, m.share + 0.03))];
+      const [tx, ty] = a && b ? [b[0] - a[0], b[1] - a[1]] : [1, 0];
+      const length = Math.hypot(tx, ty);
+      if (length > 1e-6) {
+        way = [-ty / length, tx / length];
+        // the side that leads away from the membrane; where the chain runs straight away from it, to the right
+        const outward = at[1] < 0 ? -1 : 1;
+        if (Math.abs(way[1]) > 0.2 ? way[1] * outward < 0 : way[0] < 0) way = [-way[0], -way[1]];
+      }
+    }
+    stacks.push({ at, marks: [m], inHelix, way, places: [] });
+  }
+  const counts = new Map<string, number>();
+  for (const s of stacks) {
+    const n = s.marks.length;
+    s.marks.forEach((m, i) => {
+      const k = n === 1 ? 0 : s.inHelix ? i - (n - 1) / 2 : i;
+      const at: P = k === 0 ? s.at : [round3(s.at[0] + s.way[0] * k * MARK_STEP), round3(s.at[1] + s.way[1] * k * MARK_STEP)];
+      s.places.push(at);
+      // a variant is drawn with the mark and the color of its class
+      const cls = m.variantClass ? classes.get(m.variantClass) : undefined;
+      if (cls) counts.set(cls.id, (counts.get(cls.id) ?? 0) + 1);
+      layout.markers.push({ id: m.id, at, mark: cls?.mark ?? m.mark, color: cls?.color ?? m.color });
+    });
+  }
+  // ---- the labels. A stack has one: V57E and V57G are written V57E/G
+  const taken: MarkBox[] = stacks.flatMap((s) => s.places.map((p) => ({ x0: p[0] - MARK_HALF, y0: p[1] - MARK_HALF, x1: p[0] + MARK_HALF, y1: p[1] + MARK_HALF })));
+  // a label that finds its own place is not written over a name (of a helix, N, C), nor into the membrane,
+  // where the helices and the names of the two sides are
+  const written0: MarkBox[] = layout.texts.map((t) => textBoxAt(t.at, t.anchor, labelWidth(t.text), TEXT_MM));
+  const strip = Math.max(half, (params.membrane?.thicknessMm ?? 0) / 2) - 0.5;
+  if (strip > 0) written0.push({ x0: -1e6, y0: -strip, x1: 1e6, y1: strip });
+  const labels = stacks.map((s) => {
+    const text = combinedLabel(s.marks.map((m) => m.label));
+    const first = s.marks.find((m) => m.label?.trim()) ?? s.marks[0]!;
+    const asked = s.marks.find((m) => m.labelAt)?.labelAt;
     // on a helix the label goes out of the membrane, to the nearer side, with a thin line to its mark
-    const where = m.labelAt ?? (m.link || m.at === 'n' ? 'right' : at[1] <= 0 ? 'above' : 'below');
-    if (where === 'right' || where === 'left') layout.texts.push({ text: m.label, at: [round3(at[0] + (where === 'right' ? 1.4 : -1.4)), at[1]], anchor: where === 'right' ? 'start' : 'end', role: 'marker', on: m.id });
-    else {
-      const up = where === 'above' ? -1 : 1;
-      const y = round3(up * (Math.max(half, Math.abs(at[1])) + TOPOLOGY_DEFAULTS.loopMm + TEXT_MM / 2 + 1.6));
-      layout.texts.push({ text: m.label, at: [at[0], y], anchor: 'middle', role: 'marker', on: m.id });
-      layout.leaders.push([[at[0], round3(at[1] + up * 1.1)], [at[0], round3(y - up * (TEXT_MM / 2 + 0.2))]]);
+    const where = asked ?? (first.link || first.at === 'n' ? 'right' : s.at[1] <= 0 ? 'above' : 'below');
+    const [xs, ys] = [s.places.map((p) => p[0]), s.places.map((p) => p[1])];
+    return { s, text, on: first.id, asked, where, x0: Math.min(...xs), x1: Math.max(...xs), y0: Math.min(...ys), y1: Math.max(...ys) };
+  });
+  const written = new Map<(typeof labels)[number], { text: TopologyLayout['texts'][number]; leader?: P[] }>();
+  // above and below the diagram: one row each, where labels that would run into each other are set side by side
+  for (const up of [-1, 1]) {
+    const row = labels
+      .filter((l) => l.text && l.where === (up < 0 ? 'above' : 'below'))
+      .map((l) => {
+        const edge = up < 0 ? l.y0 : l.y1;
+        return { l, cx: (l.x0 + l.x1) / 2, w: labelWidth(l.text) + 1, edge, y: up * (Math.max(half, Math.abs(edge)) + TOPOLOGY_DEFAULTS.loopMm + TEXT_MM / 2 + 1.6) };
+      })
+      .sort((p, q) => p.cx - q.cx);
+    const at = spreadRow(row);
+    const lean = Math.max(0, ...at.map((v, i) => Math.abs(v - row[i]!.cx)));
+    const rise = lean > 0.05 ? Math.min(4, 1 + lean * 0.5) : 0;
+    row.forEach((r, i) => {
+      const x = round3(at[i]!);
+      const y = round3(r.y + up * rise);
+      const straight = Math.abs(x - r.cx) <= 0.05;
+      const foot: P = [round3(r.cx), round3(r.edge + up * 1.1)];
+      const leader: P[] = straight ? [foot, [round3(r.cx), round3(y - up * (TEXT_MM / 2 + 0.2))]] : [foot, [round3(r.cx), round3(r.y - up * (TEXT_MM / 2 + 0.2))], [x, round3(y - up * (TEXT_MM / 2 + 0.2))]];
+      written.set(r.l, { text: { text: r.l.text, at: [x, y], anchor: 'middle', role: 'marker', on: r.l.on }, leader });
+      taken.push(textBoxAt([x, y], 'middle', labelWidth(r.l.text), TEXT_MM));
       // the names of the repeats go beyond it
       reach.top = Math.min(reach.top, y - TEXT_MM / 2);
       reach.bottom = Math.max(reach.bottom, y + TEXT_MM / 2);
-    }
+    });
+  }
+  // beside a mark: on the side that was asked for, or the usual one; where another mark or label is in the way,
+  // on the other side, or a row higher or lower with a thin line
+  for (const l of labels) {
+    if (!l.text || (l.where !== 'right' && l.where !== 'left')) continue;
+    const w = labelWidth(l.text);
+    const cy = (l.y0 + l.y1) / 2;
+    const d = l.where === 'right' ? 1 : -1;
+    const beside = (dir: number, rows = 0): { at: P; anchor: 'start' | 'end'; dir: number; rows: number } => ({ at: [round3((dir > 0 ? l.x1 : l.x0) + dir * 1.4), round3(cy + rows * (TEXT_MM + 0.3))], anchor: dir > 0 ? 'start' : 'end', dir, rows });
+    // rows away from the membrane first
+    const away = cy < 0 ? -1 : 1;
+    // near first: beside the mark, then a row further on either side, and so on, as far as it takes on a crowded stretch
+    const options = [beside(d), ...(l.asked ? [] : [beside(-d)]), ...[1, 2, 3, -1, 4, 5, -2, 6, 7, 8].flatMap((k) => [beside(d, k * away), ...(l.asked ? [] : [beside(-d, k * away)])])];
+    const blocked = (box: MarkBox): boolean => taken.some((t) => boxesTouch(t, box, 0.15)) || (!l.asked && written0.some((t) => boxesTouch(t, box, 0.15)));
+    const free = options.find((o) => !blocked(textBoxAt(o.at, o.anchor, w, TEXT_MM))) ?? options[0]!;
+    const leader: P[] | undefined = free.rows ? [[round3((free.dir > 0 ? l.x1 : l.x0) + free.dir * 0.95), round3(cy)], [round3(free.at[0] - free.dir * 0.3), free.at[1]]] : undefined;
+    written.set(l, { text: { text: l.text, at: free.at, anchor: free.anchor, role: 'marker', on: l.on }, ...(leader ? { leader } : {}) });
+    taken.push(textBoxAt(free.at, free.anchor, w, TEXT_MM));
+  }
+  for (const l of labels) {
+    const w = written.get(l);
+    if (!w) continue;
+    layout.texts.push(w.text);
+    if (w.leader) layout.leaders.push(w.leader);
   }
 
   if (several && names.repeats !== false) {
@@ -265,21 +360,23 @@ export function layoutTopology(params: TopologyParams): TopologyLayout {
   }
   for (const t of layout.texts) {
     if (t.role === 'helix') continue;
-    const w = t.text.length * LETTER_MM;
+    const w = t.role === 'marker' ? labelWidth(t.text) : t.text.length * LETTER_MM;
     const left = t.anchor === 'start' ? t.at[0] : t.anchor === 'end' ? t.at[0] - w : t.at[0] - w / 2;
     take(left, t.at[1] - TEXT_MM / 2);
     take(left + w, t.at[1] + TEXT_MM / 2);
   }
   // the key: one line for each class that has a variant on the chain, under everything else, from the left
-  const inUse = params.variantKey === false ? [] : (params.variantClasses ?? []).filter((c) => (params.markers ?? []).some((m) => m.variantClass === c.id && layout.markers.some((d) => d.id === m.id)));
+  const inUse = params.variantKey === false ? [] : (params.variantClasses ?? []).filter((c) => (counts.get(c.id) ?? 0) > 0);
   if (inUse.length) {
     const left = b.x0;
     let y = b.y1 + 1.6 + TEXT_MM / 2;
     for (const c of inUse) {
+      // with the number of its variants, where that is asked for
+      const name = params.variantKey === 'counts' ? `${c.name} (${counts.get(c.id)})` : c.name;
       layout.key.push({ id: c.id, at: [round3(left + 0.85), round3(y)], mark: c.mark, color: c.color });
-      layout.texts.push({ text: c.name, at: [round3(left + 2.5), round3(y)], anchor: 'start', role: 'key', on: c.id });
+      layout.texts.push({ text: name, at: [round3(left + 2.5), round3(y)], anchor: 'start', role: 'key', on: c.id });
       take(left, y - TEXT_MM / 2);
-      take(left + 2.5 + c.name.length * LETTER_MM, y + TEXT_MM / 2);
+      take(left + 2.5 + name.length * LETTER_MM, y + TEXT_MM / 2);
       y += TEXT_MM + 0.4;
     }
   }

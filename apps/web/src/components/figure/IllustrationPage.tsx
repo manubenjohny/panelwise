@@ -108,6 +108,14 @@ import {
   pointsOnPage,
   placeTurned,
   resizeFromHandle,
+  groupHandlePoint,
+  bendFromDrag,
+  fittedOnPage,
+  withBend,
+  groupScaleFromHandle,
+  handlePoint,
+  partsPageBox,
+  withGroupScale,
   round3,
   snapForEnd,
   pageGrownForChanges,
@@ -165,7 +173,9 @@ type OpenDialog = { mode: 'add' } | { mode: 'edit'; partId: string } | { mode: '
 type Drag =
   | { kind: 'move'; ids: string[]; hit: string; wasChosen: boolean }
   | { kind: 'resize'; partId: string; handle: HandleId }
+  | { kind: 'group-resize'; ids: string[]; handle: HandleId }
   | { kind: 'turn'; partId: string }
+  | { kind: 'bend'; partId: string }
   | { kind: 'point'; partId: string; index: number }
   | { kind: 'leader'; partId: string }
   | { kind: 'draw'; tool: PartTool }
@@ -407,6 +417,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       }
       return { op: (w) => moveParts(w, illustrationId, ids, by[0], by[1]), summary: `Moved ${what}`, extras: {} };
     }
+    if (g.kind === 'group-resize') {
+      // several parts are resized as one, about the corner across from the handle
+      const parts = g.ids.map((id) => partIn(ill, id)).filter((p) => p !== undefined);
+      const box = partsPageBox(parts);
+      if (!box) return null;
+      const from = groupHandlePoint(box, g.handle);
+      const to: Point2 = [from[0] + by[0], from[1] + by[1]];
+      // a molecule is drawn again at its new size: only the box follows the mouse
+      const slow = parts.some((p) => p.type === 'molecule');
+      return { op: (w) => withGroupScale(w, illustrationId, g.ids, g.handle, to), summary: `Resized ${parts.length} parts`, extras: slow ? { box: groupScaleFromHandle(box, g.handle, to).corners } : {}, quiet: slow };
+    }
     if (g.kind === 'topology-size') {
       // a loop or a tail of a topology diagram follows its handle, up or down
       const host = partIn(ill, g.partId);
@@ -434,6 +455,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const part = g.tool === 'protein' ? newProtein(pickedRef.current.protein, d.start) : first;
       const add: Op = (w) => {
         const added = addDrawnPart(w, illustrationId, part);
+        // a diagram that is larger than the page is made to fit on it: the page, and the figure with it, stay as they are
+        if (part.type === 'domains' || part.type === 'topology') return fittedOnPage(added.workspace, illustrationId, added.partId);
         // a receptor, a channel, a transporter or a pump put on a membrane stands in it
         return part.type === 'protein' ? seatedWhereItLies(added.workspace, illustrationId, added.partId) : added.workspace;
       };
@@ -464,7 +487,16 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!part) return null;
     if (g.kind === 'resize') {
       const picture = part.type === 'molecule';
-      return { op: (w) => withResize(w, illustrationId, part.id, g.handle, d.last), summary: `Resized ${part.name}`, extras: picture ? { box: resizeFromHandle(part, g.handle, d.last).corners } : {}, quiet: picture };
+      // the handle goes as far as the mouse went, wherever on the handle it was taken
+      const from = handlePoint(part, g.handle);
+      const to: Point2 = [from[0] + by[0], from[1] + by[1]];
+      return { op: (w) => withResize(w, illustrationId, part.id, g.handle, to, d.shift), summary: `Resized ${part.name}`, extras: picture ? { box: resizeFromHandle(part, g.handle, to).corners } : {}, quiet: picture };
+    }
+    if (g.kind === 'bend') {
+      // a membrane curves as far as its handle is pulled off the straight way between its ends
+      const bend = bendFromDrag(part, by);
+      if (bend === null) return null;
+      return { op: (w) => withBend(w, illustrationId, part.id, bend), summary: bend ? `Bent ${part.name}` : `Straightened ${part.name}`, extras: {} };
     }
     if (g.kind === 'turn') {
       const place = turnedPlace(part, d.start, d.last, d.shift);
@@ -677,6 +709,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       if (of?.moving && of.chosen) begin({ kind: 'piece-turn', partId: of.partId, ref: of.chosen }, e, pageAt(e));
       return;
     }
+    if (grab.kind === 'group-resize') {
+      if (L.selection.length > 1) begin({ kind: 'group-resize', ids: [...L.selection], handle: grab.handle }, e, pageAt(e));
+      return;
+    }
     const part = L.selection.length === 1 ? partIn(drawing(), L.selection[0]) : undefined;
     if (!part) return;
     const partId = part.id;
@@ -688,7 +724,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       apply((w) => withPointRemoved(w, illustrationId, partId, grab.index), `Took a point out of ${part.name}`);
       return;
     }
-    const drag: Drag = grab.kind === 'resize' ? { kind: 'resize', partId, handle: grab.handle } : grab.kind === 'turn' ? { kind: 'turn', partId } : grab.kind === 'point' ? { kind: 'point', partId, index: grab.index } : { kind: 'leader', partId };
+    const drag: Drag = grab.kind === 'resize' ? { kind: 'resize', partId, handle: grab.handle } : grab.kind === 'bend' ? { kind: 'bend', partId } : grab.kind === 'turn' ? { kind: 'turn', partId } : grab.kind === 'point' ? { kind: 'point', partId, index: grab.index } : { kind: 'leader', partId };
     begin(drag, e, pageAt(e));
   };
   const onCanvasDouble = (e: ReactMouseEvent) => {

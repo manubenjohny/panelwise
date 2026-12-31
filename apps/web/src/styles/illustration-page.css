@@ -240,6 +240,13 @@
   stroke: #1d4ed8;
   stroke-width: 1;
 }
+.ilp-bend {
+  cursor: ns-resize;
+  fill: #dbeafe;
+}
+.ilp-group-box {
+  stroke-dasharray: 4 3;
+}
 .ilp-ghost,
 .ilp-rubber {
   stroke: #1d4ed8;

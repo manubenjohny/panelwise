@@ -19,10 +19,10 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Drawing } from '../../Drawing';
-import { canTurn, handlePoint, leaderEnd, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
+import { bendKnob, canTurn, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
-export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
+export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'group-resize'; handle: HandleId } | { kind: 'bend' } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
 
 /** What is shown only while the mouse is down. Points are mm on the page. */
 export interface SheetExtras {
@@ -100,8 +100,11 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
   // while the pieces of a molecule are moved, the handles are those of the piece
   const single = chosen.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
   const points = single ? pointsOnPage(single) : null;
+  // several parts: one box around them, with a handle at each corner that resizes them as one
+  const group = chosen.length > 1 && !turning && !extras.box && !piece?.moving ? partsPageBox(chosen) : null;
   const stem = single && canTurn(single) ? turnHandle(single, 20 / pxPerMm) : null;
   const end = single ? leaderEnd(single) : null;
+  const bender = single ? bendKnob(single, 16 / pxPerMm) : null;
   const grab = (g: HandleGrab) => (e: ReactPointerEvent) => onGrab(g, e);
   const pieceBox = extras.piece ?? piece?.corners ?? null;
   const knob = piece?.moving && piece.corners && !extras.piece ? pieceKnob(piece.corners, 16 / pxPerMm) : null;
@@ -158,9 +161,27 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
         )}
         {single &&
           resizeHandles(single).map((h) => {
-            const [x, y] = px(handlePoint(single, h));
-            return <rect key={h} className={`ilp-handle ilp-grip-${h}`} data-testid={`drawing-handle-${h}`} x={x - 4} y={y - 4} width={8} height={8} onPointerDown={grab({ kind: 'resize', handle: h })} />;
+            // a part through points has its points on its box: its handles stand a little outside
+            const [x, y] = px(handlePoint(single, h, single.place, handlesStandOut(single) ? 10 / pxPerMm : 0));
+            return (
+              <rect key={h} className={`ilp-handle ilp-grip-${h}`} data-testid={`drawing-handle-${h}`} x={x - 4} y={y - 4} width={8} height={8} onPointerDown={grab({ kind: 'resize', handle: h })}>
+                <title>Drag to resize. With Shift, a corner keeps the proportions</title>
+              </rect>
+            );
           })}
+        {group && (
+          <>
+            <rect className="ilp-chosen ilp-group-box" data-testid="drawing-group-box" x={px([group.x0, group.y0])[0]} y={px([group.x0, group.y0])[1]} width={(group.x1 - group.x0) * pxPerMm} height={(group.y1 - group.y0) * pxPerMm} />
+            {GROUP_HANDLES.map((h) => {
+              const [x, y] = px(groupHandlePoint(group, h));
+              return (
+                <rect key={h} className={`ilp-handle ilp-grip-${h}`} data-testid={`drawing-group-handle-${h}`} x={x - 4} y={y - 4} width={8} height={8} onPointerDown={grab({ kind: 'group-resize', handle: h })}>
+                  <title>Drag to make the selected parts larger or smaller together</title>
+                </rect>
+              );
+            })}
+          </>
+        )}
         {single &&
           points?.map((p, i) => {
             const [x, y] = px(p);
@@ -170,6 +191,14 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
               </rect>
             );
           })}
+        {single && bender && (
+          <>
+            <line className="ilp-stem" x1={px(bender.foot)[0]} y1={px(bender.foot)[1]} x2={px(bender.knob)[0]} y2={px(bender.knob)[1]} />
+            <circle className="ilp-handle ilp-bend" data-testid="drawing-bend" cx={px(bender.knob)[0]} cy={px(bender.knob)[1]} r={5} onPointerDown={grab({ kind: 'bend' })}>
+              <title>Drag to bend the membrane</title>
+            </circle>
+          </>
+        )}
         {single && end && (
           <circle className="ilp-handle ilp-leader" data-testid="drawing-leader-end" cx={px(end)[0]} cy={px(end)[1]} r={4} onPointerDown={grab({ kind: 'leader' })}>
             <title>Drag onto a part to point at it</title>

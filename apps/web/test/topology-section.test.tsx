@@ -84,4 +84,14 @@ describe('the topology section of the side panel', () => {
     expect(marked).not.toContain('topology-marker-color-m1');
   });
 
+
+  it('offers the number of variants in the key only while the key is drawn', () => {
+    const params = addTopologyVariants(addVariantClass(topologyFromUniProt(readUniProt(ENTRY), 'made-up.txt').params).params, 'V57E, V57G', 'v1').params;
+    const withKey = drawn(params);
+    expect(withKey).toContain('data-testid="topology-variant-counts"');
+    expect(withKey).not.toMatch(/data-testid="topology-variant-counts"[^>]*checked|checked[^>]*data-testid="topology-variant-counts"/);
+    expect(drawn({ ...params, variantKey: 'counts' })).toMatch(/data-testid="topology-variant-counts"[^>]*checked|checked[^>]*data-testid="topology-variant-counts"/);
+    expect(drawn({ ...params, variantKey: false })).not.toContain('topology-variant-counts');
+    expect(withKey).toContain('Variants of one residue stand side by side and share one label');
+  });
 });

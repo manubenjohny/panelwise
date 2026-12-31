@@ -381,7 +381,7 @@ const TopologyPartSchema = z.object({
     names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional(), outside: z.string().optional(), inside: z.string().optional() }).optional(),
     markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), labelAt: z.enum(['right', 'left', 'above', 'below']).optional(), residue: z.number().int().optional(), variantClass: z.string().min(1).optional() })).optional(),
     variantClasses: z.array(z.object({ id: z.string().min(1), name: z.string(), mark: Mark, color: Color })).optional(),
-    variantKey: z.boolean().optional(),
+    variantKey: z.union([z.boolean(), z.literal('counts')]).optional(),
     source: UniProtSourceSchema.optional(),
   }),
 }) satisfies z.ZodType<TopologyPart>;
@@ -395,9 +395,12 @@ const DomainMapPartSchema = z.object({
     widthMm: Positive,
     heightMm: Positive,
     domains: z.array(z.object({ id: z.string().min(1), name: z.string().optional(), from: z.number().int(), to: z.number().int(), color: Color, shape: z.literal('oval').optional() })),
-    markers: z.array(z.object({ id: z.string().min(1), residue: z.number().int(), mark: Mark, color: Color, label: z.string().optional() })).optional(),
+    markers: z.array(z.object({ id: z.string().min(1), residue: z.number().int(), mark: Mark, color: Color, label: z.string().optional(), variantClass: z.string().min(1).optional() })).optional(),
+    variantClasses: z.array(z.object({ id: z.string().min(1), name: z.string(), mark: Mark, color: Color })).optional(),
+    variantKey: z.union([z.boolean(), z.literal('counts')]).optional(),
+    markLabels: z.enum(['level', 'upright']).optional(),
     color: Color.optional(),
-    names: z.object({ domains: z.boolean().optional(), numbers: z.union([z.boolean(), z.literal('ends')]).optional(), ends: z.boolean().optional() }).optional(),
+    names: z.object({ domains: z.boolean().optional(), numbers: z.union([z.boolean(), z.literal('ends')]).optional(), ends: z.boolean().optional(), marks: z.boolean().optional() }).optional(),
     source: UniProtSourceSchema.optional(),
   }),
 }) satisfies z.ZodType<DomainMapPart>;

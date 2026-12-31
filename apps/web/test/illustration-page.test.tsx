@@ -33,6 +33,7 @@ import {
   partToPage,
   proteinBand,
   sitInMembrane,
+  unsavableDrawing,
   withProteinKind,
   moleculeStructure,
   partAt,
@@ -68,8 +69,15 @@ import { IllustrationFields } from '../src/components/figure/IllustrationFields'
 import { memoryLibraryFolder, type LibraryFolder } from '../src/store/illustrationLibrary';
 import { IllustrationPage } from '../src/components/figure/IllustrationPage';
 import {
+  bendKnob,
+  bendOfPart,
   fitPageToParts,
+  fittedOnPage,
   fitZoom,
+  groupHandlePoint,
+  partsPageBox,
+  withBend,
+  withGroupScale,
   freePlaceNear,
   handlePoint,
   inkBox,
@@ -134,10 +142,10 @@ const close = (a: readonly number[], b: readonly number[], digits = 2): void => 
 // ---- the helpers ---------------------------------------------------------------------------------------
 
 describe('drawing page: handles', () => {
-  it('gives a box eight handles, a part that keeps its shape four, and text and lines none', () => {
+  it('gives a box eight handles, a part that keeps its shape four, a flat line one at each end, and text and a line of two points none', () => {
     const ws = (['rect', 'ellipse', 'cell', 'vesicle', 'ions', 'ion', 'marker', 'label', 'line', 'arrow', 'membrane'] as PartTool[]).reduce((w, tool) => put(w, tool, [40, 30]), project());
     const count = Object.fromEntries(drawingOf(ws).parts.map((p) => [p.name, resizeHandles(p).length]));
-    expect(count).toEqual({ Rectangle: 8, Ellipse: 8, Cell: 8, Vesicle: 8, Ions: 8, Ion: 4, Marker: 4, Label: 0, Line: 0, Arrow: 0, Membrane: 0 });
+    expect(count).toEqual({ Rectangle: 8, Ellipse: 8, Cell: 8, Vesicle: 8, Ions: 8, Ion: 4, Marker: 4, Label: 0, Line: 0, Arrow: 0, Membrane: 2 });
     expect(drawingOf(ws).parts.map(kindName)).toEqual(['Rectangle', 'Ellipse', 'Cell', 'Vesicle', 'Ions', 'Ion', 'Marker', 'Label', 'Line', 'Arrow', 'Membrane']);
   });
 
@@ -1603,15 +1611,58 @@ describe('the drawing page: a domain map', () => {
     await page.until(() => map(page).params.names?.domains === undefined);
     page.fire('domain-numbers', 'onChange', { target: { value: 'all' } });
     await page.until(() => map(page).params.names === undefined, 'nothing kept of what is written by default');
-    // a longer bar than the page holds
+    // the labels of the marks can be left out as a whole
+    page.fire('domain-mark-names', 'onChange', { target: { checked: false } });
+    await page.until(() => map(page).params.names?.marks === false);
+    page.fire('domain-mark-names', 'onChange', { target: { checked: true } });
+    await page.until(() => map(page).params.names === undefined);
+    // a longer bar than the page holds: the page, and the figure with it, stay as they are
     expect(page.ill().widthMm).toBe(80);
     page.type('domain-width', '120');
     await page.until(() => map(page).params.widthMm === 120);
-    expect(page.ill().widthMm).toBeGreaterThan(120);
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([80, 60]);
     page.fire('domain-d1-remove', 'onClick');
     await page.until(() => map(page).params.domains.length === 2);
     page.fire('domain-mark-m1-remove', 'onClick');
     await page.until(() => map(page).params.markers === undefined);
+  });
+
+  it('marks typed variants by class, with a key that can count, and writes the labels as it is told', async () => {
+    const page = await open(put(project({ widthMm: 120, heightMm: 70 }), 'domains', [60, 35]));
+    page.click(60, 35);
+    await page.until(() => page.find('domain-class-add'), 'the Variants section');
+    expect(page.find('domain-variant-typed')).toBeUndefined();
+    page.fire('domain-class-add', 'onClick');
+    await page.until(() => map(page).params.variantClasses?.length === 1 && page.find('domain-variant-typed'), 'a class and the place to type');
+    expect(map(page).params.variantClasses![0]).toMatchObject({ id: 'v1', name: 'Loss of function', mark: 'star' });
+    page.fire('domain-variant-typed', 'onChange', { target: { value: 'V57E, V57G nope' } });
+    await page.until(() => page.find('domain-variant-add')?.hasAttribute('disabled') === false, 'the Mark button ready');
+    page.fire('domain-variant-add', 'onClick');
+    await page.until(() => map(page).params.markers?.length === 2, 'two variants on the map');
+    expect(page.commits.slice(-1)).toEqual(['2 variants marked']);
+    expect(map(page).params.markers!.map((m) => [m.residue, m.label, m.variantClass])).toEqual([[57, 'V57E', 'v1'], [57, 'V57G', 'v1']]);
+    await page.until(() => page.find('domain-variant-problem'), 'what could not be read');
+    expect(page.text('domain-variant-problem')).toContain('“nope” is not read as a variant');
+    // the key counts when that is asked for, and can be left out
+    await page.until(() => page.find('domain-variant-counts'));
+    page.fire('domain-variant-counts', 'onChange', { target: { checked: true } });
+    await page.until(() => map(page).params.variantKey === 'counts');
+    page.fire('domain-variant-key', 'onChange', { target: { checked: false } });
+    await page.until(() => map(page).params.variantKey === false && !page.find('domain-variant-counts'), 'no key, and no numbers to ask for');
+    page.fire('domain-variant-key', 'onChange', { target: { checked: true } });
+    await page.until(() => map(page).params.variantKey === undefined);
+    // how the labels are written
+    page.fire('domain-mark-labels', 'onChange', { target: { value: 'upright' } });
+    await page.until(() => map(page).params.markLabels === 'upright');
+    page.fire('domain-mark-labels', 'onChange', { target: { value: 'auto' } });
+    await page.until(() => map(page).params.markLabels === undefined);
+    // a variant shows its class and not a mark of its own; taken out of the class it is a mark by hand again
+    await page.until(() => page.find('domain-mark-m1-class'));
+    expect(page.find('domain-mark-m1-mark')).toBeUndefined();
+    page.fire('domain-mark-m1-class', 'onChange', { target: { value: '' } });
+    await page.until(() => map(page).params.markers![0].variantClass === undefined && page.find('domain-mark-m1-mark'), 'a mark by hand');
+    // the page stayed as it was through all of it
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([120, 70]);
   });
 
   it('gets the entry from UniProt by its accession once internet access is turned on, and sends nothing but the accession', async () => {
@@ -2701,5 +2752,167 @@ describe('drawing page: a free place for a new part', () => {
     expect(found).toEqual(everywhere(taken, { widthMm: 10, heightMm: 10 }, [500, 500]));
     // looking at every millimeter took seconds here
     expect(each).toBeLessThan(250);
+  });
+});
+
+describe('drawing page: every part is resized by its handles', () => {
+  it('gives a protein shape, an organelle, a diagram, a strand and a curve handles too', () => {
+    let ws = (['protein', 'organelle', 'topology', 'domains', 'strand'] as PartTool[]).reduce((w, tool) => put(w, tool, [40, 30]), project());
+    ws = addDrawnPart(ws, ID, { type: 'shape', name: 'Curve', place: { xMm: 40, yMm: 30 }, params: { shape: 'curve', points: [[-10, 0], [0, -6], [10, 0]] } }).workspace;
+    const count = drawingOf(ws).parts.map((p) => resizeHandles(p).length);
+    expect(count.slice(0, 4)).toEqual([8, 8, 8, 8]);
+    // a line through three points or more: a strand as it is made has two, and is resized by its ends
+    expect(count[5]).toBe(8);
+  });
+
+  it('makes a domain map and a topology diagram as wide as the handle is dragged, with the side across staying', () => {
+    for (const tool of ['domains', 'topology', 'protein', 'organelle'] as PartTool[]) {
+      const ws = put(project({ widthMm: 200, heightMm: 150 }), tool, [100, 75]);
+      const before = part(ws, 'part-1');
+      const was = partPageBox(before);
+      const from = handlePoint(before, 'e');
+      const after = part(withResize(ws, ID, 'part-1', 'e', [from[0] + 12, from[1]]), 'part-1');
+      const now = partPageBox(after);
+      expect(now.x0, tool).toBeCloseTo(was.x0, 1);
+      expect(now.x1, tool).toBeCloseTo(was.x1 + 12, 1);
+      expect([now.y0, now.y1].map((v) => Math.round(v * 10)), tool).toEqual([was.y0, was.y1].map((v) => Math.round(v * 10)));
+      // a corner, with the corner across staying
+      const corner = handlePoint(before, 'nw');
+      const smaller = partPageBox(part(withResize(ws, ID, 'part-1', 'nw', [corner[0] + 6, corner[1] + 2]), 'part-1'));
+      expect([smaller.x1, smaller.y1].map((v) => Math.round(v * 10)), tool).toEqual([was.x1, was.y1].map((v) => Math.round(v * 10)));
+      expect(smaller.x0, tool).toBeCloseTo(was.x0 + 6, 1);
+    }
+  });
+
+  it('keeps the proportions of a part at a corner with Shift', () => {
+    const ws = put(project({ widthMm: 200, heightMm: 150 }), 'rect', [100, 75]);
+    const before = part(ws, 'part-1') as Extract<IllustrationPart, { type: 'shape' }>;
+    const from = handlePoint(before, 'se');
+    const after = part(withResize(ws, ID, 'part-1', 'se', [from[0] + 10, from[1] + 1], true), 'part-1') as typeof before;
+    const [a, b] = [before.params as { widthMm: number; heightMm: number }, after.params as { widthMm: number; heightMm: number }];
+    expect(b.widthMm / a.widthMm).toBeCloseTo(b.heightMm / a.heightMm, 3);
+    expect(b.widthMm).toBeCloseTo(a.widthMm + 10, 2);
+  });
+
+  it('resizes several parts as one by a corner of the box around them: places and sizes, and what rides on them', () => {
+    let ws = put(put(project({ widthMm: 200, heightMm: 150 }), 'rect', [40, 40]), 'ellipse', [80, 60]);
+    ws = put(ws, 'marker', [40, 40]);
+    ws = withDrop(ws, ID, 'part-3', snapForPart(ws, drawingOf(ws), part(ws, 'part-3'), [45, 40], 4)!, [5, 0], false);
+    const box = partsPageBox([part(ws, 'part-1'), part(ws, 'part-2')])!;
+    const corner = groupHandlePoint(box, 'se');
+    // dragged along the diagonal to twice the size
+    const to: Point2 = [box.x0 + 2 * (corner[0] - box.x0), box.y0 + 2 * (corner[1] - box.y0)];
+    const done = withGroupScale(ws, ID, ['part-1', 'part-2'], 'se', to);
+    const now = partsPageBox([part(done, 'part-1'), part(done, 'part-2')])!;
+    close([now.x0, now.y0], [box.x0, box.y0]);
+    close([now.x1 - now.x0, now.y1 - now.y0], [2 * (box.x1 - box.x0), 2 * (box.y1 - box.y0)]);
+    const [r0, r1] = [part(ws, 'part-1'), part(done, 'part-1')] as Extract<IllustrationPart, { type: 'shape' }>[];
+    expect((r1.params as { widthMm: number }).widthMm).toBeCloseTo(2 * (r0.params as { widthMm: number }).widthMm, 3);
+    // the marker that rides on the rectangle went with it, and is twice the size
+    const [m0, m1] = [part(ws, 'part-3'), part(done, 'part-3')] as Extract<IllustrationPart, { type: 'marker' }>[];
+    expect(m1.attach?.to).toBe('part-1');
+    expect(m1.params.sizeMm).toBeCloseTo(2 * m0.params.sizeMm, 3);
+    close([m1.place.xMm - r1.place.xMm, m1.place.yMm - r1.place.yMm], [2 * (m0.place.xMm - r0.place.xMm), 2 * (m0.place.yMm - r0.place.yMm)]);
+    // the project opens again as it is
+    expect(unsavableDrawing(drawingOf(done))).toBeNull();
+  });
+
+  it('shows the box and its handles for several selected parts, and resizes them in one step', async () => {
+    const page = await open(put(put(project(), 'rect', [20, 20]), 'ellipse', [50, 40]));
+    page.click(20, 20);
+    page.click(50, 40, { shiftKey: true });
+    await page.until(() => page.find('drawing-group-handle-se'), 'the handles of the selection');
+    const box = partsPageBox([page.part('part-1'), page.part('part-2')])!;
+    const was = [page.part('part-1'), page.part('part-2')].map((p) => partPageBox(p));
+    page.grab('drawing-group-handle-se', box.x1, box.y1);
+    page.move(box.x1 + (box.x1 - box.x0) / 2, box.y1 + (box.y1 - box.y0) / 2);
+    page.up(box.x1 + (box.x1 - box.x0) / 2, box.y1 + (box.y1 - box.y0) / 2);
+    expect(page.commits).toEqual(['Resized 2 parts']);
+    const now = [page.part('part-1'), page.part('part-2')].map((p) => partPageBox(p));
+    now.forEach((b, i) => expect(b.x1 - b.x0).toBeCloseTo(1.5 * (was[i].x1 - was[i].x0), 1));
+    expect(now[0].x0).toBeCloseTo(was[0].x0, 2);
+    expect(page.steps()).toBe(1);
+  });
+});
+
+describe('drawing page: a membrane is bent', () => {
+  it('lays its points on an arc between its two ends, which stay, and straightens it again', () => {
+    const ws = put(project(), 'membrane', [40, 30]);
+    const ends = (w: SigCurveWorkspace): Point2[] => {
+      const points = pointsOnPage(part(w, 'part-1'))!;
+      return [points[0], points[points.length - 1]];
+    };
+    expect(bendOfPart(part(ws, 'part-1'))).toBe(0);
+    const bent = withBend(ws, ID, 'part-1', 90);
+    expect(bendOfPart(part(bent, 'part-1'))).toBeCloseTo(90, 0);
+    ends(bent).forEach((p, i) => close(p, ends(ws)[i]));
+    // above zero the middle rises on the page for a membrane drawn from left to right
+    const points = pointsOnPage(part(bent, 'part-1'))!;
+    expect(points.length).toBeGreaterThan(3);
+    expect(Math.min(...points.map((p) => p[1]))).toBeLessThan(30 - 4);
+    expect(Math.max(...points.map((p) => p[1]))).toBeCloseTo(30, 2);
+    const straight = withBend(bent, ID, 'part-1', 0);
+    expect(pointsOnPage(part(straight, 'part-1'))).toHaveLength(3);
+    expect(bendOfPart(part(straight, 'part-1'))).toBe(0);
+    // a membrane whose points were set by hand to another shape has no bend of its own, and no handle for one
+    const byHand = changeDrawnPart(ws, ID, 'part-1', { pagePoints: [[20, 30], [30, 22], [40, 34], [50, 26], [60, 30]] });
+    expect(bendOfPart(part(byHand, 'part-1'))).toBeNull();
+    expect(bendKnob(part(byHand, 'part-1'), 3)).toBeNull();
+    expect(unsavableDrawing(drawingOf(bent))).toBeNull();
+  });
+
+  it('is bent by the round handle at its middle and by the Bend field, and what sits in it stays in it', async () => {
+    let start = put(project(), 'membrane', [40, 30]);
+    start = put(start, 'protein', [40, 30]);
+    start = sitInMembrane(start, ID, 'part-2', 'part-1');
+    const page = await open(start);
+    page.click(31, 30);
+    await page.until(() => page.find('drawing-bend') && page.find('drawing-membrane-bend'), 'the handle and the field for the bend');
+    expect(page.find('drawing-membrane-bend')!.value).toBe('0.000');
+    const knob = bendKnob(page.part('part-1'), 3)!.knob;
+    page.grab('drawing-bend', knob[0], knob[1]);
+    page.move(knob[0], knob[1] - 5);
+    page.up(knob[0], knob[1] - 5);
+    expect(page.commits).toEqual(['Bent Membrane']);
+    const bend = bendOfPart(page.part('part-1'))!;
+    // 5 mm off the straight way of a membrane of 50 mm: an eighth of a circle
+    expect(bend).toBeCloseTo(45, 0);
+    // the protein rides the membrane: it is still attached, and went up with the middle
+    expect(page.part('part-2').attach?.to).toBe('part-1');
+    expect(page.part('part-2').place.yMm).toBeLessThan(28);
+    await page.until(() => String(page.find('drawing-membrane-bend')?.value).startsWith('45'), 'the bend shown in its field');
+    page.type('drawing-membrane-bend', '0');
+    await page.until(() => bendOfPart(page.part('part-1')) === 0, 'the membrane straight again');
+    expect(page.commits[1]).toBe('Straightened Membrane');
+  });
+});
+
+describe('drawing page: a diagram is made to fit the page, and the page stays', () => {
+  it('makes a domain map and a topology diagram that are larger than the page narrower, and moves them onto it', () => {
+    for (const tool of ['domains', 'topology'] as PartTool[]) {
+      const ws = put(project({ widthMm: 50, heightMm: 40 }), tool, [45, 38]);
+      const before = partPageBox(part(ws, 'part-1'));
+      expect(before.x1 - before.x0, tool).toBeGreaterThan(50);
+      const fitted = fittedOnPage(ws, ID, 'part-1');
+      const box = partPageBox(part(fitted, 'part-1'));
+      expect([drawingOf(fitted).widthMm, drawingOf(fitted).heightMm]).toEqual([50, 40]);
+      expect(box.x0, tool).toBeGreaterThanOrEqual(0.9);
+      expect(box.x1, tool).toBeLessThanOrEqual(49.1);
+      expect(box.y1, tool).toBeLessThanOrEqual(39.1);
+      // one that fits is left as it is
+      expect(fittedOnPage(fitted, ID, 'part-1')).toBe(fitted);
+    }
+  });
+
+  it('puts a new domain map on the page with the tool without changing the page', async () => {
+    const page = await open(project({ widthMm: 50, heightMm: 40 }));
+    page.fire('drawing-tool-domains', 'onClick');
+    await page.until(() => page.find('drawing-tool-domains')?.getAttribute('aria-pressed') === 'true', 'the tool');
+    page.click(25, 20);
+    await page.until(() => page.ill().parts.length === 1);
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([50, 40]);
+    const box = partPageBox(page.part('part-1'));
+    expect(box.x0).toBeGreaterThanOrEqual(0.9);
+    expect(box.x1).toBeLessThanOrEqual(49.1);
   });
 });

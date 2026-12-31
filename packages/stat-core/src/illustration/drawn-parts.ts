@@ -598,7 +598,7 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
       out.push(...pathNode(signs, { stroke: ctx.look === 'line' || !isDark(h.color) ? darker(h.color, 0.62) : ctx.paper, weight: 0.75 }, opacity));
     }
   }
-  for (const [a, b] of layout.leaders) out.push(...pathNode(polyline([to(a), to(b)]), { stroke: ctx.ink, weight: LEADER_LINE_PT }, opacity));
+  for (const points of layout.leaders) out.push(...pathNode(polyline(points.map(to)), { stroke: ctx.ink, weight: LEADER_LINE_PT }, opacity));
   for (const m of layout.markers) {
     const [x, y] = to(m.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: 1.7, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
@@ -671,11 +671,18 @@ function drawDomainMap(part: DomainMapPart, place: PartPlace, ctx: DrawPartConte
     const [x, y] = to(m.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: DOMAIN_MARK.sizeMm, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
   }
+  // the key of the classes of variants, each with its mark
+  for (const k of layout.key) {
+    const [x, y] = to(k.at);
+    out.push(...drawMarker({ ...part, type: 'marker', params: { mark: k.mark, sizeMm: DOMAIN_MARK.sizeMm, color: k.color } }, { ...place, xMm: x, yMm: y }, ctx));
+  }
   const turn = place.turnDeg ?? 0;
   for (const t of layout.texts) {
     const [x, y] = to(t.at);
-    const on = t.on ? layout.domains.find((d) => d.id === t.on) : undefined;
+    const on = t.on && t.role === 'domain' ? layout.domains.find((d) => d.id === t.on) : undefined;
     const faint = t.role === 'number' ? 0.7 : 1;
+    // a label that is written upright keeps that way when the map is mirrored
+    const turned = turn + (t.turn ?? 0);
     out.push({
       kind: 'text',
       x: round3(x),
@@ -686,7 +693,7 @@ function drawDomainMap(part: DomainMapPart, place: PartPlace, ctx: DrawPartConte
       fill: on && ctx.look !== 'line' && isDark(on.color) ? ctx.paper : ctx.ink,
       textAnchor: t.anchor,
       dominantBaseline: 'central',
-      ...(turn ? { rotateDeg: turn } : {}),
+      ...(turned ? { rotateDeg: turned } : {}),
       ...(faint * (opacity ?? 1) < 1 ? { opacity: round3(faint * (opacity ?? 1)) } : {}),
     });
   }

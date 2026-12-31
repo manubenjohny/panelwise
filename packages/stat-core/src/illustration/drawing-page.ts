@@ -498,6 +498,55 @@ export function scaleIllustration(ws: SigCurveWorkspace, illustrationId: string,
   return withIllustration(next, settleAttachments(next, illustrationOf(next, illustrationId)));
 }
 
+/**
+ * Scales several parts as one thing about a point of the page: their places, their sizes, and what rides on
+ * them. Line weights and text stay as they are. A molecule is drawn again at its new size, which takes up to a
+ * second for each.
+ */
+export function scaleParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], factor: number, about: Readonly<[number, number]>): SigCurveWorkspace {
+  if (!(factor > 0.01) || !(factor < 100)) throw new Error('The scale has to be between 0.01 and 100');
+  if (Math.abs(factor - 1) < 1e-9) return ws;
+  const d = illustrationOf(ws, illustrationId);
+  const set = new Set(partIds.filter((id) => d.parts.some((p) => p.id === id)));
+  if (!set.size) return ws;
+  // what rides on a part of the set goes with it
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const p of d.parts) {
+      if (set.has(p.id) || p.type === 'arrow' || !p.attach || !set.has(p.attach.to)) continue;
+      set.add(p.id);
+      grew = true;
+    }
+  }
+  const inside = (a: PartAttachment | undefined): boolean => a !== undefined && set.has(a.to);
+  const offset = <A extends PartAttachment | undefined>(a: A): A => (a?.offsetMm ? { ...a, offsetMm: [round3(a.offsetMm[0] * factor), round3(a.offsetMm[1] * factor)] } : a);
+  const at = (v: number, c: number): number => round3(c + (v - c) * factor);
+  // attached to something that is not scaled: it stays attached to it, from where it is afterward
+  const held: string[] = [];
+  const parts = d.parts.map((p): IllustrationPart => {
+    if (!set.has(p.id)) return p;
+    if ((p.attach && !inside(p.attach)) || (p.type === 'arrow' && p.attachEnd && !inside(p.attachEnd))) held.push(p.id);
+    const moved = { ...p, place: { ...p.place, xMm: at(p.place.xMm, about[0]), yMm: at(p.place.yMm, about[1]) }, ...(inside(p.attach) ? { attach: offset(p.attach) } : {}) } as IllustrationPart;
+    if (moved.type === 'molecule') return moved;
+    const sized = { ...moved, params: scaledParams(moved as DrawnPart, factor, factor, factor) } as DrawnPart;
+    return sized.type === 'arrow' && inside(sized.attachEnd) ? { ...sized, attachEnd: offset(sized.attachEnd) } : sized;
+  });
+  const scaled: Illustration = { ...d, parts };
+  if (factor < 1 && !unsavableDrawing(d) && unsavableDrawing(scaled)) {
+    const lost = scaled.parts.find((p) => set.has(p.id) && unsavableDrawing({ ...scaled, parts: [p], states: undefined } as Illustration));
+    throw new Error(`${lost?.name ?? 'A part'} would be too small to keep at this size.`);
+  }
+  let next = withIllustration(ws, scaled);
+  for (const p of d.parts) {
+    if (p.type !== 'molecule' || !set.has(p.id)) continue;
+    if ('widthMm' in p.params.size && round3(p.params.size.widthMm * factor) < 0.1) throw new Error(`${p.name} would be too small to keep at this size.`);
+    const size = 'widthMm' in p.params.size ? { widthMm: round3(p.params.size.widthMm * factor) } : { mmPerAngstrom: p.params.size.mmPerAngstrom * factor };
+    next = changeMolecule(next, illustrationId, p.id, { size }).workspace;
+  }
+  for (const id of held) next = withChangedPart(next, illustrationId, partOf(next, illustrationId, id));
+  return withIllustration(next, settleAttachments(next, illustrationOf(next, illustrationId)));
+}
+
 /** The smallest page a drawing is scaled down to, mm: the smallest the fields of the page take. */
 export const SMALLEST_PAGE_MM = 1;
 

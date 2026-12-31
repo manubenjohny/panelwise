@@ -9,7 +9,12 @@
 import {
   addPanelToLayout,
   anchorPlace,
+  arcThrough,
   attachPart,
+  bendOf,
+  bendOfSag,
+  MOST_BEND_DEG,
+  sagOfBend,
   changeDrawnPart,
   changeIllustration,
   combineTurns,
@@ -41,6 +46,8 @@ import {
   pieceWith,
   rangeText,
   resizePart,
+  scaledParams,
+  scaleParts,
   sitInMembrane,
   snapAt,
   stateDifferences,
@@ -159,27 +166,44 @@ export const HANDLE_SIDES: Record<HandleId, readonly [number, number]> = {
 const ALL_HANDLES: HandleId[] = ['nw', 'n', 'ne', 'e', 'se', 's', 'sw', 'w'];
 const CORNER_HANDLES: HandleId[] = ['nw', 'ne', 'se', 'sw'];
 
-/** A part that keeps its shape when it is resized: a molecule, one ion, a marker. */
-export const keepsShape = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'marker' || (part.type === 'ion' && !isCloud(part));
+/** A part that keeps its shape when it is resized: a molecule, one ion, a marker, art from a file. */
+export const keepsShape = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'marker' || part.type === 'artwork' || (part.type === 'ion' && !isCloud(part));
 
-/** The resize handles of a part: eight for a box, an oval or a cloud of ions, four corners for a part that keeps its shape, none for text and lines. */
+/** A part whose box is its size around its place: a handle resizes it by arithmetic. Every other part is measured. */
+const plainBox = (part: IllustrationPart): boolean =>
+  keepsShape(part) || isCloud(part) || (part.type === 'shape' && (part.params.shape === 'rect' || part.params.shape === 'ellipse')) || (part.type === 'membrane' && part.params.form !== 'sheet');
+
+/**
+ * The resize handles of a part: eight for most, four corners for a part that keeps its shape. Text has none (its
+ * size is in points), nor a modification, nor a line of two points, whose ends are its handles. A line that
+ * lies flat has handles at its two ends only.
+ */
 export function resizeHandles(part: IllustrationPart): HandleId[] {
+  if (part.type === 'label' || part.type === 'ptm') return [];
   if (keepsShape(part)) return CORNER_HANDLES;
-  if (isCloud(part)) return ALL_HANDLES;
-  if (part.type === 'shape' && (part.params.shape === 'rect' || part.params.shape === 'ellipse')) return ALL_HANDLES;
-  if (part.type === 'membrane' && part.params.form !== 'sheet') return ALL_HANDLES;
-  return [];
+  const points = partPoints(part);
+  if (points) {
+    if (points.length < 3) return [];
+    const [xs, ys] = [points.map((p) => p[0]), points.map((p) => p[1])];
+    const [w, h] = [Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)];
+    if (w < 0.5 && h < 0.5) return [];
+    if (h < 0.5) return ['e', 'w'];
+    if (w < 0.5) return ['n', 's'];
+  }
+  return ALL_HANDLES;
 }
+/** Whether the handles of a part stand a little outside its box: a part through points has its points on the box. */
+export const handlesStandOut = (part: IllustrationPart): boolean => partPoints(part) !== null;
 /** Whether a part has a turn handle. An ion and a marker look the same from every side. */
 export const canTurn = (part: IllustrationPart): boolean => part.type !== 'ion' && part.type !== 'marker';
 /** Whether a part can be mirrored. */
 export const canFlip = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape';
 
-/** Where a resize handle is on the page. */
-export function handlePoint(part: IllustrationPart, handle: HandleId, place: PartPlace = part.place): Point2 {
+/** Where a resize handle is on the page; with `outMm`, that far outside the box. */
+export function handlePoint(part: IllustrationPart, handle: HandleId, place: PartPlace = part.place, outMm = 0): Point2 {
   const b = partBox(part);
   const [hx, hy] = HANDLE_SIDES[handle];
-  return partToPage(place, [hx < 0 ? b.x0 : hx > 0 ? b.x1 : (b.x0 + b.x1) / 2, hy < 0 ? b.y0 : hy > 0 ? b.y1 : (b.y0 + b.y1) / 2]);
+  return partToPage(place, [(hx < 0 ? b.x0 : hx > 0 ? b.x1 : (b.x0 + b.x1) / 2) + hx * outMm, (hy < 0 ? b.y0 : hy > 0 ? b.y1 : (b.y0 + b.y1) / 2) + hy * outMm]);
 }
 /** Where the turn handle is: above the middle of the top side, `stemMm` away. Also the foot of its stem. */
 export function turnHandle(part: IllustrationPart, stemMm: number, place: PartPlace = part.place): { foot: Point2; knob: Point2 } {
@@ -216,7 +240,8 @@ export interface Resize {
  * What a resize handle dragged to a point of the page asks for. The side or corner across from the handle
  * stays where it is. A part is not turned inside out: it stops at a smallest size.
  */
-export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: Readonly<Point2>): Resize {
+export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: Readonly<Point2>, keep = false): Resize {
+  if (part.type !== 'molecule' && !plainBox(part)) return measuredResize(part, handle, to, keep);
   const b = partBox(part);
   const { coreW, coreH, padX, padY } = boxParts(part);
   const [hx, hy] = HANDLE_SIDES[handle];
@@ -231,6 +256,9 @@ export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: R
     const s = Math.max(hx ? sx : 0, hy ? sy : 0, least / Math.max(coreW, 1e-6));
     sx = s;
     sy = s;
+  } else if (keep && hx && hy) {
+    // with Shift a corner keeps the proportions
+    sx = sy = Math.max(sx, sy);
   }
   const [w, h] = [coreW * sx + 2 * padX, coreH * sy + 2 * padY];
   const x0 = hx > 0 ? stayX : hx < 0 ? stayX - w : (b.x0 + b.x1) / 2 - w / 2;
@@ -245,14 +273,63 @@ export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: R
   };
 }
 
+/** The smallest a part that is measured is made by its handles, mm. */
+const LEAST_MEASURED_MM = 1.5;
+/**
+ * By how much a part has to be made wider (`axis` 0) or higher (1) for its box to be `want` mm, from `was`.
+ * Names and line ends do not grow with the part, so the factor is found by trying: the box is measured at a
+ * first guess, and the guess is set right from that.
+ */
+function factorForSize(part: Exclude<IllustrationPart, MoleculePart>, want: number, was: number, axis: 0 | 1): number {
+  if (was < 1e-6 || Math.abs(want - was) < 1e-6) return 1;
+  const size = (s: number): number => {
+    const c = partBox({ ...part, params: scaledParams(part, axis === 0 ? s : 1, axis === 0 ? 1 : s, 1) } as IllustrationPart);
+    return axis === 0 ? c.x1 - c.x0 : c.y1 - c.y0;
+  };
+  let s = want / was;
+  for (let i = 0; i < 4; i++) {
+    const got = size(s);
+    if (Math.abs(got - want) < 0.02) break;
+    const slope = (got - was) / (s - 1);
+    if (!(slope > 1e-6)) break;
+    s = Math.max(0.05, 1 + (want - was) / slope);
+  }
+  return s;
+}
+/**
+ * A resize for a part whose box is not simply its size: a diagram with names around it, a line through points,
+ * a free outline. Names and line ends do not grow with the part, so the factor is found by trying: the box is
+ * measured at a first guess, and the guess is set right from that.
+ */
+function measuredResize(part: Exclude<IllustrationPart, MoleculePart>, handle: HandleId, to: Readonly<Point2>, keep: boolean): Resize {
+  const b = partBox(part);
+  const [hx, hy] = HANDLE_SIDES[handle];
+  const p = pageToPart(part.place, to);
+  const [stayX, stayY] = [hx > 0 ? b.x0 : b.x1, hy > 0 ? b.y0 : b.y1];
+  const [w0, h0] = [b.x1 - b.x0, b.y1 - b.y0];
+  const sized = (sx: number, sy: number): IllustrationPart => ({ ...part, params: scaledParams(part, sx, sy, 1) }) as IllustrationPart;
+  let sx = hx ? factorForSize(part, Math.max(LEAST_MEASURED_MM, hx * (p[0] - stayX)), w0, 0) : 1;
+  let sy = hy ? factorForSize(part, Math.max(LEAST_MEASURED_MM, hy * (p[1] - stayY)), h0, 1) : 1;
+  // with Shift a corner keeps the proportions
+  if (keep && hx && hy) sx = sy = Math.max(sx, sy);
+  const nb = partBox(sized(sx, sy));
+  // the side or corner across from the handle stays where it is on the page
+  const across = (box: { x0: number; y0: number; x1: number; y1: number }): Point2 => [hx > 0 ? box.x0 : hx < 0 ? box.x1 : (box.x0 + box.x1) / 2, hy > 0 ? box.y0 : hy < 0 ? box.y1 : (box.y0 + box.y1) / 2];
+  const [was, now] = [partToPage(part.place, across(b)), partToPage(part.place, across(nb))];
+  const place: PartPlace = { ...part.place, xMm: round3(part.place.xMm + was[0] - now[0]), yMm: round3(part.place.yMm + was[1] - now[1]) };
+  const corner = (x: number, y: number): Point2 => partToPage(place, [x, y]);
+  return { sx, sy, place, corners: [corner(nb.x0, nb.y0), corner(nb.x1, nb.y0), corner(nb.x1, nb.y1), corner(nb.x0, nb.y1)] };
+}
+
 /**
  * The project with a part resized by a handle. A molecule is drawn again at its new size (up to a second); its
- * picture may come out a little wider or narrower than asked, so it is placed by the corner that stays.
+ * picture may come out a little wider or narrower than asked, so it is placed by the corner that stays. With
+ * `keep`, a corner keeps the proportions of the part.
  */
-export function withResize(ws: SigCurveWorkspace, illustrationId: string, partId: string, handle: HandleId, to: Readonly<Point2>): SigCurveWorkspace {
+export function withResize(ws: SigCurveWorkspace, illustrationId: string, partId: string, handle: HandleId, to: Readonly<Point2>, keep = false): SigCurveWorkspace {
   const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
   if (!part) return ws;
-  const asked = resizeFromHandle(part, handle, to);
+  const asked = resizeFromHandle(part, handle, to, keep);
   if (Math.abs(asked.sx - 1) < 1e-6 && Math.abs(asked.sy - 1) < 1e-6) return ws;
   if (part.type !== 'molecule') return resizePart(ws, illustrationId, partId, asked.sx, asked.sy, asked.place);
   const b = partBox(part);
@@ -263,6 +340,101 @@ export function withResize(ws: SigCurveWorkspace, illustrationId: string, partId
   const nb = partBox(now);
   const middle = partToPage(part.place, [stay[0] + (hx * (nb.x1 - nb.x0)) / 2, stay[1] + (hy * (nb.y1 - nb.y0)) / 2]);
   return changeDrawnPart(sized, illustrationId, partId, { place: { ...now.place, xMm: round3(middle[0]), yMm: round3(middle[1]) } });
+}
+
+// ---- bending a membrane --------------------------------------------------------------------------------
+
+export { MOST_BEND_DEG };
+
+/** A membrane that can be bent as a whole: a sheet that is not closed. */
+const bendable = (part: IllustrationPart): boolean => part.type === 'membrane' && part.params.form === 'sheet' && part.params.closed !== true;
+/**
+ * The bend of a sheet of membrane, in degrees of a circle (0: straight, 180: a half circle). Null for a part
+ * that is not bent as a whole, and for a membrane whose points were set by hand to another shape.
+ */
+export function bendOfPart(part: IllustrationPart): number | null {
+  const points = bendable(part) ? pagePoints(part) : null;
+  return points ? bendOf(points) : null;
+}
+/** The project with a membrane bent to an arc of `bendDeg` between its two ends, which stay where they are. */
+export function withBend(ws: SigCurveWorkspace, illustrationId: string, partId: string, bendDeg: number): SigCurveWorkspace {
+  const part = findIllustration(ws, illustrationId)?.parts.find((p) => p.id === partId);
+  const points = part && bendable(part) ? pagePoints(part) : null;
+  if (!part || !points || points.length < 2) return ws;
+  const now = bendOf(points);
+  const bend = Math.max(-MOST_BEND_DEG, Math.min(MOST_BEND_DEG, bendDeg));
+  if (now !== null && Math.abs(now - bend) < 0.05) return ws;
+  return changeDrawnPart(ws, illustrationId, partId, { pagePoints: arcThrough(points[0]!, points[points.length - 1]!, bend) });
+}
+/**
+ * Where the handle that bends a membrane is: at the middle of its arc, `outMm` beyond the membrane, on the
+ * side away from the turn handle (below, for a membrane drawn from left to right). Null for a part without one.
+ */
+export function bendKnob(part: IllustrationPart, outMm: number): { foot: Point2; knob: Point2 } | null {
+  const bend = bendOfPart(part);
+  const points = bend === null ? null : pagePoints(part);
+  if (bend === null || !points || part.type !== 'membrane') return null;
+  const [a, b] = [points[0]!, points[points.length - 1]!];
+  const c = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (c < 1e-6) return null;
+  const n: Point2 = [(b[1] - a[1]) / c, -(b[0] - a[0]) / c];
+  const sag = sagOfBend(bend, c);
+  // the turn handle stands above the part: this one goes to the other side
+  const [zero, above] = [partToPage(part.place, [0, 0]), partToPage(part.place, [0, -1])];
+  const side = n[0] * (above[0] - zero[0]) + n[1] * (above[1] - zero[1]) > 1e-6 ? -1 : 1;
+  const top = (far: number): Point2 => [(a[0] + b[0]) / 2 + n[0] * (sag + side * far), (a[1] + b[1]) / 2 + n[1] * (sag + side * far)];
+  return { foot: top(part.params.thicknessMm / 2), knob: top(part.params.thicknessMm / 2 + outMm) };
+}
+/** The bend a membrane gets when its bending handle is dragged by `by` on the page. Near straight, it is straight. */
+export function bendFromDrag(part: IllustrationPart, by: Readonly<Point2>): number | null {
+  const bend = bendOfPart(part);
+  const points = bend === null ? null : pagePoints(part);
+  if (bend === null || !points) return null;
+  const [a, b] = [points[0]!, points[points.length - 1]!];
+  const c = Math.hypot(b[0] - a[0], b[1] - a[1]);
+  if (c < 1e-6) return null;
+  const n: Point2 = [(b[1] - a[1]) / c, -(b[0] - a[0]) / c];
+  const asked = bendOfSag(sagOfBend(bend, c) + by[0] * n[0] + by[1] * n[1], c);
+  return Math.abs(asked) < 4 ? 0 : Math.max(-MOST_BEND_DEG, Math.min(MOST_BEND_DEG, Math.round(asked)));
+}
+
+// ---- several parts as one ------------------------------------------------------------------------------
+
+export type PageBox = { x0: number; y0: number; x1: number; y1: number };
+/** The box around several parts on the page; null without parts. */
+export function partsPageBox(parts: readonly IllustrationPart[]): PageBox | null {
+  if (!parts.length) return null;
+  const boxes = parts.map((p) => partPageBox(p));
+  return { x0: Math.min(...boxes.map((b) => b.x0)), y0: Math.min(...boxes.map((b) => b.y0)), x1: Math.max(...boxes.map((b) => b.x1)), y1: Math.max(...boxes.map((b) => b.y1)) };
+}
+export const GROUP_HANDLES: readonly HandleId[] = CORNER_HANDLES;
+/** A corner of the box around several parts. */
+export function groupHandlePoint(box: PageBox, handle: HandleId): Point2 {
+  const [hx, hy] = HANDLE_SIDES[handle];
+  return [hx < 0 ? box.x0 : box.x1, hy < 0 ? box.y0 : box.y1];
+}
+/**
+ * What a corner of the box around several parts, dragged to a point of the page, asks for: everything larger
+ * or smaller by one factor, about the corner across, which stays.
+ */
+export function groupScaleFromHandle(box: PageBox, handle: HandleId, to: Readonly<Point2>): { factor: number; about: Point2; corners: Corners } {
+  const [hx, hy] = HANDLE_SIDES[handle];
+  const about: Point2 = [hx < 0 ? box.x1 : box.x0, hy < 0 ? box.y1 : box.y0];
+  const from = groupHandlePoint(box, handle);
+  const [dx, dy] = [from[0] - about[0], from[1] - about[1]];
+  const length2 = dx * dx + dy * dy;
+  // how far along the diagonal the pointer is
+  const factor = length2 > 1e-9 ? Math.max(0.05, ((to[0] - about[0]) * dx + (to[1] - about[1]) * dy) / length2) : 1;
+  const at = (x: number, y: number): Point2 => [about[0] + (x - about[0]) * factor, about[1] + (y - about[1]) * factor];
+  return { factor: Math.round(factor * 1e4) / 1e4, about, corners: [at(box.x0, box.y0), at(box.x1, box.y0), at(box.x1, box.y1), at(box.x0, box.y1)] };
+}
+/** The project with several parts resized as one by a corner of the box around them. */
+export function withGroupScale(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], handle: HandleId, to: Readonly<Point2>): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  const box = d && partsPageBox(d.parts.filter((p) => partIds.includes(p.id)));
+  if (!box) return ws;
+  const asked = groupScaleFromHandle(box, handle, to);
+  return Math.abs(asked.factor - 1) < 1e-4 ? ws : scaleParts(ws, illustrationId, partIds, asked.factor, asked.about);
 }
 
 const turn360 = (deg: number): number => round3(((deg % 360) + 360) % 360) % 360;
@@ -849,6 +1021,35 @@ export function pageGrownForPart(ws: SigCurveWorkspace, illustrationId: string, 
 }
 
 /**
+ * A diagram that is larger than its page, made to fit on it with a little room: narrower and lower as far as it
+ * has to be (its names keep their size), and moved onto the page. The page stays as it is, so the figure does
+ * not change under it. The same project for a part that fits already.
+ */
+export function fittedOnPage(ws: SigCurveWorkspace, illustrationId: string, partId: string, marginMm = 1): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  const part = d?.parts.find((p) => p.id === partId);
+  if (!d || !part || part.type === 'molecule' || plainBox(part)) return ws;
+  const [roomW, roomH] = [d.widthMm - 2 * marginMm, d.heightMm - 2 * marginMm];
+  if (roomW < 5 || roomH < 5) return ws;
+  // a part that lies on its side has its width along the height of the page
+  const turn = (((part.place.turnDeg ?? 0) % 180) + 180) % 180;
+  const upright = Math.abs(turn - 90) > 45;
+  const b = partBox(part);
+  const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];
+  const [mostW, mostH] = upright ? [roomW, roomH] : [roomH, roomW];
+  // a little slack: a box that was made to fit comes out a hair off, and is not fitted a second time
+  const sx = w > mostW + 0.05 ? factorForSize(part, mostW, w, 0) : 1;
+  const sy = h > mostH + 0.05 ? factorForSize(part, mostH, h, 1) : 1;
+  let next = Math.abs(sx - 1) > 1e-6 || Math.abs(sy - 1) > 1e-6 ? resizePart(ws, illustrationId, partId, sx, sy) : ws;
+  const now = findIllustration(next, illustrationId)!.parts.find((p) => p.id === partId)!;
+  const on = partPageBox(now);
+  const into = (lo: number, hi: number, most: number): number => (hi - lo > most - 2 * marginMm ? (most - hi - lo) / 2 : lo < marginMm ? marginMm - lo : hi > most - marginMm ? most - marginMm - hi : 0);
+  const [dx, dy] = [into(on.x0, on.x1, d.widthMm), into(on.y0, on.y1, d.heightMm)];
+  if (Math.abs(dx) > 0.05 || Math.abs(dy) > 0.05) next = changeDrawnPart(next, illustrationId, partId, { place: { ...now.place, xMm: round3(now.place.xMm + dx), yMm: round3(now.place.yMm + dy) } });
+  return next;
+}
+
+/**
  * After a change: a molecule or a topology diagram that got larger and no longer fits on its page (another
  * conformation, a tail added by hand, a piece moved out, more helices, a longer loop) has the page made to fit
  * everything, with a little room. A part that was only moved, or that kept its size, leaves the page as it is.
@@ -863,7 +1064,8 @@ export function pageGrownForChanges(before: SigCurveWorkspace, after: SigCurveWo
     return [b.x1 - b.x0, b.y1 - b.y0];
   };
   const outgrew = d.parts.some((p) => {
-    if (p.type !== 'molecule' && p.type !== 'topology' && p.type !== 'domains') return false;
+    // a domain map never takes the page along: it is resized by its handles, and the figure stays as it is
+    if (p.type !== 'molecule' && p.type !== 'topology') return false;
     const b = partPageBox(p);
     if (b.x0 >= -1e-6 && b.y0 >= -1e-6 && b.x1 <= d.widthMm + 1e-6 && b.y1 <= d.heightMm + 1e-6) return false;
     const before = old.get(p.id);

@@ -718,8 +718,8 @@ export interface TopologyParams {
   markers?: TopologyMarker[];
   /** The classes of variants that can be marked on the chain. */
   variantClasses?: TopologyVariantClass[];
-  /** The key of the classes in use is drawn under the diagram, unless this is false. */
-  variantKey?: boolean;
+  /** The key of the classes in use is drawn under the diagram, unless this is false. `counts`: with the number of variants of each class. */
+  variantKey?: boolean | 'counts';
   source?: TopologySource;
 }
 /** The topology diagram of a membrane protein. It needs no structure; see `illustration/topology.ts`. */
@@ -747,6 +747,8 @@ export interface DomainMapMarker {
   /** `#rrggbb`. */
   color: string;
   label?: string;
+  /** The class of variants it belongs to. Its mark and color are then those of the class. */
+  variantClass?: string;
 }
 export interface DomainMapParams {
   /** The residue numbers of the two ends of the chain. */
@@ -757,10 +759,16 @@ export interface DomainMapParams {
   heightMm: number;
   domains: DomainMapDomain[];
   markers?: DomainMapMarker[];
+  /** The classes of variants that can be marked on the chain, as on a topology diagram. */
+  variantClasses?: TopologyVariantClass[];
+  /** The key of the classes in use is drawn under the map, unless this is false. `counts`: with the number of variants of each class. */
+  variantKey?: boolean | 'counts';
+  /** How the labels of the marks are written. Absent: level, and upright where they stand too close for that. */
+  markLabels?: 'level' | 'upright';
   /** `#rrggbb` of the chain between the domains. */
   color?: string;
-  /** What is written; all unless set to false. `numbers`: `ends` writes only the first and the last residue. */
-  names?: { domains?: boolean; numbers?: boolean | 'ends'; ends?: boolean };
+  /** What is written; all unless set to false. `numbers`: `ends` writes only the first and the last residue. `marks`: the labels of the marks. */
+  names?: { domains?: boolean; numbers?: boolean | 'ends'; ends?: boolean; marks?: boolean };
   /** The entry it was read from, when it was. */
   source?: TopologySource;
 }
