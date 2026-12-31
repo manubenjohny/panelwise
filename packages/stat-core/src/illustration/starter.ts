@@ -12,12 +12,14 @@
  * (a channel closed and open, a pathway at rest and stimulated).
  */
 
-import type { PartStyle } from '../schema/illustration-types.js';
+import type { PartStyle, ProteinKind, PtmKind } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { ORGANELLE_DEFAULTS, STRAND_DEFAULTS } from './biology.js';
-import { addDrawnPart, defaultPart, type NewDrawnPart, type PartTool } from './drawing-page.js';
+import { addDrawnPart, changeDrawnPart, defaultPart, sitInMembrane, type NewDrawnPart, type PartTool } from './drawing-page.js';
 import { illustrationFromLibraryItem, libraryItemFromParts, type LibraryItem } from './library.js';
+import { addPtm } from './modifications.js';
 import { addIllustration, changePart, illustrationOf } from './project.js';
+import { BARREL_COLORS, PROTEIN_DEFAULTS, PROTEIN_KINDS } from './proteins.js';
 import { addState, editInState, renameState } from './states.js';
 
 export interface StarterEntry {
@@ -49,6 +51,13 @@ interface More {
 }
 /** Draws one part, about the middle of the scene. `key` names it for the states of a scene. */
 type Add = (key: string, tool: PartTool, at: Pt, more?: More) => void;
+/** What goes beyond drawing a part: standing one in a membrane, and putting a modification on one. */
+interface Also {
+  /** Stands a part in a membrane where it is, so that it rides the membrane from then on. */
+  sit: (key: string, membraneKey: string) => void;
+  /** A modification on a part, at the place of its edge nearest to `near`; it is a part of its own, called `key`. */
+  ptm: (key: string, hostKey: string, kind: PtmKind, near: Pt) => void;
+}
 
 /** What a state changes, by the keys of the parts. */
 interface StateEdit {
@@ -56,10 +65,12 @@ interface StateEdit {
   hide: (key: string) => void;
   show: (key: string) => void;
   look: (key: string, style: PartStyle) => void;
+  /** Settings of the part that only this state holds: the conformation of a protein shape. */
+  set: (key: string, params: Record<string, unknown>) => void;
 }
 
 interface StarterDef extends StarterEntry {
-  draw: (add: Add) => void;
+  draw: (add: Add, also: Also) => void;
   /** Parts that the first state does not show. */
   hiddenAtFirst?: string[];
   /** The states after the first, each with what it changes. */
@@ -74,6 +85,8 @@ const QUIET: PartStyle = { fill: '#eef1f5', stroke: '#8b95a3', strokeWidthPt: 0.
 const ACTIVE: PartStyle = { fill: '#f3c98b', stroke: '#b3741d', strokeWidthPt: 0.75 };
 const ION = '#e07b39';
 const LIGAND = '#4f9d74';
+const EXCITING = '#5b6fd6';
+const EMITTED = '#b99700';
 
 // ---------- pieces used by more than one
 
@@ -111,6 +124,24 @@ function box(add: Add, key: string, text: string, at: Pt, style: PartStyle, widt
   add(key, 'rect', at, { name: text, params: { widthMm, heightMm: 6.5, cornerMm: 2 }, style });
   label(add, `${key}-name`, text, at);
 }
+
+/** A ready protein shape at its usual size. In a membrane its middle is `PROTEIN_DEFAULTS[kind].band` above the middle of the membrane. */
+function protein(add: Add, key: string, kind: ProteinKind, at: Pt, more: More = {}): void {
+  const usual = PROTEIN_DEFAULTS[kind];
+  add(key, 'protein', at, { name: PROTEIN_KINDS.find((k) => k.id === kind)!.name, ...more, params: { kind, widthMm: usual.widthMm, heightMm: usual.heightMm, ...more.params } });
+}
+
+/** A sheet of membrane with one protein shape standing in it. */
+function inMembrane(add: Add, also: Also, kind: ProteinKind, halfMm = 16, more: More = {}): void {
+  add('membrane', 'membrane', [-halfMm, 0], { to: [halfMm, 0] });
+  protein(add, 'protein', kind, [0, -(PROTEIN_DEFAULTS[kind].band ?? 0)], more);
+  also.sit('protein', 'membrane');
+}
+
+const sides = (add: Add, x: number, y: number): void => {
+  label(add, 'outside', 'Outside', [x, -y], { align: 'left' });
+  label(add, 'inside', 'Inside', [x, y], { align: 'left' });
+};
 
 // ---------- the set
 
@@ -194,6 +225,117 @@ const SET: StarterDef[] = [
     keywords: ['cell', 'nucleus', 'mitochondrion', 'er', 'golgi', 'organelle'],
     note: 'A cell with its nucleus, the ER about it, a Golgi and mitochondria, without names',
     draw: cell,
+  },
+  {
+    id: 'gpcr',
+    name: 'Seven-helix receptor with its G protein',
+    kind: 'item',
+    keywords: ['receptor', 'gpcr', 'g protein', 'seven helix', '7tm', 'signaling', 'membrane'],
+    note: 'A receptor of seven helices in a membrane, and the G protein of three subunits under it',
+    draw: (add, also) => {
+      add('membrane', 'membrane', [-18, 0], { to: [18, 0] });
+      protein(add, 'receptor', 'gpcr', [-1.5, 0]);
+      also.sit('receptor', 'membrane');
+      protein(add, 'g-protein', 'g-protein', [0, 8.6]);
+    },
+  },
+  {
+    id: 'receptor-pair',
+    name: 'Single-pass receptors, a pair',
+    kind: 'item',
+    keywords: ['receptor', 'kinase', 'dimer', 'single pass', 'growth factor', 'cytokine', 'membrane'],
+    note: 'Two receptors with one helix each, side by side in a membrane: the outer part above, the inner part below',
+    draw: (add, also) => {
+      add('membrane', 'membrane', [-16, 0], { to: [16, 0] });
+      protein(add, 'left', 'receptor', [-2.95, -2.5], { name: 'Receptor, left' });
+      protein(add, 'right', 'receptor', [2.95, -2.5], { name: 'Receptor, right' });
+      also.sit('left', 'membrane');
+      also.sit('right', 'membrane');
+    },
+  },
+  {
+    id: 'ligand-channel',
+    name: 'Ligand-gated channel',
+    kind: 'item',
+    keywords: ['channel', 'ligand', 'receptor', 'ionotropic', 'pore', 'membrane'],
+    note: 'A channel with a wide outer part in a membrane. Closed; Form in the side panel opens it',
+    draw: (add, also) => inMembrane(add, also, 'ligand-channel'),
+  },
+  {
+    id: 'transporter',
+    name: 'Transporter',
+    kind: 'item',
+    keywords: ['transporter', 'carrier', 'alternating access', 'uptake', 'membrane'],
+    note: 'Two halves in a membrane, open to the outside. Form in the side panel opens it to the inside',
+    draw: (add, also) => inMembrane(add, also, 'transporter'),
+  },
+  {
+    id: 'pump',
+    name: 'Pump',
+    kind: 'item',
+    keywords: ['pump', 'atpase', 'atp', 'active transport', 'membrane'],
+    note: 'A pump in a membrane with its large part inside the cell, and ATP going to ADP beside it',
+    draw: (add, also) => {
+      inMembrane(add, also, 'pump');
+      label(add, 'atp', 'ATP', [8.4, 5.6], { align: 'left' });
+      add('used', 'arrow', [10.4, 7.3], { to: [10.4, 10.2], name: 'ATP to ADP' });
+      label(add, 'adp', 'ADP + Pi', [8.4, 12], { align: 'left' });
+    },
+  },
+  {
+    id: 'igg',
+    name: 'Antibody (IgG)',
+    kind: 'item',
+    keywords: ['antibody', 'igg', 'immunoglobulin', 'heavy chain', 'light chain'],
+    note: 'An antibody as a Y of its domains: two heavy chains, and the light chains along the arms',
+    draw: (add) => protein(add, 'antibody', 'igg', [0, 0]),
+  },
+  {
+    id: 'fab',
+    name: 'Fab fragment',
+    kind: 'item',
+    keywords: ['antibody', 'fab', 'fragment', 'antigen binding'],
+    note: 'One arm of an antibody: four domains, two of the heavy chain and two of the light chain',
+    draw: (add) => protein(add, 'fab', 'fab', [0, 0]),
+  },
+  {
+    id: 'nanobody',
+    name: 'Nanobody',
+    kind: 'item',
+    keywords: ['nanobody', 'vhh', 'single domain', 'antibody'],
+    note: 'One domain with its three loops at the top',
+    draw: (add) => protein(add, 'nanobody', 'nanobody', [0, 0]),
+  },
+  {
+    id: 'fluorescent-protein',
+    name: 'Fluorescent protein',
+    kind: 'item',
+    keywords: ['fluorescent protein', 'gfp', 'barrel', 'tag', 'reporter'],
+    note: 'A barrel, in green. Its color in the side panel makes it cyan, yellow, red or blue',
+    draw: (add) => protein(add, 'barrel', 'barrel', [0, 0]),
+  },
+  {
+    id: 'fluorescent-colors',
+    name: 'Fluorescent proteins in five colors',
+    kind: 'item',
+    keywords: ['fluorescent protein', 'gfp', 'cfp', 'yfp', 'rfp', 'bfp', 'barrel', 'colors'],
+    note: 'Five barrels in a row: green, cyan, yellow, red and blue. Keep the ones you need',
+    draw: (add) => BARREL_COLORS.forEach((c, i) => protein(add, c.name.toLowerCase(), 'barrel', [(i - 2) * 6.6, 0], { name: `Fluorescent protein, ${c.name.toLowerCase()}`, params: c.color === PROTEIN_DEFAULTS.barrel.color ? {} : { color: c.color } })),
+  },
+  {
+    id: 'fret-pair',
+    name: 'FRET pair: donor and acceptor',
+    kind: 'item',
+    keywords: ['fret', 'donor', 'acceptor', 'energy transfer', 'fluorescent protein', 'cfp', 'yfp'],
+    note: 'A cyan donor and a yellow acceptor, with light going in, energy passing between them and light coming out',
+    draw: (add) => {
+      protein(add, 'donor', 'barrel', [-4, 0], { name: 'Donor', params: { color: BARREL_COLORS[1]!.color } });
+      protein(add, 'acceptor', 'barrel', [4, 0], { name: 'Acceptor', params: { color: BARREL_COLORS[2]!.color } });
+      add('excitation', 'arrow', [-11.2, -6.4], { to: [-6.7, -2.6], name: 'Excitation', style: { stroke: EXCITING } });
+      add('transfer', 'arrow', [0, -5.2], { name: 'Energy transfer', params: { points: [[-3.4, 1.3], [0, -0.9], [3.4, 1.3]], curved: true } });
+      add('emission', 'arrow', [6.7, -2.6], { to: [11.2, -6.4], name: 'Emission', style: { stroke: EMITTED } });
+      label(add, 'fret', 'FRET', [0, -8.2]);
+    },
   },
   {
     id: 'gating',
@@ -288,6 +430,95 @@ const SET: StarterDef[] = [
       },
     ],
   },
+  {
+    id: 'receptor-activation',
+    name: 'Receptor pair: apart, then together with phosphates',
+    kind: 'scene',
+    keywords: ['receptor', 'kinase', 'dimer', 'phosphorylation', 'ligand', 'activation', 'states'],
+    note: 'One drawing with two states. In Together the ligand holds the two receptors side by side and each carries a phosphate',
+    states: ['Apart', 'Together'],
+    draw: (add, also) => {
+      add('membrane', 'membrane', [-25, 0], { to: [25, 0] });
+      protein(add, 'left', 'receptor', [-9, -2.5], { name: 'Receptor, left' });
+      protein(add, 'right', 'receptor', [9, -2.5], { name: 'Receptor, right' });
+      add('ligand', 'ion', [17, -18], { name: 'Ligand', params: { radiusMm: 1.5, color: LIGAND, label: 'Ligand' } });
+      also.ptm('phosphate-left', 'left', 'phosphate', [-13, 5.6]);
+      also.ptm('phosphate-right', 'right', 'phosphate', [13, 5.6]);
+      sides(add, -25, 13);
+    },
+    hiddenAtFirst: ['phosphate-left', 'phosphate-right'],
+    more: [
+      {
+        name: 'Together',
+        change: (edit) => {
+          edit.move('left', 6.05, 0);
+          edit.move('right', -6.05, 0);
+          edit.move('ligand', -17, 3.6);
+          for (const key of ['phosphate-left', 'phosphate-right']) edit.show(key);
+        },
+      },
+    ],
+  },
+  {
+    id: 'ligand-gating',
+    name: 'Ligand-gated channel: closed and open',
+    kind: 'scene',
+    keywords: ['channel', 'ligand', 'gating', 'ionotropic', 'open', 'closed', 'states'],
+    note: 'One drawing with two states. In Open the ligand sits on the channel, the gate is open and ions pass',
+    states: ['Closed', 'Open'],
+    draw: (add, also) => {
+      add('membrane', 'membrane', [-24, 0], { to: [24, 0] });
+      add('outside-ions', 'ions', [0, -11.5], { name: 'Ions outside', params: { count: 34, spreadMm: [46, 7], color: ION } });
+      add('inside-ions', 'ions', [0, 9.5], { name: 'Ions inside', params: { count: 6, spreadMm: [46, 7], color: ION, seed: 4 } });
+      protein(add, 'channel', 'ligand-channel', [0, -2.3]);
+      also.sit('channel', 'membrane');
+      add('pass-1', 'ion', [0, -5.2], { name: 'Ion in the pore 1', params: { radiusMm: 0.55, color: ION } });
+      add('pass-2', 'ion', [0, -1.4], { name: 'Ion in the pore 2', params: { radiusMm: 0.55, color: ION } });
+      add('pass-3', 'ion', [0, 2.4], { name: 'Ion in the pore 3', params: { radiusMm: 0.55, color: ION } });
+      add('ligand-1', 'ion', [-5, -19.5], { name: 'Ligand 1', params: { radiusMm: 1, color: LIGAND } });
+      add('ligand-2', 'ion', [5, -19.5], { name: 'Ligand 2', params: { radiusMm: 1, color: LIGAND } });
+      label(add, 'outside', 'Outside', [-24, -19.5], { align: 'left' });
+      label(add, 'inside', 'Inside', [-24, 16.5], { align: 'left' });
+    },
+    hiddenAtFirst: ['pass-1', 'pass-2', 'pass-3'],
+    more: [
+      {
+        name: 'Open',
+        change: (edit) => {
+          edit.set('channel', { form: 'open' });
+          edit.move('ligand-1', -1.7, 12.7);
+          edit.move('ligand-2', 1.7, 12.7);
+          for (const key of ['pass-1', 'pass-2', 'pass-3']) edit.show(key);
+        },
+      },
+    ],
+  },
+  {
+    id: 'alternating-access',
+    name: 'Transporter: open to the outside, then to the inside',
+    kind: 'scene',
+    keywords: ['transporter', 'carrier', 'alternating access', 'uptake', 'substrate', 'states'],
+    note: 'One drawing with two states. The transporter takes its substrate up on one side of the membrane and lets it go on the other',
+    states: ['Open to the outside', 'Open to the inside'],
+    draw: (add, also) => {
+      add('membrane', 'membrane', [-22, 0], { to: [22, 0] });
+      add('outside-substrate', 'ions', [0, -9.5], { name: 'Substrate outside', params: { count: 16, spreadMm: [42, 7], radiusMm: 0.6, color: LIGAND } });
+      add('inside-substrate', 'ions', [0, 9.5], { name: 'Substrate inside', params: { count: 4, spreadMm: [42, 7], radiusMm: 0.6, color: LIGAND, seed: 5 } });
+      protein(add, 'transporter', 'transporter', [0, 0]);
+      also.sit('transporter', 'membrane');
+      add('bound', 'ion', [0, -1.3], { name: 'Substrate, bound', params: { radiusMm: 0.7, color: LIGAND } });
+      sides(add, -22, 16);
+    },
+    more: [
+      {
+        name: 'Open to the inside',
+        change: (edit) => {
+          edit.set('transporter', { form: 'inward' });
+          edit.move('bound', 0, 2.6);
+        },
+      },
+    ],
+  },
 ];
 
 /** What the starter set holds, items first and then scenes. */
@@ -307,6 +538,24 @@ function build(def: StarterDef): { item: LibraryItem; keys: string[] } {
   if (known) return known;
   let ws = addIllustration({ illustrations: [] } as unknown as SigCurveWorkspace, { id: SCRATCH, name: def.name, widthMm: MID * 2, heightMm: MID * 2 });
   const keys: string[] = [];
+  const named = (key: string): void => {
+    if (keys.includes(key)) throw new Error(`Two parts of "${def.id}" are called ${key}`);
+    keys.push(key);
+  };
+  const idOf = (key: string): string => {
+    const at = keys.indexOf(key);
+    if (at < 0) throw new Error(`"${def.id}" has no part called ${key}`);
+    return illustrationOf(ws, SCRATCH).parts[at]!.id;
+  };
+  const also: Also = {
+    sit: (key, membraneKey) => {
+      ws = sitInMembrane(ws, SCRATCH, idOf(key), idOf(membraneKey));
+    },
+    ptm: (key, hostKey, kind, near) => {
+      ws = addPtm(ws, SCRATCH, idOf(hostKey), kind, { near: [MID + near[0], MID + near[1]] }).workspace;
+      named(key);
+    },
+  };
   def.draw((key, tool, at, more = {}) => {
     const part = defaultPart(tool, [MID + at[0], MID + at[1]], more.to ? [MID + more.to[0], MID + more.to[1]] : undefined);
     const style = more.style ? { ...part.style, ...more.style } : part.style;
@@ -318,9 +567,8 @@ function build(def: StarterDef): { item: LibraryItem; keys: string[] } {
       ...(style ? { style } : {}),
     } as NewDrawnPart;
     ws = addDrawnPart(ws, SCRATCH, made).workspace;
-    if (keys.includes(key)) throw new Error(`Two parts of "${def.id}" are called ${key}`);
-    keys.push(key);
-  });
+    named(key);
+  }, also);
   const { item } = libraryItemFromParts(ws, SCRATCH, undefined, { name: def.name, keywords: def.keywords, note: def.note, source: STARTER_SOURCE, now: STARTER_TIME });
   if (item.parts.length !== keys.length) throw new Error('A part of the starter set was lost');
   const made = { item: { ...item, id: `panelwise-starter-${def.id}` }, keys };
@@ -368,6 +616,7 @@ export function addStarterScene(ws: SigCurveWorkspace, id: string, illustrationI
       hide: (key) => edit((w) => changePart(w, illustrationId, idOf(key), { hidden: true })),
       show: (key) => edit((w) => changePart(w, illustrationId, idOf(key), { hidden: false })),
       look: (key, style) => edit((w) => changePart(w, illustrationId, idOf(key), { style: { ...partIn(w, key).style, ...style } })),
+      set: (key, params) => edit((w) => changeDrawnPart(w, illustrationId, idOf(key), { params })),
     });
   }
   return { workspace: next, illustrationId };

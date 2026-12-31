@@ -26,14 +26,14 @@ import {
 const empty = (): SigCurveWorkspace => createEmptyWorkspace({ id: 'ws', name: 'Paper', now: '2026-01-01T00:00:00Z' });
 const named = (d: Illustration, name: string): IllustrationPart => d.parts.find((p) => p.name === name)!;
 /** Only what a user can draw with the tools: nothing that needs a file or a picture. */
-const OWN_KINDS = ['shape', 'label', 'arrow', 'ion', 'membrane', 'strand', 'organelle', 'domains'];
+const OWN_KINDS = ['shape', 'label', 'arrow', 'ion', 'membrane', 'strand', 'organelle', 'domains', 'protein', 'ptm'];
 
 describe('the starter set', () => {
   it('lists items and scenes, each with a name, a note and words to find it by', () => {
     expect(STARTER_SET.length).toBeGreaterThanOrEqual(10);
     expect(new Set(STARTER_SET.map((e) => e.id)).size).toBe(STARTER_SET.length);
     expect(STARTER_SET.some((e) => e.kind === 'item')).toBe(true);
-    expect(STARTER_SET.filter((e) => e.kind === 'scene').map((e) => e.id)).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal']);
+    expect(STARTER_SET.filter((e) => e.kind === 'scene').map((e) => e.id)).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal', 'receptor-activation', 'ligand-gating', 'alternating-access']);
     for (const e of STARTER_SET) {
       expect(e.name.length).toBeGreaterThan(3);
       expect(e.note.length).toBeGreaterThan(10);
@@ -50,7 +50,8 @@ describe('the starter set', () => {
       expect(item.name).toBe(e.name);
       expect(item.source).toBe(STARTER_SOURCE);
       expect(item.license).toBeUndefined();
-      expect(item.parts.length).toBeGreaterThan(1);
+      // a ready protein shape is one part; everything else is several
+      expect(item.parts.length).toBeGreaterThan(item.parts[0]!.type === 'protein' ? 0 : 1);
       expect(item.parts.every((p) => OWN_KINDS.includes(p.type))).toBe(true);
       expect(missingItemAssets(item, [])).toEqual([]);
       // a page a figure panel can hold
@@ -107,6 +108,79 @@ describe('the starter set', () => {
     const read = parseWorkspace(JSON.parse(JSON.stringify(made.workspace)));
     expect(read.illustrations![0].states).toEqual(d.states);
     expect(read.illustrations![0].parts).toEqual(d.parts);
+  });
+});
+
+describe('the ready protein shapes of the starter set', () => {
+  const kindsOf = (id: string): string[] => starterItem(id).parts.flatMap((p) => (p.type === 'protein' ? [p.params.kind] : []));
+
+  it('are there for each kind, one click each', () => {
+    const items = STARTER_SET.filter((e) => e.kind === 'item').map((e) => e.id);
+    for (const id of ['gpcr', 'receptor-pair', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'fluorescent-protein', 'fluorescent-colors', 'fret-pair']) expect(items, id).toContain(id);
+    expect(kindsOf('gpcr')).toEqual(['gpcr', 'g-protein']);
+    expect(kindsOf('receptor-pair')).toEqual(['receptor', 'receptor']);
+    expect(kindsOf('ligand-channel')).toEqual(['ligand-channel']);
+    expect(kindsOf('transporter')).toEqual(['transporter']);
+    expect(kindsOf('pump')).toEqual(['pump']);
+    expect(kindsOf('igg')).toEqual(['igg']);
+    expect(kindsOf('fab')).toEqual(['fab']);
+    expect(kindsOf('nanobody')).toEqual(['nanobody']);
+    expect(kindsOf('fluorescent-protein')).toEqual(['barrel']);
+    expect(kindsOf('fluorescent-colors')).toHaveLength(5);
+    expect(kindsOf('fret-pair')).toEqual(['barrel', 'barrel']);
+    // five barrels of five colors, and a donor and an acceptor that differ
+    const colors = (id: string): (string | undefined)[] => starterItem(id).parts.flatMap((p) => (p.type === 'protein' ? [p.params.color] : []));
+    expect(new Set(colors('fluorescent-colors')).size).toBe(5);
+    expect(new Set(colors('fret-pair')).size).toBe(2);
+    expect(starterItem('fret-pair').parts.map((p) => p.name)).toEqual(['Donor', 'Acceptor', 'Excitation', 'Energy transfer', 'Emission', 'FRET']);
+  });
+
+  it('stand in their membrane, so that they ride it when it is moved', () => {
+    for (const id of ['gpcr', 'receptor-pair', 'ligand-channel', 'transporter', 'pump']) {
+      const item = starterItem(id);
+      const membrane = item.parts.find((p) => p.type === 'membrane')!;
+      const seated = item.parts.filter((p) => p.type === 'protein' && p.attach);
+      expect(seated.length, id).toBeGreaterThan(0);
+      expect(seated.every((p) => p.attach!.to === membrane.id && p.attach!.anchor.kind === 'path'), id).toBe(true);
+    }
+    // placed on a drawing, the receptor is attached to the membrane that came with it
+    const placed = placeLibraryItem(addIllustration(empty(), { id: 'ill', name: 'Drawing', widthMm: 80, heightMm: 60 }), 'ill', starterItem('gpcr'), []);
+    const d = illustrationOf(placed.workspace, 'ill');
+    const receptor = d.parts.find((p) => p.type === 'protein' && p.params.kind === 'gpcr')!;
+    expect(d.parts.find((p) => p.id === receptor.attach!.to)!.type).toBe('membrane');
+  });
+
+  it('show a pair of receptors apart, and together with a phosphate on each', () => {
+    const ws = addStarterScene(empty(), 'receptor-activation', 'ill').workspace;
+    const d = illustrationOf(ws, 'ill');
+    expect(statesOf(d).map((s) => s.name)).toEqual(['Apart', 'Together']);
+    const marks = d.parts.filter((p) => p.type === 'ptm');
+    expect(marks.map((p) => p.name)).toEqual(['Phosphate', 'Phosphate']);
+    expect(marks.every((p) => p.hidden === true)).toBe(true);
+    const together = illustrationInState(ws, d, d.states![0]!.id);
+    const shown = together.parts.filter((p) => p.type === 'ptm');
+    expect(shown.every((p) => !p.hidden)).toBe(true);
+    // the receptors have come together, and each phosphate has gone with its receptor
+    const gap = (x: Illustration): number => Math.abs(named(x, 'Receptor, left').place.xMm - named(x, 'Receptor, right').place.xMm);
+    expect(gap(d)).toBeGreaterThan(15);
+    expect(gap(together)).toBeLessThan(7);
+    for (const mark of shown) {
+      const host = together.parts.find((p) => p.id === mark.attach!.to)!;
+      expect(Math.abs(mark.place.xMm - host.place.xMm)).toBeLessThan(4);
+    }
+  });
+
+  it('show a channel shut and open, and a transporter open to one side and to the other', () => {
+    for (const [id, name, first, second] of [['ligand-gating', 'Ligand-gated channel', undefined, 'open'], ['alternating-access', 'Transporter', undefined, 'inward']] as const) {
+      const ws = addStarterScene(empty(), id, 'ill').workspace;
+      const d = illustrationOf(ws, 'ill');
+      expect(d.states).toHaveLength(1);
+      const form = (x: Illustration): unknown => (named(x, name) as { params: { form?: string } }).params.form;
+      expect(form(d)).toBe(first);
+      expect(form(illustrationInState(ws, d, d.states![0]!.id))).toBe(second);
+      // it still stands in its membrane in both
+      expect(named(illustrationInState(ws, d, d.states![0]!.id), name).attach?.anchor.kind).toBe('path');
+    }
   });
 });
 
