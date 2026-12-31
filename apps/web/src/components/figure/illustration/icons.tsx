@@ -1,7 +1,7 @@
 /** The small pictures on the buttons of the drawing page. Drawn here, in the line style of the app's other icons. */
 import type { PartTool } from '@sigcurve/stat-core';
 
-export type PageTool = 'select' | PartTool | 'molecule';
+export type PageTool = 'select' | PartTool | 'molecule' | 'artwork' | 'library';
 
 export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'select', title: 'Select and move' },
@@ -20,6 +20,8 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'vesicle', title: 'Vesicle' },
   { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
+  { id: 'artwork', title: 'Art from an SVG file…' },
+  { id: 'library', title: 'My library: place a saved item, or save the selected parts' },
 ];
 
 const frame = {
@@ -106,6 +108,21 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
           <circle cx="7.4" cy="8.6" r="1.6" />
           <circle cx="12.4" cy="10.4" r="1.6" />
           <circle cx="4.2" cy="12" r="1.6" />
+        </svg>
+      );
+    case 'artwork':
+      return (
+        <svg {...frame}>
+          <rect x="2" y="2.5" width="12" height="11" rx="1.2" />
+          <circle cx="5.6" cy="6" r="1.2" />
+          <path d="M2.4 11.6l3.4-3 2.4 2 2.6-3.2 2.8 3.6" />
+        </svg>
+      );
+    case 'library':
+      return (
+        <svg {...frame}>
+          <path d="M2.5 2.5v11M5.5 2.5v11M8.2 3.2l3.4 10.2" />
+          <path d="M11.4 2.6l2.6 10.6" />
         </svg>
       );
     case 'topology':

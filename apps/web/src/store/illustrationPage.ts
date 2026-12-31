@@ -96,7 +96,7 @@ export function kindName(part: IllustrationPart): string {
     case 'molecule':
       return 'Molecule';
     case 'shape':
-      return { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', curve: 'Curve' }[part.params.shape];
+      return { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', curve: 'Curve', path: 'Shape' }[part.params.shape];
     case 'label':
       return 'Label';
     case 'arrow':
@@ -107,6 +107,8 @@ export function kindName(part: IllustrationPart): string {
       return 'Marker';
     case 'topology':
       return 'Topology';
+    case 'artwork':
+      return 'Art';
     case 'membrane':
       return { sheet: 'Membrane', cell: 'Cell', vesicle: 'Vesicle' }[part.params.form];
   }

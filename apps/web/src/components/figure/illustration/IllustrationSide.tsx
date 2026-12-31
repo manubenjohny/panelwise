@@ -6,6 +6,7 @@
  * left, not at every key.
  */
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
+import { ArtworkFields, OriginNote } from './ArtworkSection';
 import { useRef, useState } from 'react';
 import {
   addMoleculeSite,
@@ -92,6 +93,8 @@ export interface IllustrationSideProps {
   /** The piece of the selected topology diagram that is chosen, when the page keeps it (a click on the diagram chooses one). */
   topologyPiece?: TopologyChoice | null;
   onTopologyPiece?: (piece: TopologyChoice | null) => void;
+  /** Tells the user something in the app's usual place for messages. */
+  onTell?: (text: string) => void;
   /** Opens the window that adds a conformation to a molecule from another structure file. */
   onAddConformation?: (partId: string) => void;
   /** The label whose next click on the page says what it points at. */
@@ -206,6 +209,7 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
         </div>
       </Section>
       <KindFields {...props} change={change} />
+      <OriginNote part={part} illustration={props.illustration} onSelect={props.onSelect} />
       <Attached {...props} />
     </>
   );
@@ -228,7 +232,7 @@ function KindFields(props: KindProps) {
 
   if (part.type === 'shape') {
     const p = part.params;
-    const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.closed === true;
+    const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.shape === 'path' || p.closed === true;
     return (
       <Section title="Shape" testId="drawing-kind-shape">
         {(p.shape === 'rect' || p.shape === 'ellipse') && (
@@ -257,6 +261,7 @@ function KindFields(props: KindProps) {
         </Row>
         {line(SHAPE_LINE_PT)}
         {(p.shape === 'line' || p.shape === 'curve') && <div className="ilp-note">Double-click the line to add a point. With Alt, a click on a point takes it away.</div>}
+        {p.shape === 'path' && <div className="ilp-note">A free outline. Its colors, line and size are set here; its outline is as it was drawn.</div>}
       </Section>
     );
   }
@@ -516,6 +521,8 @@ function KindFields(props: KindProps) {
       }, summary);
     return props.onTopologyPiece ? <TopologySection part={part} set={store} chosen={props.topologyPiece ?? null} onChoose={props.onTopologyPiece} /> : <TopologyFields key={part.id} part={part} store={store} />;
   }
+
+  if (part.type === 'artwork') return <ArtworkFields illustration={illustration} part={part} apply={apply} onSelect={props.onSelect} onTell={props.onTell} />;
 
   // a molecule
   return (

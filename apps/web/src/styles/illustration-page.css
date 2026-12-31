@@ -825,3 +825,59 @@
 .ilp-buttons-1 {
   grid-template-columns: minmax(0, 1fr);
 }
+
+/* ---- My library ---- */
+
+.pw-window.ilp-window.ilp-library {
+  width: min(620px, 96vw);
+}
+.ilp-library-list {
+  display: grid;
+  gap: 6px;
+  max-height: 46vh;
+  overflow: auto;
+}
+.ilp-library-item {
+  display: grid;
+  grid-template-columns: 84px 1fr auto;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  border: 1px solid #e3e3e8;
+  border-radius: 6px;
+  background: #fff;
+}
+.ilp-library-picture {
+  width: 84px;
+  height: 60px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #fafafb;
+  border-radius: 4px;
+  overflow: hidden;
+}
+.ilp-library-picture img {
+  max-width: 100%;
+  max-height: 100%;
+}
+.ilp-library-text {
+  min-width: 0;
+  display: grid;
+  gap: 2px;
+}
+.ilp-library-name {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d1d22;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ilp-library-form {
+  padding-top: 8px;
+  border-top: 1px solid #e3e3e8;
+}
+.ilp-window-label.ilp-library-label {
+  min-width: 84px;
+}

@@ -44,6 +44,7 @@ import {
 } from '@sigcurve/stat-core';
 import { FigureComposer } from '../src/components/FigureComposer';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
+import { memoryLibraryFolder, type LibraryFolder } from '../src/store/illustrationLibrary';
 import { IllustrationPage } from '../src/components/figure/IllustrationPage';
 import {
   fitPageToParts,
@@ -319,7 +320,7 @@ interface Opened extends StandInPage {
 }
 
 /** Opens the drawing page on a project, at 100%. A change goes into a history of its own, as the program keeps one. */
-async function open(start: SigCurveWorkspace): Promise<Opened> {
+async function open(start: SigCurveWorkspace, more: { libraryFolder?: LibraryFolder } = {}): Promise<Opened> {
   const page = installStandInPage();
   const state = { ws: start, past: [] as SigCurveWorkspace[], future: [] as SigCurveWorkspace[] };
   const commits: string[] = [];
@@ -359,6 +360,7 @@ async function open(start: SigCurveWorkspace): Promise<Opened> {
         canRedo: state.future.length > 0,
         onBack: () => void backs++,
         notify: (m) => void notes.push(m),
+        ...more,
       }),
     );
   draw();
@@ -445,6 +447,8 @@ describe('the drawing page: tools', () => {
       ['vesicle', 'Vesicle'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['molecule', 'Molecule from a structure file…'],
+      ['artwork', 'Art from an SVG file…'],
+      ['library', 'My library: place a saved item, or save the selected parts'],
     ]);
     expect(page.pressed('drawing-tool-select')).toBe('true');
     expect(page.pressed('drawing-snap')).toBe('true');
@@ -1589,5 +1593,135 @@ describe('properties of an illustration panel: a drawing', () => {
     expect(more).toContain('Page of the drawing 80.000 × 60.000 mm, 2 parts.');
     // without a way to open the page, the button is not there
     expect(fields(one, { onEditDrawing: undefined })).not.toContain('drawing-edit');
+  });
+});
+
+describe('the drawing page: art from a file and the library', () => {
+  const SVG = `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 200 100">
+    <rect x="10" y="10" width="120" height="80" rx="12" fill="#7fb3d5"/>
+    <circle cx="150" cy="50" r="30" fill="none" stroke="#1b4f72" stroke-width="4"/>
+    <text x="100" y="95" font-size="12" text-anchor="middle">Kinase</text>
+  </svg>`;
+  const give = (page: Opened, testId: string, name: string, text: string | Uint8Array): void =>
+    page.fire(testId, 'onChange', { target: { files: [new File([text as BlobPart], name, { type: name.endsWith('.svg') ? 'image/svg+xml' : '' })], value: '' } });
+
+  it('reads an SVG file as art, asks for its license, warns about its limits and takes it apart into shapes', async () => {
+    const page = await open(project());
+    give(page, 'drawing-artwork-input', 'kinase.svg', SVG);
+    await page.selected('part-1');
+    expect(page.commits).toEqual(['Added art from kinase.svg']);
+    expect(page.part('part-1')).toMatchObject({ type: 'artwork', name: 'kinase', params: { widthMm: 40 }, place: { xMm: 40, yMm: 30 } });
+    expect(page.notes[0]).toBe('Added kinase.svg. State its source and license in the panel on the right');
+    expect(page.text('drawing-artwork-file')).toBe('kinase.svg · 40.000 × 20.000 mm');
+    expect(page.text('drawing-artwork-unstated')).toMatch(/No license is stated/);
+    // what the user states
+    page.type('drawing-artwork-source', 'A made-up art collection');
+    page.type('drawing-artwork-author', 'A. Maker');
+    page.fire('drawing-artwork-license', 'onChange', { target: { value: 'CC BY-NC 4.0' } });
+    await page.until(() => page.find('drawing-artwork-warning'), 'the warning about the license');
+    expect(page.text('drawing-artwork-warning')).toMatch(/does not allow commercial use/);
+    expect(page.find('drawing-artwork-unstated')).toBeUndefined();
+    expect(page.part('part-1').params).toEqual({ widthMm: 40, source: 'A made-up art collection', author: 'A. Maker', license: 'CC BY-NC 4.0' });
+    page.fire('drawing-artwork-license', 'onChange', { target: { value: 'CC BY 4.0' } });
+    await page.until(() => !page.find('drawing-artwork-warning'), 'the warning to go');
+    expect(page.text('drawing-artwork-means')).toBe('Credit the maker.');
+    // another license is typed
+    page.fire('drawing-artwork-license', 'onChange', { target: { value: 'other' } });
+    await page.until(() => page.find('drawing-artwork-license-text'), 'the field for another license');
+    page.type('drawing-artwork-license-text', 'All rights reserved');
+    await page.until(() => page.find('drawing-artwork-warning'), 'the warning');
+    expect(page.text('drawing-artwork-warning')).toMatch(/permission of its owner/);
+    page.fire('drawing-artwork-license', 'onChange', { target: { value: 'CC BY 4.0' } });
+    // its width; the height follows
+    page.type('drawing-artwork-width', '20');
+    await page.until(() => page.text('drawing-artwork-file') === 'kinase.svg · 20.000 × 10.000 mm', 'the new size');
+    // taken apart: two shapes and a label where the art was, all selected, the terms on record
+    const steps = page.commits.length;
+    page.fire('drawing-artwork-shapes', 'onClick');
+    await page.selected('part-2', 'part-3', 'part-4');
+    expect(page.commits.slice(steps)).toEqual(['Converted kinase to shapes']);
+    expect(page.ill().parts.map((p) => p.type)).toEqual(['shape', 'shape', 'label']);
+    expect(page.notes.at(-1)).toBe('kinase is now 3 parts, all selected. Text became labels in the font of the figure.');
+    expect(page.ws().assets ?? []).toEqual([]);
+    // one piece: it says where it came from, and its fill can be changed
+    page.click(33, 30);
+    await page.selected('part-2');
+    expect(page.text('drawing-origin')).toBe('Converted from the art kinase (file kinase.svg). Source: A made-up art collection. Made by: A. Maker. License: CC BY 4.0.');
+    expect(page.find('drawing-kind-shape')).toBeDefined();
+    // and it finds the other pieces of the same art
+    expect(page.text('drawing-origin-select')).toBe('Select all 3 parts from it');
+    page.fire('drawing-origin-select', 'onClick');
+    await page.selected('part-2', 'part-3', 'part-4');
+    // Undo brings the art back
+    page.fire('drawing-undo', 'onClick');
+    await page.until(() => page.ill().parts.length === 1 && page.ill().parts[0]!.type === 'artwork', 'the art to be back');
+    expect((page.ws().assets ?? []).length).toBe(1);
+    // a file that is not an SVG is refused in plain words
+    give(page, 'drawing-artwork-input', 'notes.txt', 'hello');
+    await page.until(() => page.notes.some((n) => n.startsWith('notes.txt is not an SVG file')), 'the refusal');
+  });
+
+  it('saves the selected parts as a library item, finds it, and places it in another project', async () => {
+    const folder = memoryLibraryFolder('My items');
+    const first = await open(project(), { libraryFolder: folder });
+    await first.tool('rect');
+    first.click(20, 20);
+    await first.selected('part-1');
+    await first.tool('ellipse');
+    first.click(50, 30);
+    await first.selected('part-2');
+    first.fire('drawing-tool-library', 'onClick');
+    await first.until(() => first.find('library-empty'), 'the empty library');
+    expect(first.text('library-folder')).toMatch(/^Folder: My items\./);
+    expect(first.text('library-save-open')).toBe('Save the 1 selected part as an item…');
+    first.fire('library-save-open', 'onClick');
+    await first.until(() => first.find('library-save-form'), 'the form');
+    expect(first.find('library-save-name')!.value).toBe('Ellipse');
+    first.fire('library-save-name', 'onChange', { target: { value: 'Vesicle body' } });
+    first.fire('library-save-keywords', 'onChange', { target: { value: 'vesicle, round' } });
+    first.fire('library-save-license', 'onChange', { target: { value: 'CC BY-ND 4.0' } });
+    await first.until(() => first.find('library-save-warning'), 'the warning');
+    expect(first.text('library-save-warning')).toMatch(/does not allow changed versions/);
+    first.fire('library-save-credit', 'onChange', { target: { value: 'Made-up Lab' } });
+    await first.until(() => first.find('library-save-credit')!.value === 'Made-up Lab', 'the credit line in its field');
+    first.fire('library-save', 'onClick');
+    await first.until(() => first.find('library-told'), 'the item to be saved');
+    expect(first.text('library-told')).toBe('Saved Vesicle body to the library as Vesicle body.pwitem.');
+    expect([...folder.files.keys()]).toEqual(['Vesicle body.pwitem']);
+    await first.until(() => first.findAll('library-item').length === 1, 'the item in the list');
+    expect(first.text('library-item')).toMatch(/Vesicle body1 shape · .* mm · vesicle, roundCC BY-ND 4\.0 · Made-up Lab · check the license/);
+    // found by a keyword, not by another word
+    first.fire('library-find', 'onChange', { target: { value: 'kinase' } });
+    await first.until(() => first.find('library-none'), 'nothing found');
+    first.fire('library-find', 'onChange', { target: { value: 'round' } });
+    await first.until(() => first.findAll('library-item').length === 1, 'the item found');
+    // the project itself was not changed by saving
+    expect(first.commits.length).toBe(2);
+    first.fire('library-cancel', 'onClick');
+    await first.until(() => !first.find('library-dialog'), 'the window to close');
+    root!.unmount();
+    root = null;
+
+    // another project, the same folder
+    const second = await open(project(), { libraryFolder: folder });
+    second.fire('drawing-tool-library', 'onClick');
+    await second.until(() => second.findAll('library-item').length === 1, 'the item in the list');
+    second.fire('library-place', 'onClick');
+    await second.selected('part-1');
+    expect(second.find('library-dialog')).toBeUndefined();
+    expect(second.commits).toEqual(['Placed Vesicle body from the library']);
+    expect(second.part('part-1')).toMatchObject({ type: 'shape', params: { shape: 'ellipse' }, place: { xMm: 40, yMm: 30 }, libraryRef: { name: 'Vesicle body', license: 'CC BY-ND 4.0', credit: 'Made-up Lab' } });
+    expect(second.notes.at(-1)).toMatch(/^Vesicle body: This license does not allow changed versions/);
+    expect(second.text('drawing-origin')).toBe('Placed from the library item Vesicle body. License: CC BY-ND 4.0. Credit: Made-up Lab.');
+    expect(second.text('drawing-origin-warning')).toMatch(/changed versions/);
+    // an item given as a file is placed the same way; a file that is no item is refused in plain words
+    second.fire('drawing-tool-library', 'onClick');
+    await second.until(() => second.find('library-dialog'), 'the window');
+    give(second, 'library-file-input', 'notes.pwitem', 'hello');
+    await second.until(() => second.find('library-problem'), 'the refusal');
+    expect(second.text('library-problem')).toBe('This file is not a Panelwise library item');
+    give(second, 'library-file-input', 'Vesicle body.pwitem', folder.files.get('Vesicle body.pwitem')!);
+    await second.selected('part-2');
+    expect(second.ill().parts.length).toBe(2);
   });
 });

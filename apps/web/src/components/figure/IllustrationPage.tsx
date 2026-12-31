@@ -54,7 +54,15 @@ import {
   topologyPieceAt,
   topologyPieceBox,
   type TopologyPart,
+  addArtwork,
+  licenseWarning,
+  placeLibraryItem,
+  type ArtworkFile,
 } from '@sigcurve/stat-core';
+import type { LibraryItemFile } from '@sigcurve/stat-data';
+import { LibraryDialog } from './illustration/LibraryDialog';
+import { ARTWORK_ACCEPT, readArtworkFile } from '../../store/illustrationArt';
+import type { LibraryFolder } from '../../store/illustrationLibrary';
 import type { TopologyChoice } from './illustration/TopologySection';
 import { Icon } from '../UI';
 import { MoleculeFileDialog } from './MoleculeFileDialog';
@@ -113,6 +121,8 @@ export interface IllustrationPageProps {
   canRedo?: boolean;
   onBack: () => void;
   notify: (message: string) => void;
+  /** A library folder to work with in place of the one the user chooses (for tests). */
+  libraryFolder?: LibraryFolder;
   /** The state of the drawing the page opens in. Absent: the first, which is the drawing itself. */
   stateId?: string;
   /** Told when another state is shown. */
@@ -189,7 +199,9 @@ function worldOf(ws: SigCurveWorkspace, illustrationId: string, stateId: string 
 /** How far the arrow keys move a piece of a molecule, mm; with Shift. */
 const PIECE_STEP = { small: 0.5, large: 2 };
 
-export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, notify, stateId: openIn, onState }: IllustrationPageProps) {
+export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, notify, stateId: openIn, onState, libraryFolder }: IllustrationPageProps) {
+  const artRef = useRef<HTMLInputElement>(null);
+  const [library, setLibrary] = useState(false);
   const [tool, setTool] = useState<PageTool>('select');
   const [stateChosen, setStateChosen] = useState<string | undefined>(openIn);
   const [pieces, setPieces] = useState<PiecesOf | null>(null);
@@ -220,8 +232,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const world = useMemo(() => worldOf(workspace, illustrationId, stateId), [workspace, illustrationId, stateId]);
   // What the handlers read: the state as of the last picture of the page, and what they changed since.
   // `ws` is the project as the chosen state shows it, `base` the project as it is stored.
-  const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null });
-  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null };
+  const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library });
+  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library };
 
   const typography = useMemo(() => figureTypography(layout), [layout.journalPreset]); // eslint-disable-line react-hooks/exhaustive-deps
   const committed = findIllustration(world, illustrationId);
@@ -544,7 +556,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       apply((w) => withLabelPointed(w, illustrationId, labelId, at, true, reachMm()).workspace, `Pointed ${name} at a place`);
       return;
     }
-    if (L.tool !== 'select' && L.tool !== 'molecule') return begin({ kind: 'draw', tool: L.tool }, e, at);
+    if (L.tool !== 'select' && L.tool !== 'molecule' && L.tool !== 'artwork' && L.tool !== 'library') return begin({ kind: 'draw', tool: L.tool }, e, at);
     const of = L.pieces;
     const host = of?.moving ? moleculeIn(ill, of.partId) : undefined;
     if (of && host) {
@@ -839,7 +851,46 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const of = live.current.pieces;
     if (of?.moving && id !== 'select') setPiecesNow(of.chosen ? { ...of, moving: false } : null);
     if (id === 'molecule') return setDialog({ mode: 'add' });
+    if (id === 'artwork') return artRef.current?.click();
+    if (id === 'library') return setLibrary(true);
     setTool(id);
+  };
+  /** Art from an SVG file, put in the middle of the page at the size the file states. */
+  const addArtHere = async (file: File) => {
+    let art: ArtworkFile;
+    try {
+      art = await readArtworkFile(file);
+    } catch (err) {
+      return notify(told(err));
+    }
+    let made = '';
+    const done = apply((w) => {
+      const added = addArtwork(w, illustrationId, art);
+      made = added.partId;
+      return added.workspace;
+    }, `Added art from ${file.name}`);
+    if (!done) return;
+    select([made]);
+    setTool('select');
+    const notes = [...art.drawing.warnings, ...(art.drawing.rasterizedElements ?? []).map((r) => `drawn as a picture: ${r}`)];
+    notify(notes.length ? `Added ${file.name}. When it was read: ${notes.join('; ')}. State its source and license in the panel on the right` : `Added ${file.name}. State its source and license in the panel on the right`);
+  };
+  /** An item from the library, copied onto the page with everything it needs. */
+  const placeItemHere = (file: LibraryItemFile) => {
+    setLibrary(false);
+    let made: string[] = [];
+    const done = apply((w) => {
+      const placed = placeLibraryItem(w, illustrationId, file.item, file.assets);
+      made = placed.partIds;
+      const d = findIllustration(placed.workspace, illustrationId)!;
+      // an item larger than the page takes the page along
+      return file.item.widthMm > d.widthMm || file.item.heightMm > d.heightMm ? fitPageToParts(placed.workspace, illustrationId, 2) : placed.workspace;
+    }, `Placed ${file.item.name} from the library`);
+    if (!done) return;
+    select(made);
+    setTool('select');
+    const warning = licenseWarning(file.item.license);
+    if (warning) notify(`${file.item.name}: ${warning}`);
   };
   const scaleDrawing = () => {
     const percent = Number(scaleTyped.current.trim().replace(',', '.').replace(/%$/, ''));
@@ -1037,6 +1088,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           onPiece={(ref) => chosen.length === 1 && choosePiece(chosen[0], ref)}
           onMovePieces={(on) => chosen.length === 1 && movePieces(chosen[0], on)}
           onAddConformation={(partId) => setDialog({ mode: 'conformation', partId })}
+          onTell={notify}
           topologyPiece={topologyHost ? (topologyPiece?.piece ?? null) : null}
           onTopologyPiece={(piece) => setTopologyPiece(piece && topologyHost ? { partId: topologyHost.id, piece } : null)}
           pointing={pointing}
@@ -1046,6 +1098,19 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       </div>
       {dialog?.mode === 'add' && <MoleculeFileDialog addLabel="Add to drawing" onCancel={() => setDialog(null)} onCreate={addMoleculeHere} onApply={() => setDialog(null)} />}
       {editing && <MoleculeFileDialog editing={{ workspace: world, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
+      {library && <LibraryDialog workspace={world} illustrationId={illustrationId} selection={chosen} onCancel={() => setLibrary(false)} onPlace={placeItemHere} folder={libraryFolder} />}
+      <input
+        ref={artRef}
+        type="file"
+        accept={ARTWORK_ACCEPT}
+        style={{ display: 'none' }}
+        data-testid="drawing-artwork-input"
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          e.target.value = '';
+          if (f) void addArtHere(f);
+        }}
+      />
       {conforming && <ConformationDialog workspace={world} illustrationId={illustrationId} partId={conforming} onCancel={() => setDialog(null)} onAdd={addConformationHere} />}
     </div>
   );
