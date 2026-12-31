@@ -10,9 +10,10 @@ export const FIGURE_PICTURE_EVENT = 'panelwise:add-figure-picture';
 /**
  * `channels`: fluorescence channels (one multi-channel file, or one file per channel).
  * `structure`: a chemical structure (SMILES or MOL file), added through its own dialog.
+ * `schematic`: the Schematic window, which offers the ways to begin one (the five kinds after it).
  * `illustration`: a molecule drawn from a structure file (PDB, mmCIF), made in the Molecule dialog.
  */
-export type FigurePictureKind = 'picture' | 'channels' | 'structure' | 'illustration' | 'drawing' | 'topology' | 'domains' | 'scene';
+export type FigurePictureKind = 'picture' | 'channels' | 'structure' | 'schematic' | 'illustration' | 'drawing' | 'topology' | 'domains' | 'scene';
 
 let pendingLayoutId: string | null = null;
 let pendingKind: FigurePictureKind = 'picture';

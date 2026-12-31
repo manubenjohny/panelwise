@@ -611,12 +611,14 @@ describe('Molecule dialog: a molecule of the figure', () => {
 
 // ---- the New panel card and the panel's properties ------------------------------------------------------
 
-describe('New panel ▸ Illustration', () => {
+describe('New panel ▸ Schematic', () => {
   it('is one clear choice that says what it makes, and does not call itself a chemical structure', () => {
     const html = renderToStaticMarkup(<IllustrationWelcomeCard onOpen={() => {}} />);
     expect(html).toContain('data-testid="welcome-kind-illustration"');
-    expect(html).toContain('Illustration <span class="pw-kind-table">Molecule</span>');
-    expect(html).toContain('A protein or a complex drawn from its structure file (PDB, mmCIF), turned and sized by you, on a page where labels, a membrane and more can be added');
+    expect(html).toContain('Molecule cartoon <span class="pw-kind-table">Structure file</span>');
+    expect(html).toContain('A protein or a complex drawn as a cartoon from its structure file (PDB, mmCIF), turned and sized by you. A rendered structure from a structure viewer comes in as a picture instead');
+    // in the Schematic window the same card goes by that window's name for it
+    expect(renderToStaticMarkup(<IllustrationWelcomeCard testId="schematic-kind-illustration" onOpen={() => {}} />)).toContain('data-testid="schematic-kind-illustration"');
     expect(html).not.toMatch(/chemical structure/i);
   });
   it('has a card for a topology diagram and one for an empty drawing, which need no structure file', () => {
@@ -630,7 +632,7 @@ describe('New panel ▸ Illustration', () => {
     expect(domains).toContain('No structure file is needed');
     const drawing = renderToStaticMarkup(<DrawingWelcomeCard onOpen={() => {}} />);
     expect(drawing).toContain('data-testid="welcome-kind-drawing"');
-    expect(drawing).toContain('Drawing <span class="pw-kind-table">Scheme</span>');
+    expect(drawing).toContain('Empty drawing <span class="pw-kind-table">Shapes</span>');
   });
   it('stands in the New panel dialog beside the other kinds of panel', () => {
     const html = renderToStaticMarkup(
@@ -640,13 +642,12 @@ describe('New panel ▸ Illustration', () => {
         </ProjectUiProvider>
       </StudioProvider>,
     );
-    expect(html.match(/data-testid="welcome-kind-illustration"/g)).toHaveLength(1);
-    // the picture card comes first, then the illustration
-    expect(html.indexOf('data-testid="welcome-kind-illustration"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-image"'));
-    // the domain map stands after the topology diagram
-    expect(html.indexOf('data-testid="welcome-kind-domains"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-topology"'));
-    // a ready scene of the starter set has its card too
-    expect(html.match(/data-testid="welcome-kind-scene"/g)).toHaveLength(1);
+    // one card for every kind of schematic, after the picture card
+    expect(html.match(/data-testid="welcome-kind-schematic"/g)).toHaveLength(1);
+    expect(html).toContain('Schematic <span class="pw-kind-table">Drawing</span>');
+    expect(html.indexOf('data-testid="welcome-kind-schematic"')).toBeGreaterThan(html.indexOf('data-testid="welcome-kind-image"'));
+    // the ways to begin one are in the Schematic window, not here
+    for (const kind of ['illustration', 'topology', 'domains', 'scene', 'drawing']) expect(html).not.toContain('data-testid="welcome-kind-' + kind + '"');
   });
 });
 
@@ -669,7 +670,7 @@ describe('properties of an illustration panel', () => {
     );
   it('show what other panels show, and "Edit molecule" with the size of the picture', () => {
     const html = card(project());
-    expect(html).toContain('Illustration a');
+    expect(html).toContain('Schematic a');
     expect(html).toContain('Edit molecule…');
     expect(html).toMatch(/Picture 40\.000 × \d+\.\d{3} mm, 0\.\d{4} mm per Å\. It keeps this size when the panel is made larger\./);
     expect(html).toContain('This project holds the atomic coordinates of made-up.pdb. Anyone who gets the project can read them.');
@@ -720,7 +721,7 @@ describe('properties of an illustration panel', () => {
 // ---- the figure page ---------------------------------------------------------------------------------------
 
 describe('the figure page', () => {
-  it('opens the dialog for New panel ▸ Illustration, adds the molecule in one step, and opens it again on a double-click', async () => {
+  it('opens the dialog for New panel ▸ Schematic ▸ Molecule cartoon, adds the molecule in one step, and opens it again on a double-click', async () => {
     const page = installStandInPage();
     const start = project();
     const empty: SigCurveWorkspace = { ...start, illustrations: undefined, assets: [], layouts: [{ ...start.layouts[0], panels: [] }] };
@@ -732,7 +733,8 @@ describe('the figure page', () => {
       return layout ? <FigureComposer layout={layout} /> : null;
     }
     // what the New panel dialog and the Insert menu do
-    requestFigurePicture('L', 'illustration');
+    // New panel ▸ Schematic asks the figure page for its Schematic window, where the molecule cartoon is one of five ways to begin
+    requestFigurePicture('L', 'schematic');
     root = createRoot(page.container as never);
     root.render(
       <StudioProvider initialWorkspace={empty}>
@@ -742,6 +744,9 @@ describe('the figure page', () => {
       </StudioProvider>,
     );
     const drawn = (): Promise<unknown> => page.until(() => page.find('molecule-preview')?.getAttribute('data-state') === 'drawn', 'the picture');
+    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
+    expect(page.findAll('schematic-kind-')).toHaveLength(5);
+    page.fire('schematic-kind-illustration', 'onClick');
     await page.until(() => page.find('molecule-file-dialog'), 'the Molecule dialog');
     page.fire('molecule-file-input', 'onChange', { target: { files: [fileOf('made-up.pdb', TEXT)], value: '' } });
     await drawn();
@@ -791,7 +796,7 @@ describe('the figure page', () => {
     // the panel's properties have "Edit molecule…", which opens the same dialog
     if (!page.find('molecule-edit')) page.fire('composer-panel-properties', 'onClick');
     await page.until(() => page.find('molecule-edit'), 'the properties of the panel');
-    expect(page.text('panel-properties')).toContain('Illustration a');
+    expect(page.text('panel-properties')).toContain('Schematic a');
     page.fire('molecule-edit', 'onClick');
     await page.until(() => page.find('molecule-file-dialog')?.getAttribute('aria-label') === 'Edit molecule: made-up');
     page.fire('molecule-cancel', 'onClick');

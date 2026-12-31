@@ -378,7 +378,7 @@ export function PanelPropertiesCard({
         : content?.kind === 'molecule'
           ? 'Chemical structure'
         : content?.kind === 'illustration'
-          ? 'Illustration'
+          ? 'Schematic'
         : content?.kind === 'text'
           ? 'Text'
           : content?.kind === 'shape'

@@ -1672,9 +1672,12 @@ describe('the drawing page in the figure', () => {
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
-    await page.until(() => page.find('composer-add-topology'), 'the entry in the New panel menu');
-    expect(page.text('composer-add-topology')).toBe('Topology of a membrane protein…');
-    page.fire('composer-add-topology', 'onClick');
+    await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
+    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    page.fire('composer-add-schematic', 'onClick');
+    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
+    expect(page.text('schematic-kind-topology')).toContain('Topology');
+    page.fire('schematic-kind-topology', 'onClick');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
     const added = s().workspace;
     expect(added.illustrations).toHaveLength(1);
@@ -1695,9 +1698,12 @@ describe('the drawing page in the figure', () => {
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
-    await page.until(() => page.find('composer-add-domains'), 'the entry in the New panel menu');
-    expect(page.text('composer-add-domains')).toBe('Domain map of a protein…');
-    page.fire('composer-add-domains', 'onClick');
+    await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
+    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    page.fire('composer-add-schematic', 'onClick');
+    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
+    expect(page.text('schematic-kind-domains')).toContain('Domain map');
+    page.fire('schematic-kind-domains', 'onClick');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
     const added = s().workspace;
     const d = added.illustrations![0];
@@ -1715,12 +1721,19 @@ describe('the drawing page in the figure', () => {
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
-    await page.until(() => page.find('composer-add-drawing'), 'the entry in the New panel menu');
-    expect(page.text('composer-add-drawing')).toBe('Drawing (shapes, labels, membrane)…');
-    // right after the molecule
+    await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
+    // the menu has one entry for every kind of schematic, right after the chemical structure
     const entries = page.findAll('composer-add-').map((n) => n.getAttribute('data-testid'));
-    expect(entries.indexOf('composer-add-drawing')).toBe(entries.indexOf('composer-add-illustration') + 1);
-    page.fire('composer-add-drawing', 'onClick');
+    expect(entries.indexOf('composer-add-schematic')).toBe(entries.indexOf('composer-add-structure') + 1);
+    for (const old of ['illustration', 'drawing', 'topology', 'domains', 'scene']) expect(entries).not.toContain('composer-add-' + old);
+    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    page.fire('composer-add-schematic', 'onClick');
+    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
+    // the window offers the five ways to begin, the ready scene first
+    expect(page.findAll('schematic-kind-').map((n) => n.getAttribute('data-testid'))).toEqual(['schematic-kind-scene', 'schematic-kind-drawing', 'schematic-kind-illustration', 'schematic-kind-topology', 'schematic-kind-domains']);
+    expect(page.text('schematic-kind-drawing')).toContain('Empty drawing');
+    page.fire('schematic-kind-drawing', 'onClick');
+    await page.until(() => !page.find('schematic-dialog'), 'the Schematic window closed');
     await page.until(() => page.find('drawing-page'), 'the drawing page');
     const added = s().workspace;
     expect(added.illustrations).toHaveLength(1);
@@ -1813,9 +1826,12 @@ describe('the drawing page in the figure', () => {
     const empty: SigCurveWorkspace = { ...begin, illustrations: undefined, layouts: [{ ...begin.layouts[0], panels: [] }] };
     const { page, s } = await figure(empty);
     page.fire('composer-add-panel-btn', 'onClick');
-    await page.until(() => page.find('composer-add-scene'), 'the entry in the New panel menu');
-    expect(page.text('composer-add-scene')).toBe('Ready scene (channel, cell, pathway)…');
-    page.fire('composer-add-scene', 'onClick');
+    await page.until(() => page.find('composer-add-schematic'), 'the Schematic entry in the New panel menu');
+    expect(page.text('composer-add-schematic')).toBe('Schematic (cartoon, topology, drawing)…');
+    page.fire('composer-add-schematic', 'onClick');
+    await page.until(() => page.find('schematic-dialog'), 'the Schematic window');
+    expect(page.text('schematic-kind-scene')).toContain('Ready scene');
+    page.fire('schematic-kind-scene', 'onClick');
     await page.until(() => page.find('scene-dialog'), 'the window of scenes');
     expect(page.findAll('starter-item').map((n) => n.getAttribute('data-starter'))).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal']);
 

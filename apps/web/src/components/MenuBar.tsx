@@ -363,29 +363,9 @@ export function MenuBar({ right }: { right?: ReactNode }) {
           testId: 'menu-insert-structure',
         },
         {
-          label: 'Molecule from a Structure File (PDB, mmCIF)…',
-          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'illustration'),
-          testId: 'menu-insert-illustration',
-        },
-        {
-          label: 'Drawing (Shapes, Labels, Membrane)…',
-          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'drawing'),
-          testId: 'menu-insert-drawing',
-        },
-        {
-          label: 'Topology of a Membrane Protein…',
-          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'topology'),
-          testId: 'menu-insert-topology',
-        },
-        {
-          label: 'Domain Map of a Protein…',
-          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'domains'),
-          testId: 'menu-insert-domains',
-        },
-        {
-          label: 'Ready Scene…',
-          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'scene'),
-          testId: 'menu-insert-scene',
+          label: 'Schematic (Cartoon, Topology, Drawing)…',
+          onSelect: () => ui.addPicture(figureTarget?.id ?? null, 'schematic'),
+          testId: 'menu-insert-schematic',
         },
         {
           label: 'Place Existing Graph in Figure',

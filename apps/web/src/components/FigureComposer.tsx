@@ -102,6 +102,7 @@ import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
 import { ReadySceneDialog } from './figure/illustration/ReadySceneDialog';
+import { SchematicDialog } from './figure/illustration/SchematicDialog';
 import { IllustrationPage } from './figure/IllustrationPage';
 import { fitPageToParts, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
@@ -280,6 +281,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const [drawingPage, setDrawingPage] = useState<{ panelId: string; stateId?: string } | null>(null);
   /** The window that offers the ready scenes of the starter set. */
   const [sceneDialog, setSceneDialog] = useState(false);
+  const [schematicDialog, setSchematicDialog] = useState(false);
   /** A structure placed on a panel, selected on the figure. */
   const [selectedInset, setSelectedInset] = useState<{ panelId: string; insetId: string } | null>(null);
   const structureHostRef = useRef<string | null>(null);
@@ -1054,6 +1056,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       else if (kind === 'illustration') setMoleculeDialog({ mode: 'add' });
       else if (kind === 'drawing' || kind === 'topology' || kind === 'domains') createDrawingRef.current(kind === 'drawing' ? undefined : kind);
       else if (kind === 'scene') setSceneDialog(true);
+      else if (kind === 'schematic') setSchematicDialog(true);
       else if (kind) openPickerRef.current(kind === 'channels' ? { channels: true } : {});
     };
     check();
@@ -1123,7 +1126,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     if (c.kind === 'image' || c.kind === 'diagram') return s.workspace.assets?.find((a) => a.id === c.assetId)?.name ?? 'Picture';
     if (c.kind === 'text') return c.text.split('\n')[0].slice(0, 24) || 'Text';
     if (c.kind === 'molecule') return c.caption?.trim() || c.identifiers?.formula || 'Structure';
-    if (c.kind === 'illustration') return s.workspace.illustrations?.find((d) => d.id === c.illustrationId)?.name || 'Illustration';
+    if (c.kind === 'illustration') return s.workspace.illustrations?.find((d) => d.id === c.illustrationId)?.name || 'Schematic';
     return c.shape === 'rect' ? 'Box' : c.shape[0].toUpperCase() + c.shape.slice(1);
   };
 
@@ -1881,6 +1884,17 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       data-testid="figure-composer"
       style={{ position: 'relative' }}
     >
+      {schematicDialog && (
+        <SchematicDialog
+          onCancel={() => setSchematicDialog(false)}
+          onChoose={(start) => {
+            setSchematicDialog(false);
+            if (start === 'illustration') setMoleculeDialog({ mode: 'add', cellIndex: addTargetCell });
+            else if (start === 'scene') setSceneDialog(true);
+            else createDrawing(start === 'drawing' ? undefined : start);
+          }}
+        />
+      )}
       {sceneDialog && <ReadySceneDialog onCancel={() => setSceneDialog(false)} onChoose={(entry) => createScene(entry.id)} />}
       {moleculeDialog && (moleculeDialog.mode === 'add' || editedMolecule) && (
         <MoleculeFileDialog
@@ -2208,54 +2222,14 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     type="button"
                     role="menuitem"
                     className="sc-btn sc-btn-sm"
-                    data-testid="composer-add-illustration"
-                    title="A protein or a complex drawn from its structure file (PDB or mmCIF), turned and sized by you"
+                    data-testid="composer-add-schematic"
+                    title="A drawing of a mechanism, a cell or a molecule: a ready scene, a cartoon from a structure file (PDB, mmCIF), the topology or the domain map of a protein, or an empty page to draw on"
                     onClick={() => {
-                      setMoleculeDialog({ mode: 'add', cellIndex: addTargetCell });
+                      setSchematicDialog(true);
                       setAddMenuOpen(false);
                     }}
                   >
-                    Molecule from a structure file (PDB, mmCIF)…
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="sc-btn sc-btn-sm"
-                    data-testid="composer-add-drawing"
-                    title="An empty page to draw on: shapes, labels, arrows, a membrane, ions, and molecules from structure files"
-                    onClick={() => createDrawing()}
-                  >
-                    Drawing (shapes, labels, membrane)…
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="sc-btn sc-btn-sm"
-                    data-testid="composer-add-topology"
-                    title="The helices, loops and tails of a membrane protein in a membrane. No structure file is needed; it can be filled in from a UniProt file"
-                    onClick={() => createDrawing('topology')}
-                  >
-                    Topology of a membrane protein…
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="sc-btn sc-btn-sm"
-                    data-testid="composer-add-domains"
-                    title="A protein as a bar with its domains at their residue numbers, and marks at single residues. No structure file is needed; it can be filled in from a UniProt file"
-                    onClick={() => createDrawing('domains')}
-                  >
-                    Domain map of a protein…
-                  </button>
-                  <button
-                    type="button"
-                    role="menuitem"
-                    className="sc-btn sc-btn-sm"
-                    data-testid="composer-add-scene"
-                    title="A whole drawing to begin from, made of parts you can change: a channel closed and open, from gene to protein, a cell, a signal to the nucleus"
-                    onClick={() => setSceneDialog(true)}
-                  >
-                    Ready scene (channel, cell, pathway)…
+                    Schematic (cartoon, topology, drawing)…
                   </button>
                   <button type="button" role="menuitem" className="sc-btn sc-btn-sm" data-testid="composer-add-text" onClick={addTextPanel}>
                     Text

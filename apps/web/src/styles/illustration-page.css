@@ -828,6 +828,10 @@
 
 /* ---- My library ---- */
 
+/* the ways to begin a schematic: two columns of cards */
+.pw-window.ilp-window.ilp-schematic {
+  width: min(720px, 94vw);
+}
 .pw-window.ilp-window.ilp-library {
   width: min(620px, 96vw);
 }
