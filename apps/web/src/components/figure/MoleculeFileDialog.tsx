@@ -238,7 +238,10 @@ function ColorChip({ color, label, onChange, testId }: { color: string; label: s
 export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, onApply }: MoleculeFileDialogProps) {
   // The dialog is modal: the project it was opened on is the one it works with until it closes.
   const [editing] = useState(given);
-  const part = useMemo(() => editing?.workspace.illustrations?.find((d) => d.id === editing.illustrationId)?.parts.find((p) => p.id === editing.partId), [editing]);
+  const part = useMemo(() => {
+    const found = editing?.workspace.illustrations?.find((d) => d.id === editing.illustrationId)?.parts.find((p) => p.id === editing.partId);
+    return found?.type === 'molecule' ? found : undefined;
+  }, [editing]);
   /** What a molecule that is in the project starts from. Its structure is null when it is not in the project. */
   const stored = useMemo(() => {
     if (!editing || !part) return null;

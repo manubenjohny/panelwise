@@ -1,0 +1,284 @@
+/**
+ * The page of an illustration: adding, changing, ordering, copying, aligning, resizing and attaching its parts.
+ * Like `project.ts`, every function takes a project and returns a new one; errors are sentences for the user.
+ *
+ *     const made = addDrawnPart(ws, illustrationId, defaultPart('label', [20, 12]));
+ *     ws = changeDrawnPart(made.workspace, illustrationId, made.partId, { params: { text: 'Pore' } });
+ *     const target = snapAt(ws, findIllustration(ws, illustrationId)!, [31, 40], { except: [made.partId] });
+ *     if (target) ws = attachPart(ws, illustrationId, made.partId, target);
+ *
+ * A part that was changed by hand stays attached to its host at its new distance; what rides on it follows.
+ */
+
+import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
+import type { SigCurveWorkspace } from '../schema/types.js';
+import { round3 } from '../structure/draw-paths.js';
+import { anchorPlace, settleAttachments, wouldCircle, type PartAnchor } from './attach.js';
+import type { MoleculeDrawing } from './molecule.js';
+import { partPageBox, partPoints, withPartPoints, type Point } from './part-geometry.js';
+import { changeIllustration, changeMolecule, illustrationOf, partOf, withChangedPart, withIllustration } from './project.js';
+
+type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
+/** A drawn part before it is in a drawing: without its id, and with a name only when one is wanted. */
+export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
+
+/** What can be put on the page from the tool bar. */
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'label' | 'ion' | 'membrane' | 'cell' | 'vesicle' | 'marker';
+const TOOL_NAMES: Record<PartTool, string> = {
+  rect: 'Rectangle',
+  ellipse: 'Ellipse',
+  line: 'Line',
+  curve: 'Curve',
+  arrow: 'Arrow',
+  inhibit: 'Blocking line',
+  label: 'Label',
+  ion: 'Ion',
+  membrane: 'Membrane',
+  cell: 'Cell',
+  vesicle: 'Vesicle',
+  marker: 'Marker',
+};
+
+/** A new part of a usual size with its middle at a point of the page. `to` is the far end of a line or an arrow that was drawn by dragging. */
+export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<Point>): NewDrawnPart {
+  const place: PartPlace = { xMm: round3(at[0]), yMm: round3(at[1]) };
+  const name = TOOL_NAMES[tool];
+  const span = (half: number): PartPoint[] => {
+    if (!to) return [[-half, 0], [half, 0]];
+    const [dx, dy] = [(to[0] - at[0]) / 2, (to[1] - at[1]) / 2];
+    return [[round3(-dx), round3(-dy)], [round3(dx), round3(dy)]];
+  };
+  const middle: PartPlace = to ? { xMm: round3((at[0] + to[0]) / 2), yMm: round3((at[1] + to[1]) / 2) } : place;
+  switch (tool) {
+    case 'rect':
+      return { type: 'shape', name, place, params: { shape: 'rect', widthMm: 16, heightMm: 10 } };
+    case 'ellipse':
+      return { type: 'shape', name, place, params: { shape: 'ellipse', widthMm: 14, heightMm: 10 } };
+    case 'line':
+      return { type: 'shape', name, place: middle, params: { shape: 'line', points: span(8) } };
+    case 'curve':
+      return { type: 'shape', name, place, params: { shape: 'curve', points: [[-10, 3], [-3, -3], [4, 3], [10, -2]] } };
+    case 'arrow':
+      return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'arrow' } };
+    case 'inhibit':
+      return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'bar' } };
+    case 'label':
+      return { type: 'label', name, place, params: { text: 'Label' } };
+    case 'ion':
+      return { type: 'ion', name, place, params: { radiusMm: 1, color: '#4f9d74' } };
+    case 'membrane':
+      return { type: 'membrane', name, place, params: { form: 'sheet', points: [[-25, 0], [0, 0], [25, 0]], thicknessMm: 4, draw: 'lipids' } };
+    case 'cell':
+      return { type: 'membrane', name, place, params: { form: 'cell', widthMm: 50, heightMm: 34, thicknessMm: 1.6, draw: 'band' } };
+    case 'vesicle':
+      return { type: 'membrane', name, place, params: { form: 'vesicle', widthMm: 12, heightMm: 12, thicknessMm: 3, draw: 'lipids' } };
+    case 'marker':
+      return { type: 'marker', name, place, params: { mark: 'dot', sizeMm: 1.6, color: '#d1495b' } };
+  }
+}
+
+/** Puts a drawn part on top of the drawing. */
+export function addDrawnPart(ws: SigCurveWorkspace, illustrationId: string, part: NewDrawnPart): { workspace: SigCurveWorkspace; partId: string } {
+  const d = illustrationOf(ws, illustrationId);
+  const partId = `part-${d.nextPart}`;
+  const kind = part.type === 'shape' ? TOOL_NAMES[part.params.shape] : part.type === 'membrane' ? TOOL_NAMES[part.params.form === 'sheet' ? 'membrane' : part.params.form] : TOOL_NAMES[part.type];
+  const made = { ...part, id: partId, name: part.name?.trim() || kind } as DrawnPart;
+  return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId };
+}
+
+export interface DrawnPartChange {
+  name?: string;
+  place?: PartPlace;
+  hidden?: boolean;
+  /** Settings to change; one set to `undefined` is taken away. */
+  style?: Partial<PartStyle>;
+  /** Settings of its kind to change; one set to `undefined` is taken away. */
+  params?: Record<string, unknown>;
+  /** For a line, a curve, an arrow or a sheet of membrane: its points on the page, mm. */
+  pagePoints?: readonly Readonly<Point>[];
+}
+const without = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
+
+/** Changes a part of any kind: name, place, look, and for a drawn part its own settings and points. */
+export function changeDrawnPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: DrawnPartChange): SigCurveWorkspace {
+  const part = partOf(ws, illustrationId, partId);
+  let next: IllustrationPart = {
+    ...part,
+    ...(change.name !== undefined ? { name: change.name } : {}),
+    ...(change.place ? { place: change.place } : {}),
+    ...(change.hidden !== undefined ? { hidden: change.hidden } : {}),
+  } as IllustrationPart;
+  if (change.style) {
+    const style = without({ ...part.style, ...change.style });
+    const { style: _old, ...rest } = next;
+    next = (Object.keys(style).length ? { ...rest, style } : rest) as IllustrationPart;
+  }
+  if (change.params || change.pagePoints) {
+    if (next.type === 'molecule') throw new Error('The settings of a molecule are changed in its own window');
+    if (change.params) next = { ...next, params: without({ ...next.params, ...change.params }) } as DrawnPart;
+    if (change.pagePoints) {
+      if (partPoints(next) === null) throw new Error('This part has no points to move');
+      if (change.pagePoints.length < 2) throw new Error('A line needs two points');
+      // the points are laid out afresh about their middle, upright
+      const { turnDeg: _turn, flipped: _flip, ...flat } = next.place;
+      next = withPartPoints({ ...(next as DrawnPart), place: { ...flat, xMm: 0, yMm: 0 } }, change.pagePoints);
+    }
+  }
+  return withChangedPart(ws, illustrationId, next);
+}
+
+/** Moves a part in the order of the drawing: one step, or all the way. */
+export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, to: 'front' | 'back' | 'forward' | 'backward'): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const from = d.parts.findIndex((p) => p.id === partId);
+  if (from < 0) throw new Error('This part is not in the illustration');
+  const at = to === 'front' ? d.parts.length - 1 : to === 'back' ? 0 : Math.max(0, Math.min(d.parts.length - 1, from + (to === 'forward' ? 1 : -1)));
+  if (at === from) return ws;
+  const parts = d.parts.filter((p) => p.id !== partId);
+  parts.splice(at, 0, d.parts[from]);
+  return withIllustration(ws, { ...d, parts });
+}
+
+/** A second part like this one, a little to the right and down, on top. It is not attached to anything. */
+export function duplicatePart(ws: SigCurveWorkspace, illustrationId: string, partId: string, by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partId: string } {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  const copy = JSON.parse(JSON.stringify(part)) as IllustrationPart & { attachEnd?: PartAttachment };
+  delete copy.attach;
+  delete copy.attachEnd;
+  const id = `part-${d.nextPart}`;
+  const made = { ...copy, id, name: `${part.name} copy`, place: { ...copy.place, xMm: round3(part.place.xMm + by[0]), yMm: round3(part.place.yMm + by[1]) } } as IllustrationPart;
+  return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId: id };
+}
+
+export type AlignHow = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+/** Lines parts up by an edge or the middle of the box around them all. With one part: on the page. */
+export function alignParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: AlignHow): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const chosen = d.parts.filter((p) => partIds.includes(p.id));
+  if (!chosen.length) return ws;
+  const boxes = new Map(chosen.map((p) => [p.id, partPageBox(p)]));
+  const all = [...boxes.values()];
+  const frame = chosen.length > 1 ? { x0: Math.min(...all.map((b) => b.x0)), y0: Math.min(...all.map((b) => b.y0)), x1: Math.max(...all.map((b) => b.x1)), y1: Math.max(...all.map((b) => b.y1)) } : { x0: 0, y0: 0, x1: d.widthMm, y1: d.heightMm };
+  let next = ws;
+  for (const p of chosen) {
+    const b = boxes.get(p.id)!;
+    const dx = how === 'left' ? frame.x0 - b.x0 : how === 'right' ? frame.x1 - b.x1 : how === 'center' ? (frame.x0 + frame.x1 - b.x0 - b.x1) / 2 : 0;
+    const dy = how === 'top' ? frame.y0 - b.y0 : how === 'bottom' ? frame.y1 - b.y1 : how === 'middle' ? (frame.y0 + frame.y1 - b.y0 - b.y1) / 2 : 0;
+    if (Math.abs(dx) < 5e-4 && Math.abs(dy) < 5e-4) continue;
+    const now = partOf(next, illustrationId, p.id);
+    next = changeDrawnPart(next, illustrationId, p.id, { place: { ...now.place, xMm: round3(now.place.xMm + dx), yMm: round3(now.place.yMm + dy) } });
+  }
+  return next;
+}
+
+const scaledPoints = (points: readonly Readonly<PartPoint>[], sx: number, sy: number): PartPoint[] => points.map(([x, y]) => [round3(x * sx), round3(y * sy)]);
+/** The settings of a drawn part made wider by `sx` and higher by `sy`. Text and line weights stay as they are. */
+function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number): DrawnPart['params'] {
+  const both = Math.sqrt(Math.abs(sx * sy));
+  switch (part.type) {
+    case 'shape': {
+      const p = part.params;
+      if (p.shape === 'rect') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)), ...(p.cornerMm ? { cornerMm: round3(p.cornerMm * Math.min(Math.abs(sx), Math.abs(sy))) } : {}) };
+      if (p.shape === 'ellipse') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)) };
+      return { ...p, points: scaledPoints(p.points, sx, sy) };
+    }
+    case 'arrow':
+      return { ...part.params, points: scaledPoints(part.params.points, sx, sy) };
+    case 'label':
+      return part.params.leaderTo ? { ...part.params, leaderTo: scaledPoints([part.params.leaderTo], sx, sy)[0] } : part.params;
+    case 'ion':
+      return { ...part.params, radiusMm: round3(part.params.radiusMm * both) };
+    case 'marker':
+      return { ...part.params, sizeMm: round3(part.params.sizeMm * both) };
+    case 'membrane': {
+      const p = part.params;
+      return {
+        ...p,
+        ...(p.points ? { points: scaledPoints(p.points, sx, sy) } : {}),
+        ...(p.widthMm ? { widthMm: round3(p.widthMm * Math.abs(sx)) } : {}),
+        ...(p.heightMm ? { heightMm: round3(p.heightMm * Math.abs(sy)) } : {}),
+        thicknessMm: round3(p.thicknessMm * thickness),
+      };
+    }
+  }
+}
+
+/**
+ * Makes a part wider by `sx` and higher by `sy`, about its place or with a new place. Lines keep their weight
+ * and text its size. A molecule keeps its shape (the mean of the two is used) and is drawn again at the new
+ * size, which takes up to a second.
+ */
+export function resizePart(ws: SigCurveWorkspace, illustrationId: string, partId: string, sx: number, sy: number, place?: PartPlace, drawn?: MoleculeDrawing): SigCurveWorkspace {
+  if (!(Math.abs(sx) > 1e-6) || !(Math.abs(sy) > 1e-6)) throw new Error('A part cannot be made that small');
+  const part = partOf(ws, illustrationId, partId);
+  if (part.type === 'molecule') {
+    const s = Math.sqrt(Math.abs(sx * sy));
+    const size = 'widthMm' in part.params.size ? { widthMm: round3(part.params.size.widthMm * s) } : { mmPerAngstrom: part.params.size.mmPerAngstrom * s };
+    const sized = changeMolecule(ws, illustrationId, partId, { size }, drawn).workspace;
+    return place ? changeDrawnPart(sized, illustrationId, partId, { place }) : sized;
+  }
+  return withChangedPart(ws, illustrationId, { ...part, ...(place ? { place } : {}), params: scaledParams(part, sx, sy, 1) } as DrawnPart);
+}
+
+/**
+ * Scales the whole drawing: its page, the places and sizes of its parts, and each molecule (drawn again). Line
+ * weights and text stay as they are, in points. Takes up to a second for each molecule.
+ */
+export function scaleIllustration(ws: SigCurveWorkspace, illustrationId: string, factor: number): SigCurveWorkspace {
+  if (!(factor > 0.01) || !(factor < 100)) throw new Error('The scale has to be between 0.01 and 100');
+  if (Math.abs(factor - 1) < 1e-9) return ws;
+  const d = illustrationOf(ws, illustrationId);
+  const offset = <A extends PartAttachment | undefined>(a: A): A => (a?.offsetMm ? { ...a, offsetMm: [round3(a.offsetMm[0] * factor), round3(a.offsetMm[1] * factor)] } : a);
+  const parts = d.parts.map((p): IllustrationPart => {
+    const moved = { ...p, place: { ...p.place, xMm: round3(p.place.xMm * factor), yMm: round3(p.place.yMm * factor) }, ...(p.attach ? { attach: offset(p.attach) } : {}) };
+    if (moved.type === 'molecule') return moved;
+    const sized = { ...moved, params: scaledParams(moved as DrawnPart, factor, factor, factor) } as DrawnPart;
+    return sized.type === 'arrow' && sized.attachEnd ? { ...sized, attachEnd: offset(sized.attachEnd) } : sized;
+  });
+  let next = withIllustration(ws, { ...d, widthMm: round3(d.widthMm * factor), heightMm: round3(d.heightMm * factor), parts });
+  for (const p of d.parts) {
+    if (p.type !== 'molecule') continue;
+    const size = 'widthMm' in p.params.size ? { widthMm: round3(p.params.size.widthMm * factor) } : { mmPerAngstrom: p.params.size.mmPerAngstrom * factor };
+    next = changeMolecule(next, illustrationId, p.id, { size }).workspace;
+  }
+  return withIllustration(next, settleAttachments(next, illustrationOf(next, illustrationId)));
+}
+
+export interface AttachOptions {
+  /** For an arrow: its last point and not its first. */
+  end?: boolean;
+  /** Move the part onto the anchor. Default: it stays where it is and keeps that distance. */
+  onto?: boolean;
+}
+/**
+ * Attaches a part to a place on another part, or with `null` sets it free where it is. A label gets its leader
+ * line. Refused when the host rides on the part itself.
+ */
+export function attachPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, target: { hostId: string; anchor: PartAnchor } | null, options: AttachOptions = {}): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  const end = options.end === true && part.type === 'arrow';
+  if (!target) {
+    const { attach: _a, ...free } = part;
+    const { attachEnd: _b, ...freeEnd } = part as ArrowPart;
+    const next = (end ? freeEnd : free) as IllustrationPart;
+    return withIllustration(ws, { ...d, parts: d.parts.map((p) => (p.id === partId ? next : p)) });
+  }
+  const host = d.parts.find((p) => p.id === target.hostId);
+  if (!host) throw new Error('The part to attach to is not in the illustration');
+  if (host.id === partId) throw new Error('A part cannot be attached to itself');
+  if (wouldCircle(d, partId, host.id)) throw new Error(`${host.name} is attached to ${part.name}, so ${part.name} cannot be attached to it`);
+  if (!anchorPlace(ws, host, target.anchor)) throw new Error(`This place was not found on ${host.name}`);
+  const attach: PartAttachment = { to: host.id, anchor: target.anchor, ...(options.onto ? { offsetMm: [0, 0] as [number, number] } : {}) };
+  let next = (end ? { ...part, attachEnd: attach } : { ...part, attach }) as IllustrationPart;
+  if (next.type === 'label' && next.params.leader === undefined && !options.onto) next = { ...next, params: { ...next.params, leader: true } };
+  const replaced: Illustration = { ...d, parts: d.parts.map((p) => (p.id === partId ? next : p)) };
+  // with `onto` the part goes to the anchor; otherwise the attachment is made to fit where the part is
+  return options.onto ? withIllustration(ws, settleAttachments(ws, replaced)) : withChangedPart(withIllustration(ws, replaced), illustrationId, next);
+}
+
+/** The look of the drawn parts of a drawing. */
+export function setIllustrationLook(ws: SigCurveWorkspace, illustrationId: string, look: IllustrationLook): SigCurveWorkspace {
+  return changeIllustration(ws, illustrationId, { look });
+}

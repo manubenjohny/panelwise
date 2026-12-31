@@ -62,6 +62,9 @@ import { assetDataUri } from './picture-uri.js';
 import { base64ToBytes } from '../traces/samples.js';
 import type { VectorDrawing } from './vector.js';
 import { shownParts, storedDrawing, turnedDrawing } from './stored-drawing.js';
+import { maskCovers, pictureMask } from '../illustration/cover.js';
+import { drawPart } from '../illustration/drawn-parts.js';
+import { insideLoop, lineLoop, partLine, partToPage } from '../illustration/part-geometry.js';
 import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { drawingWithEdits, drawingWithMoves, fittingDrawingEdits, tagDrawingPieces } from './drawing-edits.js';
 import { maxOfAll, minOfAll, pushAll } from '../math/spread-safe.js';
@@ -611,29 +614,66 @@ export function buildIllustrationPanelScene(
   }
   const left = (widthMm - illustration.widthMm) / 2;
   const top = (heightMm - illustration.heightMm) / 2;
-  for (const { part, place, drawing: stored, hidden } of shownParts(illustration, content.stateId)) {
-    if (hidden) continue;
-    const picture = storedDrawing(findAsset(ws, stored.assetId));
-    const [x, y] = [left + place.xMm, top + place.yMm];
-    if (!picture) {
-      placeholder(doc, { x: x - stored.widthMm / 2, y: y - stored.heightMm / 2, w: stored.widthMm, h: stored.heightMm }, 'Picture missing', typo);
+  const shown = shownParts(illustration, content.stateId).filter((s) => !s.hidden);
+  // the pictures of the molecules, each turned and with the corner of its box on the page of the illustration
+  const pictures = new Map<string, { drawing: VectorDrawing; x: number; y: number }>();
+  for (const { part, place, drawing: stored } of shown) {
+    const picture = stored && storedDrawing(findAsset(ws, stored.assetId));
+    if (!picture) continue;
+    const drawing = turnedDrawing(picture, place.turnDeg, place.flipped);
+    pictures.set(part.id, { drawing, x: place.xMm - drawing.viewBox.width / 2, y: place.yMm - drawing.viewBox.height / 2 });
+  }
+  const paper = typo.backgroundColor && /^#[0-9a-f]{6}$/i.test(typo.backgroundColor) ? typo.backgroundColor : '#ffffff';
+  const labels: SceneNode[] = [];
+  for (const { part, place, drawing: stored } of shown) {
+    if (part.type !== 'molecule') {
+      // what rides a membrane hides the lipids under it
+      const riders = part.type === 'membrane' ? shown.filter((s) => s.part.attach?.to === part.id) : [];
+      const covers = riders.flatMap((r): ((x: number, y: number, reach: number) => boolean)[] => {
+        const picture = pictures.get(r.part.id);
+        if (picture) {
+          const mask = pictureMask(picture.drawing);
+          return [(x, y, reach) => maskCovers(mask, x - picture.x, y - picture.y, reach)];
+        }
+        const line = r.part.type === 'shape' ? partLine(r.part) : null;
+        if (!line?.closed) return [];
+        const loop = lineLoop(line, (p) => partToPage(r.place, p));
+        return [(x, y) => insideLoop(loop, x, y)];
+      });
+      const { art, top: above } = drawPart(part, place, {
+        look: illustration.look ?? 'flat',
+        ink: typo.inkColor,
+        paper,
+        fontFamily: typo.fontFamily,
+        ...(covers.length ? { covered: (x: number, y: number, reach: number) => covers.some((c) => c(x, y, reach)) } : {}),
+      });
+      const group = (children: SceneNode[]): SceneNode => ({ kind: 'group', translateX: left, translateY: top, children, dataAttr: { role: 'illustration-part', partId: part.id } });
+      if (art.length) getOrCreateLayer(doc, 'data-points').nodes.push({ ...group(art), id: `${panelId}-${part.id}` });
+      if (above.length) labels.push({ ...group(above), id: `${panelId}-${part.id}` });
       continue;
     }
-    const drawing = turnedDrawing(picture, place.turnDeg, place.flipped);
-    const { width, height } = drawing.viewBox;
+    const picture = pictures.get(part.id);
+    if (!stored || !picture) {
+      const [w, h] = [stored?.widthMm ?? 10, stored?.heightMm ?? 10];
+      placeholder(doc, { x: left + place.xMm - w / 2, y: top + place.yMm - h / 2, w, h }, 'Picture missing', typo);
+      continue;
+    }
+    const { width, height } = picture.drawing.viewBox;
     getOrCreateLayer(doc, 'data-points').nodes.push({
       kind: 'vector',
       id: `${panelId}-${part.id}`,
-      x: x - width / 2,
-      y: y - height / 2,
+      x: left + picture.x,
+      y: top + picture.y,
       width,
       height,
-      drawing,
+      drawing: picture.drawing,
       ...(part.style?.opacity !== undefined ? { opacity: part.style.opacity } : {}),
       assetId: stored.assetId,
       dataAttr: { role: 'illustration-part', partId: part.id },
     });
   }
+  // text is on top of the art
+  if (labels.length) getOrCreateLayer(doc, 'annotations').nodes.push(...labels);
   return doc;
 }
 

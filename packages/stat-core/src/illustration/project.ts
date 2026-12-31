@@ -14,33 +14,56 @@
  * the picture, `linkOriginalFile` puts them back from the same file. Neither draws anything.
  */
 
-import type { Illustration, IllustrationPart, MoleculePartParams, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationPart, MoleculePart, MoleculePartParams, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
 import { withSchemaVersion } from '../schema/schema-version.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import type { StructureModel } from '../structure/model.js';
-import { unpackStructure } from '../structure/stored-model.js';
 import { base64ToBytes } from '../traces/samples.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { drawnFrom, makeMoleculePart, moleculeInputsHash, readMoleculeFile, storeMoleculeDrawing, type MoleculeDrawing, type MoleculeFile, type MoleculeFileInput } from './molecule.js';
+import { heldAttachments, settleAttachments } from './attach.js';
+import { moleculeStructure } from './structure-of.js';
+
+export { moleculeStructure };
 
 export function findIllustration(ws: Pick<SigCurveWorkspace, 'illustrations'>, id: string): Illustration | undefined {
   return ws.illustrations?.find((d) => d.id === id);
 }
-function illustrationOf(ws: SigCurveWorkspace, id: string): Illustration {
+export function illustrationOf(ws: SigCurveWorkspace, id: string): Illustration {
   const found = findIllustration(ws, id);
   if (!found) throw new Error('This illustration is not in the project');
   return found;
 }
-function partOf(ws: SigCurveWorkspace, illustrationId: string, partId: string): IllustrationPart {
+export function partOf(ws: SigCurveWorkspace, illustrationId: string, partId: string): IllustrationPart {
   const found = illustrationOf(ws, illustrationId).parts.find((p) => p.id === partId);
   if (!found) throw new Error('This part is not in the illustration');
   return found;
 }
+/** Whether a part is a molecule: the one kind with a structure, a stored picture and a source. */
+export function isMolecule(part: IllustrationPart): part is MoleculePart {
+  return part.type === 'molecule';
+}
+function moleculeOf(ws: SigCurveWorkspace, illustrationId: string, partId: string): MoleculePart {
+  const part = partOf(ws, illustrationId, partId);
+  if (!isMolecule(part)) throw new Error('This part is not a molecule');
+  return part;
+}
 function withIllustrations(ws: SigCurveWorkspace, illustrations: Illustration[]): SigCurveWorkspace {
   return withSchemaVersion({ ...ws, illustrations });
 }
-function withIllustration(ws: SigCurveWorkspace, next: Illustration): SigCurveWorkspace {
+/** The project with one of its drawings replaced. For the functions of this folder; screens use the ones that keep everything in order. */
+export function withIllustration(ws: SigCurveWorkspace, next: Illustration): SigCurveWorkspace {
   return withIllustrations(ws, (ws.illustrations ?? []).map((d) => (d.id === next.id ? next : d)));
+}
+/**
+ * The project with a part that was changed by hand: the part stays attached where it was, at its new distance,
+ * and what rides on it follows.
+ */
+export function withChangedPart(ws: SigCurveWorkspace, illustrationId: string, next: IllustrationPart): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  if (!d.parts.some((p) => p.id === next.id)) throw new Error('This part is not in the illustration');
+  const held = heldAttachments(ws, d, next);
+  return withIllustration(ws, settleAttachments(ws, { ...d, parts: d.parts.map((p) => (p.id === held.id ? held : p)) }));
 }
 function withPart(ws: SigCurveWorkspace, illustrationId: string, next: IllustrationPart): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
@@ -55,11 +78,11 @@ export function addIllustration(ws: SigCurveWorkspace, of: { id: string; name: s
 }
 
 /** Changes the name or the page of a drawing. Its parts keep their places, counted from the left and top edge. */
-export function changeIllustration(ws: SigCurveWorkspace, id: string, change: Partial<Pick<Illustration, 'name' | 'widthMm' | 'heightMm'>>): SigCurveWorkspace {
+export function changeIllustration(ws: SigCurveWorkspace, id: string, change: Partial<Pick<Illustration, 'name' | 'widthMm' | 'heightMm' | 'look'>>): SigCurveWorkspace {
   const d = illustrationOf(ws, id);
   const next = { ...d, ...change };
   if (!(next.widthMm > 0) || !(next.heightMm > 0)) throw new Error('An illustration needs a width and a height above zero');
-  return next.name === d.name && next.widthMm === d.widthMm && next.heightMm === d.heightMm ? ws : withIllustration(ws, next);
+  return next.name === d.name && next.widthMm === d.widthMm && next.heightMm === d.heightMm && next.look === d.look ? ws : withIllustration(ws, next);
 }
 
 /**
@@ -98,6 +121,7 @@ export function removeIllustration(ws: SigCurveWorkspace, id: string): SigCurveW
 
 /** The assets a part names, in the drawing and in its states. */
 function assetIdsOf(d: Illustration, part: IllustrationPart): string[] {
+  if (!isMolecule(part)) return [];
   const { params, source, drawing } = part;
   return [
     drawing.assetId,
@@ -130,7 +154,7 @@ export function addMolecule(ws: SigCurveWorkspace, illustrationId: string, file:
 
 /** Changes that need no new picture: name, place, look, and whether the part is shown. */
 export function changePart(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: Partial<Pick<IllustrationPart, 'name' | 'place' | 'hidden' | 'style'>>): SigCurveWorkspace {
-  return withPart(ws, illustrationId, { ...partOf(ws, illustrationId, partId), ...change });
+  return withChangedPart(ws, illustrationId, { ...partOf(ws, illustrationId, partId), ...change } as IllustrationPart);
 }
 
 /** Takes a part and the files only it used out. Its number is not given again; parts attached to it stay where they are. */
@@ -139,25 +163,26 @@ export function removePart(ws: SigCurveWorkspace, illustrationId: string, partId
   const part = partOf(ws, illustrationId, partId);
   const next: Illustration = {
     ...d,
-    parts: d.parts.filter((p) => p !== part).map((p) => (p.attach?.to === partId ? { ...p, attach: undefined } : p)),
+    parts: d.parts.filter((p) => p !== part).map((p) => withoutHost(p, partId)),
     ...(d.states ? { states: d.states.map((s) => ({ ...s, overrides: s.overrides.filter((o) => o.partId !== partId) })) } : {}),
   };
   return withoutUnusedAssets(withIllustration(ws, next), assetIdsOf(d, part));
 }
 
-const unpacked = new Map<string, { data: string; model: StructureModel }>();
-/** The structure of a molecule, for its settings and for finding residues. Read from the project once and then kept. */
-export function moleculeStructure(ws: Pick<SigCurveWorkspace, 'assets'>, part: { params: Pick<MoleculePartParams, 'structureAssetId'> }): StructureModel {
-  const id = part.params.structureAssetId;
-  const data = ws.assets?.find((a) => a.id === id)?.data;
-  if (!data) throw new Error('The structure data of this molecule is not in the project. Link its file again to change it');
-  const known = unpacked.get(id);
-  if (known?.data === data) return known.model;
-  const { model } = unpackStructure(base64ToBytes(data));
-  if (unpacked.size >= 4) unpacked.clear();
-  unpacked.set(id, { data, model });
-  return model;
+/** A part that no longer rides on `hostId`. It stays where it is. */
+function withoutHost(part: IllustrationPart, hostId: string): IllustrationPart {
+  let next = part;
+  if (next.attach?.to === hostId) {
+    const { attach: _gone, ...rest } = next;
+    next = rest as IllustrationPart;
+  }
+  if (next.type === 'arrow' && next.attachEnd?.to === hostId) {
+    const { attachEnd: _gone, ...rest } = next;
+    next = rest;
+  }
+  return next;
 }
+
 
 export type MoleculeChange = Partial<Omit<MoleculePartParams, 'structureAssetId'>>;
 /**
@@ -167,7 +192,7 @@ export type MoleculeChange = Partial<Omit<MoleculePartParams, 'structureAssetId'
  * (from a compressed file, or in a worker) gives it as `read`.
  */
 export function changeMolecule(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: MoleculeChange, drawn?: MoleculeDrawing, read?: MoleculeFile): { workspace: SigCurveWorkspace; redrawn: boolean } {
-  const part = partOf(ws, illustrationId, partId);
+  const part = moleculeOf(ws, illustrationId, partId);
   let from = ws;
   const params: MoleculePartParams = { ...part.params, ...change, structureAssetId: part.params.structureAssetId };
   if (params.model !== part.params.model) {
@@ -177,17 +202,17 @@ export function changeMolecule(ws: SigCurveWorkspace, illustrationId: string, pa
     from = withContentAssets(ws, [file.structure]);
     params.structureAssetId = file.structure.id;
   }
-  if (moleculeInputsHash(params) === part.drawing.inputsHash) return { workspace: withPart(from, illustrationId, { ...part, params }), redrawn: false };
+  if (moleculeInputsHash(params) === part.drawing.inputsHash) return { workspace: withChangedPart(from, illustrationId, { ...part, params }), redrawn: false };
   return { workspace: redrawn(from, illustrationId, { ...part, params }, drawn), redrawn: true };
 }
 
 /** Draws a molecule again with the current method, for a picture made by an older one or one that is missing. */
 export function updateMolecule(ws: SigCurveWorkspace, illustrationId: string, partId: string, drawn?: MoleculeDrawing): SigCurveWorkspace {
-  return redrawn(ws, illustrationId, partOf(ws, illustrationId, partId), drawn);
+  return redrawn(ws, illustrationId, moleculeOf(ws, illustrationId, partId), drawn);
 }
 
 /** Pictures for the part and for each state that has its own; the old ones go. */
-function redrawn(ws: SigCurveWorkspace, illustrationId: string, part: IllustrationPart, drawn?: MoleculeDrawing): SigCurveWorkspace {
+function redrawn(ws: SigCurveWorkspace, illustrationId: string, part: MoleculePart, drawn?: MoleculeDrawing): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
   const before = d.parts.find((p) => p.id === part.id)!;
   const model = moleculeStructure(ws, part);
@@ -204,7 +229,9 @@ function redrawn(ws: SigCurveWorkspace, illustrationId: string, part: Illustrati
     }),
   }));
   const next: Illustration = { ...d, parts: d.parts.map((p) => (p === before ? { ...part, drawing: own.drawing } : p)), ...(states ? { states } : {}) };
-  return withoutUnusedAssets(withIllustration(withContentAssets(ws, assets), next), assetIdsOf(d, before));
+  const stored = withContentAssets(ws, assets);
+  // what is attached to a residue of the molecule goes where the residue is in the new picture
+  return withoutUnusedAssets(withIllustration(stored, settleAttachments(stored, next)), assetIdsOf(d, before));
 }
 
 function originalFile(ws: SigCurveWorkspace, source: StructureSource): MoleculeFileInput {
@@ -218,11 +245,15 @@ function originalFile(ws: SigCurveWorkspace, source: StructureSource): MoleculeF
 /** Every source of a structure in the project, changed by `change`. */
 function withSources(ws: SigCurveWorkspace, change: (source: StructureSource) => StructureSource): SigCurveWorkspace {
   const parts = (d: Illustration): IllustrationPart[] =>
-    d.parts.map((p) => ({
-      ...p,
-      source: change(p.source),
-      params: p.params.conformations ? { ...p.params, conformations: p.params.conformations.map((c) => ({ ...c, source: change(c.source) })) } : p.params,
-    }));
+    d.parts.map((p) =>
+      isMolecule(p)
+        ? {
+            ...p,
+            source: change(p.source),
+            params: p.params.conformations ? { ...p.params, conformations: p.params.conformations.map((c) => ({ ...c, source: change(c.source) })) } : p.params,
+          }
+        : p,
+    );
   return withIllustrations(ws, (ws.illustrations ?? []).map((d) => ({ ...d, parts: parts(d) })));
 }
 
@@ -242,7 +273,7 @@ export function removeOriginalFile(ws: SigCurveWorkspace, fileAssetId: string): 
 /** Every structure in the project with the record of its file: of the parts and of their conformations. */
 function structuresOf(ws: SigCurveWorkspace): { structureAssetId: string; source: StructureSource }[] {
   return (ws.illustrations ?? []).flatMap((d) =>
-    d.parts.flatMap((p) => [{ structureAssetId: p.params.structureAssetId, source: p.source }, ...(p.params.conformations ?? []).map((c) => ({ structureAssetId: c.structureAssetId, source: c.source }))]),
+    d.parts.filter(isMolecule).flatMap((p) => [{ structureAssetId: p.params.structureAssetId, source: p.source }, ...(p.params.conformations ?? []).map((c) => ({ structureAssetId: c.structureAssetId, source: c.source }))]),
   );
 }
 
@@ -253,7 +284,7 @@ function structuresOf(ws: SigCurveWorkspace): { structureAssetId: string; source
  * cannot be changed until `linkOriginalFile` puts the file back. Nothing is drawn.
  */
 export function keepPictureOnly(ws: SigCurveWorkspace, illustrationId: string, partId: string): SigCurveWorkspace {
-  const { fileHash } = partOf(ws, illustrationId, partId).source;
+  const { fileHash } = moleculeOf(ws, illustrationId, partId).source;
   const all = structuresOf(ws);
   const ids = (list: typeof all): (string | undefined)[] => list.flatMap((s) => [s.structureAssetId, s.source.fileAssetId]);
   // the same structure can also have come from another file (a compressed copy): then it stays
@@ -275,7 +306,7 @@ export function keepPictureOnly(ws: SigCurveWorkspace, illustrationId: string, p
  * the model it shows. Nothing is drawn.
  */
 export function linkOriginalFile(ws: SigCurveWorkspace, illustrationId: string, partId: string, input: MoleculeFileInput, read?: MoleculeFile): SigCurveWorkspace {
-  const part = partOf(ws, illustrationId, partId);
+  const part = moleculeOf(ws, illustrationId, partId);
   const file = read?.model.modelNumber === part.params.model ? read : readMoleculeFile(input, { model: part.params.model });
   const { fileHash } = part.source;
   if (file.source.fileHash !== fileHash) throw new Error(`This is not the file the molecule was made from (${part.source.fileName}), or it was changed since`);
@@ -287,7 +318,7 @@ export function linkOriginalFile(ws: SigCurveWorkspace, illustrationId: string, 
   const models = new Map([[part.params.model, file]]);
   for (const d of next.illustrations ?? []) {
     for (const p of d.parts) {
-      if (p.source.fileHash !== fileHash || next.assets?.some((a) => a.id === p.params.structureAssetId && a.data)) continue;
+      if (!isMolecule(p) || p.source.fileHash !== fileHash || next.assets?.some((a) => a.id === p.params.structureAssetId && a.data)) continue;
       let again = models.get(p.params.model);
       if (!again) models.set(p.params.model, (again = readMoleculeFile(input, { model: p.params.model })));
       next = withPart(withContentAssets(next, [again.structure]), d.id, { ...p, params: { ...p.params, structureAssetId: again.structure.id } });

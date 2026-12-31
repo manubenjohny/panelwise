@@ -3,7 +3,7 @@
  * that a damaged one is reported and never breaks the page or an export.
  */
 
-import type { Illustration, IllustrationPart, PartOverride } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationPart, PartDrawing, PartOverride } from '../schema/illustration-types.js';
 import type { WorkspaceAsset } from '../schema/types.js';
 import { base64ToBytes } from '../traces/samples.js';
 import { multiplyMatrix2D, type Matrix2D, type VectorDrawing, type VectorItem } from './vector.js';
@@ -87,9 +87,9 @@ export function turnedDrawing(drawing: VectorDrawing, degrees = 0, flipped = fal
 
 export interface ShownPart {
   part: IllustrationPart;
-  /** Its place, picture and visibility in the state that is shown. */
+  /** Its place, picture and visibility in the state that is shown. Only a molecule has a stored picture. */
   place: IllustrationPart['place'];
-  drawing: IllustrationPart['drawing'];
+  drawing?: PartDrawing;
   hidden: boolean;
 }
 /** The parts of a drawing from back to front, as a state shows them. A state that is not there counts as none. */
@@ -97,6 +97,7 @@ export function shownParts(illustration: Illustration, stateId?: string): ShownP
   const overrides = illustration.states?.find((s) => s.id === stateId)?.overrides ?? [];
   return illustration.parts.map((part) => {
     const o: PartOverride | undefined = overrides.find((x) => x.partId === part.id);
-    return { part, place: o?.place ?? part.place, drawing: o?.drawing ?? part.drawing, hidden: o?.hidden ?? part.hidden ?? false };
+    const drawing = part.type === 'molecule' ? (o?.drawing ?? part.drawing) : undefined;
+    return { part, place: o?.place ?? part.place, ...(drawing ? { drawing } : {}), hidden: o?.hidden ?? part.hidden ?? false };
   });
 }

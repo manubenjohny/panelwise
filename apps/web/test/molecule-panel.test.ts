@@ -19,6 +19,7 @@ import {
   readMoleculeFile,
   turnPoint,
   type MoleculePartParams,
+  type MoleculePart,
   type SigCurveWorkspace,
   type Turn,
 } from '@sigcurve/stat-core';
@@ -114,7 +115,7 @@ function project(file = read()): { ws: SigCurveWorkspace; params: MoleculePartPa
   return { ws: withPanel(figure(), { file, params, name: '' }), params };
 }
 const AT = { illustrationId: 'ill', partId: 'part-1' };
-const partOf = (ws: SigCurveWorkspace) => ws.illustrations![0].parts[0];
+const partOf = (ws: SigCurveWorkspace) => ws.illustrations![0].parts[0] as MoleculePart;
 const panelOf = (ws: SigCurveWorkspace) => ws.layouts[0].panels[0];
 const kinds = (ws: SigCurveWorkspace): string[] => (ws.assets ?? []).map((a) => a.id.split('-')[0]).sort();
 const sceneOf = (ws: SigCurveWorkspace): string => JSON.stringify(buildLayoutScene(ws.layouts[0], ws));

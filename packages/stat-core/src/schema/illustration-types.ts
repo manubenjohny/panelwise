@@ -7,6 +7,8 @@
  * - A generated part (a molecule) keeps its inputs (`params`) and a finished picture of them (`drawing`). What
  *   is shown and exported is always the picture. It is made again only when somebody changes the inputs or
  *   asks for an update, never on opening a project.
+ * - A drawn part (a shape, a label, an arrow, an ion, a membrane, a marker) is only its inputs: it is drawn from
+ *   them each time, which is quick and always gives the same lines.
  * - Places and sizes are in mm on the page, line weights and text in points, positions inside a molecule in Å
  *   in the frame of its file. Angles are in degrees, clockwise on the page.
  * - Every field is plain data. An absent optional field means what its comment says.
@@ -32,7 +34,12 @@ export interface Illustration {
   parts: IllustrationPart[];
   /** Named versions of the drawing. Absent: there is only the drawing itself. */
   states?: IllustrationState[];
+  /** The look of its drawn parts. Absent: `flat`. Molecules have their own look and keep it. */
+  look?: IllustrationLook;
 }
+
+/** `flat`: fills and outlines. `line`: outlines only, on white. `soft`: fills with a paler tone inside, for a little depth. */
+export type IllustrationLook = 'flat' | 'line' | 'soft';
 
 /** What a figure panel holds. */
 export interface IllustrationPanelContent {
@@ -61,6 +68,8 @@ export interface PartStyle {
   stroke?: string;
   /** Points. */
   strokeWidthPt?: number;
+  /** The line is dashed. */
+  dashed?: boolean;
 }
 
 /** A part that rides on another part of the same drawing. */
@@ -72,8 +81,16 @@ export interface PartAttachment {
     | /** A place along the outline of the host: 0 at its start, 1 at its end. */ { kind: 'path'; at: number }
     | /** A residue of a molecule. */ { kind: 'residue'; chainId: string; number: number; insertion?: string }
     | /** A named site of a molecule. */ { kind: 'site'; siteId: string };
-  /** From the anchor to the middle of the part, mm. Absent: none. */
+  /**
+   * From the anchor to the place of the part, mm on the page. On a `path` anchor it is measured along the
+   * path and across it (to the right of the way the path runs), so that the part keeps its side; only for a
+   * label it is on the page there too. Absent: none.
+   */
   offsetMm?: [number, number];
+  /** On a `path` anchor: the turn of the part, clockwise from the way the path runs there. Absent: it does not turn with the path. */
+  turnDeg?: number;
+  /** A residue or site that is on the far side of its molecule as it is drawn now. Written when the part is placed. */
+  far?: boolean;
 }
 
 /** The finished picture of a part, and how it was made. */
@@ -289,8 +306,105 @@ export interface MoleculePart extends PartBase {
   source: StructureSource;
 }
 
-/** One kind so far. Each kind has its own `type`, `params` and `source`. */
-export type IllustrationPart = MoleculePart;
+/** A point of a drawn part: mm to the right of and below the middle of the part (its place), before it is turned. */
+export type PartPoint = [number, number];
+
+/** A plain shape. Its fill, line color and line weight are in `style`. */
+export interface ShapePart extends PartBase {
+  type: 'shape';
+  params:
+    | { shape: 'rect'; widthMm: number; heightMm: number; /** Rounded corners. Absent: square. */ cornerMm?: number }
+    | { shape: 'ellipse'; widthMm: number; heightMm: number }
+    | /** Straight pieces through its points, two or more. */ { shape: 'line'; points: PartPoint[]; closed?: boolean }
+    | /** A smooth line through its points, two or more. */ { shape: 'curve'; points: PartPoint[]; closed?: boolean };
+}
+
+/** Text on top of the drawing, in the figure's font. It stays the size it is given when the drawing is resized. */
+export interface LabelPart extends PartBase {
+  type: 'label';
+  params: {
+    text: string;
+    /** Points. Absent: 8. */
+    sizePt?: number;
+    /** Absent: the figure's ink. */
+    color?: string;
+    bold?: boolean;
+    italic?: boolean;
+    /** Which side of the text is at its place. Absent: its middle. */
+    align?: 'left' | 'center' | 'right';
+    /** A thin line from the text to the place it is attached to, or to `leaderTo`. Absent: none. */
+    leader?: boolean;
+    /** The end of the leader of a label that is not attached: mm on the page from the place of the label. */
+    leaderTo?: PartPoint;
+  };
+}
+
+export type ArrowEnd = 'none' | 'arrow' | 'bar' | 'dot';
+/** A line with ends that mean something: an arrow for "leads to" or "moves", a bar for "blocks". */
+export interface ArrowPart extends PartBase {
+  type: 'arrow';
+  params: {
+    /** From its start to its end, two or more points. With `curved` the line is smooth through them. */
+    points: PartPoint[];
+    curved?: boolean;
+    /** At its last point. */
+    head: ArrowEnd;
+    /** At its first point. Absent: none. */
+    tail?: ArrowEnd;
+  };
+  /** Where its last point is held; `attach` holds its first. An arrow with both is a link that follows both hosts. */
+  attachEnd?: PartAttachment;
+}
+
+/** A ball with an optional name beside it, such as Ca²⁺. */
+export interface IonPart extends PartBase {
+  type: 'ion';
+  params: {
+    radiusMm: number;
+    /** `#rrggbb`. */
+    color: string;
+    /** Drawn to its right, in the figure's font at 8 pt. Absent: none. */
+    label?: string;
+  };
+}
+
+/**
+ * A lipid bilayer. `sheet`: along a line through its points. `cell` and `vesicle`: closed, an oval of a width
+ * and a height. Parts attached along it ride it (`PartAttachment`, anchor `path`).
+ */
+export interface MembranePart extends PartBase {
+  type: 'membrane';
+  params: {
+    form: 'sheet' | 'cell' | 'vesicle';
+    /** For a sheet: its middle line, two or more points, smooth through them. */
+    points?: PartPoint[];
+    /** For a cell and a vesicle. */
+    widthMm?: number;
+    heightMm?: number;
+    /** From head to head, mm. */
+    thicknessMm: number;
+    /** `lipids`: heads and tails. `band`: two lines with a fill between. `line`: one thick line. */
+    draw: 'lipids' | 'band' | 'line';
+    /** `#rrggbb`. Absent: the usual warm gray. */
+    color?: string;
+  };
+}
+
+/** A small mark, mostly put on a residue of a molecule. */
+export interface MarkerPart extends PartBase {
+  type: 'marker';
+  params: {
+    mark: 'dot' | 'ring' | 'star' | 'triangle';
+    sizeMm: number;
+    /** `#rrggbb`. */
+    color: string;
+  };
+}
+
+/** The parts that are drawn from their inputs each time. */
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart;
+/** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
+export type IllustrationPart = MoleculePart | DrawnPart;
 
 /** A named version of a drawing. What it does not name is shared with the drawing. */
 export interface IllustrationState {

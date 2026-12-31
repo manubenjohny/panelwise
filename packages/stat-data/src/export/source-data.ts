@@ -77,7 +77,7 @@ import {
 import { writeXlsxWorkbook, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from '../codecs/xlsx.js';
 import { cytometrySourceRows } from './source-data-cytometry.js';
 import { figureGraphErrorBars, figureGraphPanelData, heatmapClusterOrderRows } from './source-data-figures.js';
-import { describeFrameStrip, describeIllustration, prismPercentile, xyXErrorBarKind } from '@sigcurve/stat-core';
+import { describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, xyXErrorBarKind } from '@sigcurve/stat-core';
 
 // ============================================================================
 // Public API
@@ -1450,6 +1450,8 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
       if (o.emdbId) rows.push(['Map', `EMDB ${o.emdbId}`]);
       rows.push(['License', o.license], ['Credit', o.credit], []);
     }
+    const drawn = describeDrawnParts(illustration, content.stateId);
+    if (drawn) rows.push(['Drawn by hand', drawn], []);
     rows.push(['Note', 'Illustration (vector drawing); it has no underlying numerical data.']);
     return { rows, content: 'Illustration', itemName: illustration.name, tableName: '' };
   }

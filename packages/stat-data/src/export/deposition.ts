@@ -785,7 +785,7 @@ function panelContent(ws: SigCurveWorkspace, panel: LayoutPanel, maps: FileMaps)
   }
   if (c?.kind === 'illustration') {
     const illustration = ws.illustrations?.find((d) => d.id === c.illustrationId);
-    const files = (illustration?.parts ?? []).map((p) => maps.assetFiles.get(p.source.fileAssetId ?? '')).filter((p): p is string => Boolean(p));
+    const files = (illustration?.parts ?? []).map((p) => (p.type === 'molecule' ? maps.assetFiles.get(p.source.fileAssetId ?? '') : undefined)).filter((p): p is string => Boolean(p));
     return { content: `Illustration ${illustration?.name ?? ''}`.trim(), data: [...new Set(files)] };
   }
   if (c?.kind === 'text') return { content: 'Text', data: [] };

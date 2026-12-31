@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { Illustration, IllustrationPanelContent, MoleculePart } from './illustration-types.js';
+import type { ArrowPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -130,31 +130,103 @@ const MoleculePartParamsSchema = z.object({
   conformation: z.string().optional(),
 });
 
-const MoleculePartSchema = z.object({
-  type: z.literal('molecule'),
+const Attach = z
+  .object({
+    to: Id,
+    anchor: z.discriminatedUnion('kind', [
+      z.object({ kind: z.literal('box'), x: Num, y: Num }),
+      z.object({ kind: z.literal('path'), at: Num }),
+      z.object({ kind: z.literal('residue'), chainId: z.string(), number: z.number().int(), insertion: z.string().optional() }),
+      z.object({ kind: z.literal('site'), siteId: Id }),
+    ]),
+    offsetMm: z.tuple([Num, Num]).optional(),
+    turnDeg: Num.optional(),
+    far: z.boolean().optional(),
+  })
+  .optional();
+/** What every part has. */
+const base = {
   id: Id,
   name: z.string(),
   place: PartPlaceSchema,
   hidden: z.boolean().optional(),
   style: z
-    .object({ opacity: Num.min(0).max(1).optional(), fill: Color.optional(), stroke: Color.optional(), strokeWidthPt: Positive.optional() })
+    .object({ opacity: Num.min(0).max(1).optional(), fill: Color.optional(), stroke: Color.optional(), strokeWidthPt: Positive.optional(), dashed: z.boolean().optional() })
     .optional(),
-  attach: z
-    .object({
-      to: Id,
-      anchor: z.discriminatedUnion('kind', [
-        z.object({ kind: z.literal('box'), x: Num, y: Num }),
-        z.object({ kind: z.literal('path'), at: Num }),
-        z.object({ kind: z.literal('residue'), chainId: z.string(), number: z.number().int(), insertion: z.string().optional() }),
-        z.object({ kind: z.literal('site'), siteId: Id }),
-      ]),
-      offsetMm: z.tuple([Num, Num]).optional(),
-    })
-    .optional(),
+  attach: Attach,
+};
+
+const MoleculePartSchema = z.object({
+  type: z.literal('molecule'),
+  ...base,
   params: MoleculePartParamsSchema,
   drawing: PartDrawingSchema,
   source: StructureSourceSchema,
 }) satisfies z.ZodType<MoleculePart>;
+
+const Point = z.tuple([Num, Num]);
+/** A line needs two points; more than a few thousand is a damaged file. */
+const Points = z.array(Point).min(2).max(5000);
+const ArrowEndSchema = z.enum(['none', 'arrow', 'bar', 'dot']);
+
+const ShapePartSchema = z.object({
+  type: z.literal('shape'),
+  ...base,
+  params: z.discriminatedUnion('shape', [
+    z.object({ shape: z.literal('rect'), widthMm: Positive, heightMm: Positive, cornerMm: Num.min(0).optional() }),
+    z.object({ shape: z.literal('ellipse'), widthMm: Positive, heightMm: Positive }),
+    z.object({ shape: z.literal('line'), points: Points, closed: z.boolean().optional() }),
+    z.object({ shape: z.literal('curve'), points: Points, closed: z.boolean().optional() }),
+  ]),
+}) satisfies z.ZodType<ShapePart>;
+
+const LabelPartSchema = z.object({
+  type: z.literal('label'),
+  ...base,
+  params: z.object({
+    text: z.string().max(2000),
+    sizePt: Positive.optional(),
+    color: Color.optional(),
+    bold: z.boolean().optional(),
+    italic: z.boolean().optional(),
+    align: z.enum(['left', 'center', 'right']).optional(),
+    leader: z.boolean().optional(),
+    leaderTo: Point.optional(),
+  }),
+}) satisfies z.ZodType<LabelPart>;
+
+const ArrowPartSchema = z.object({
+  type: z.literal('arrow'),
+  ...base,
+  params: z.object({ points: Points, curved: z.boolean().optional(), head: ArrowEndSchema, tail: ArrowEndSchema.optional() }),
+  attachEnd: Attach,
+}) satisfies z.ZodType<ArrowPart>;
+
+const IonPartSchema = z.object({
+  type: z.literal('ion'),
+  ...base,
+  params: z.object({ radiusMm: Positive, color: Color, label: z.string().max(200).optional() }),
+}) satisfies z.ZodType<IonPart>;
+
+const MembranePartSchema = z.object({
+  type: z.literal('membrane'),
+  ...base,
+  params: z.object({
+    form: z.enum(['sheet', 'cell', 'vesicle']),
+    points: Points.optional(),
+    widthMm: Positive.optional(),
+    heightMm: Positive.optional(),
+    thicknessMm: Positive,
+    draw: z.enum(['lipids', 'band', 'line']),
+    color: Color.optional(),
+  }),
+}) satisfies z.ZodType<MembranePart>;
+
+const MarkerPartSchema = z.object({
+  type: z.literal('marker'),
+  ...base,
+  params: z.object({ mark: z.enum(['dot', 'ring', 'star', 'triangle']), sizeMm: Positive, color: Color }),
+}) satisfies z.ZodType<MarkerPart>;
 
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({
@@ -163,7 +235,8 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema])),
+  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema])),
+  look: z.enum(['flat', 'line', 'soft']).optional(),
   states: z
     .array(
       z.object({

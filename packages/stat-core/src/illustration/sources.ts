@@ -1,6 +1,6 @@
 /** What the parts of an illustration came from, in plain words: for the Source part, Check Project and the figure legend. */
 
-import type { Illustration, IllustrationPart, MoleculePartParams, StructureSource } from '../schema/illustration-types.js';
+import type { Illustration, MoleculePart, MoleculePartParams, StructureSource } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { shownParts, storedDrawing } from '../scene/stored-drawing.js';
 import { whatChanged } from '../structure/pieces.js';
@@ -91,7 +91,7 @@ export interface PartOrigin {
 }
 
 /** What one part came from. With `shown`, the picture of the state that is shown is looked at. */
-export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: IllustrationPart, shown: Pick<IllustrationPart, 'drawing' | 'place'> = part): PartOrigin {
+export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: MoleculePart, shown: Pick<MoleculePart, 'drawing' | 'place'> = part): PartOrigin {
   const { params, source } = part;
   const { drawing, place } = shown;
   const has = (id: string | undefined): boolean => !!ws.assets?.some((a) => a.id === id && a.data);
@@ -140,7 +140,7 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
 export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illustration: Illustration, stateId?: string): PartOrigin[] {
   return shownParts(illustration, stateId)
     .filter((s) => !s.hidden)
-    .map((s) => describePart(ws, s.part, s));
+    .flatMap((s) => (s.part.type === 'molecule' && s.drawing ? [describePart(ws, s.part, { drawing: s.drawing, place: s.place })] : []));
 }
 
 /** "Cut open to show the inside: chain A, the front 60% of the depth, in an oval window (30% to 70% of the width, 20% to 80% of the height)". */
@@ -160,4 +160,15 @@ function cutText(cut: NonNullable<MoleculePartParams['cut']>, percent: (share: n
 /** The credit line for the figure legend: one sentence for each different structure. '' when there is nothing to credit. */
 export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[]): string {
   return [...new Set(origins.map((o) => `${o.credit}.`))].join(' ');
+}
+
+/** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
+export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
+  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker']];
+  const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
+  const counts = names.flatMap(([type, word]) => {
+    const n = shown.filter((s) => s.part.type === type).length;
+    return n ? [`${n} ${word}${n === 1 ? '' : 's'}`] : [];
+  });
+  return counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '';
 }

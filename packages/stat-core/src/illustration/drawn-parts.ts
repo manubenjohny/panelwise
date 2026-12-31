@@ -1,0 +1,371 @@
+/**
+ * The parts of an illustration that are drawn from their inputs each time: shapes, labels, arrows, ions,
+ * membranes and markers. `drawPart` gives scene nodes on the page of the illustration, in mm.
+ *
+ * Line weights and text are in points and are never scaled with anything, so a line of 0.5 pt is 0.5 pt in
+ * every export and Check Project sees a line or a label that is too small. Only solid paint is used, so every
+ * export shows the same picture.
+ */
+
+import type { ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart } from '../schema/illustration-types.js';
+import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
+import { darker, lighter } from '../structure/draw-colors.js';
+import { round3 } from '../structure/draw-paths.js';
+import { LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
+
+/** What is the same for every part of one drawing. */
+export interface DrawPartContext {
+  look: IllustrationLook;
+  /** The color of text and plain lines, and the paper. */
+  ink: string;
+  paper: string;
+  fontFamily?: string;
+  /**
+   * For a membrane: tells whether a point of the page is under a part that rides it, so that no lipid is drawn
+   * there. `reach` (mm) widens the part.
+   */
+  covered?: (x: number, y: number, reach: number) => boolean;
+}
+
+export interface DrawnPartNodes {
+  /** In the order of the parts, with everything else of the drawing. */
+  art: SceneNode[];
+  /** On top of all parts: the text of labels and their leader lines. */
+  top: SceneNode[];
+}
+
+/** Line weights, points. */
+export const SHAPE_LINE_PT = 0.5;
+export const ARROW_LINE_PT = 0.75;
+export const LEADER_LINE_PT = 0.35;
+/** Fill of a shape that has none of its own, and the color of a membrane that has none. */
+export const SHAPE_FILL = '#dfe6ee';
+export const MEMBRANE_COLOR = '#d8ccb6';
+
+const mm = (points: number): number => Math.round(points * PT_TO_MM * 1e5) / 1e5;
+const dashes = (points: number): number[] => [round3(Math.max(1.2, 3 * points) * PT_TO_MM), round3(Math.max(0.9, 2.2 * points) * PT_TO_MM)];
+
+interface Paint {
+  fill: string;
+  stroke: string;
+  weight: number;
+  dashed: boolean;
+}
+/** `none` as a color means that there is none. */
+function paintOf(style: PartStyle | undefined, look: IllustrationLook, defaults: { fill: string; stroke: string; weight: number }, paper: string): Paint {
+  const own = style?.fill ?? defaults.fill;
+  const fill = own === 'none' ? 'none' : look === 'line' ? paper : own;
+  return { fill, stroke: style?.stroke ?? defaults.stroke, weight: style?.strokeWidthPt ?? defaults.weight, dashed: style?.dashed === true };
+}
+function pathNode(commands: PathCommand[], paint: { fill?: string; stroke?: string; weight?: number; dashed?: boolean }, opacity?: number): ScenePathNode[] {
+  if (commands.length < 2) return [];
+  const stroked = paint.stroke !== undefined && paint.stroke !== 'none' && (paint.weight ?? 0) > 0;
+  return [
+    {
+      kind: 'path',
+      commands,
+      fill: paint.fill ?? 'none',
+      ...(stroked ? { stroke: paint.stroke, strokeWidth: mm(paint.weight!), strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const } : { stroke: 'none' }),
+      ...(stroked && paint.dashed ? { strokeDasharray: dashes(paint.weight!), strokeLinecap: 'butt' as const } : {}),
+      ...(opacity !== undefined && opacity < 1 ? { opacity } : {}),
+    },
+  ];
+}
+const circleCommands = (x: number, y: number, r: number): PathCommand[] => linePath(ovalLine(2 * r, 2 * r), (p) => [p[0] + x, p[1] + y]);
+
+function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const line = partLine(part)!;
+  const open = !line.closed;
+  const paint = paintOf(part.style, ctx.look, { fill: open ? 'none' : SHAPE_FILL, stroke: ctx.ink, weight: SHAPE_LINE_PT }, ctx.paper);
+  const to = (p: Readonly<Point>): Point => partToPage(place, p);
+  const out: SceneNode[] = pathNode(linePath(line, to), { ...paint, fill: open ? 'none' : paint.fill }, part.style?.opacity);
+  if (ctx.look === 'soft' && !open && paint.fill !== 'none') {
+    // a paler shape inside, toward the upper left: a little depth without a gradient
+    const b = partBox(part);
+    const [w, h] = [b.x1 - b.x0, b.y1 - b.y0];
+    const inset = Math.min(w, h) * 0.16;
+    if (inset > 0.15) {
+      const [cx, cy] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+      const [sx, sy] = [(w - 2 * inset) / w, (h - 2 * inset) / h];
+      const inner = (p: Readonly<Point>): Point => to([cx + (p[0] - cx) * sx - inset * 0.3, cy + (p[1] - cy) * sy - inset * 0.3]);
+      out.push(...pathNode(linePath(line, inner), { fill: lighter(paint.fill, 0.4) }, part.style?.opacity));
+    }
+  }
+  return out;
+}
+
+/** The size of the end of an arrow for a line weight, mm: its length along the line. */
+const endLength = (weight: number): number => (4.5 + 3 * weight) * PT_TO_MM;
+
+function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: string, weight: number): SceneNode[] {
+  if (!kind || kind === 'none') return [];
+  const [ax, ay] = along;
+  const [nx, ny] = [-ay, ax];
+  const size = endLength(weight);
+  if (kind === 'arrow') {
+    const half = size * 0.42;
+    const back: Point = [tip[0] - ax * size, tip[1] - ay * size];
+    const commands: PathCommand[] = [
+      { op: 'M', x: round3(tip[0]), y: round3(tip[1]) },
+      { op: 'L', x: round3(back[0] + nx * half), y: round3(back[1] + ny * half) },
+      { op: 'L', x: round3(back[0] - nx * half), y: round3(back[1] - ny * half) },
+      { op: 'Z' },
+    ];
+    return pathNode(commands, { fill: color });
+  }
+  if (kind === 'bar') {
+    const half = size * 0.6;
+    return pathNode(
+      [
+        { op: 'M', x: round3(tip[0] + nx * half), y: round3(tip[1] + ny * half) },
+        { op: 'L', x: round3(tip[0] - nx * half), y: round3(tip[1] - ny * half) },
+      ],
+      { stroke: color, weight },
+    ).map((n) => ({ ...n, strokeLinecap: 'butt' as const }));
+  }
+  return pathNode(circleCommands(tip[0], tip[1], size * 0.3), { fill: color });
+}
+
+function drawArrow(part: ArrowPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const { points, curved, head, tail } = part.params;
+  const whole = lineThrough(points.map((p) => partToPage(place, p)), curved === true);
+  if (!whole.pieces.length) return [];
+  const color = part.style?.stroke ?? ctx.ink;
+  const weight = part.style?.strokeWidthPt ?? ARROW_LINE_PT;
+  const length = lineLength(whole);
+  // the line ends inside an arrow head, so that its tip is sharp
+  const under = (kind: ArrowEnd | undefined): number => (kind === 'arrow' ? Math.min(endLength(weight) * 0.7, length * 0.45) : 0);
+  const shaft: Line = under(tail) || under(head) ? trimLine(whole, under(tail), under(head)) : whole;
+  const start = pointOnLine(whole, 0)!;
+  const end = pointOnLine(whole, 1)!;
+  const first = whole.pieces[0];
+  const last = whole.pieces[whole.pieces.length - 1];
+  // the way the line leaves its ends
+  const way = (a: Readonly<Point>, b: Readonly<Point>, fallback: Point): Point => {
+    const m = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    return m > 1e-9 ? [(b[0] - a[0]) / m, (b[1] - a[1]) / m] : fallback;
+  };
+  const headWay = way(last[2], last[3], end.along);
+  const tailWay = way(first[1], first[0], [-start.along[0], -start.along[1]]);
+  return [
+    ...pathNode(linePath(shaft), { stroke: color, weight, dashed: part.style?.dashed }, part.style?.opacity).map((n) => ({ ...n, strokeLinecap: 'butt' as const })),
+    ...drawEnd(tail, first[0], tailWay, color, weight),
+    ...drawEnd(head, last[3], headWay, color, weight),
+  ];
+}
+
+function drawIon(part: IonPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const { radiusMm: r, color, label } = part.params;
+  const [x, y] = [place.xMm, place.yMm];
+  const line = part.style?.stroke ?? darker(color, 0.35);
+  const out: SceneNode[] = [
+    {
+      kind: 'circle',
+      cx: round3(x),
+      cy: round3(y),
+      r: round3(r),
+      fill: ctx.look === 'line' ? ctx.paper : (part.style?.fill ?? color),
+      stroke: line,
+      strokeWidth: mm(part.style?.strokeWidthPt ?? SHAPE_LINE_PT),
+      ...(part.style?.opacity !== undefined && part.style.opacity < 1 ? { opacity: part.style.opacity } : {}),
+    },
+  ];
+  if (ctx.look === 'soft' && r > 0.4) out.push({ kind: 'circle', cx: round3(x - r * 0.28), cy: round3(y - r * 0.28), r: round3(r * 0.36), fill: lighter(color, 0.5), stroke: 'none' });
+  if (label?.trim()) {
+    out.push({
+      kind: 'text',
+      x: round3(x + r + 0.6),
+      y: round3(y),
+      text: label,
+      fontSizePt: LABEL_SIZE_PT,
+      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      fill: ctx.ink,
+      textAnchor: 'start',
+      dominantBaseline: 'central',
+    });
+  }
+  return out;
+}
+
+function drawMarker(part: MarkerPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const { mark, sizeMm, color } = part.params;
+  const r = sizeMm / 2;
+  const [x, y] = [place.xMm, place.yMm];
+  const opacity = part.style?.opacity;
+  // a thin edge in the color of the paper, so that the mark reads on a molecule of any color
+  const edge = { stroke: ctx.paper, weight: LEADER_LINE_PT };
+  if (mark === 'ring') return pathNode(circleCommands(x, y, r), { stroke: color, weight: part.style?.strokeWidthPt ?? 1 }, opacity);
+  if (mark === 'dot') return pathNode(circleCommands(x, y, r), { fill: color, ...edge }, opacity);
+  const corners: Point[] = [];
+  const n = mark === 'star' ? 10 : 3;
+  for (let i = 0; i < n; i++) {
+    const a = -Math.PI / 2 + (2 * Math.PI * i) / n;
+    const m = mark === 'star' && i % 2 ? r * 0.45 : r;
+    corners.push(partToPage(place, [m * Math.cos(a), m * Math.sin(a)]));
+  }
+  return pathNode(linePath(lineThrough(corners, false, true)), { fill: color, ...edge }, opacity);
+}
+
+function drawLabel(part: LabelPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const { text, sizePt = LABEL_SIZE_PT, color, bold, italic, align = 'center', leader, leaderTo } = part.params;
+  const out: SceneNode[] = [];
+  // the leader ends where the label is attached, or at its own free end
+  const offset = part.attach ? (part.attach.offsetMm ?? [0, 0]) : undefined;
+  const end: Point | null = !leader ? null : offset ? [place.xMm - offset[0], place.yMm - offset[1]] : leaderTo ? [place.xMm + leaderTo[0], place.yMm + leaderTo[1]] : null;
+  if (end) {
+    // from the edge of the text that looks at the end, with a little air
+    const { widthMm: w, heightMm: h } = labelSize(part.params);
+    const b = partBox(part);
+    const [cx, cy] = [(b.x0 + b.x1) / 2, 0];
+    const [dx, dy] = [end[0] - (place.xMm + cx), end[1] - (place.yMm + cy)];
+    const length = Math.hypot(dx, dy);
+    const [hw, hh] = [w / 2 + 0.5, h / 2 + 0.3];
+    const reach = Math.min(Math.abs(dx) > 1e-9 ? hw / Math.abs(dx) : Infinity, Math.abs(dy) > 1e-9 ? hh / Math.abs(dy) : Infinity);
+    if (length > 1e-6 && reach < 1) {
+      out.push(
+        ...pathNode(
+          [
+            { op: 'M', x: round3(place.xMm + cx + dx * reach), y: round3(place.yMm + cy + dy * reach) },
+            { op: 'L', x: round3(end[0]), y: round3(end[1]) },
+          ],
+          { stroke: color ?? ctx.ink, weight: part.style?.strokeWidthPt ?? LEADER_LINE_PT, dashed: part.attach?.far === true || part.style?.dashed === true },
+        ),
+      );
+    }
+  }
+  if (text.trim()) {
+    out.push({
+      kind: 'text',
+      x: round3(place.xMm),
+      y: round3(place.yMm),
+      text,
+      fontSizePt: sizePt,
+      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      ...(bold ? { fontWeight: 'bold' as const } : {}),
+      ...(italic ? { fontStyle: 'italic' as const } : {}),
+      fill: color ?? ctx.ink,
+      textAnchor: align === 'left' ? 'start' : align === 'right' ? 'end' : 'middle',
+      dominantBaseline: 'central',
+      ...(place.turnDeg ? { rotateDeg: place.turnDeg } : {}),
+      ...(part.style?.opacity !== undefined && part.style.opacity < 1 ? { opacity: part.style.opacity } : {}),
+    });
+  }
+  return out;
+}
+
+function drawMembrane(part: MembranePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const { thicknessMm: thickness, draw } = part.params;
+  const color = part.params.color ?? MEMBRANE_COLOR;
+  const middle = membraneLine(part.params);
+  if (!middle.pieces.length || !(thickness > 0)) return [];
+  const to = (p: Readonly<Point>): Point => partToPage(place, p);
+  const opacity = part.style?.opacity;
+  const dark = part.style?.stroke ?? darker(color, 0.38);
+  const covered = ctx.covered;
+  if (draw === 'line') {
+    const weight = part.style?.strokeWidthPt ?? 1.5;
+    if (!covered) return pathNode(linePath(middle, to), { stroke: dark, weight, dashed: part.style?.dashed }, opacity);
+    return runs(middle, 0.3, (w) => !covered(...to(w.point), 0.2)).flatMap((run) => pathNode(polyline(run.map((w) => to(w.point))), { stroke: dark, weight, dashed: part.style?.dashed }, opacity));
+  }
+  if (draw === 'band') {
+    const half = thickness / 2;
+    const fill = ctx.look === 'line' ? ctx.paper : lighter(color, 0.45);
+    const out: SceneNode[] = [];
+    const whole = !covered && middle.closed;
+    for (const run of runs(middle, 0.3, (w) => !covered?.(...to(w.point), 0.2))) {
+      const side = (sign: number): Point[] => run.map((w) => to([w.point[0] - w.along[1] * half * sign, w.point[1] + w.along[0] * half * sign]));
+      const [a, b] = [side(1), side(-1)];
+      if (whole) {
+        // a closed membrane is a ring: round the outer edge, then back round the inner one, which leaves the inside open
+        out.push(...pathNode([...polyline([...a, a[0], b[0], ...[...b].reverse()]), { op: 'Z' }], { fill }, opacity));
+        out.push(...pathNode([...polyline(a), { op: 'Z' }], { stroke: dark, weight: part.style?.strokeWidthPt ?? SHAPE_LINE_PT }, opacity));
+        out.push(...pathNode([...polyline(b), { op: 'Z' }], { stroke: dark, weight: part.style?.strokeWidthPt ?? SHAPE_LINE_PT }, opacity));
+      } else {
+        out.push(...pathNode([...polyline([...a, ...b.reverse()]), { op: 'Z' }], { fill }, opacity));
+        b.reverse();
+        for (const edge of [a, b]) out.push(...pathNode(polyline(edge), { stroke: dark, weight: part.style?.strokeWidthPt ?? SHAPE_LINE_PT }, opacity));
+      }
+    }
+    return out;
+  }
+  // lipids: a row of heads on each side, each with two tails toward the middle
+  const head = Math.max(0.45, Math.min(1.6, thickness * 0.28));
+  const r = head / 2;
+  const at = thickness / 2 - r;
+  const tail = Math.max(0, at - r - thickness * 0.04);
+  const walked = walkLine(middle, 0.1);
+  const heads: PathCommand[] = [];
+  const tails: PathCommand[] = [];
+  const bed: SceneNode[] = [];
+  if (ctx.look === 'soft') {
+    // a pale band under the tails
+    for (const run of runs(middle, 0.3, (w) => !covered?.(...to(w.point), 0.2))) {
+      const side = (sign: number): Point[] => run.map((w) => to([w.point[0] - w.along[1] * (at - r) * sign, w.point[1] + w.along[0] * (at - r) * sign]));
+      bed.push(...pathNode([...polyline([...side(1), ...side(-1).reverse()]), { op: 'Z' }], { fill: lighter(color, 0.6) }, opacity));
+    }
+  }
+  for (const sign of [1, -1]) {
+    let since = head * 0.56;
+    let before: Point | null = null;
+    for (const w of walked) {
+      const n: Point = [-w.along[1] * sign, w.along[0] * sign];
+      const c: Point = [w.point[0] + n[0] * at, w.point[1] + n[1] * at];
+      if (before) since += Math.hypot(c[0] - before[0], c[1] - before[1]);
+      before = c;
+      if (since < head * 1.12) continue;
+      since = 0;
+      const inner: Point = [c[0] - n[0] * (r + tail), c[1] - n[1] * (r + tail)];
+      const [pc, pi] = [to(c), to(inner)];
+      if (covered && (covered(pc[0], pc[1], r + 0.15) || covered(pi[0], pi[1], 0.15))) continue;
+      heads.push(...circleCommands(pc[0], pc[1], r));
+      for (const off of [-0.24, 0.24]) {
+        const a = to([c[0] - n[0] * r * 0.9 + w.along[0] * head * off, c[1] - n[1] * r * 0.9 + w.along[1] * head * off]);
+        const b = to([inner[0] + w.along[0] * head * off, inner[1] + w.along[1] * head * off]);
+        tails.push({ op: 'M', x: round3(a[0]), y: round3(a[1]) }, { op: 'L', x: round3(b[0]), y: round3(b[1]) });
+      }
+    }
+  }
+  return [
+    ...bed,
+    ...pathNode(tails, { stroke: darker(color, 0.25), weight: LEADER_LINE_PT }, opacity),
+    ...pathNode(heads, { fill: ctx.look === 'line' ? ctx.paper : color, stroke: dark, weight: LEADER_LINE_PT }, opacity),
+  ];
+}
+
+type Walked = ReturnType<typeof walkLine>;
+/** The stretches of a line where `shown` holds, as walked points. */
+function runs(line: Line, step: number, shown: (w: Walked[number]) => boolean): Walked[] {
+  const out: Walked[] = [];
+  let run: Walked = [];
+  for (const w of walkLine(line, step)) {
+    if (shown(w)) run.push(w);
+    else {
+      if (run.length > 1) out.push(run);
+      run = [];
+    }
+  }
+  if (run.length > 1) out.push(run);
+  return out;
+}
+function polyline(points: readonly Readonly<Point>[]): PathCommand[] {
+  return points.map(([x, y], i): PathCommand => ({ op: i ? 'L' : 'M', x: round3(x), y: round3(y) }));
+}
+
+/** One part as scene nodes on the page of its illustration (mm), at `place`. */
+export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
+  switch (part.type) {
+    case 'shape':
+      return { art: drawShape(part, place, ctx), top: [] };
+    case 'arrow':
+      return { art: drawArrow(part, place, ctx), top: [] };
+    case 'ion':
+      return { art: drawIon(part, place, ctx), top: [] };
+    case 'marker':
+      return { art: drawMarker(part, place, ctx), top: [] };
+    case 'membrane':
+      return { art: drawMembrane(part, place, ctx), top: [] };
+    case 'label':
+      return { art: [], top: drawLabel(part, place, ctx) };
+  }
+}
+

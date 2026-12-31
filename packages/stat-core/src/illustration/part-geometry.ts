@@ -1,0 +1,367 @@
+/**
+ * Geometry of the parts of an illustration: where a point of a part is on the page, the box of a part, and
+ * lines made of straight and curved pieces (their length, a point along them, a piece of them).
+ *
+ * A part has its own frame: mm to the right of and below its middle, before it is mirrored and turned.
+ * `partToPage` goes from there to the page of the illustration, `pageToPart` back.
+ */
+
+import type { DrawnPart, IllustrationPart, MembranePart, PartPlace, PartPoint } from '../schema/illustration-types.js';
+import { estimateTextWidthMm } from '../scene/layout.js';
+import { PT_TO_MM, type PathCommand } from '../scene/types.js';
+import { QUARTER, round3 } from '../structure/draw-paths.js';
+
+export type Point = [number, number];
+
+/** A point of a part on the page: mirrored left to right first, then turned clockwise about the place. */
+export function partToPage(place: PartPlace, [x, y]: Readonly<PartPoint>): Point {
+  const a = ((place.turnDeg ?? 0) * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const fx = place.flipped ? -x : x;
+  return [place.xMm + fx * c - y * s, place.yMm + fx * s + y * c];
+}
+/** A point of the page in the frame of a part. */
+export function pageToPart(place: PartPlace, [x, y]: Readonly<Point>): PartPoint {
+  const a = ((place.turnDeg ?? 0) * Math.PI) / 180;
+  const [c, s] = [Math.cos(a), Math.sin(a)];
+  const [dx, dy] = [x - place.xMm, y - place.yMm];
+  const fx = dx * c + dy * s;
+  return [place.flipped ? -fx : fx, -dx * s + dy * c];
+}
+
+/** One piece of a line as a cubic curve: start, two control points, end. A straight piece has them on the line. */
+export type Piece = [Point, Point, Point, Point];
+export interface Line {
+  pieces: Piece[];
+  closed: boolean;
+  /** All pieces are straight. */
+  straight: boolean;
+}
+
+const mix = (a: Readonly<Point>, b: Readonly<Point>, t: number): Point => [a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t];
+
+/** A line through points: straight pieces, or one smooth curve that passes through every point. */
+export function lineThrough(points: readonly Readonly<PartPoint>[], curved: boolean, closed = false): Line {
+  const P = points.filter((p, i) => i === 0 || p[0] !== points[i - 1][0] || p[1] !== points[i - 1][1]);
+  const n = P.length;
+  const pieces: Piece[] = [];
+  if (n < 2) return { pieces, closed: false, straight: true };
+  const smooth = curved && n > 2;
+  const at = (i: number): Readonly<PartPoint> => (closed ? P[((i % n) + n) % n] : P[Math.max(0, Math.min(n - 1, i))]);
+  const last = closed ? n : n - 1;
+  for (let i = 0; i < last; i++) {
+    const [p0, p1, p2, p3] = [at(i - 1), at(i), at(i + 1), at(i + 2)];
+    if (smooth) {
+      pieces.push([
+        [p1[0], p1[1]],
+        [p1[0] + (p2[0] - p0[0]) / 6, p1[1] + (p2[1] - p0[1]) / 6],
+        [p2[0] - (p3[0] - p1[0]) / 6, p2[1] - (p3[1] - p1[1]) / 6],
+        [p2[0], p2[1]],
+      ]);
+    } else {
+      pieces.push([[p1[0], p1[1]], mix(p1, p2, 1 / 3), mix(p1, p2, 2 / 3), [p2[0], p2[1]]]);
+    }
+  }
+  return { pieces, closed, straight: !smooth };
+}
+
+/** An oval of a width and a height about (0, 0), from its right end clockwise. */
+export function ovalLine(widthMm: number, heightMm: number): Line {
+  const [a, b] = [widthMm / 2, heightMm / 2];
+  const [ka, kb] = [a * QUARTER, b * QUARTER];
+  return {
+    closed: true,
+    straight: false,
+    pieces: [
+      [[a, 0], [a, kb], [ka, b], [0, b]],
+      [[0, b], [-ka, b], [-a, kb], [-a, 0]],
+      [[-a, 0], [-a, -kb], [-ka, -b], [0, -b]],
+      [[0, -b], [ka, -b], [a, -kb], [a, 0]],
+    ],
+  };
+}
+
+/** A box of a width and a height about (0, 0), from its top left corner clockwise; `corner` rounds its corners. */
+export function boxLine(widthMm: number, heightMm: number, corner = 0): Line {
+  const [a, b] = [widthMm / 2, heightMm / 2];
+  const r = Math.max(0, Math.min(corner, a, b));
+  if (!(r > 0)) return lineThrough([[-a, -b], [a, -b], [a, b], [-a, b]], false, true);
+  const k = r * (1 - QUARTER);
+  const side = (p: Point, q: Point): Piece => [p, mix(p, q, 1 / 3), mix(p, q, 2 / 3), q];
+  return {
+    closed: true,
+    straight: false,
+    pieces: [
+      side([-a + r, -b], [a - r, -b]),
+      [[a - r, -b], [a - k, -b], [a, -b + k], [a, -b + r]],
+      side([a, -b + r], [a, b - r]),
+      [[a, b - r], [a, b - k], [a - k, b], [a - r, b]],
+      side([a - r, b], [-a + r, b]),
+      [[-a + r, b], [-a + k, b], [-a, b - k], [-a, b - r]],
+      side([-a, b - r], [-a, -b + r]),
+      [[-a, -b + r], [-a, -b + k], [-a + k, -b], [-a + r, -b]],
+    ],
+  };
+}
+
+export function pieceAt(p: Readonly<Piece>, t: number): Point {
+  const u = 1 - t;
+  const [a, b, c, d] = [u * u * u, 3 * u * u * t, 3 * u * t * t, t * t * t];
+  return [a * p[0][0] + b * p[1][0] + c * p[2][0] + d * p[3][0], a * p[0][1] + b * p[1][1] + c * p[2][1] + d * p[3][1]];
+}
+/** The two parts of a piece, before and after `t`. */
+export function splitPiece(p: Readonly<Piece>, t: number): [Piece, Piece] {
+  const [ab, bc, cd] = [mix(p[0], p[1], t), mix(p[1], p[2], t), mix(p[2], p[3], t)];
+  const [abc, bcd] = [mix(ab, bc, t), mix(bc, cd, t)];
+  const at = mix(abc, bcd, t);
+  return [
+    [[p[0][0], p[0][1]], ab, abc, at],
+    [at, bcd, cd, [p[3][0], p[3][1]]],
+  ];
+}
+
+/** Steps along one piece when it is measured or walked. */
+const STEPS = 16;
+function pieceLength(p: Readonly<Piece>): number {
+  let [length, from] = [0, p[0] as Readonly<Point>];
+  for (let i = 1; i <= STEPS; i++) {
+    const to = pieceAt(p, i / STEPS);
+    length += Math.hypot(to[0] - from[0], to[1] - from[1]);
+    from = to;
+  }
+  return length;
+}
+export function lineLength(line: Line): number {
+  return line.pieces.reduce((sum, p) => sum + pieceLength(p), 0);
+}
+
+export interface OnLine {
+  point: Point;
+  /** The way the line runs there, a unit vector. */
+  along: Point;
+}
+/** Points along a line about every `step` mm, from its start to its end, each with the distance from the start. */
+export function walkLine(line: Line, step: number): (OnLine & { at: number })[] {
+  const out: (OnLine & { at: number })[] = [];
+  let run = 0;
+  for (const p of line.pieces) {
+    const n = Math.max(2, Math.ceil(pieceLength(p) / step));
+    let from = p[0] as Readonly<Point>;
+    for (let i = out.length ? 1 : 0; i <= n; i++) {
+      const to = pieceAt(p, i / n);
+      run += Math.hypot(to[0] - from[0], to[1] - from[1]);
+      const [a, b] = [pieceAt(p, Math.max(0, i / n - 0.5 / n)), pieceAt(p, Math.min(1, i / n + 0.5 / n))];
+      const m = Math.hypot(b[0] - a[0], b[1] - a[1]) || 1;
+      out.push({ point: to, along: [(b[0] - a[0]) / m, (b[1] - a[1]) / m], at: run });
+      from = to;
+    }
+  }
+  return out;
+}
+
+/** The point at a share of the length of a line (0 its start, 1 its end; a closed line goes round), or null for an empty line. */
+export function pointOnLine(line: Line, share: number): OnLine | null {
+  const walked = walkLine(line, 0.25);
+  if (!walked.length) return null;
+  const total = walked[walked.length - 1].at;
+  const s = (line.closed ? share - Math.floor(share) : Math.max(0, Math.min(1, share))) * total;
+  let i = 1;
+  while (i < walked.length - 1 && walked[i].at < s) i++;
+  const [a, b] = [walked[i - 1] ?? walked[0], walked[i] ?? walked[0]];
+  const t = b.at > a.at ? (s - a.at) / (b.at - a.at) : 0;
+  return { point: mix(a.point, b.point, t), along: b.along };
+}
+
+/** The share of the length of a line that is nearest to a point, and how far the point is from it. */
+export function nearestOnLine(line: Line, point: Readonly<Point>): { share: number; distance: number; on: OnLine } | null {
+  const walked = walkLine(line, 0.25);
+  if (!walked.length) return null;
+  const total = walked[walked.length - 1].at || 1;
+  let best = walked[0];
+  let d = Infinity;
+  for (const w of walked) {
+    const m = Math.hypot(w.point[0] - point[0], w.point[1] - point[1]);
+    if (m < d) [best, d] = [w, m];
+  }
+  return { share: best.at / total, distance: d, on: best };
+}
+
+/** The line without `fromStart` mm at its start and `fromEnd` mm at its end. Empty when nothing is left. */
+export function trimLine(line: Line, fromStart: number, fromEnd: number): Line {
+  let pieces = line.pieces.map((p) => p.map((q) => [q[0], q[1]]) as Piece);
+  const cut = (list: Piece[], length: number, atStart: boolean): Piece[] => {
+    let left = length;
+    const rest = [...list];
+    while (rest.length && left > 0) {
+      const p = atStart ? rest[0] : rest[rest.length - 1];
+      const own = pieceLength(p);
+      if (own <= left + 1e-9) {
+        left -= own;
+        if (atStart) rest.shift();
+        else rest.pop();
+        continue;
+      }
+      // the share of the piece that has this length, by halving
+      let [lo, hi] = [0, 1];
+      for (let i = 0; i < 24; i++) {
+        const t = (lo + hi) / 2;
+        const part = atStart ? splitPiece(p, t)[0] : splitPiece(p, 1 - t)[1];
+        if (pieceLength(part) < left) lo = t;
+        else hi = t;
+      }
+      const t = (lo + hi) / 2;
+      if (atStart) rest[0] = splitPiece(p, t)[1];
+      else rest[rest.length - 1] = splitPiece(p, 1 - t)[0];
+      left = 0;
+    }
+    return rest;
+  };
+  if (fromStart > 0) pieces = cut(pieces, fromStart, true);
+  if (fromEnd > 0) pieces = cut(pieces, fromEnd, false);
+  return { pieces, closed: false, straight: line.straight };
+}
+
+/** A line as a path, each point through `to` (from the frame of a part to the page, for one). */
+export function linePath(line: Line, to: (p: Readonly<Point>) => Point = (p) => [p[0], p[1]]): PathCommand[] {
+  if (!line.pieces.length) return [];
+  const first = to(line.pieces[0][0]);
+  const out: PathCommand[] = [{ op: 'M', x: round3(first[0]), y: round3(first[1]) }];
+  line.pieces.forEach((p, i) => {
+    const end = to(p[3]);
+    // the last straight piece of a closed line is drawn by closing it
+    if (line.straight && line.closed && i === line.pieces.length - 1) return;
+    if (line.straight) out.push({ op: 'L', x: round3(end[0]), y: round3(end[1]) });
+    else {
+      const [a, b] = [to(p[1]), to(p[2])];
+      out.push({ op: 'C', x1: round3(a[0]), y1: round3(a[1]), x2: round3(b[0]), y2: round3(b[1]), x: round3(end[0]), y: round3(end[1]) });
+    }
+  });
+  if (line.closed) out.push({ op: 'Z' });
+  return out;
+}
+
+/** The corners of a line as a closed loop of points, for telling whether a point is inside it. */
+export function lineLoop(line: Line, to: (p: Readonly<Point>) => Point = (p) => [p[0], p[1]]): Point[] {
+  return walkLine(line, 0.3).map((w) => to(w.point));
+}
+export function insideLoop(loop: readonly Readonly<Point>[], x: number, y: number): boolean {
+  let inside = false;
+  for (let i = 0, j = loop.length - 1; i < loop.length; j = i++) {
+    const [a, b] = [loop[i], loop[j]];
+    if (a[1] > y !== b[1] > y && x < ((b[0] - a[0]) * (y - a[1])) / (b[1] - a[1]) + a[0]) inside = !inside;
+  }
+  return inside;
+}
+
+/** The middle line of a membrane in its own frame. */
+export function membraneLine(params: MembranePart['params']): Line {
+  if (params.form === 'sheet') return lineThrough(params.points ?? [], true);
+  return ovalLine(params.widthMm ?? 20, params.heightMm ?? 20);
+}
+
+/**
+ * The line of a part that other parts can sit on, in its own frame: the middle of a membrane, the outline of
+ * a shape, the shaft of an arrow. Null for a part without one.
+ */
+export function partLine(part: IllustrationPart): Line | null {
+  switch (part.type) {
+    case 'membrane':
+      return membraneLine(part.params);
+    case 'arrow':
+      return lineThrough(part.params.points, part.params.curved === true);
+    case 'shape': {
+      const p = part.params;
+      if (p.shape === 'rect') return boxLine(p.widthMm, p.heightMm, p.cornerMm);
+      if (p.shape === 'ellipse') return ovalLine(p.widthMm, p.heightMm);
+      return lineThrough(p.points, p.shape === 'curve', p.closed === true);
+    }
+    case 'ion':
+      return ovalLine(2 * part.params.radiusMm, 2 * part.params.radiusMm);
+    default:
+      return null;
+  }
+}
+
+/** The usual size of a label, points. */
+export const LABEL_SIZE_PT = 8;
+/** Width and height of the text of a label, mm. */
+export function labelSize(params: { text: string; sizePt?: number; bold?: boolean }): { widthMm: number; heightMm: number } {
+  const size = params.sizePt ?? LABEL_SIZE_PT;
+  return { widthMm: Math.max(0.5, estimateTextWidthMm(params.text, size, params.bold === true)), heightMm: size * PT_TO_MM * 1.2 };
+}
+
+/** A box in the frame of a part: its left, top, right and bottom, mm from the place of the part. */
+export interface PartBox {
+  x0: number;
+  y0: number;
+  x1: number;
+  y1: number;
+}
+const boxOf = (points: readonly Readonly<Point>[]): PartBox => {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const [x, y] of points) {
+    b.x0 = Math.min(b.x0, x);
+    b.y0 = Math.min(b.y0, y);
+    b.x1 = Math.max(b.x1, x);
+    b.y1 = Math.max(b.y1, y);
+  }
+  return Number.isFinite(b.x0) ? b : { x0: 0, y0: 0, x1: 0, y1: 0 };
+};
+const around = (w: number, h: number): PartBox => ({ x0: -w / 2, y0: -h / 2, x1: w / 2, y1: h / 2 });
+
+/** The box of a part in its own frame, before it is turned. What is selected, and what a box anchor measures. */
+export function partBox(part: IllustrationPart): PartBox {
+  switch (part.type) {
+    case 'molecule':
+      return around(part.drawing.widthMm, part.drawing.heightMm);
+    case 'label': {
+      const { widthMm: w, heightMm: h } = labelSize(part.params);
+      const x0 = part.params.align === 'left' ? 0 : part.params.align === 'right' ? -w : -w / 2;
+      return { x0, y0: -h / 2, x1: x0 + w, y1: h / 2 };
+    }
+    case 'ion':
+      return around(2 * part.params.radiusMm, 2 * part.params.radiusMm);
+    case 'marker':
+      return around(part.params.sizeMm, part.params.sizeMm);
+    case 'membrane': {
+      const line = membraneLine(part.params);
+      const t = part.params.thicknessMm / 2;
+      const b = boxOf(walkLine(line, 0.5).map((w) => w.point));
+      return { x0: b.x0 - t, y0: b.y0 - t, x1: b.x1 + t, y1: b.y1 + t };
+    }
+    case 'arrow':
+      return boxOf(walkLine(lineThrough(part.params.points, part.params.curved === true), 0.5).map((w) => w.point));
+    case 'shape': {
+      const p = part.params;
+      if (p.shape === 'rect' || p.shape === 'ellipse') return around(p.widthMm, p.heightMm);
+      return boxOf(walkLine(lineThrough(p.points, p.shape === 'curve', p.closed === true), 0.5).map((w) => w.point));
+    }
+  }
+}
+
+/** The four corners of the box of a part on the page: top left, top right, bottom right, bottom left. */
+export function partCorners(part: IllustrationPart, place: PartPlace = part.place): [Point, Point, Point, Point] {
+  const b = partBox(part);
+  return [partToPage(place, [b.x0, b.y0]), partToPage(place, [b.x1, b.y0]), partToPage(place, [b.x1, b.y1]), partToPage(place, [b.x0, b.y1])];
+}
+/** The upright box on the page that holds a part. */
+export function partPageBox(part: IllustrationPart, place: PartPlace = part.place): PartBox {
+  return boxOf(partCorners(part, place));
+}
+
+/** The points of a part that can be moved one by one (a line, a curve, an arrow, a sheet of membrane), or null. */
+export function partPoints(part: IllustrationPart): PartPoint[] | null {
+  if (part.type === 'arrow') return part.params.points;
+  if (part.type === 'membrane') return part.params.form === 'sheet' ? (part.params.points ?? []) : null;
+  if (part.type === 'shape' && (part.params.shape === 'line' || part.params.shape === 'curve')) return part.params.points;
+  return null;
+}
+/** The same part with other points. The place moves to the middle of the points, so that the part turns about its middle. */
+export function withPartPoints<T extends DrawnPart>(part: T, points: readonly Readonly<PartPoint>[]): T {
+  if (partPoints(part) === null) return part;
+  const b = boxOf(points as Point[]);
+  const [mx, my] = [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const middle = partToPage(part.place, [mx, my]);
+  const moved = points.map(([x, y]): PartPoint => [round3(x - mx), round3(y - my)]);
+  return { ...part, place: { ...part.place, xMm: round3(middle[0]), yMm: round3(middle[1]) }, params: { ...part.params, points: moved } } as T;
+}

@@ -22,6 +22,7 @@ import {
   keepPictureOnly,
   moleculeInputsHash,
   readMoleculeFile,
+  type MoleculePart,
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { FigureComposer } from '../src/components/FigureComposer';
@@ -628,7 +629,7 @@ describe('properties of an illustration panel', () => {
     expect(only).not.toContain('Keep the picture only…');
     expect(only).not.toContain('holds the atomic coordinates');
     const old = structuredClone(ws);
-    old.illustrations![0].parts[0].drawing.version = 0;
+    (old.illustrations![0].parts[0] as MoleculePart).drawing.version = 0;
     expect(card(old)).toContain('This picture was drawn by an earlier version of the drawing method. It stays as it is until you update it.');
     expect(card(old)).toContain('Update drawing');
     expect(card({ ...ws, illustrations: [] })).toContain('The drawing of this panel is not in the project.');
@@ -710,15 +711,15 @@ describe('the figure page', () => {
     await page.until(() => !page.find('molecule-done')!.hasAttribute('disabled'));
     await drawn();
     page.fire('molecule-done', 'onClick');
-    await page.until(() => s().workspace.illustrations?.[0].parts[0].params.groups[0].foldLayer === 'cylinders', 'the change');
+    await page.until(() => (s().workspace.illustrations?.[0].parts[0] as MoleculePart | undefined)?.params.groups[0].foldLayer === 'cylinders', 'the change');
     const changed = s().workspace;
     expect(changed.provenance[changed.provenance.length - 1].summary).toBe('Changed molecule made-up');
-    expect(changed.illustrations![0].parts[0].drawing.assetId).not.toBe(made.parts[0].drawing.assetId);
+    expect((changed.illustrations![0].parts[0] as MoleculePart).drawing.assetId).not.toBe((made.parts[0] as MoleculePart).drawing.assetId);
     expect(kinds(changed)).toEqual(['drawing', 'file', 'structure']);
 
     // undo takes the change back, then the molecule with all it stored; redo brings it back
     s().undo();
-    await page.until(() => s().workspace.illustrations?.[0].parts[0].params.groups[0].foldLayer === 'auto', 'the undo');
+    await page.until(() => (s().workspace.illustrations?.[0].parts[0] as MoleculePart | undefined)?.params.groups[0].foldLayer === 'auto', 'the undo');
     expect(s().workspace.assets).toEqual(added.assets);
     s().undo();
     await page.until(() => s().workspace.layouts[0].panels.length === 0, 'the second undo');
@@ -801,7 +802,7 @@ describe('a molecule panel in the project', () => {
     expect(kinds(after)).toEqual(['drawing', 'file', 'structure']);
     // the copy is changed alone
     const copy = { illustrationId: shown(after)[1], partId: 'part-1' };
-    await user(() => s().commitWorkspace((prev) => withMoleculeEdit(prev, copy, { params: { ...prev.illustrations![1].parts[0].params, ions: false }, name: 'Copy', pictureOnly: false }).workspace, { action: 'edit_layout', summary: 'Changed molecule Copy' }));
+    await user(() => s().commitWorkspace((prev) => withMoleculeEdit(prev, copy, { params: { ...(prev.illustrations![1].parts[0] as MoleculePart).params, ions: false }, name: 'Copy', pictureOnly: false }).workspace, { action: 'edit_layout', summary: 'Changed molecule Copy' }));
     expect(s().workspace.illustrations![0]).toEqual(ws.illustrations![0]);
     expect(kinds(s().workspace)).toEqual(['drawing', 'drawing', 'file', 'structure']);
     // deleting the copy takes its drawing and its own picture, and leaves the first whole
@@ -835,7 +836,7 @@ describe('a molecule panel in the project', () => {
     // "Add panel": the drawing, its files and its panel together
     await user(() => s().commitWorkspace(() => ({ ...s().workspace, illustrations: made.illustrations, assets: made.assets, layouts: made.layouts }), { action: 'edit_layout', summary: 'Added molecule made-up' }));
     expect(scene(s().workspace)).toBe(scene(made));
-    const turned = { ...made.illustrations![0].parts[0].params, ions: false };
+    const turned = { ...(made.illustrations![0].parts[0] as MoleculePart).params, ions: false };
     await user(() => s().commitWorkspace((prev) => withMoleculeEdit(prev, AT, { params: turned, name: 'made-up', pictureOnly: false }).workspace, { action: 'edit_layout', summary: 'Changed molecule made-up' }));
     const changed = s().workspace;
     expect(scene(changed)).not.toBe(scene(made));

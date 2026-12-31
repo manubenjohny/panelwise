@@ -622,7 +622,7 @@ export interface MoleculeAt {
 function fitToPicture(ws: SigCurveWorkspace, at: MoleculeAt, before: { widthMm: number; heightMm: number }): SigCurveWorkspace {
   const d = findIllustration(ws, at.illustrationId);
   const part = d?.parts.find((p) => p.id === at.partId);
-  if (!d || !part || d.parts.length !== 1) return ws;
+  if (!d || part?.type !== 'molecule' || d.parts.length !== 1) return ws;
   const { widthMm, heightMm } = part.drawing;
   let next = changeIllustration(ws, d.id, { widthMm, heightMm });
   if (part.place.xMm !== widthMm / 2 || part.place.yMm !== heightMm / 2) next = changePart(next, d.id, part.id, { place: { ...part.place, xMm: widthMm / 2, yMm: heightMm / 2 } });
@@ -665,7 +665,7 @@ export interface MoleculeEdit {
  */
 export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: MoleculeEdit): { workspace: SigCurveWorkspace; changed: boolean; redrawn: boolean } {
   const before = findIllustration(ws, at.illustrationId)?.parts.find((p) => p.id === at.partId);
-  if (!before) throw new Error('This molecule is not in the project any more');
+  if (before?.type !== 'molecule') throw new Error('This molecule is not in the project any more');
   let next = edit.link ? linkOriginalFile(ws, at.illustrationId, at.partId, moleculeFileInput(edit.link.name, edit.link.bytes), edit.read) : ws;
   // a setting that was taken away (the cut, the assembly) has to be named, or the old one would stay
   const { structureAssetId: _same, ...settings } = edit.params;
@@ -687,7 +687,7 @@ export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: Mo
 /** Draws a molecule again with the current method (its picture was made by an older one, or is missing). */
 export function withUpdatedDrawing(ws: SigCurveWorkspace, at: MoleculeAt): SigCurveWorkspace {
   const before = findIllustration(ws, at.illustrationId)?.parts.find((p) => p.id === at.partId);
-  if (!before) return ws;
+  if (before?.type !== 'molecule') return ws;
   return fitToPicture(updateMolecule(ws, at.illustrationId, at.partId), at, before.drawing);
 }
 

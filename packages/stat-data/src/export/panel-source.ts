@@ -11,6 +11,7 @@
  */
 
 import {
+  describeDrawnParts,
   describeIllustration,
   describePictureLevels,
   isSplicedPicture,
@@ -210,7 +211,9 @@ function panelSource(
     const found = { ...base, kind: 'illustration' as const, content: 'Illustration' };
     if (!illustration) return { ...found, problems: ['The illustration of this panel is not in the project.'] };
     const origins = describeIllustration(ws, illustration, c.stateId);
-    return { ...found, origins, ...(origins.length ? {} : { notes: ['Nothing is drawn in it yet.'] }) };
+    const drawn = describeDrawnParts(illustration, c.stateId);
+    const notes = drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'];
+    return { ...found, origins, ...(notes.length ? { notes } : {}) };
   }
   if (c?.kind === 'diagram') {
     const asset = ws.assets?.find((a) => a.id === c.assetId);
