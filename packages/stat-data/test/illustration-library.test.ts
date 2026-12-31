@@ -2,6 +2,10 @@
 import { describe, expect, it } from 'vitest';
 import { strFromU8, strToU8, unzipSync, zipSync } from 'fflate';
 import {
+  addArtwork,
+  artworkToShapes,
+  changeArtworkTerms,
+  parseSvgDiagram,
   addDrawnPart,
   addIllustration,
   addMolecule,
@@ -22,6 +26,10 @@ import {
   LIBRARY_ITEM_MIME,
   buildFigureSourceData,
   checkFigure,
+  decodePng,
+  exportSceneToEps,
+  exportSceneToPdf,
+  exportSceneToPng,
   describePanelSource,
   draftFigureLegend,
   exportSceneToSvg,
@@ -140,6 +148,48 @@ describe('the file of a library item', () => {
     expect(check.text).toMatch(/does not allow commercial use/);
     expect(JSON.stringify(buildFigureSourceData(ws, 'L').workbook)).toContain('Check the license');
     expect(draftFigureLegend(ws, 'L').panels[0]!.text).toContain('Made-up Lab (CC BY-NC-ND 4.0).');
+  });
+
+  it('goes with art from a file: drawn in every kind of export, credited, and checked for its license', () => {
+    const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="40mm" height="20mm" viewBox="0 0 200 100">
+      <rect x="10" y="10" width="120" height="80" rx="12" fill="#7fb3d5"/>
+      <path fill-rule="evenodd" fill="#1b4f72" d="M140 20 H190 V80 H140 Z M155 35 H175 V65 H155 Z"/>
+      <text x="100" y="95" font-size="12" text-anchor="middle">Kinase</text>
+    </svg>`;
+    const art = addArtwork(otherProject(), 'other', { fileName: 'kinase.svg', drawing: parseSvgDiagram(svg).drawing }, { author: 'A. Maker' });
+    // nothing stated about its license: a note, and the Source part says so
+    const bare = checkFigure(art.workspace, 'L').find((i) => i.code === 'art_license_unknown')!;
+    expect(bare).toMatchObject({ severity: 'note', message: 'Panel a: no license is stated for “kinase”' });
+    expect(panelSourceLines(describePanelSource(art.workspace, 'L', 'p')!).map((l) => `${l.label}: ${l.text}`)).toContain('Art: kinase, art from the file kinase.svg. Made by: A. Maker. License: not stated.');
+    const stated = changeArtworkTerms(art.workspace, 'other', 'part-1', { license: 'CC BY-ND 4.0', source: 'A made-up art collection' });
+    expect(checkFigure(stated, 'L').some((i) => i.code === 'art_license_unknown')).toBe(false);
+    expect(checkFigure(stated, 'L').find((i) => i.code === 'art_license_limits')!.detail).toMatch(/does not allow changed versions/);
+    expect(draftFigureLegend(stated, 'L').panels[0]!.text).toBe('Illustration. kinase by A. Maker (CC BY-ND 4.0).');
+    expect(JSON.stringify(buildFigureSourceData(stated, 'L').workbook)).toContain('Art from a file');
+    // without its picture: an error, and an empty box in the figure
+    const lost = checkFigure({ ...stated, assets: [] }, 'L').find((i) => i.code === 'art_picture_missing')!;
+    expect(lost).toMatchObject({ severity: 'error', message: 'Panel a: the picture of “kinase” is missing' });
+    // as art and taken apart into shapes, the figure is written in every format
+    const apart = artworkToShapes(stated, 'other', 'part-1');
+    for (const ws of [stated, apart.workspace]) {
+      const scene = buildLayoutScene(ws.layouts[0]!, ws);
+      const out = exportSceneToSvg(scene);
+      expect(out).toContain('#7fb3d5');
+      expect(out).toContain('evenodd');
+      expect(out).toContain('Kinase');
+      expect(exportSceneToPdf(scene).length).toBeGreaterThan(500);
+      expect(exportSceneToEps(scene).length).toBeGreaterThan(500);
+      // the body of the art is painted in the picture formats too
+      const png = decodePng(exportSceneToPng(scene, { dpi: 150 }));
+      let blue = 0;
+      for (let i = 0; i + 2 < png.rgba.length; i += 4) if (Math.abs(png.rgba[i]! - 0x7f) < 12 && Math.abs(png.rgba[i + 1]! - 0xb3) < 12 && Math.abs(png.rgba[i + 2]! - 0xd5) < 12) blue += 1;
+      // 24 by 16 mm at 150 dpi is about 13 000 pixels
+      expect(blue).toBeGreaterThan(9000);
+      expect(blue).toBeLessThan(15000);
+    }
+    // the legend credits the pieces as it credited the art
+    expect(draftFigureLegend(apart.workspace, 'L').panels[0]!.text).toBe('Illustration. kinase by A. Maker (CC BY-ND 4.0).');
+    expect(readProjectBytes(packWorkspace(apart.workspace)).workspace.illustrations).toEqual(apart.workspace.illustrations);
   });
 
   it('is refused in plain words when the file is something else, is damaged, or is not whole', () => {

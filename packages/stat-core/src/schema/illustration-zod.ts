@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, ShapePart, TopologyPart } from './illustration-types.js';
 
 const Id = z.string().min(1);
 const Num = z.number().finite();
@@ -170,7 +170,7 @@ const base = {
     .object({ opacity: Num.min(0).max(1).optional(), fill: Color.optional(), stroke: Color.optional(), strokeWidthPt: Positive.optional(), dashed: z.boolean().optional() })
     .optional(),
   attach: Attach,
-  libraryRef: z.object({ id: z.string().min(1), name: z.string(), source: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }).optional(),
+  libraryRef: z.object({ id: z.string().min(1), name: z.string(), source: z.string().optional(), license: z.string().optional(), credit: z.string().optional(), fileName: z.string().optional(), author: z.string().optional() }).optional(),
 };
 
 const MoleculePartSchema = z.object({
@@ -194,6 +194,21 @@ const ShapePartSchema = z.object({
     z.object({ shape: z.literal('ellipse'), widthMm: Positive, heightMm: Positive }),
     z.object({ shape: z.literal('line'), points: Points, closed: z.boolean().optional() }),
     z.object({ shape: z.literal('curve'), points: Points, closed: z.boolean().optional() }),
+    z.object({
+      shape: z.literal('path'),
+      commands: z
+        .array(
+          z.discriminatedUnion('op', [
+            z.object({ op: z.literal('M'), x: Num, y: Num }),
+            z.object({ op: z.literal('L'), x: Num, y: Num }),
+            z.object({ op: z.literal('C'), x1: Num, y1: Num, x2: Num, y2: Num, x: Num, y: Num }),
+            z.object({ op: z.literal('Q'), x1: Num, y1: Num, x: Num, y: Num }),
+            z.object({ op: z.literal('Z') }),
+          ]),
+        )
+        .min(2),
+      evenOdd: z.boolean().optional(),
+    }),
   ]),
 }) satisfies z.ZodType<ShapePart>;
 
@@ -302,6 +317,13 @@ const TopologyPartSchema = z.object({
   }),
 }) satisfies z.ZodType<TopologyPart>;
 
+const ArtworkPartSchema = z.object({
+  type: z.literal('artwork'),
+  ...base,
+  art: z.object({ assetId: Id, fileName: z.string(), fileHash: z.string(), ratio: Positive, notes: z.array(z.string()).optional() }),
+  params: z.object({ widthMm: Positive, source: z.string().optional(), author: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }),
+}) satisfies z.ZodType<ArtworkPart>;
+
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   id: Id,
@@ -309,7 +331,7 @@ export const IllustrationSchema: z.ZodType<Illustration> = z.object({
   widthMm: Positive,
   heightMm: Positive,
   nextPart: z.number().int().positive(),
-  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema])),
+  parts: z.array(z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, TopologyPartSchema, ArtworkPartSchema])),
   look: z.enum(['flat', 'line', 'soft']).optional(),
   stateName: z.string().optional(),
   states: z

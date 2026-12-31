@@ -20,7 +20,7 @@ import { membraneLevel } from '../structure/membrane.js';
 import { inRange } from '../structure/ranges.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
-import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
+import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, pathCovers, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
 import { shownMolecule } from './molecule.js';
 import { conformationModels, moleculeStructure } from './structure-of.js';
 
@@ -438,6 +438,16 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
     }
     if (part.type === 'label' || part.type === 'marker' || part.type === 'ion') {
       if (inBox(part.type === 'label' ? 0.4 : reachMm * 0.6)) return part.id;
+      continue;
+    }
+    if (part.type === 'artwork') {
+      if (inBox(0.3)) return part.id;
+      continue;
+    }
+    if (part.type === 'shape' && part.params.shape === 'path') {
+      // by its paint: what lies under a hole or beside it can still be reached
+      const weight = part.style?.stroke === 'none' ? 0 : ((part.style?.strokeWidthPt ?? 0.5) * 25.4) / 72;
+      if (inBox(reachMm) && pathCovers(part.params.commands, local, reachMm * 0.6 + weight / 2, (part.style?.fill ?? '') !== 'none')) return part.id;
       continue;
     }
     if (part.type === 'topology') {

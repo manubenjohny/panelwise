@@ -81,6 +81,8 @@ export type FigureIssueCode =
   | 'molecule_private_structure'
   | 'molecule_older_method'
   | 'art_license_limits'
+  | 'art_license_unknown'
+  | 'art_picture_missing'
   | 'outside_panel'
   | 'data_caution';
 
@@ -379,6 +381,26 @@ function checkSources(
     }
     for (const o of src.origins ?? []) out.push(...checkMolecule(o, panelId, who));
     (src.art ?? []).forEach((a, i) => {
+      if (a.pictureMissing) {
+        out.push({
+          id: `art_picture_missing:${panelId}:${i}`,
+          code: 'art_picture_missing',
+          severity: 'error',
+          panelId,
+          message: `${who}: the picture of ${quote(a.name)} is missing`,
+          detail: `An empty box is shown in its place. Delete it and add the file ${a.fileName ?? ''} again.`.replace('  ', ' '),
+        });
+      }
+      if (a.from === 'artwork' && !a.license) {
+        out.push({
+          id: `art_license_unknown:${panelId}:${i}`,
+          code: 'art_license_unknown',
+          severity: 'note',
+          panelId,
+          message: `${who}: no license is stated for ${quote(a.name)}`,
+          detail: `It came from the file ${a.fileName ?? ''}. Art from a collection or a paper has terms of use: state its source and license in the side panel of the drawing page, or choose Own work.`.replace('  ', ' '),
+        });
+      }
       if (!a.warning) return;
       out.push({
         id: `art_license_limits:${panelId}:${i}`,

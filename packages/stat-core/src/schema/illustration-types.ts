@@ -195,6 +195,9 @@ export interface LibraryRef {
   source?: string;
   license?: string;
   credit?: string;
+  /** Art from a file that was converted to shapes: the file, and who made the art. */
+  fileName?: string;
+  author?: string;
 }
 
 interface PartBase {
@@ -387,8 +390,16 @@ export interface ShapePart extends PartBase {
     | { shape: 'rect'; widthMm: number; heightMm: number; /** Rounded corners. Absent: square. */ cornerMm?: number }
     | { shape: 'ellipse'; widthMm: number; heightMm: number }
     | /** Straight pieces through its points, two or more. */ { shape: 'line'; points: PartPoint[]; closed?: boolean }
-    | /** A smooth line through its points, two or more. */ { shape: 'curve'; points: PartPoint[]; closed?: boolean };
+    | /** A smooth line through its points, two or more. */ { shape: 'curve'; points: PartPoint[]; closed?: boolean }
+    | /** A free outline, as art converted to shapes gives it: its commands in mm from the middle of its box. */ { shape: 'path'; commands: PartPathCommand[]; evenOdd?: boolean };
 }
+/** One step of a free outline: move, line, curve (one or two control points) or close. */
+export type PartPathCommand =
+  | { op: 'M'; x: number; y: number }
+  | { op: 'L'; x: number; y: number }
+  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
+  | { op: 'Q'; x1: number; y1: number; x: number; y: number }
+  | { op: 'Z' };
 
 /** Text on top of the drawing, in the figure's font. It stays the size it is given when the drawing is resized. */
 export interface LabelPart extends PartBase {
@@ -570,7 +581,35 @@ export interface TopologyPart extends PartBase {
 }
 
 /** The parts that are drawn from their inputs each time. */
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart;
+/**
+ * Art brought in from a file (an SVG), drawn as it is at the width the user sets. It is moved, turned, mirrored
+ * and resized as one thing; its lines and text grow and shrink with it.
+ */
+export interface ArtworkPart extends PartBase {
+  type: 'artwork';
+  art: {
+    /** The asset with the art (a `VectorDrawing`, as Panelwise read it from the file). */
+    assetId: string;
+    fileName: string;
+    /** SHA-256 of the file. */
+    fileHash: string;
+    /** Its height for a width of 1. */
+    ratio: number;
+    /** Plain sentences from the reader: what was left out or drawn as a picture. */
+    notes?: string[];
+  };
+  params: {
+    /** Its width on the page, mm. Its height follows. */
+    widthMm: number;
+    /** Where it is from, who made it, its license and the line to credit it with, as the user states them. */
+    source?: string;
+    author?: string;
+    license?: string;
+    credit?: string;
+  };
+}
+
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | TopologyPart | ArtworkPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

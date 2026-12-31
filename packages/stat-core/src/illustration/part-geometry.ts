@@ -7,7 +7,7 @@
  */
 
 import { layoutTopology } from './topology.js';
-import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPlace, PartPoint } from '../schema/illustration-types.js';
+import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { PT_TO_MM, type PathCommand } from '../scene/types.js';
 import { QUARTER, round3 } from '../structure/draw-paths.js';
@@ -316,6 +316,61 @@ export function membraneLine(params: MembranePart['params']): Line {
   return ovalLine(params.widthMm ?? 20, params.heightMm ?? 20);
 }
 
+/** The outline of a free shape as straight runs: one list of points for each stretch between two moves. */
+export function pathRuns(commands: readonly PartPathCommand[], steps = 10): { points: Point[]; closed: boolean }[] {
+  const runs: { points: Point[]; closed: boolean }[] = [];
+  let run: { points: Point[]; closed: boolean } | null = null;
+  let at: Point = [0, 0];
+  const bez = (p: readonly Point[], t: number): Point => {
+    let q = p.map((x) => [x[0], x[1]] as Point);
+    while (q.length > 1) q = q.slice(1).map((x, i) => [q[i]![0] + (x[0] - q[i]![0]) * t, q[i]![1] + (x[1] - q[i]![1]) * t] as Point);
+    return q[0]!;
+  };
+  for (const c of commands) {
+    if (c.op === 'Z') {
+      if (run) {
+        run.closed = true;
+        at = run.points[0]!;
+      }
+      continue;
+    }
+    if (c.op === 'M' || !run) {
+      run = { points: [c.op === 'M' ? [c.x, c.y] : at], closed: false };
+      runs.push(run);
+      if (c.op === 'M') {
+        at = [c.x, c.y];
+        continue;
+      }
+    }
+    if (c.op === 'L') run.points.push([c.x, c.y]);
+    else {
+      const control: Point[] = c.op === 'C' ? [at, [c.x1, c.y1], [c.x2, c.y2], [c.x, c.y]] : [at, [c.x1, c.y1], [c.x, c.y]];
+      for (let i = 1; i <= steps; i += 1) run.points.push(bez(control, i / steps));
+    }
+    at = [c.x, c.y];
+  }
+  return runs.filter((r) => r.points.length > 1);
+}
+/** Whether a point is inside a free shape (counted by crossings), or within `reach` of its outline. */
+export function pathCovers(commands: readonly PartPathCommand[], point: Readonly<Point>, reach: number, filled: boolean): boolean {
+  const [x, y] = point;
+  let inside = false;
+  for (const { points, closed } of pathRuns(commands)) {
+    const n = points.length;
+    // a filled shape is closed by its paint, also where its outline is left open
+    const last = closed || filled ? n : n - 1;
+    for (let i = 0; i < last; i += 1) {
+      const [a, b] = [points[i]!, points[(i + 1) % n]!];
+      if (filled && a[1] > y !== b[1] > y && x < a[0] + ((y - a[1]) / (b[1] - a[1])) * (b[0] - a[0])) inside = !inside;
+      if (i >= (closed ? n : n - 1)) continue;
+      const [dx, dy] = [b[0] - a[0], b[1] - a[1]];
+      const t = Math.max(0, Math.min(1, ((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy || 1)));
+      if (Math.hypot(x - a[0] - t * dx, y - a[1] - t * dy) <= reach) return true;
+    }
+  }
+  return inside;
+}
+
 /**
  * The line of a part that other parts can sit on, in its own frame: the middle of a membrane, the outline of
  * a shape, the shaft of an arrow. Null for a part without one.
@@ -330,6 +385,8 @@ export function partLine(part: IllustrationPart): Line | null {
       const p = part.params;
       if (p.shape === 'rect') return boxLine(p.widthMm, p.heightMm, p.cornerMm);
       if (p.shape === 'ellipse') return ovalLine(p.widthMm, p.heightMm);
+      // a free outline may have several stretches and holes: nothing sits on it
+      if (p.shape === 'path') return null;
       return lineThrough(p.points, p.shape === 'curve', p.closed === true);
     }
     case 'ion':
@@ -382,6 +439,8 @@ export function partBox(part: IllustrationPart): PartBox {
       return around(part.params.sizeMm, part.params.sizeMm);
     case 'topology':
       return layoutTopology(part.params).box;
+    case 'artwork':
+      return around(part.params.widthMm, part.params.widthMm * part.art.ratio);
     case 'membrane': {
       const line = membraneLine(part.params);
       const t = part.params.thicknessMm / 2;
@@ -393,6 +452,7 @@ export function partBox(part: IllustrationPart): PartBox {
     case 'shape': {
       const p = part.params;
       if (p.shape === 'rect' || p.shape === 'ellipse') return around(p.widthMm, p.heightMm);
+      if (p.shape === 'path') return boxOf(pathRuns(p.commands).flatMap((r) => r.points));
       return boxOf(walkLine(lineThrough(p.points, p.shape === 'curve', p.closed === true), 0.5).map((w) => w.point));
     }
   }

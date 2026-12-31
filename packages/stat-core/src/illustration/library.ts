@@ -172,8 +172,8 @@ export function missingItemAssets(item: Pick<LibraryItem, 'parts'>, assets: read
   const have = new Set(assets.filter((a) => a.data).map((a) => a.id));
   const named = new Set<string>();
   for (const p of item.parts) {
-    if (p.type !== 'molecule') continue;
-    named.add(p.drawing.assetId);
+    if (p.type === 'molecule') named.add(p.drawing.assetId);
+    else if (p.type === 'artwork') named.add(p.art.assetId);
   }
   return [...named].filter((id) => !have.has(id));
 }
@@ -242,6 +242,7 @@ const KIND_WORDS: Record<IllustrationPart['type'], [string, string]> = {
   membrane: ['membrane', 'membranes'],
   marker: ['marker', 'markers'],
   topology: ['topology diagram', 'topology diagrams'],
+  artwork: ['artwork', 'artworks'],
 };
 
 export function libraryEntry(item: LibraryItem): LibraryEntry {

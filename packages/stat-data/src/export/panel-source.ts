@@ -91,7 +91,7 @@ export interface PanelSource {
   analyses: PanelSourceAnalysis[];
   /** Illustrations: what each part shown came from, from back to front. */
   origins?: PartOrigin[];
-  /** Illustrations: the art placed from a library, with its terms of use. */
+  /** Illustrations: art from files and art placed from a library, with its terms of use. */
   art?: ArtOrigin[];
   /** What was done to a picture or drawing after it was brought in. */
   changes: string[];
@@ -221,7 +221,7 @@ function panelSource(
     const drawn = describeDrawnParts(illustration, c.stateId);
     const state = stateLabel(illustration, c.stateId);
     const differs = stateDifferences(illustration, c.stateId);
-    const art = artOrigins(illustration, c.stateId);
+    const art = artOrigins(illustration, c.stateId, ws);
     const notes = [...(state ? [`State shown: ${state}${differs ? ` (${differs})` : ''}`] : []), ...(drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'])];
     return { ...found, origins, ...(art.length ? { art } : {}), ...(notes.length ? { notes } : {}) };
   }

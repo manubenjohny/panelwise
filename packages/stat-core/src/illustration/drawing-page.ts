@@ -11,7 +11,7 @@
  */
 
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
-import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
+import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { round3 } from '../structure/draw-paths.js';
 import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, type PartAnchor } from './attach.js';
@@ -96,7 +96,7 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
 export function addDrawnPart(ws: SigCurveWorkspace, illustrationId: string, part: NewDrawnPart): { workspace: SigCurveWorkspace; partId: string } {
   const d = illustrationOf(ws, illustrationId);
   const partId = `part-${d.nextPart}`;
-  const kind = part.type === 'shape' ? TOOL_NAMES[part.params.shape] : part.type === 'membrane' ? TOOL_NAMES[part.params.form === 'sheet' ? 'membrane' : part.params.form] : TOOL_NAMES[part.type];
+  const kind = part.type === 'shape' ? (part.params.shape === 'path' ? 'Shape' : TOOL_NAMES[part.params.shape]) : part.type === 'membrane' ? TOOL_NAMES[part.params.form === 'sheet' ? 'membrane' : part.params.form] : part.type === 'artwork' ? 'Artwork' : TOOL_NAMES[part.type];
   const made = { ...part, id: partId, name: part.name?.trim() || kind } as DrawnPart;
   return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId };
 }
@@ -196,6 +196,19 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
       const p = part.params;
       if (p.shape === 'rect') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)), ...(p.cornerMm ? { cornerMm: round3(p.cornerMm * Math.min(Math.abs(sx), Math.abs(sy))) } : {}) };
       if (p.shape === 'ellipse') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)) };
+      if (p.shape === 'path') {
+        const at = (x: number, y: number): [number, number] => [round3(x * sx), round3(y * sy)];
+        return {
+          ...p,
+          commands: p.commands.map((c): PartPathCommand => {
+            if (c.op === 'Z') return c;
+            const [x, y] = at(c.x, c.y);
+            if (c.op === 'C') return { op: 'C', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x2: at(c.x2, c.y2)[0], y2: at(c.x2, c.y2)[1], x, y };
+            if (c.op === 'Q') return { op: 'Q', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x, y };
+            return { op: c.op, x, y };
+          }),
+        };
+      }
       return { ...p, points: scaledPoints(p.points, sx, sy) };
     }
     case 'arrow':
@@ -210,6 +223,12 @@ function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number
     }
     case 'marker':
       return { ...part.params, sizeMm: round3(part.params.sizeMm * both) };
+    case 'artwork': {
+      // it keeps its shape: a side handle sets the size by that side, a corner by both
+      const p = part.params;
+      const k = Math.abs(Math.abs(sy) - 1) < 1e-9 ? Math.abs(sx) : Math.abs(Math.abs(sx) - 1) < 1e-9 ? Math.abs(sy) : both;
+      return { ...p, widthMm: round3(p.widthMm * k) };
+    }
     case 'topology': {
       // helices and gaps get wider, helices, loops and the membrane higher; names keep their size
       const p = part.params;

@@ -1453,9 +1453,11 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
       rows.push(['License', o.license], ['Credit', o.credit], []);
     }
     for (const a of artOrigins(illustration, content.stateId)) {
-      rows.push(['Art from the library', a.name]);
+      rows.push([a.from === 'artwork' ? 'Art from a file' : 'Art from the library', a.name]);
+      if (a.fileName) rows.push(['File', a.fileName]);
       if (a.source) rows.push(['Source', a.source]);
-      if (a.license) rows.push(['License', a.license]);
+      if (a.author) rows.push(['Made by', a.author]);
+      if (a.license || a.from === 'artwork') rows.push(['License', a.license ?? 'Not stated']);
       if (a.credit) rows.push(['Credit', a.credit]);
       if (a.warning) rows.push(['Check the license', a.warning]);
       rows.push([]);

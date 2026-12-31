@@ -7,7 +7,9 @@
  * export shows the same picture.
  */
 
-import type { ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
+import { turnedDrawing } from '../scene/stored-drawing.js';
+import type { VectorDrawing } from '../scene/vector.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, PartPlace, PartStyle, ShapePart, TopologyPart } from '../schema/illustration-types.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter } from '../structure/draw-colors.js';
@@ -26,6 +28,8 @@ export interface DrawPartContext {
    * there. `reach` (mm) widens the part.
    */
   covered?: (x: number, y: number, reach: number) => boolean;
+  /** For art from a file: the stored drawing of an asset, or null when it is missing or damaged. */
+  picture?: (assetId: string) => VectorDrawing | null;
 }
 
 export interface DrawnPartNodes {
@@ -74,7 +78,48 @@ function pathNode(commands: PathCommand[], paint: { fill?: string; stroke?: stri
 }
 const circleCommands = (x: number, y: number, r: number): PathCommand[] => linePath(ovalLine(2 * r, 2 * r), (p) => [p[0] + x, p[1] + y]);
 
+/**
+ * A free outline, as art converted to shapes gives it. It is drawn as a small drawing of one path, which keeps
+ * holes and several stretches as they are in every kind of export.
+ */
+function drawPathShape(part: ShapePart & { params: { shape: 'path' } }, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const p = part.params;
+  const filled = p.commands.some((c) => c.op === 'Z') || (part.style?.fill !== undefined && part.style.fill !== 'none');
+  const paint = paintOf(part.style, ctx.look, { fill: filled ? SHAPE_FILL : 'none', stroke: 'none', weight: SHAPE_LINE_PT }, ctx.paper);
+  const stroked = paint.stroke !== 'none' && paint.weight > 0;
+  const to = (x: number, y: number): Point => partToPage(place, [x, y]);
+  const commands = p.commands.map((c): PathCommand => {
+    if (c.op === 'Z') return c;
+    const [x, y] = to(c.x, c.y);
+    if (c.op === 'C') return { op: 'C', x1: to(c.x1, c.y1)[0], y1: to(c.x1, c.y1)[1], x2: to(c.x2, c.y2)[0], y2: to(c.x2, c.y2)[1], x, y };
+    if (c.op === 'Q') return { op: 'Q', x1: to(c.x1, c.y1)[0], y1: to(c.x1, c.y1)[1], x, y };
+    return { op: c.op, x, y };
+  });
+  const corners = (() => {
+    const b = partBox(part);
+    return [to(b.x0, b.y0), to(b.x1, b.y0), to(b.x1, b.y1), to(b.x0, b.y1)];
+  })();
+  const pad = (stroked ? mm(paint.weight) : 0) + 0.2;
+  const [x0, y0] = [Math.min(...corners.map((c) => c[0])) - pad, Math.min(...corners.map((c) => c[1])) - pad];
+  const [x1, y1] = [Math.max(...corners.map((c) => c[0])) + pad, Math.max(...corners.map((c) => c[1])) + pad];
+  const drawing: VectorDrawing = {
+    viewBox: { x: x0, y: y0, width: x1 - x0, height: y1 - y0 },
+    warnings: [],
+    items: [
+      {
+        type: 'path',
+        commands,
+        fill: paint.fill === 'none' ? null : { type: 'solid', color: paint.fill },
+        ...(p.evenOdd ? { fillRule: 'evenodd' as const } : {}),
+        stroke: stroked ? { paint: { type: 'solid', color: paint.stroke }, width: mm(paint.weight), lineJoin: 'round', lineCap: 'round', ...(paint.dashed ? { dash: dashes(paint.weight) } : {}) } : null,
+      },
+    ],
+  };
+  return [{ kind: 'vector', x: round3(x0), y: round3(y0), width: round3(x1 - x0), height: round3(y1 - y0), drawing, ...(part.style?.opacity !== undefined && part.style.opacity < 1 ? { opacity: part.style.opacity } : {}) }];
+}
+
 function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  if (part.params.shape === 'path') return drawPathShape(part as ShapePart & { params: { shape: 'path' } }, place, ctx);
   const line = partLine(part)!;
   const open = !line.closed;
   const paint = paintOf(part.style, ctx.look, { fill: open ? 'none' : SHAPE_FILL, stroke: ctx.ink, weight: SHAPE_LINE_PT }, ctx.paper);
@@ -460,6 +505,35 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
   return out;
 }
 
+/** Art from a file at its width, turned and mirrored as its place says. Without its picture: an empty box that says so. */
+function drawArtwork(part: ArtworkPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const [w, h] = [part.params.widthMm, part.params.widthMm * part.art.ratio];
+  const stored = ctx.picture?.(part.art.assetId) ?? null;
+  if (!stored) {
+    const corners = [[-w / 2, -h / 2], [w / 2, -h / 2], [w / 2, h / 2], [-w / 2, h / 2]].map((c) => partToPage(place, c as Point));
+    const commands: PathCommand[] = [...corners.map((c, i): PathCommand => ({ op: i ? 'L' : 'M', x: round3(c[0]), y: round3(c[1]) })), { op: 'Z' }];
+    return [
+      { kind: 'path', commands, fill: '#F4F4F5', stroke: '#C9C9CE', strokeWidth: 0.2, strokeDasharray: [1, 0.8] },
+      { kind: 'text', x: round3(place.xMm), y: round3(place.yMm), text: 'Picture missing', fontSizePt: 6, fill: '#8A8A93', textAnchor: 'middle', dominantBaseline: 'central', ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}) },
+    ];
+  }
+  const turned = turnedDrawing(stored, place.turnDeg, place.flipped);
+  const s = w / stored.viewBox.width;
+  const [tw, th] = [turned.viewBox.width * s, turned.viewBox.height * s];
+  return [
+    {
+      kind: 'vector',
+      x: round3(place.xMm - tw / 2),
+      y: round3(place.yMm - th / 2),
+      width: round3(tw),
+      height: round3(th),
+      drawing: turned,
+      ...(part.style?.opacity !== undefined ? { opacity: part.style.opacity } : {}),
+      assetId: part.art.assetId,
+    },
+  ];
+}
+
 /** One part as scene nodes on the page of its illustration (mm), at `place`. */
 export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
   switch (part.type) {
@@ -475,6 +549,8 @@ export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext
       return { art: drawMembrane(part, place, ctx), top: [] };
     case 'topology':
       return { art: drawTopology(part, place, ctx), top: [] };
+    case 'artwork':
+      return { art: drawArtwork(part, place, ctx), top: [] };
     case 'label':
       return { art: [], top: drawLabel(part, place, ctx) };
   }

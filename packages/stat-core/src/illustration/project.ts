@@ -122,6 +122,7 @@ export function removeIllustration(ws: SigCurveWorkspace, id: string): SigCurveW
 
 /** The assets a part names, in the drawing and in its states. */
 function assetIdsOf(d: Illustration, part: IllustrationPart): string[] {
+  if (part.type === 'artwork') return [part.art.assetId];
   if (!isMolecule(part)) return [];
   const { params, source, drawing } = part;
   return [

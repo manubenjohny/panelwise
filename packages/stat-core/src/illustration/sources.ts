@@ -3,7 +3,7 @@
 import type { TopologySource } from '../schema/illustration-types.js';
 import type { Illustration, MoleculePart, MoleculePartParams, StructureSource } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
-import { shownParts, storedDrawing } from '../scene/stored-drawing.js';
+import { shownParts, storedDrawing, type ShownPart } from '../scene/stored-drawing.js';
 import { whatChanged } from '../structure/pieces.js';
 import { rangeText } from '../structure/ranges.js';
 import { citationAuthors, citationText } from '../structure/references.js';
@@ -232,35 +232,56 @@ export function licenseWarning(license: string | undefined): string {
 
 /** Art in a drawing that came from elsewhere and has terms of use. */
 export interface ArtOrigin {
-  /** The name of the library item. */
+  /** The name of the library item, or of the art. */
   name: string;
-  from: 'library';
+  from: 'library' | 'artwork';
+  /** Art from a file: the file, who made it, and whether its picture is in the project. */
+  fileName?: string;
+  author?: string;
+  pictureMissing?: boolean;
   source?: string;
   license?: string;
   credit?: string;
   /** What the license asks for that a figure may not meet, or ''. */
   warning: string;
 }
-/** The library items that the visible parts of a drawing were placed from, each once, in the order of the parts. */
-export function artOrigins(illustration: Illustration, stateId?: string): ArtOrigin[] {
+/**
+ * The art from files among the visible parts of a drawing, and the library items its visible parts were placed
+ * from, each once, in the order of the parts. With `ws`, art whose picture is not in the project is marked.
+ */
+export function artOrigins(illustration: Illustration, stateId?: string, ws?: Pick<SigCurveWorkspace, 'assets'>): ArtOrigin[] {
   const seen = new Set<string>();
-  return shownParts(illustration, stateId).flatMap((s): ArtOrigin[] => {
+  return shownParts(illustration, stateId).flatMap((s): ArtOrigin[] => [...ofArt(s), ...ofItem(s)]);
+  function ofArt(s: ShownPart): ArtOrigin[] {
+    if (s.hidden || s.part.type !== 'artwork') return [];
+    {
+      const { art, params: p } = s.part;
+      const key = `art ${art.assetId} ${p.source ?? ''} ${p.license ?? ''} ${p.credit ?? ''} ${p.author ?? ''}`;
+      if (seen.has(key)) return [];
+      seen.add(key);
+      const missing = ws ? !storedDrawing(ws.assets?.find((a) => a.id === art.assetId)) : false;
+      return [{ name: s.part.name, from: 'artwork', fileName: art.fileName, ...(p.source ? { source: p.source } : {}), ...(p.author ? { author: p.author } : {}), ...(p.license ? { license: p.license } : {}), ...(p.credit ? { credit: p.credit } : {}), ...(missing ? { pictureMissing: true } : {}), warning: licenseWarning(p.license) }];
+    }
+  }
+  function ofItem(s: ShownPart): ArtOrigin[] {
     const ref = s.hidden ? undefined : s.part.libraryRef;
     if (!ref || seen.has(ref.id)) return [];
     seen.add(ref.id);
-    return [{ name: ref.name, from: 'library', ...(ref.source ? { source: ref.source } : {}), ...(ref.license ? { license: ref.license } : {}), ...(ref.credit ? { credit: ref.credit } : {}), warning: licenseWarning(ref.license) }];
-  });
+    return [{ name: ref.name, from: ref.fileName ? 'artwork' : 'library', ...(ref.fileName ? { fileName: ref.fileName } : {}), ...(ref.author ? { author: ref.author } : {}), ...(ref.source ? { source: ref.source } : {}), ...(ref.license ? { license: ref.license } : {}), ...(ref.credit ? { credit: ref.credit } : {}), warning: licenseWarning(ref.license) }];
+  }
 }
 /** One line for the Source part: "Channel in its membrane, from the library. Source: …. License: …. Credit: …." */
 export function artOriginText(o: ArtOrigin): string {
   const end = (t: string): string => (/[.!?]$/.test(t) ? t : `${t}.`);
-  return [`${o.name}, placed from the library.`, o.source ? end(`Source: ${o.source}`) : '', o.license ? end(`License: ${o.license}`) : '', o.credit ? end(`Credit: ${o.credit}`) : ''].filter(Boolean).join(' ');
+  const first = o.from === 'artwork' ? `${o.name}, art from the file ${o.fileName ?? ''}`.trim().replace(/[.\s]+$/, '') + '.' : `${o.name}, placed from the library.`;
+  return [first, o.source ? end(`Source: ${o.source}`) : '', o.author ? end(`Made by: ${o.author}`) : '', o.license ? end(`License: ${o.license}`) : o.from === 'artwork' ? 'License: not stated.' : '', o.credit ? end(`Credit: ${o.credit}`) : ''].filter(Boolean).join(' ');
 }
 /** The credit line of that art for the figure legend, or '': those that state a credit or a license. */
 export function artCredit(illustration: Illustration, stateId?: string): string {
   const lines = artOrigins(illustration, stateId).flatMap((o) => {
-    if (!o.credit && !o.license) return [];
-    const what = o.credit ?? o.name;
+    if (!o.credit && !o.license && !o.author) return [];
+    if (/^own work$/i.test(o.license ?? '') && !o.credit) return [];
+    const what = o.credit ?? (o.author ? `${o.name} by ${o.author}` : o.name);
     return [`${what}${o.license ? ` (${o.license})` : ''}`.replace(/[.\s]+$/, '') + '.'];
   });
   return [...new Set(lines)].join(' ');
@@ -274,6 +295,7 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 /** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
   const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram']];
+  // art from a file is not drawn here: it is listed with its source
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
     // the ions of a cloud are counted one by one

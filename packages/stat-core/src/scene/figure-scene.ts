@@ -648,6 +648,7 @@ export function buildIllustrationPanelScene(
         ink: typo.inkColor,
         paper,
         fontFamily: typo.fontFamily,
+        picture: (assetId) => storedDrawing(findAsset(ws, assetId)),
         ...(covers.length ? { covered: (x: number, y: number, reach: number) => covers.some((c) => c(x, y, reach)) } : {}),
       });
       const group = (children: SceneNode[]): SceneNode => ({ kind: 'group', translateX: left, translateY: top, children, dataAttr: { role: 'illustration-part', partId: part.id } });
