@@ -170,6 +170,7 @@ const base = {
     .object({ opacity: Num.min(0).max(1).optional(), fill: Color.optional(), stroke: Color.optional(), strokeWidthPt: Positive.optional(), dashed: z.boolean().optional() })
     .optional(),
   attach: Attach,
+  libraryRef: z.object({ id: z.string().min(1), name: z.string(), source: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }).optional(),
 };
 
 const MoleculePartSchema = z.object({

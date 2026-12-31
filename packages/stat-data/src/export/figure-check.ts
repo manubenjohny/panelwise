@@ -80,6 +80,7 @@ export type FigureIssueCode =
   | 'molecule_picture_only'
   | 'molecule_private_structure'
   | 'molecule_older_method'
+  | 'art_license_limits'
   | 'outside_panel'
   | 'data_caution';
 
@@ -377,6 +378,17 @@ function checkSources(
       });
     }
     for (const o of src.origins ?? []) out.push(...checkMolecule(o, panelId, who));
+    (src.art ?? []).forEach((a, i) => {
+      if (!a.warning) return;
+      out.push({
+        id: `art_license_limits:${panelId}:${i}`,
+        code: 'art_license_limits',
+        severity: 'warning',
+        panelId,
+        message: `${who}: the license of ${quote(a.name)} sets limits`,
+        detail: `${a.license ? `License: ${a.license}. ` : ''}${a.warning}`,
+      });
+    });
     const panel = layout.panels.find((p) => p.id === panelId);
     const stale = panel ? drawingEditCounts(panel, ws).stale : 0;
     if (stale > 0) {

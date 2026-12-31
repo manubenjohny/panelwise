@@ -204,6 +204,68 @@ function cutText(cut: NonNullable<MoleculePartParams['cut']>, percent: (share: n
   return `Cut open to show the inside: ${chains}, ${deep}${where}`;
 }
 
+/** What a license asks for that a figure in a journal may not meet. */
+export interface LicenseLimits {
+  noCommercial: boolean;
+  noChanges: boolean;
+  allRightsReserved: boolean;
+}
+export function licenseLimits(license: string | undefined): LicenseLimits {
+  const t = (license ?? '').toLowerCase();
+  return {
+    noCommercial: /(^|[^a-z])nc([^a-z]|$)|non-?\s?commercial/.test(t),
+    noChanges: /(^|[^a-z])nd([^a-z]|$)|no-?\s?deriv/.test(t),
+    allRightsReserved: /all rights reserved/.test(t),
+  };
+}
+/** What to tell the user about a license, in sentences, or '' when it sets no limit that matters for a figure. */
+export function licenseWarning(license: string | undefined): string {
+  const l = licenseLimits(license);
+  return [
+    l.allRightsReserved ? 'All rights are reserved: it may be published only with the permission of its owner.' : '',
+    l.noCommercial ? 'This license does not allow commercial use, and many journals publish commercially: ask the journal, or use other art.' : '',
+    l.noChanges ? 'This license does not allow changed versions: recoloring it, cutting it or converting it to shapes makes one.' : '',
+  ]
+    .filter(Boolean)
+    .join(' ');
+}
+
+/** Art in a drawing that came from elsewhere and has terms of use. */
+export interface ArtOrigin {
+  /** The name of the library item. */
+  name: string;
+  from: 'library';
+  source?: string;
+  license?: string;
+  credit?: string;
+  /** What the license asks for that a figure may not meet, or ''. */
+  warning: string;
+}
+/** The library items that the visible parts of a drawing were placed from, each once, in the order of the parts. */
+export function artOrigins(illustration: Illustration, stateId?: string): ArtOrigin[] {
+  const seen = new Set<string>();
+  return shownParts(illustration, stateId).flatMap((s): ArtOrigin[] => {
+    const ref = s.hidden ? undefined : s.part.libraryRef;
+    if (!ref || seen.has(ref.id)) return [];
+    seen.add(ref.id);
+    return [{ name: ref.name, from: 'library', ...(ref.source ? { source: ref.source } : {}), ...(ref.license ? { license: ref.license } : {}), ...(ref.credit ? { credit: ref.credit } : {}), warning: licenseWarning(ref.license) }];
+  });
+}
+/** One line for the Source part: "Channel in its membrane, from the library. Source: …. License: …. Credit: …." */
+export function artOriginText(o: ArtOrigin): string {
+  const end = (t: string): string => (/[.!?]$/.test(t) ? t : `${t}.`);
+  return [`${o.name}, placed from the library.`, o.source ? end(`Source: ${o.source}`) : '', o.license ? end(`License: ${o.license}`) : '', o.credit ? end(`Credit: ${o.credit}`) : ''].filter(Boolean).join(' ');
+}
+/** The credit line of that art for the figure legend, or '': those that state a credit or a license. */
+export function artCredit(illustration: Illustration, stateId?: string): string {
+  const lines = artOrigins(illustration, stateId).flatMap((o) => {
+    if (!o.credit && !o.license) return [];
+    const what = o.credit ?? o.name;
+    return [`${what}${o.license ? ` (${o.license})` : ''}`.replace(/[.\s]+$/, '') + '.'];
+  });
+  return [...new Set(lines)].join(' ');
+}
+
 /** The credit line for the figure legend: one sentence for each different structure. '' when there is nothing to credit. */
 export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[]): string {
   return [...new Set(origins.map((o) => `${o.credit}.`))].join(' ');

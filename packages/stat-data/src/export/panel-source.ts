@@ -11,8 +11,11 @@
  */
 
 import {
+  artOrigins,
+  artOriginText,
   describeDrawnParts,
   describeIllustration,
+  type ArtOrigin,
   stateDifferences,
   stateLabel,
   describePictureLevels,
@@ -88,6 +91,8 @@ export interface PanelSource {
   analyses: PanelSourceAnalysis[];
   /** Illustrations: what each part shown came from, from back to front. */
   origins?: PartOrigin[];
+  /** Illustrations: the art placed from a library, with its terms of use. */
+  art?: ArtOrigin[];
   /** What was done to a picture or drawing after it was brought in. */
   changes: string[];
   /** What stops the panel from being traced: a graph, table or file that is gone. */
@@ -216,8 +221,9 @@ function panelSource(
     const drawn = describeDrawnParts(illustration, c.stateId);
     const state = stateLabel(illustration, c.stateId);
     const differs = stateDifferences(illustration, c.stateId);
+    const art = artOrigins(illustration, c.stateId);
     const notes = [...(state ? [`State shown: ${state}${differs ? ` (${differs})` : ''}`] : []), ...(drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'])];
-    return { ...found, origins, ...(notes.length ? { notes } : {}) };
+    return { ...found, origins, ...(art.length ? { art } : {}), ...(notes.length ? { notes } : {}) };
   }
   if (c?.kind === 'diagram') {
     const asset = ws.assets?.find((a) => a.id === c.assetId);
@@ -379,6 +385,10 @@ export function panelSourceLines(src: PanelSource): PanelSourceLine[] {
     });
   }
   for (const o of src.origins ?? []) lines.push(...originLines(o, (src.origins ?? []).length > 1 ? `${o.partName}: ` : ''));
+  for (const a of src.art ?? []) {
+    lines.push({ label: 'Art', text: artOriginText(a) });
+    if (a.warning) lines.push({ label: 'License', text: a.warning, tone: 'check' as const });
+  }
   for (const ch of src.changes) lines.push({ label: 'Changed', text: ch });
   for (const n of src.notes) lines.push({ label: 'Note', text: n });
   return lines;

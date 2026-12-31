@@ -7,6 +7,7 @@ export * from './xml.js';
 export * from './workspace.js';
 export * from './workspace-repair.js';
 export * from './project-package.js';
+export * from './library-item.js';
 export * from './pzfx.js';
 export * from './prism.js';
 export * from './xlsx.js';

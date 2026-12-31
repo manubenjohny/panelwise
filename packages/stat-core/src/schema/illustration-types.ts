@@ -188,6 +188,15 @@ export interface StructureCitation {
   doi?: string;
 }
 
+/** Where a placed part came from, with the terms of use the item stated. Kept in the project: the library is not needed to read it. */
+export interface LibraryRef {
+  id: string;
+  name: string;
+  source?: string;
+  license?: string;
+  credit?: string;
+}
+
 interface PartBase {
   /** Stays the same for the life of the part. */
   id: string;
@@ -197,6 +206,8 @@ interface PartBase {
   hidden?: boolean;
   style?: PartStyle;
   attach?: PartAttachment;
+  /** The library item this part was placed from. For the record only: the part and everything it needs are in the project. */
+  libraryRef?: LibraryRef;
 }
 
 /** A chain, or a stretch of one by the authors' residue numbers, both ends included. */

@@ -77,7 +77,7 @@ import {
 import { writeXlsxWorkbook, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from '../codecs/xlsx.js';
 import { cytometrySourceRows } from './source-data-cytometry.js';
 import { figureGraphErrorBars, figureGraphPanelData, heatmapClusterOrderRows } from './source-data-figures.js';
-import { describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, stateLabel, xyXErrorBarKind } from '@sigcurve/stat-core';
+import { artOrigins, describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, stateLabel, xyXErrorBarKind } from '@sigcurve/stat-core';
 
 // ============================================================================
 // Public API
@@ -1451,6 +1451,14 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
       if (o.entryDoi) rows.push(['Entry DOI', o.entryDoi]);
       if (o.emdbId) rows.push(['Map', `EMDB ${o.emdbId}`]);
       rows.push(['License', o.license], ['Credit', o.credit], []);
+    }
+    for (const a of artOrigins(illustration, content.stateId)) {
+      rows.push(['Art from the library', a.name]);
+      if (a.source) rows.push(['Source', a.source]);
+      if (a.license) rows.push(['License', a.license]);
+      if (a.credit) rows.push(['Credit', a.credit]);
+      if (a.warning) rows.push(['Check the license', a.warning]);
+      rows.push([]);
     }
     const drawn = describeDrawnParts(illustration, content.stateId);
     if (drawn) rows.push(['Drawn by hand', drawn], []);
