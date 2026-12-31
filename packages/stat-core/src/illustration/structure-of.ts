@@ -3,6 +3,7 @@
 import type { MoleculePartParams } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import type { StructureModel } from '../structure/model.js';
+import type { ConformationModels } from './molecule.js';
 import { unpackStructure } from '../structure/stored-model.js';
 import { base64ToBytes } from '../traces/samples.js';
 
@@ -15,7 +16,24 @@ export function moleculeStructure(ws: Pick<SigCurveWorkspace, 'assets'>, part: {
   const known = unpacked.get(id);
   if (known?.data === data) return known.model;
   const { model } = unpackStructure(base64ToBytes(data));
-  if (unpacked.size >= 4) unpacked.clear();
+  if (unpacked.size >= 8) unpacked.clear();
   unpacked.set(id, { data, model });
   return model;
+}
+
+/**
+ * The structures of the conformations of a molecule, for drawing it. One that is not in the project is left
+ * out, and drawing a picture that needs it says so.
+ */
+export function conformationModels(ws: Pick<SigCurveWorkspace, 'assets'>, params: Pick<MoleculePartParams, 'structureAssetId' | 'conformations'>): ConformationModels {
+  const out: Record<string, StructureModel> = {};
+  for (const c of params.conformations ?? []) {
+    if (c.structureAssetId === params.structureAssetId || out[c.structureAssetId]) continue;
+    try {
+      out[c.structureAssetId] = moleculeStructure(ws, { params: { structureAssetId: c.structureAssetId } });
+    } catch {
+      // reported when it is needed
+    }
+  }
+  return out;
 }

@@ -7,6 +7,7 @@ import { whatChanged } from '../structure/pieces.js';
 import { rangeText } from '../structure/ranges.js';
 import { citationAuthors, citationText } from '../structure/references.js';
 import { isDrawnByOlderMethod } from './molecule.js';
+import { illustrationInState } from './states.js';
 
 /** Whether an ID has the form of a Protein Data Bank entry: `9XYZ`, `pdb_00009xyz`. */
 export function isPdbId(id: string | undefined): boolean {
@@ -90,21 +91,47 @@ export interface PartOrigin {
   privateNote: string;
 }
 
-/** What one part came from. With `shown`, the picture of the state that is shown is looked at. */
+/** "PDB ID 9XYZ", "structure ABC", "structure file my.pdb". */
+const sourceName = (source: Pick<StructureSource, 'entryId' | 'fileName'>): string =>
+  isPdbId(source.entryId) ? `PDB ID ${source.entryId}` : source.entryId ? `structure ${source.entryId}` : `structure file ${source.fileName}`;
+
+/**
+ * What one part came from, as it is shown: a molecule that shows one of its conformations is described by the
+ * structure of that conformation. With `shown`, the picture and place of a state are looked at.
+ */
 export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: MoleculePart, shown: Pick<MoleculePart, 'drawing' | 'place'> = part): PartOrigin {
-  const { params, source } = part;
+  const { params } = part;
   const { drawing, place } = shown;
   const has = (id: string | undefined): boolean => !!ws.assets?.some((a) => a.id === id && a.data);
+  const conformation = params.conformation ? params.conformations?.find((c) => c.id === params.conformation) : undefined;
+  // another structure file: that file is the source of what is seen
+  const ownFile = conformation && conformation.structureAssetId !== params.structureAssetId ? conformation : undefined;
+  const source = ownFile ? ownFile.source : part.source;
+  const structureAssetId = ownFile ? ownFile.structureAssetId : params.structureAssetId;
   const structureName = source.entryId || source.fileName;
-  const moved = whatChanged(params.pieces ?? [], structureName);
+  const places = (params.pieces ?? []).map((p) => {
+    if (!conformation) return p;
+    const { turn: _turn, shift: _shift, scale: _scale, ...rest } = p;
+    return { ...rest, ...(conformation.pieces?.find((x) => x.id === p.id) ?? {}), id: p.id };
+  });
+  const moved = whatChanged(places.filter((p) => !p.hidden), structureName);
+  const hiddenPieces = (params.pieces ?? []).filter((p) => p.hidden).map((p) => p.name);
+  const first = part.source.entryId || part.source.fileName;
+  const matched = ownFile
+    ? `Laid onto ${first} by matching ${ownFile.matchedOn.length ? ownFile.matchedOn.map(rangeText).join(', ') : 'every residue both structures have'}${ownFile.fit ? ` (${ownFile.fit.pairs} residues, r.m.s.d. ${ownFile.fit.rmsd.toFixed(2)} Å)` : ''}`
+    : '';
+  const compared = params.compare && params.conformations?.length && (params.compare.outline || params.compare.arrows || params.compare.color) ? params.compare : undefined;
+  const other = compared ? params.conformations!.find((c) => c.id === compared.with) : undefined;
+  const otherName = compared ? (other ? `${other.name}${other.structureAssetId !== params.structureAssetId ? ` (${sourceName(other.source)})` : ''}` : `the first structure (${sourceName(part.source)})`) : '';
+  const comparedHow = compared ? [compared.outline ? 'shown as a pale shape behind' : '', compared.arrows ? 'arrows show how the pieces moved from it' : '', compared.color ? 'colors show how far each residue is from its place in it' : ''].filter(Boolean) : [];
   const chains = moleculeChains(params);
-  const named = isPdbId(source.entryId) ? `PDB ID ${source.entryId}` : source.entryId ? `structure ${source.entryId}` : `structure file ${source.fileName}`;
+  const named = sourceName(source);
   // "Smith et al., 2020": enough to find the paper, which the Source record gives in full
   const paper = source.citation ? [citationAuthors(source.citation), source.citation.journal ? source.citation.year : 'to be published'].filter(Boolean).join(', ') : '';
   const inBrackets = [paper, chains].filter(Boolean).join('; ');
   const percent = (shareOf: number): string => `${Math.round(shareOf * 100)}%`;
   const cutOpen = params.cut && params.cut.depth > 0 ? cutText(params.cut, percent) : '';
-  const structure = has(params.structureAssetId) ? 'ok' : source.pictureOnly ? 'removed' : 'missing';
+  const structure = has(structureAssetId) ? 'ok' : source.pictureOnly ? 'removed' : 'missing';
   const originalFile = source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing';
   return {
     partId: part.id,
@@ -121,11 +148,15 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
     reference: source.citation ? citationText(source.citation) : '',
     entryDoi: structureEntryDoi(source),
     emdbId: source.emdbId ?? '',
-    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}`,
+    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}${compared ? `; compared with ${otherName}` : ''}`,
     changes: [
-      ...(params.assembly !== undefined ? [`Biological assembly ${params.assembly} built from the operators in the file`] : []),
+      ...((ownFile ? ownFile.assembly : params.assembly) !== undefined ? [`Biological assembly ${ownFile ? ownFile.assembly : params.assembly} built from the operators in the file`] : []),
+      ...(conformation ? [`Conformation shown: ${conformation.name}`] : []),
+      ...(matched ? [matched] : []),
       ...(moved ? [moved] : []),
+      ...(hiddenPieces.length ? [`Not shown: ${listed(hiddenPieces)}`] : []),
       ...(params.added ?? []).map((a) => `${a.name} added by hand, not in the structure`),
+      ...(compared ? [`Compared with ${otherName}: ${comparedHow.join('; ')}`] : []),
       ...(cutOpen ? [cutOpen] : []),
       ...(place.flipped ? ['Shown as a mirror image, which has the wrong hand'] : []),
     ],
@@ -138,9 +169,9 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
 
 /** What the visible parts of a drawing came from, from back to front. */
 export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illustration: Illustration, stateId?: string): PartOrigin[] {
-  return shownParts(illustration, stateId)
-    .filter((s) => !s.hidden)
-    .flatMap((s) => (s.part.type === 'molecule' && s.drawing ? [describePart(ws, s.part, { drawing: s.drawing, place: s.place })] : []));
+  return illustrationInState(ws, illustration, stateId)
+    .parts.filter((p) => !p.hidden)
+    .flatMap((p) => (p.type === 'molecule' ? [describePart(ws, p)] : []));
 }
 
 /** "Cut open to show the inside: chain A, the front 60% of the depth, in an oval window (30% to 70% of the width, 20% to 80% of the height)". */

@@ -7,6 +7,11 @@
  *   `removeOriginalFile`, `keepPictureOnly`, `linkOriginalFile`, `withoutUnshownIllustrations`
  * - read: `findIllustration`, `moleculeStructure`, `describePart`, `describeIllustration`, `illustrationCredit`,
  *   `privateStructureNote`
+ * - a molecule beyond its settings (`molecule-edit.ts`): pieces (`addPiece`, `movePiece`, `changePiece`,
+ *   `piecesBackToStructure`), pieces added by hand (`addAddedPiece`), conformations (`addConformation`,
+ *   `previewConformation`, `removeConformation`)
+ * - states (`states.ts`): `addState`, `setStateConformation`, `setStateHidden`, `illustrationInState`, and for
+ *   a screen that edits a drawing in a state `stateWorld` and `editInState`
  */
 export * from './sha256.js';
 export * from './content-assets.js';
@@ -17,4 +22,6 @@ export * from './drawn-parts.js';
 export * from './cover.js';
 export * from './attach.js';
 export * from './drawing-page.js';
+export * from './molecule-edit.js';
+export * from './states.js';
 export * from './sources.js';

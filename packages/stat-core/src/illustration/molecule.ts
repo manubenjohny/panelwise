@@ -9,15 +9,20 @@
  * In a project use the functions of `project.ts`, which call these and keep the assets in order.
  */
 
-import type { MoleculeGroup, MoleculePart, MoleculePartParams, MoleculeRange, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
+import type { MoleculeConformation, MoleculeGroup, MoleculePart, MoleculePartParams, MoleculePiece, MoleculeRange, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
 import type { WorkspaceAsset } from '../schema/types.js';
 import { VECTOR_DRAWING_MIME } from '../scene/figure-scene.js';
+import type { VectorItem, VectorPathItem } from '../scene/vector.js';
 import { buildAssembly } from '../structure/assembly.js';
-import { DEFAULT_LINE_WEIGHTS, drawStructure, STRUCTURE_DRAWING_METHOD, STRUCTURE_DRAWING_VERSION, type DrawingGroup, type StructureDrawing } from '../structure/draw.js';
+import { lighter } from '../structure/draw-colors.js';
+import { CLOSE, lineMm, lineTo, moveTo } from '../structure/draw-paths.js';
+import { DEFAULT_LINE_WEIGHTS, drawStructure, pageForBox, structureBox, STRUCTURE_DRAWING_METHOD, STRUCTURE_DRAWING_VERSION, type DrawingGroup, type DrawingSize, type ScreenBox, type StructureDrawing } from '../structure/draw.js';
 import { secondaryStructure } from '../structure/fold.js';
-import type { StructureModel } from '../structure/model.js';
-import { applyPieces } from '../structure/pieces.js';
+import { residueMovement } from '../structure/match.js';
+import { moveStructure, type StructureModel } from '../structure/model.js';
+import { applyPieces, pieceMiddle, type PieceCord } from '../structure/pieces.js';
 import { inRange } from '../structure/ranges.js';
+import { projectPoint, toPage } from '../structure/view.js';
 import { readStructure } from '../structure/read.js';
 import { packStructure, unpackStructure } from '../structure/stored-model.js';
 import { orientView } from '../structure/view.js';
@@ -100,17 +105,21 @@ export function defaultMoleculeParams(file: Pick<MoleculeFile, 'model' | 'struct
 }
 
 /**
- * The hash of everything a picture depends on. Names, sites and conformations that are not shown are not
- * drawn, so changing them does not count. The structure counts by its id, which is made from its content.
+ * The hash of everything a picture depends on. Names and sites are not drawn, so changing them does not count.
+ * A structure counts by its id, which is made from its content. All pictures of a molecule with conformations
+ * share one page, so there every conformation counts for every picture.
  */
 export function moleculeInputsHash(params: MoleculePartParams): string {
-  const { sites: _sites, conformations, conformation, groups, pieces, model: _model, ...rest } = params;
+  const { sites: _sites, conformations, conformation, compare, groups, pieces, model: _model, ...rest } = params;
+  const others = conformations?.length ? conformations : undefined;
   const inputs = {
     ...rest,
     groups: groups.map(({ name: _name, ...g }) => g),
     pieces: pieces?.length ? pieces.map(({ name: _name, ...p }) => p) : undefined,
-    added: rest.added?.length ? rest.added : undefined,
-    conformation: conformation === undefined ? undefined : (conformations?.find((c) => c.id === conformation) ?? conformation),
+    added: rest.added?.length ? rest.added.map(({ name: _name, ...a }) => a) : undefined,
+    conformations: others?.map(({ name: _name, source: _source, matchedOn: _on, fit: _fit, ...c }) => c),
+    conformation: others && conformation ? conformation : undefined,
+    compare: others && compare && (compare.outline || compare.arrows || compare.color) ? compare : undefined,
   };
   return sha256Hex(new TextEncoder().encode(canonicalText(inputs)));
 }
@@ -118,36 +127,227 @@ export function moleculeInputsHash(params: MoleculePartParams): string {
 /** A picture and the hash of the inputs it was made from. */
 export type MoleculeDrawing = StructureDrawing & { inputsHash: string };
 
+/** The structures of the conformations of a molecule, by the id of their asset. The first structure need not be in it. */
+export type ConformationModels = Readonly<Record<string, StructureModel>>;
+
+/** The same structure with other chain names (its own name → the new one) and its residue numbers shifted. */
+export function renamedStructure(model: StructureModel, chains?: Readonly<Record<string, string>>, numberShift = 0): StructureModel {
+  const named = chains && Object.keys(chains).some((k) => chains[k] !== k) ? chains : undefined;
+  if (!named && !numberShift) return model;
+  const name = (id: string): string => (named && Object.hasOwn(named, id) ? named[id] : id);
+  return {
+    ...model,
+    chains: model.chains.map((c) => ({ ...c, id: name(c.id) })),
+    residues: model.residues.map((r) => ({ ...r, chainId: name(r.chainId), number: r.number + numberShift })),
+  };
+}
+
+/** A molecule as one of its conformations shows it. */
+export interface ShownMolecule {
+  /** The structure with every piece in its place: helices and strands are read from it. */
+  whole: StructureModel;
+  /** The structure with its pieces moved, in the frame of the first structure. */
+  structure: StructureModel;
+  cords: PieceCord[];
+  /** The pieces with their places in this conformation. */
+  pieces: MoleculePiece[];
+  /** Absent: the first structure. */
+  conformation?: MoleculeConformation;
+}
+
+/**
+ * The structure a picture is drawn from: the first structure (`conformationId` absent or '') or one of the
+ * conformations, laid onto the first, with the pieces where that conformation has them.
+ */
+export function shownMolecule(model: StructureModel, params: MoleculePartParams, others: ConformationModels = {}, conformationId: string | undefined = params.conformation): ShownMolecule {
+  const c = conformationId ? params.conformations?.find((x) => x.id === conformationId) : undefined;
+  if (conformationId && !c) throw new Error('This conformation is not one of the molecule');
+  const defined = params.pieces ?? [];
+  if (!c) {
+    const whole = params.assembly === undefined ? model : buildAssembly(model, params.assembly);
+    return { whole, ...applyPieces(whole, defined), pieces: defined };
+  }
+  const own = c.structureAssetId === params.structureAssetId ? model : others[c.structureAssetId];
+  if (!own) throw new Error(`The structure of the conformation ${c.name} is not in the project. Link its file again`);
+  const built = c.assembly === undefined ? own : buildAssembly(own, c.assembly);
+  const whole = moveStructure(renamedStructure(built, c.chains, c.numberShift), c.move);
+  // a piece is defined once, with its look; a conformation only says where it is
+  const pieces = defined.map((p): MoleculePiece => {
+    const { turn: _turn, shift: _shift, scale: _scale, ...rest } = p;
+    const at = c.pieces?.find((x) => x.id === p.id);
+    return { ...rest, ...(at?.turn ? { turn: at.turn } : {}), ...(at?.shift ? { shift: at.shift } : {}), ...(at?.scale !== undefined ? { scale: at.scale } : {}) };
+  });
+  // a piece that this structure does not have is left where it is: it has nothing to move
+  const there = pieces.filter((p) => whole.residues.some((r) => r.chain >= 0 && inRange(p.part, r)));
+  return { whole, ...applyPieces(whole, there), pieces, conformation: c };
+}
+
+/** Pictures made lately, by the first structure and the hash of the inputs: asking for the same picture again costs nothing. */
+const drawnBefore = new WeakMap<StructureModel, Map<string, MoleculeDrawing>>();
+
 /**
  * Draws a molecule. This is the only place that calls the drawing method, and the slow step (up to about a
- * second), so a screen may run it in a worker: `model` and `params` are plain data.
+ * second), so a screen may run it in a worker: `model`, `params` and `others` are plain data. `others` are
+ * the structures of its conformations; a molecule without conformations needs none.
+ *
+ * All pictures of a molecule with conformations are drawn on one page, large enough for each of them: the same
+ * residue is at the same place of the picture unless it moved, and the pictures can be laid on each other.
  */
-export function drawMolecule(model: StructureModel, params: MoleculePartParams): MoleculeDrawing {
-  // Better no picture than one that leaves something out without a word.
-  if (params.added?.length) throw new Error('This version cannot draw pieces added by hand yet');
-  if (params.conformation !== undefined) throw new Error('This version cannot draw conformations yet');
-  if (params.pieces?.some((p) => p.hidden)) throw new Error('This version cannot hide a piece of a molecule yet');
+export function drawMolecule(model: StructureModel, params: MoleculePartParams, others: ConformationModels = {}): MoleculeDrawing {
   const inputsHash = moleculeInputsHash(params);
+  let known = drawnBefore.get(model);
+  if (!known) drawnBefore.set(model, (known = new Map()));
+  const before = known.get(inputsHash);
+  if (before) return before;
   // the numbers exactly as a saved project gives them back (a zero has no sign there)
-  const { assembly, view, size, groups, lines, ions, fold, cut, pieces = [] } = JSON.parse(canonicalText(params)) as MoleculePartParams;
-  const whole = assembly === undefined ? model : buildAssembly(model, assembly);
-  const { structure, cords } = applyPieces(whole, pieces);
-  const drawn = drawStructure(structure, view, {
+  const p = JSON.parse(canonicalText(params)) as MoleculePartParams;
+  const { view, lines, ions, fold, cut, added = [] } = p;
+  const shown = shownMolecule(model, p, others);
+  const all = p.conformations?.length ? ['', ...p.conformations.map((c) => c.id)] : [];
+  const shownId = shown.conformation?.id ?? '';
+  const of = (id: string): ShownMolecule => (id === shownId ? shown : shownMolecule(model, p, others, id));
+  let size: DrawingSize = p.size;
+  if (all.length) {
+    const union: ScreenBox = { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
+    for (const id of all) {
+      const s = of(id);
+      const box = structureBox(s.structure, view, { ions, cords: s.cords, added });
+      [union.u0, union.u1, union.v0, union.v1] = [Math.min(union.u0, box.u0), Math.max(union.u1, box.u1), Math.min(union.v0, box.v0), Math.max(union.v1, box.v1)];
+    }
+    size = pageForBox(union, p.size);
+  }
+  const compare = p.compare && all.includes(p.compare.with) && p.compare.with !== shownId ? p.compare : undefined;
+  const other = compare ? of(compare.with) : undefined;
+  const nameOf = (s: ShownMolecule): string => s.conformation?.name || 'the first structure';
+  let groups: DrawingGroup[] = [...pieceGroups(shown.whole, p.groups, shown.pieces), ...p.groups];
+  const notes: string[] = [];
+  if (other && compare?.color) {
+    const moved = movementGroups(shown.structure, other.structure, groups);
+    groups = moved.groups;
+    notes.push(`Colors show how far each residue is from its place in ${nameOf(other)}: ${MOVED.words}${moved.alone ? `. ${moved.alone} ${moved.alone === 1 ? 'residue has' : 'residues have'} no partner there and ${moved.alone === 1 ? 'is' : 'are'} gray` : ''}`);
+  }
+  const drawn = drawStructure(shown.structure, view, {
     size,
-    groups: [...pieceGroups(whole, groups, pieces), ...groups],
+    groups,
     lines,
-    cords,
+    cords: shown.cords,
     ions,
-    fold: secondaryStructure(whole, fold).fold,
+    fold: secondaryStructure(shown.whole, fold).fold,
     ...(cut ? { cut } : {}),
+    ...(added.length ? { added } : {}),
   });
-  return { ...drawn, inputsHash };
+  const { frame } = drawn.facts;
+  let items = drawn.drawing.items;
+  let paths = drawn.facts.paths;
+  if (other && compare?.outline) {
+    // the other conformation, pale and plain, on the same page and behind
+    const pale = [...pieceGroups(other.whole, p.groups, other.pieces), ...p.groups].map((g): DrawingGroup => ({ ...g, color: lighter(g.color, PALE), foldLayer: 'none' }));
+    const behind = drawStructure(other.structure, view, { size: { frame, widthMm: drawn.facts.widthMm, heightMm: drawn.facts.heightMm }, groups: pale, lines, ions: false });
+    items = [{ type: 'group', sourceId: 'other-conformation', items: behind.drawing.items }, ...items];
+    paths += behind.facts.paths;
+    notes.push(`The pale shape behind is ${nameOf(other)}`);
+  }
+  if (other && compare?.arrows) {
+    const arrows = movementArrows(shown, other, (point) => {
+      const [u, v] = projectPoint(view, point);
+      return toPage(frame, u, v);
+    });
+    if (arrows.length) {
+      items = [...items, { type: 'group', sourceId: 'movement', items: arrows }];
+      paths += arrows.length;
+      notes.push(`Arrows run from where a piece is in ${nameOf(other)} to where it is in ${nameOf(shown)}`);
+    }
+  }
+  const made: MoleculeDrawing = { drawing: { ...drawn.drawing, items }, facts: { ...drawn.facts, paths, notes: [...drawn.facts.notes, ...notes] }, inputsHash };
+  if (known.size >= 12) known.delete(known.keys().next().value!);
+  known.set(inputsHash, made);
+  return made;
+}
+
+/** How much paler the other conformation is drawn behind the one that is shown. */
+const PALE = 0.72;
+/** Colors for how far a residue moved: the upper ends of the steps in Å, and one color more than steps. */
+const MOVED = {
+  steps: [1.5, 4, 8, 15],
+  colors: ['#cfd3da', '#f0d3b0', '#eba66e', '#dd6f3a', '#b83a22'],
+  words: 'gray under 1.5 Å, then from pale to dark red 1.5 to 4, 4 to 8, 8 to 15 and over 15 Å',
+} as const;
+
+/**
+ * Groups that color every drawn residue by how far its Cα is from the same residue of another conformation.
+ * The distances are evened out over five residues, so that the colors come in stretches and not in specks.
+ */
+function movementGroups(shown: StructureModel, other: StructureModel, groups: readonly DrawingGroup[]): { groups: DrawingGroup[]; alone: number } {
+  const far = new Float64Array(shown.residues.length).fill(-1);
+  for (const m of residueMovement(shown, other)) far[m.moving] = m.distance;
+  const out: DrawingGroup[] = [];
+  let alone = 0;
+  const taken = new Uint8Array(shown.residues.length);
+  for (const g of groups) {
+    if (g.hidden) {
+      out.push(g);
+      continue;
+    }
+    const runs: { step: number; chainId: string; first: number; last: number }[] = [];
+    for (const chain of shown.chains) {
+      for (let i = chain.residueStart; i < chain.residueEnd; i++) {
+        const r = shown.residues[i];
+        if (taken[i] || !g.parts.some((part) => inRange(part, r))) continue;
+        taken[i] = 1;
+        let [sum, n] = [0, 0];
+        for (let k = Math.max(chain.residueStart, i - 2); k <= Math.min(chain.residueEnd - 1, i + 2); k++)
+          if (far[k] >= 0) {
+            sum += far[k];
+            n++;
+          }
+        if (far[i] < 0) alone++;
+        const mean = n ? sum / n : 0;
+        const step = far[i] < 0 ? 0 : MOVED.steps.filter((s) => mean >= s).length;
+        const run = runs[runs.length - 1];
+        if (run && run.step === step && run.chainId === r.chainId && run.last === i - 1) run.last = i;
+        else runs.push({ step, chainId: r.chainId, first: i, last: i });
+      }
+    }
+    const number = (i: number): { number: number; insertion?: string } => ({ number: shown.residues[i].number, ...(shown.residues[i].insertion ? { insertion: shown.residues[i].insertion } : {}) });
+    MOVED.colors.forEach((color, step) => {
+      const parts = runs.filter((run) => run.step === step).map((run): MoleculeRange => ({ chainId: run.chainId, first: number(run.first), last: number(run.last) }));
+      if (parts.length) out.push({ ...g, id: `${g.id}-moved-${step}`, parts, color });
+    });
+  }
+  return { groups: out, alone };
+}
+
+const ARROW = { color: '#2a3140', points: 0.75, headMm: 1.3, shortestMm: 1.5 };
+/** An arrow for each piece (each chain, when there are no pieces) from its middle in `other` to its middle in `shown`. */
+function movementArrows(shown: ShownMolecule, other: ShownMolecule, page: (point: [number, number, number]) => [number, number]): VectorPathItem[] {
+  const named = shown.pieces.filter((p) => !p.hidden).map((p) => ({ name: p.name, part: p.part }));
+  const ranges = named.length ? named : [...new Set(shown.structure.chains.map((c) => c.id))].map((chainId) => ({ name: chainId, part: { chainId } }));
+  const items: VectorPathItem[] = [];
+  for (const r of ranges) {
+    let [a, b]: [number, number][] = [];
+    try {
+      [a, b] = [page(pieceMiddle(other.structure, { id: '', ...r })), page(pieceMiddle(shown.structure, { id: '', ...r }))];
+    } catch {
+      continue; // one of the two does not have this piece
+    }
+    const long = Math.hypot(b[0] - a[0], b[1] - a[1]);
+    if (long < ARROW.shortestMm) continue;
+    const [dx, dy] = [(b[0] - a[0]) / long, (b[1] - a[1]) / long];
+    const head = Math.min(ARROW.headMm, long * 0.45);
+    const neck: [number, number] = [b[0] - dx * head, b[1] - dy * head];
+    const half = head * 0.38;
+    items.push({ type: 'path', commands: [moveTo(a[0], a[1]), lineTo(neck[0], neck[1])], fill: null, stroke: { paint: { type: 'solid', color: ARROW.color }, width: lineMm(ARROW.points) } });
+    items.push({ type: 'path', commands: [moveTo(b[0], b[1]), lineTo(neck[0] - dy * half, neck[1] + dx * half), lineTo(neck[0] + dy * half, neck[1] - dx * half), CLOSE], fill: { type: 'solid', color: ARROW.color } });
+  }
+  return items;
 }
 
 /** Pieces with a look of their own, to go before the groups: a residue that two groups name goes with the first. */
 function pieceGroups(model: StructureModel, groups: readonly MoleculeGroup[], pieces: NonNullable<MoleculePartParams['pieces']>): DrawingGroup[] {
   const holds = (parts: readonly MoleculeRange[], r: StructureModel['residues'][number]): boolean => parts.some((part) => inRange(part, r));
   return pieces.flatMap((p): DrawingGroup[] => {
+    // a hidden piece takes its residues and draws nothing
+    if (p.hidden) return [{ id: p.id, parts: [p.part], color: '#000000', detail: 6, hidden: true }];
     if (p.color === undefined && p.detail === undefined && p.foldLayer === undefined) return [];
     const first = model.residues.find((r) => inRange(p.part, r));
     const group = first && groups.find((g) => holds(g.parts, first));
@@ -185,9 +385,9 @@ export interface NewMoleculePart {
   drawn?: MoleculeDrawing;
 }
 /** A finished part with the assets it needs. */
-export function makeMoleculePart(file: MoleculeFile, params: MoleculePartParams, part: NewMoleculePart): { part: MoleculePart; assets: WorkspaceAsset[] } {
+export function makeMoleculePart(file: MoleculeFile, params: MoleculePartParams, part: NewMoleculePart, others: ConformationModels = {}): { part: MoleculePart; assets: WorkspaceAsset[] } {
   if (params.structureAssetId !== file.structure.id) throw new Error('These settings belong to another structure');
-  const { drawing, asset } = storeMoleculeDrawing(part.name, drawnFrom(file.model, params, part.drawn));
+  const { drawing, asset } = storeMoleculeDrawing(part.name, drawnFrom(file.model, params, part.drawn, others));
   return {
     part: { type: 'molecule', id: part.id, name: part.name, place: part.place, params, drawing, source: file.source },
     assets: [file.structure, file.original, asset],
@@ -195,8 +395,8 @@ export function makeMoleculePart(file: MoleculeFile, params: MoleculePartParams,
 }
 
 /** The given picture when it was made from these settings, or a new one when none is given. */
-export function drawnFrom(model: StructureModel, params: MoleculePartParams, drawn?: MoleculeDrawing): MoleculeDrawing {
-  if (!drawn) return drawMolecule(model, params);
+export function drawnFrom(model: StructureModel, params: MoleculePartParams, drawn?: MoleculeDrawing, others: ConformationModels = {}): MoleculeDrawing {
+  if (!drawn) return drawMolecule(model, params, others);
   if (drawn.inputsHash !== moleculeInputsHash(params)) throw new Error('This picture was drawn from other settings');
   return drawn;
 }

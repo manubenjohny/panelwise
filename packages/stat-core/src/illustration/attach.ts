@@ -13,16 +13,16 @@
 import type { ArrowPart, Illustration, IllustrationPart, MoleculePart, PartAttachment, PartPlace } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { storedDrawing, turnedDrawing } from '../scene/stored-drawing.js';
-import { buildAssembly } from '../structure/assembly.js';
 import { round3 } from '../structure/draw-paths.js';
 import type { StructureModel, StructureResidue } from '../structure/model.js';
 import { createPicker, type ResiduePicker } from '../structure/pick.js';
-import { applyPieces } from '../structure/pieces.js';
 import { membraneLevel } from '../structure/membrane.js';
+import { inRange } from '../structure/ranges.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
 import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
-import { moleculeStructure } from './structure-of.js';
+import { shownMolecule } from './molecule.js';
+import { conformationModels, moleculeStructure } from './structure-of.js';
 
 type Assets = Pick<SigCurveWorkspace, 'assets'>;
 /** Distances to an anchor are kept finer than places, so that a part that was attached where it lies does not creep. */
@@ -43,9 +43,7 @@ function moleculeAsDrawn(ws: Assets, part: MoleculePart): Seen | null {
   const known = seen.get(key);
   if (known) return known;
   try {
-    const model = moleculeStructure(ws, part);
-    const whole = part.params.assembly === undefined ? model : buildAssembly(model, part.params.assembly);
-    const { structure } = applyPieces(whole, part.params.pieces ?? []);
+    const { structure } = shownMolecule(moleculeStructure(ws, part), part.params, conformationModels(ws, part.params));
     const screen = projectStructure(structure, part.params.view);
     const made: Seen = { model: structure, screen, bounds: screenBounds(structure, screen) };
     if (seen.size >= 6) seen.clear();
@@ -73,6 +71,51 @@ function residuesOnPage(part: MoleculePart, place: PartPlace, as: Seen, residues
   }
   const point = partToPage(place, [x - part.drawing.widthMm / 2, y - part.drawing.heightMm / 2]);
   return { point, far: as.bounds ? depthShare(as.bounds, w) < 0.5 : false };
+}
+
+export interface ResidueAtPoint {
+  chainId: string;
+  number: number;
+  insertion?: string;
+  /** "Lys 12 of chain A". */
+  text: string;
+  /** The piece of the molecule that holds it, if any: the first that names it. */
+  pieceId?: string;
+}
+/** The residue of a molecule under a point of the page, as the molecule is drawn now; null beside it or without its structure. */
+export function residueAt(ws: Assets, part: MoleculePart, point: Readonly<Point>): ResidueAtPoint | null {
+  const as = moleculeAsDrawn(ws, part);
+  const frame = part.drawing.frame;
+  if (!as || !frame) return null;
+  const local = pageToPart(part.place, point);
+  as.picker ??= createPicker(as.model, as.screen);
+  const hit = as.picker.atPage(frame, local[0] + part.drawing.widthMm / 2, local[1] + part.drawing.heightMm / 2);
+  const r = hit ? as.model.residues[hit.residue] : undefined;
+  if (!r) return null;
+  const piece = part.params.pieces?.find((p) => !p.hidden && inRange(p.part, r));
+  return { chainId: r.chainId, number: r.number, ...(r.insertion ? { insertion: r.insertion } : {}), text: residueText(r), ...(piece ? { pieceId: piece.id } : {}) };
+}
+
+/**
+ * The box around a piece of a molecule as it is drawn now, in the frame of the part: mm to the right of and
+ * below its middle, before it is turned. Null when the piece has no residues there, or without the structure.
+ */
+export function pieceBox(ws: Assets, part: MoleculePart, pieceId: string): { x0: number; y0: number; x1: number; y1: number } | null {
+  const as = moleculeAsDrawn(ws, part);
+  const frame = part.drawing.frame;
+  const piece = part.params.pieces?.find((p) => p.id === pieceId);
+  if (!as || !frame || !piece) return null;
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  for (const r of as.model.residues) {
+    if (!inRange(piece.part, r)) continue;
+    for (let a = r.atomStart; a < r.atomEnd; a++) {
+      const [x, y] = toPage(frame, as.screen.u[a], as.screen.v[a]);
+      [b.x0, b.y0, b.x1, b.y1] = [Math.min(b.x0, x), Math.min(b.y0, y), Math.max(b.x1, x), Math.max(b.y1, y)];
+    }
+  }
+  if (!(b.x0 <= b.x1)) return null;
+  const [w, h] = [part.drawing.widthMm / 2, part.drawing.heightMm / 2];
+  return { x0: round3(b.x0 - w), y0: round3(b.y0 - h), x1: round3(b.x1 - w), y1: round3(b.y1 - h) };
 }
 
 /** How thick a membrane is from head to head, Å. */

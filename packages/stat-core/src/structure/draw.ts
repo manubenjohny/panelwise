@@ -17,6 +17,7 @@
 
 import type { PathCommand } from '../scene/types.js';
 import type { VectorDrawing, VectorItem, VectorPathItem } from '../scene/vector.js';
+import { addedExtent, addedShapes, drawAdded, type AddedPiece } from './draw-added.js';
 import { drawBodies, type BodyGroup, type DrawingPlace, type LineWeights } from './draw-body.js';
 import { darker, hexColor, lighter } from './draw-colors.js';
 import { drawFoldLayer, foldPlan, foldRuns, palenessFor, RIBBON_WIDTH, type FoldLayer, type FoldSource } from './draw-fold-layer.js';
@@ -25,8 +26,9 @@ import { secondaryStructure } from './fold.js';
 import { heteroResidues, type Fold, type StructureModel } from './model.js';
 import type { PieceCord } from './pieces.js';
 import { resolveRange, type ResidueRange } from './ranges.js';
-import { pageFrame, projectPoint, projectStructure, screenBounds, toPage, type PageFrame, type ScreenAtoms, type StructureView } from './view.js';
+import { pageFrame, projectPoint, projectStructure, screenBounds, toPage, type PageFrame, type ScreenAtoms, type ScreenBounds, type StructureView } from './view.js';
 
+export type { AddedPiece, AddedPieceType } from './draw-added.js';
 export type { LineWeights } from './draw-body.js';
 export type { FoldLayer } from './draw-fold-layer.js';
 
@@ -59,6 +61,8 @@ export interface DrawingGroup {
   detail: number;
   /** Default `none`. `auto` follows the detail. */
   foldLayer?: FoldLayer;
+  /** Its residues are not drawn, and no later group gets them: a piece that is hidden. */
+  hidden?: boolean;
 }
 
 export type DrawingSize =
@@ -86,6 +90,63 @@ export interface DrawStructureOptions {
   ions?: boolean;
   /** Absent: the whole structure is drawn. */
   cut?: StructureCut;
+  /** Pieces drawn by hand at a residue: a tail, a loop, a phosphate, a lipid anchor, a motif. They are not in the structure. */
+  added?: readonly AddedPiece[];
+}
+
+/** A box on the screen, Å: u to the right, v down. */
+export interface ScreenBox {
+  u0: number;
+  u1: number;
+  v0: number;
+  v1: number;
+}
+
+/**
+ * The box around everything a drawing of this structure shows: its chains, its ions, the cords between moved
+ * pieces and the pieces added by hand. For drawings that have to share one page (`pageForBox`), such as two
+ * conformations of one molecule.
+ */
+export function structureBox(model: StructureModel, view: StructureView, options: Pick<DrawStructureOptions, 'ions' | 'cords' | 'added'> = {}): ScreenBox {
+  const screen = projectStructure(model, view);
+  const bounds = screenBounds(model, screen);
+  if (!bounds) throw new Error('This structure has no atoms to draw');
+  const ions = options.ions === false ? [] : heteroResidues(model).filter((r) => r.kind === 'ion');
+  const cordPoints = (options.cords ?? []).map((c) => c.points.map((p) => projectPoint(view, p)));
+  return boxAround(bounds, screen, ions, cordPoints, addedShapes(model, screen, bounds, options.added ?? []).shapes);
+}
+
+function boxAround(bounds: ScreenBounds, screen: ScreenAtoms, ions: readonly { atomStart: number; atomEnd: number }[], cordPoints: readonly (readonly number[])[][], added: Parameters<typeof addedExtent>[0]): ScreenBounds {
+  // ions, cords and added pieces can lie outside the box around the chains
+  const box = { ...bounds };
+  const include = (u: number, v: number): void => {
+    box.u0 = Math.min(box.u0, u);
+    box.u1 = Math.max(box.u1, u);
+    box.v0 = Math.min(box.v0, v);
+    box.v1 = Math.max(box.v1, v);
+  };
+  for (const r of ions) for (let a = r.atomStart; a < r.atomEnd; a++) include(screen.u[a], screen.v[a]);
+  for (const [u, v] of cordPoints.flat()) include(u, v);
+  for (const [u, v] of addedExtent(added)) include(u, v);
+  return box;
+}
+
+/** The page for a box: the frame that puts the middle of the box on the middle of the page, with a small margin around it. */
+export function pageForBox(box: ScreenBox, size: { widthMm: number } | { mmPerAngstrom: number }): { frame: PageFrame; widthMm: number; heightMm: number } {
+  const wide = box.u1 - box.u0 + 2 * MARGIN.angstrom;
+  const high = box.v1 - box.v0 + 2 * MARGIN.angstrom;
+  let scale: number;
+  let widthMm: number;
+  if ('widthMm' in size) {
+    widthMm = round3(positive(size.widthMm, 'The width of a drawing'));
+    if (widthMm <= 2 * MARGIN.mm) throw new Error(`A drawing has to be wider than ${2 * MARGIN.mm} mm`);
+    scale = (widthMm - 2 * MARGIN.mm) / wide;
+  } else {
+    scale = positive(size.mmPerAngstrom, 'The scale of a drawing');
+    widthMm = round3(wide * scale + 2 * MARGIN.mm);
+  }
+  const heightMm = round3(high * scale + 2 * MARGIN.mm);
+  return { frame: pageFrame(scale, widthMm / 2, heightMm / 2, { ...box, w0: 0, w1: 0 }), widthMm, heightMm };
 }
 
 export type CutShape = 'box' | 'oval' | 'hourglass' | 'candlestick';
@@ -184,6 +245,10 @@ export function drawStructure(model: StructureModel, view: StructureView, option
   // ---- the groups
   const taken = new Uint8Array(model.residues.length);
   const named = options.groups.flatMap((g) => {
+    if (g.hidden) {
+      for (const part of g.parts) for (const r of resolveRange(model, part).residues) taken[r] = 1;
+      return [];
+    }
     const color = hexColor(g.color);
     if (!Number.isFinite(g.detail)) throw new Error(`The detail of ${g.id} is not a number`);
     const detail = Math.max(DETAIL_RANGE.min, Math.min(DETAIL_RANGE.max, g.detail));
@@ -278,6 +343,8 @@ export function drawStructure(model: StructureModel, view: StructureView, option
   }
   const ions = options.ions === false ? [] : heteroResidues(model).filter((r) => r.kind === 'ion');
   const cordPoints = cords.map((c) => c.points.map((p) => projectPoint(view, p)));
+  const byHand = addedShapes(model, screen, bounds, options.added ?? []);
+  leftOut.push(...byHand.notes);
   const { size } = options;
   let { frame, widthMm, heightMm }: { frame: PageFrame; widthMm: number; heightMm: number } = { frame: { scale: 1, left: 0, top: 0 }, widthMm: 0, heightMm: 0 };
   if ('frame' in size) {
@@ -286,29 +353,7 @@ export function drawStructure(model: StructureModel, view: StructureView, option
     widthMm = positive(size.widthMm, 'The width of a drawing');
     heightMm = positive(size.heightMm, 'The height of a drawing');
   } else {
-    // ions and cords can lie outside the box around the chains
-    const box = { ...bounds };
-    const include = (u: number, v: number): void => {
-      box.u0 = Math.min(box.u0, u);
-      box.u1 = Math.max(box.u1, u);
-      box.v0 = Math.min(box.v0, v);
-      box.v1 = Math.max(box.v1, v);
-    };
-    for (const r of ions) for (let a = r.atomStart; a < r.atomEnd; a++) include(screen.u[a], screen.v[a]);
-    for (const [u, v] of cordPoints.flat()) include(u, v);
-    const wide = box.u1 - box.u0 + 2 * MARGIN.angstrom;
-    const high = box.v1 - box.v0 + 2 * MARGIN.angstrom;
-    let scale: number;
-    if ('widthMm' in size) {
-      widthMm = round3(positive(size.widthMm, 'The width of a drawing'));
-      if (widthMm <= 2 * MARGIN.mm) throw new Error(`A drawing has to be wider than ${2 * MARGIN.mm} mm`);
-      scale = (widthMm - 2 * MARGIN.mm) / wide;
-    } else {
-      scale = positive(size.mmPerAngstrom, 'The scale of a drawing');
-      widthMm = round3(wide * scale + 2 * MARGIN.mm);
-    }
-    heightMm = round3(high * scale + 2 * MARGIN.mm);
-    frame = pageFrame(scale, widthMm / 2, heightMm / 2, box);
+    ({ frame, widthMm, heightMm } = pageForBox(boxAround(bounds, screen, ions, cordPoints, byHand.shapes), size));
   }
   const place: DrawingPlace = { frame, bounds };
 
@@ -353,6 +398,7 @@ export function drawStructure(model: StructureModel, view: StructureView, option
   }
   addGroup('ions', drawIons(ions.flatMap((r) => Array.from({ length: r.atomEnd - r.atomStart }, (_, k) => r.atomStart + k)), screen, frame, lines));
   addGroup('cords', cordPoints.flatMap((points) => drawCord(points.map(([u, v]) => toPage(frame, u, v)))));
+  addGroup('added', drawAdded(byHand.shapes, frame, { dashed: CORD.points, solid: Math.max(lines.outline, 0.5) }));
 
   const ligands = heteroResidues(model).filter((r) => r.kind !== 'ion');
   if (ligands.length) {

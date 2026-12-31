@@ -207,8 +207,15 @@ describe('a molecule in an illustration', () => {
     expect(options.groups[0]).toMatchObject({ id: 'p1', color: '#884422', detail: 16, foldLayer: 'auto' });
     expect(options.cords!.length).toBeGreaterThan(0);
     expect(describePart(plain.workspace, partOf(plain.workspace)).changes.join()).toContain('Domain I moved 25.0 Å');
-    expect(() => changeMolecule(ws, 'ill', id, { pieces: [{ ...piece, hidden: true }] })).toThrow('cannot hide');
-    expect(() => changeMolecule(ws, 'ill', id, { added: [{ id: 'x', name: 'Tail', type: 'tail', from: { chainId: 'A', number: 1 } }] })).toThrow('added by hand');
+    // a hidden piece takes its residues and draws nothing; a piece added by hand is handed to the drawing
+    const hidden = changeMolecule(ws, 'ill', id, { pieces: [{ ...piece, hidden: true }] });
+    expect(draws.mock.calls.at(-1)![2].groups[0]).toMatchObject({ id: 'p1', hidden: true });
+    expect(describePart(hidden.workspace, partOf(hidden.workspace)).changes).toContain('Not shown: Domain I');
+    const tail = changeMolecule(ws, 'ill', id, { added: [{ id: 'x', name: 'Tail', type: 'tail', from: { chainId: 'A', number: 1 } }] });
+    expect(draws.mock.calls.at(-1)![2].added).toEqual([{ id: 'x', name: 'Tail', type: 'tail', from: { chainId: 'A', number: 1 } }]);
+    const origin = describePart(tail.workspace, partOf(tail.workspace));
+    expect(origin.changes).toContain('Tail added by hand, not in the structure');
+    expect(origin.credit).toContain('positions are schematic');
   });
 
   it('stores equal files, structures and pictures once', () => {

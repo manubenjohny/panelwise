@@ -220,6 +220,29 @@ export interface MoleculeGroup {
   foldLayer: MoleculeFoldLayer;
 }
 
+/** The place of a piece: where it is relative to the structure. */
+export interface MoleculePiecePlace {
+  /** Id of the piece. */
+  id: string;
+  turn?: IllustrationTurn;
+  shift?: IllustrationVec3;
+  scale?: number;
+}
+
+/**
+ * Another conformation to look at beside the one that is shown. `with` names it: the id of a conformation, or
+ * '' for the structure itself.
+ */
+export interface MoleculeCompare {
+  with: string;
+  /** The other conformation as a pale shape behind the molecule. */
+  outline?: boolean;
+  /** An arrow for each piece (each chain, when there are no pieces) from where it was to where it is. */
+  arrows?: boolean;
+  /** Every residue in a color that tells how far it moved, in place of the colors of the groups. */
+  color?: boolean;
+}
+
 /** A chain, or a stretch of one, with its own place or look. Everything is relative to the structure. */
 export interface MoleculePiece {
   id: string;
@@ -249,6 +272,8 @@ export interface MoleculeAddedPiece {
   /** Its length in residues. */
   residues?: number;
   color?: string;
+  /** Which way it leaves its residue in the picture, degrees clockwise from "to the right". Absent: away from the middle of the molecule. */
+  directionDeg?: number;
 }
 
 export interface MoleculeSite {
@@ -257,18 +282,30 @@ export interface MoleculeSite {
   residues: { chainId: string; number: number; insertion?: string }[];
 }
 
-/** Another structure of the same molecule, laid onto the first. */
+/**
+ * Another conformation of the same molecule: another structure file, another model of the same file, or the
+ * same structure with its pieces in other places. It is laid onto the first structure and shares its groups,
+ * colors, view and scale.
+ */
 export interface MoleculeConformation {
   id: string;
   name: string;
+  /** The same asset as the first structure for a conformation that only moves pieces. */
   structureAssetId: string;
   source: StructureSource;
   assembly?: string;
-  /** The part it is matched on: the part that does not move. */
+  /** Chain names of this structure that differ from the first: its own name → the name in the first. Absent: the same names. */
+  chains?: Record<string, string>;
+  /** Added to this structure's residue numbers to get those of the first. Absent: 0. */
+  numberShift?: number;
+  /** The part it is matched on, by the names and numbers of the first structure: the part that does not move. Empty: everything both have. */
   matchedOn: MoleculeRange[];
   /** Moves the file's frame of this structure into the frame of the first. */
   move: { turn: IllustrationTurn; shift: IllustrationVec3 };
-  pieces?: MoleculePiece[];
+  /** How well it fits: the number of residues matched, and how far apart they still are (Å, root mean square). */
+  fit?: { pairs: number; rmsd: number };
+  /** Where the pieces of the molecule are in this conformation, in the frame of the first structure. A piece not named is in its place. */
+  pieces?: MoleculePiecePlace[];
 }
 
 /** The inputs of a molecule. */
@@ -297,6 +334,8 @@ export interface MoleculePartParams {
   conformations?: MoleculeConformation[];
   /** The conformation shown. Absent: the structure itself. */
   conformation?: string;
+  /** Absent: the conformation is shown alone. */
+  compare?: MoleculeCompare;
 }
 
 export interface MoleculePart extends PartBase {
@@ -425,7 +464,7 @@ export interface PartOverride {
   partId: string;
   place?: PartPlace;
   hidden?: boolean;
-  /** For a molecule: the conformation and the view of this state, and the picture made from them. */
+  /** For a molecule: the conformation and the view of this state, and the picture made from them. '' is the structure itself. */
   conformation?: string;
   view?: MoleculePartParams['view'];
   drawing?: PartDrawing;

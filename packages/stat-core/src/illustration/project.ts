@@ -14,7 +14,7 @@
  * the picture, `linkOriginalFile` puts them back from the same file. Neither draws anything.
  */
 
-import type { Illustration, IllustrationPart, MoleculePart, MoleculePartParams, PartDrawing, PartPlace, StructureSource } from '../schema/illustration-types.js';
+import type { Illustration, IllustrationPart, MoleculePart, MoleculePartParams, PartDrawing, PartOverride, PartPlace, StructureSource } from '../schema/illustration-types.js';
 import { withSchemaVersion } from '../schema/schema-version.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import type { StructureModel } from '../structure/model.js';
@@ -22,9 +22,10 @@ import { base64ToBytes } from '../traces/samples.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { drawnFrom, makeMoleculePart, moleculeInputsHash, readMoleculeFile, storeMoleculeDrawing, type MoleculeDrawing, type MoleculeFile, type MoleculeFileInput } from './molecule.js';
 import { heldAttachments, settleAttachments } from './attach.js';
-import { moleculeStructure } from './structure-of.js';
+import { partToPage } from './part-geometry.js';
+import { conformationModels, moleculeStructure } from './structure-of.js';
 
-export { moleculeStructure };
+export { conformationModels, moleculeStructure };
 
 export function findIllustration(ws: Pick<SigCurveWorkspace, 'illustrations'>, id: string): Illustration | undefined {
   return ws.illustrations?.find((d) => d.id === id);
@@ -211,27 +212,64 @@ export function updateMolecule(ws: SigCurveWorkspace, illustrationId: string, pa
   return redrawn(ws, illustrationId, moleculeOf(ws, illustrationId, partId), drawn);
 }
 
+/** The settings a state draws a molecule from: its own conformation and view, everything else shared. */
+export function paramsInState(params: MoleculePartParams, override: Pick<PartOverride, 'conformation' | 'view'> | undefined): MoleculePartParams {
+  if (!override || (override.conformation === undefined && !override.view)) return params;
+  const { conformation: _shown, ...rest } = params;
+  const conformation = override.conformation === undefined ? params.conformation : override.conformation || undefined;
+  return { ...rest, ...(override.view ? { view: override.view } : {}), ...(conformation ? { conformation } : {}) };
+}
+
+/**
+ * Where a molecule lies with a new picture, so that it does not jump: the middle of the molecule (the point its
+ * view turns about) stays where it is on the page, whatever the box of the new picture is.
+ */
+export function placeKeepingMolecule(place: PartPlace, before: Pick<PartDrawing, 'frame' | 'widthMm' | 'heightMm'>, after: Pick<PartDrawing, 'frame' | 'widthMm' | 'heightMm'>): PartPlace {
+  if (!before.frame || !after.frame) return place;
+  // a picture at another scale grows or shrinks about its own middle
+  const k = after.frame.scale / before.frame.scale;
+  const from = [(before.frame.left - before.widthMm / 2) * k, (before.frame.top - before.heightMm / 2) * k] as const;
+  const to = [after.frame.left - after.widthMm / 2, after.frame.top - after.heightMm / 2] as const;
+  if (Math.abs(from[0] - to[0]) < 5e-4 && Math.abs(from[1] - to[1]) < 5e-4) return place;
+  const [x, y] = partToPage(place, from);
+  const [dx, dy] = partToPage({ ...place, xMm: 0, yMm: 0 }, to);
+  // finer than places are shown, so that a picture that grows and shrinks again is back where it was
+  return { ...place, xMm: Math.round((x - dx) * 1e6) / 1e6 + 0, yMm: Math.round((y - dy) * 1e6) / 1e6 + 0 };
+}
+
 /** Pictures for the part and for each state that has its own; the old ones go. */
 function redrawn(ws: SigCurveWorkspace, illustrationId: string, part: MoleculePart, drawn?: MoleculeDrawing): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
   const before = d.parts.find((p) => p.id === part.id)!;
   const model = moleculeStructure(ws, part);
-  const own = storeMoleculeDrawing(part.name, drawnFrom(model, part.params, drawn));
+  const others = conformationModels(ws, part.params);
+  const own = storeMoleculeDrawing(part.name, drawnFrom(model, part.params, drawn, others));
   const assets = [own.asset];
   const states = d.states?.map((s) => ({
     ...s,
     overrides: s.overrides.map((o) => {
       if (o.partId !== part.id || !o.drawing) return o;
-      const params = { ...part.params, ...(o.view ? { view: o.view } : {}), ...(o.conformation !== undefined ? { conformation: o.conformation } : {}) };
-      const made = storeMoleculeDrawing(part.name, drawnFrom(model, params));
+      const made = storeMoleculeDrawing(part.name, drawnFrom(model, paramsInState(part.params, o), undefined, others));
       assets.push(made.asset);
       return { ...o, drawing: made.drawing satisfies PartDrawing };
     }),
   }));
-  const next: Illustration = { ...d, parts: d.parts.map((p) => (p === before ? { ...part, drawing: own.drawing } : p)), ...(states ? { states } : {}) };
   const stored = withContentAssets(ws, assets);
+  // the molecule stays where it is though its box may be another, and stays attached there
+  const place = isMolecule(before) ? placeKeepingMolecule(part.place, before.drawing, own.drawing) : part.place;
+  const moved: MoleculePart = { ...part, place, drawing: own.drawing };
+  const held = place === part.place ? moved : heldAttachments(stored, { ...d, parts: d.parts.map((p) => (p === before ? moved : p)) }, moved);
+  const next: Illustration = { ...d, parts: d.parts.map((p) => (p === before ? held : p)), ...(states ? { states } : {}) };
   // what is attached to a residue of the molecule goes where the residue is in the new picture
   return withoutUnusedAssets(withIllustration(stored, settleAttachments(stored, next)), assetIdsOf(d, before));
+}
+
+/**
+ * Reads another model from the file a molecule was made from, for a conformation. Needs the file in the
+ * project, and not compressed.
+ */
+export function readModelOfFile(ws: SigCurveWorkspace, source: StructureSource, model: number): MoleculeFile {
+  return readMoleculeFile(originalFile(ws, source), { model });
 }
 
 function originalFile(ws: SigCurveWorkspace, source: StructureSource): MoleculeFileInput {

@@ -64,6 +64,7 @@ import type { VectorDrawing } from './vector.js';
 import { shownParts, storedDrawing, turnedDrawing } from './stored-drawing.js';
 import { maskCovers, pictureMask } from '../illustration/cover.js';
 import { drawPart } from '../illustration/drawn-parts.js';
+import { illustrationInState } from '../illustration/states.js';
 import { insideLoop, lineLoop, partLine, partToPage } from '../illustration/part-geometry.js';
 import { drawingInFont, drawingWithOneTextSize, resizeDrawingKeepingSizes, type KeepDrawingSizes } from './drawing-resize.js';
 import { drawingWithEdits, drawingWithMoves, fittingDrawingEdits, tagDrawingPieces } from './drawing-edits.js';
@@ -607,14 +608,16 @@ export function buildIllustrationPanelScene(
 ): SceneDocument {
   const doc = createEmptySceneDocument(widthMm, heightMm, { defaultFontFamily: typo.fontFamily, backgroundColor: typo.backgroundColor });
   const box: Rect = { x: 0, y: 0, w: widthMm, h: heightMm };
-  const illustration = ws.illustrations?.find((d) => d.id === content.illustrationId);
-  if (!illustration || illustration.parts.length === 0) {
-    placeholder(doc, box, illustration ? 'Empty illustration' : 'Illustration missing', typo);
+  const stored = ws.illustrations?.find((d) => d.id === content.illustrationId);
+  if (!stored || stored.parts.length === 0) {
+    placeholder(doc, box, stored ? 'Empty illustration' : 'Illustration missing', typo);
     return doc;
   }
+  // as the state of this panel shows it: its conformations, what it hides, and what follows a residue
+  const illustration = illustrationInState(ws, stored, content.stateId);
   const left = (widthMm - illustration.widthMm) / 2;
   const top = (heightMm - illustration.heightMm) / 2;
-  const shown = shownParts(illustration, content.stateId).filter((s) => !s.hidden);
+  const shown = shownParts(illustration).filter((s) => !s.hidden);
   // the pictures of the molecules, each turned and with the corner of its box on the page of the illustration
   const pictures = new Map<string, { drawing: VectorDrawing; x: number; y: number }>();
   for (const { part, place, drawing: stored } of shown) {

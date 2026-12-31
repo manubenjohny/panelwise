@@ -109,6 +109,7 @@ const MoleculePartParamsSchema = z.object({
         to: Residue.optional(),
         residues: z.number().int().positive().optional(),
         color: Color.optional(),
+        directionDeg: Num.optional(),
       }),
     )
     .optional(),
@@ -121,13 +122,17 @@ const MoleculePartParamsSchema = z.object({
         structureAssetId: Id,
         source: StructureSourceSchema,
         assembly: z.string().optional(),
+        chains: z.record(z.string(), z.string()).optional(),
+        numberShift: z.number().int().optional(),
         matchedOn: z.array(Range),
         move: Move,
-        pieces: z.array(MoleculePieceSchema).optional(),
+        fit: z.object({ pairs: z.number().int().nonnegative(), rmsd: Num }).optional(),
+        pieces: z.array(z.object({ id: Id, turn: Turn.optional(), shift: Vec3.optional(), scale: Positive.optional() })).optional(),
       }),
     )
     .optional(),
   conformation: z.string().optional(),
+  compare: z.object({ with: z.string(), outline: z.boolean().optional(), arrows: z.boolean().optional(), color: z.boolean().optional() }).optional(),
 });
 
 const Attach = z
