@@ -29,6 +29,10 @@ import {
   keepPictureOnly,
   moleculeStructure,
   orderPart,
+  alignParts,
+  distributeParts,
+  type AlignHow,
+  type DistributeHow,
   partAt,
   removePart,
   removeState,
@@ -64,6 +68,7 @@ import {
   type ArtworkFile,
 } from '@sigcurve/stat-core';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
+import { ArrangeBar } from './illustration/ArrangeBar';
 import { LibraryDialog } from './illustration/LibraryDialog';
 import { ARTWORK_ACCEPT, readArtworkFile } from '../../store/illustrationArt';
 import type { LibraryFolder } from '../../store/illustrationLibrary';
@@ -696,6 +701,16 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const inTurn = to === 'forward' || to === 'back' ? [...ids].reverse() : ids;
     apply((w) => inTurn.reduce((next, id) => orderPart(next, illustrationId, id, to), w), `Moved ${called(ids)} ${to === 'front' ? 'to the front' : to === 'back' ? 'to the back' : to}`);
   };
+  const alignChosen = (how: AlignHow) => {
+    const ids = chosenIds();
+    if (!ids.length) return;
+    apply((w) => alignParts(w, illustrationId, ids, how), ids.length === 1 ? `Aligned ${called(ids)} on the page: ${how}` : `Aligned ${called(ids)}: ${how}`);
+  };
+  const distributeChosen = (how: DistributeHow) => {
+    const ids = chosenIds();
+    if (ids.length < 3) return;
+    apply((w) => distributeParts(w, illustrationId, ids, how), `Spread ${called(ids)} evenly ${how}`);
+  };
   const nudge = (dx: number, dy: number) => {
     const ids = chosenIds();
     if (ids.length) apply((w) => moveParts(w, illustrationId, ids, dx, dy), `Moved ${called(ids)}`);
@@ -1057,6 +1072,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             Apply
           </button>
         </span>
+        <ArrangeBar count={chosen.length} onAlign={alignChosen} onDistribute={distributeChosen} onOrder={orderChosen} />
       </header>
       <StatesBar
         illustration={stored}

@@ -38,6 +38,7 @@ import {
   LABEL_SIZE_PT,
   MEMBRANE_COLOR,
   orderPart,
+  distributeParts,
   parseResidueList,
   removeMoleculeSite,
   SHAPE_FILL,
@@ -171,6 +172,19 @@ export function IllustrationSide(props: IllustrationSideProps) {
               </button>
             ))}
           </div>
+          {chosen.length > 2 && (
+            <>
+              <div className="ilp-note">Spread evenly</div>
+              <div className="ilp-buttons">
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-across" title="Equal gaps between the parts, across the page. The two at the ends stay" onClick={() => apply((ws) => distributeParts(ws, illustration.id, chosen.map((p) => p.id), 'across'), `Spread ${chosen.length} parts evenly across`)}>
+                  Across
+                </button>
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-distribute-down" title="Equal gaps between the parts, down the page. The two at the ends stay" onClick={() => apply((ws) => distributeParts(ws, illustration.id, chosen.map((p) => p.id), 'down'), `Spread ${chosen.length} parts evenly down`)}>
+                  Down
+                </button>
+              </div>
+            </>
+          )}
           <div className="ilp-buttons">
             <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-duplicate" title="A second one of each, a little to the right and down (Ctrl+D)" onClick={onDuplicate}>
               Duplicate

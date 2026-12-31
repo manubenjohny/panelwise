@@ -278,6 +278,32 @@ export function alignParts(ws: SigCurveWorkspace, illustrationId: string, partId
   return next;
 }
 
+export type DistributeHow = 'across' | 'down';
+/**
+ * Spreads three or more parts evenly, across the page or down it: the gaps between one part and the next become
+ * equal. The two parts at the ends stay where they are; the others move between them, in the order they had.
+ */
+export function distributeParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: DistributeHow): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const chosen = d.parts.filter((p) => partIds.includes(p.id));
+  if (chosen.length < 3) return ws;
+  const [lo, hi] = how === 'across' ? (['x0', 'x1'] as const) : (['y0', 'y1'] as const);
+  const inOrder = chosen.map((p) => ({ id: p.id, box: partPageBox(p) })).sort((a, b) => a.box[lo] + a.box[hi] - (b.box[lo] + b.box[hi]));
+  const [first, last] = [inOrder[0]!.box, inOrder[inOrder.length - 1]!.box];
+  const taken = inOrder.reduce((sum, p) => sum + (p.box[hi] - p.box[lo]), 0);
+  const gap = (Math.max(last[hi], first[hi]) - first[lo] - taken) / (inOrder.length - 1);
+  let at = first[lo];
+  let next = ws;
+  for (const p of inOrder) {
+    const move = at - p.box[lo];
+    at += p.box[hi] - p.box[lo] + gap;
+    if (Math.abs(move) < 5e-4) continue;
+    const now = partOf(next, illustrationId, p.id);
+    next = changeDrawnPart(next, illustrationId, p.id, { place: { ...now.place, ...(how === 'across' ? { xMm: round3(now.place.xMm + move) } : { yMm: round3(now.place.yMm + move) }) } });
+  }
+  return next;
+}
+
 const scaledPoints = (points: readonly Readonly<PartPoint>[], sx: number, sy: number): PartPoint[] => points.map(([x, y]) => [round3(x * sx), round3(y * sy)]);
 /** The settings of a drawn part made wider by `sx` and higher by `sy`. Text and line weights stay as they are. */
 export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness: number): DrawnPart['params'] {

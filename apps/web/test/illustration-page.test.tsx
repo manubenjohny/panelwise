@@ -866,6 +866,40 @@ describe('the drawing page: what the selection can do', () => {
     expect(page.commits.slice(2)).toEqual(['Hid Rectangle', 'Showed Rectangle']);
   });
 
+  it('arranges from the bar above the page: align on the page or to each other, spread evenly, order', async () => {
+    let start = project();
+    for (const at of [[10, 20], [14, 30], [40, 10]] as [number, number][]) start = put(start, 'rect', at);
+    const page = await open(start);
+    const off = (id: string): boolean => page.find(id)!.hasAttribute('disabled');
+    // nothing selected: all of it is there, grayed, and says why
+    expect(['arrange-align-left', 'arrange-distribute-across', 'arrange-order-front'].map(off)).toEqual([true, true, true]);
+    expect(page.find('arrange-align-left')!.getAttribute('title')).toBe('Align on the page: left edges. Select a part first');
+    // one part: on the page
+    page.click(10, 20);
+    await page.until(() => !off('arrange-align-left'), 'the selection');
+    expect(off('arrange-distribute-across')).toBe(true);
+    const half = (page.part('part-1') as { params: { widthMm: number } }).params.widthMm / 2;
+    page.fire('arrange-align-left', 'onClick');
+    await page.until(() => (page.part('part-1') as { place: { xMm: number } }).place.xMm === half, 'the part at the left edge of the page');
+    expect(page.commits[page.commits.length - 1]).toBe('Aligned Rectangle on the page: left');
+    // three parts: spread evenly, and to the front
+    page.click(14, 30, { shiftKey: true });
+    page.click(40, 10, { shiftKey: true });
+    await page.until(() => !off('arrange-distribute-across'), 'three parts selected');
+    expect(page.find('arrange-align-top')!.getAttribute('title')).toBe('Align the top edges of the selected parts');
+    page.fire('arrange-distribute-across', 'onClick');
+    const x = (id: string): number => (page.part(id) as { place: { xMm: number } }).place.xMm;
+    await page.until(() => page.commits[page.commits.length - 1] === 'Spread 3 parts evenly across', 'the parts spread');
+    // equal gaps: the one in the middle is halfway between the other two, which did not move
+    expect(x('part-1')).toBe(half);
+    expect(x('part-3')).toBe(40);
+    expect(x('part-2')).toBeCloseTo((half + 40) / 2, 3);
+    page.fire('arrange-align-top', 'onClick');
+    await page.until(() => page.commits[page.commits.length - 1] === 'Aligned 3 parts: top', 'the parts in line');
+    const tops = ['part-1', 'part-2', 'part-3'].map((id) => { const p = page.part(id) as { place: { yMm: number }; params: { heightMm: number } }; return p.place.yMm - p.params.heightMm / 2; });
+    expect(new Set(tops.map((t) => Math.round(t * 1000))).size).toBe(1);
+  });
+
   it('gives a shape a fill of two colors, a shadow and a glow from one section of the side panel', async () => {
     const page = await open(two());
     page.click(20, 20);
