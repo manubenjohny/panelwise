@@ -10,8 +10,9 @@ use agent_installer::{
 };
 use base64::Engine as _;
 use integrations::{
-    execute_llm_request, execute_notion_request, IntegrationState, LlmApiRequest, LlmApiResponse,
-    NotionApiRequest, NotionApiResponse,
+    execute_llm_request, execute_notion_request, execute_public_file_request, IntegrationState,
+    LlmApiRequest, LlmApiResponse, NotionApiRequest, NotionApiResponse, PublicFileRequest,
+    PublicFileResponse,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{self, File, OpenOptions};
@@ -1343,6 +1344,18 @@ pub mod commands {
         execute_llm_request(&state, req).await
     }
 
+    /// One GET of one public file the user asked for by its accession, ID or entry number
+    /// (UniProt, the Protein Data Bank, NIH BioArt Source). Refused while Strict Offline Mode is on.
+    #[tauri::command]
+    pub async fn public_file_request(
+        window: tauri::WebviewWindow,
+        state: tauri::State<'_, IntegrationState>,
+        req: PublicFileRequest,
+    ) -> Result<PublicFileResponse, String> {
+        require_main_window(&window)?;
+        execute_public_file_request(&state, req).await
+    }
+
     #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
     #[serde(rename_all = "camelCase")]
     pub struct PlatformInfo {
@@ -1563,6 +1576,7 @@ pub fn run() {
                 commands::set_strict_offline,
                 commands::notion_api_request,
                 commands::llm_api_request,
+                commands::public_file_request,
                 commands::get_opened_files,
                 commands::read_opened_file,
                 commands::recent_projects_list,

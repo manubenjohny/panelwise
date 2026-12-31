@@ -18,6 +18,10 @@
 //!   4. Opt-in Cloud BYOK LLM (`llm_api_request`): strictly allowlisted ONLY to
 //!      `https://api.anthropic.com:443`, `https://api.openai.com:443`, and
 //!      `https://generativelanguage.googleapis.com:443`.
+//!   5. Public files (`public_file_request`): GET only, no caller headers or body, strictly
+//!      allowlisted ONLY to one exact path shape on each of `https://rest.uniprot.org:443`
+//!      (`/uniprotkb/<accession>.txt`), `https://files.rcsb.org:443` (`/download/<ID>.cif`) and
+//!      `https://bioart.niaid.nih.gov:443` (`/bioart/<entry>`, `/api/bioarts/<entry>/files/<file>`).
 //! - Blocks HTTPS->HTTP (or any non-HTTPS) redirect downgrades and ANY cross-origin redirect.
 //! - Strips sensitive credential headers (`Authorization`, `Cookie`, `X-API-Key`, `X-Goog-Api-Key`,
 //!   etc.) as defense-in-depth on any origin change.
@@ -39,6 +43,11 @@ pub const ALLOWED_OLLAMA_PORT: u16 = 11434;
 pub const ALLOWED_ANTHROPIC_HOST: &str = "api.anthropic.com";
 pub const ALLOWED_OPENAI_HOST: &str = "api.openai.com";
 pub const ALLOWED_GEMINI_HOST: &str = "generativelanguage.googleapis.com";
+pub const ALLOWED_UNIPROT_HOST: &str = "rest.uniprot.org";
+pub const ALLOWED_PDB_HOST: &str = "files.rcsb.org";
+pub const ALLOWED_BIOART_HOST: &str = "bioart.niaid.nih.gov";
+/// The only `User-Agent` a public file request carries: the app's name, nothing of the user or machine.
+pub const PUBLIC_FILE_USER_AGENT: &str = "Panelwise";
 pub const MAX_PROXY_REDIRECTS: usize = 5;
 pub const MAX_PROXY_REQUEST_BYTES: usize = 16 * 1024 * 1024; // 16 MiB
 pub const MAX_PROXY_RESPONSE_BYTES: usize = 64 * 1024 * 1024; // 64 MiB
@@ -1457,6 +1466,313 @@ pub async fn llm_api_request(
     execute_llm_request(state, req).await
 }
 
+/// The three public sites `public_file_request` may fetch from: one kind of file from each.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PublicFileSource {
+    UniProt,
+    Pdb,
+    BioArt,
+}
+
+fn is_upper_alnum(b: u8) -> bool {
+    b.is_ascii_uppercase() || b.is_ascii_digit()
+}
+
+fn is_ascii_digits(s: &str, min_len: usize, max_len: usize) -> bool {
+    (min_len..=max_len).contains(&s.len()) && s.bytes().all(|b| b.is_ascii_digit())
+}
+
+impl PublicFileSource {
+    pub fn display_name(self) -> &'static str {
+        match self {
+            PublicFileSource::UniProt => "UniProt",
+            PublicFileSource::Pdb => "the Protein Data Bank (RCSB)",
+            PublicFileSource::BioArt => "NIH BioArt Source",
+        }
+    }
+
+    pub fn allowed_host(self) -> &'static str {
+        match self {
+            PublicFileSource::UniProt => ALLOWED_UNIPROT_HOST,
+            PublicFileSource::Pdb => ALLOWED_PDB_HOST,
+            PublicFileSource::BioArt => ALLOWED_BIOART_HOST,
+        }
+    }
+
+    fn for_host(host: &str) -> Option<Self> {
+        match host {
+            ALLOWED_UNIPROT_HOST => Some(PublicFileSource::UniProt),
+            ALLOWED_PDB_HOST => Some(PublicFileSource::Pdb),
+            ALLOWED_BIOART_HOST => Some(PublicFileSource::BioArt),
+            _ => None,
+        }
+    }
+
+    /// Whether `path` is exactly the one shape of path this site may be asked for. Mirrors
+    /// `allowedOnlineUrl` in `packages/stat-core/src/illustration/online.ts`:
+    /// - UniProt: `/uniprotkb/<ACC>.txt`, ACC one letter A-Z then 5 to 9 of A-Z or 0-9.
+    /// - PDB: `/download/<ID>.cif`, ID one digit then exactly 3 of A-Z or 0-9.
+    /// - BioArt: `/bioart/<N>` (N of 1 to 7 digits) or `/api/bioarts/<N>/files/<M>` (M of 1 to
+    ///   12 digits).
+    pub fn allows_path(self, path: &str) -> bool {
+        match self {
+            PublicFileSource::UniProt => path
+                .strip_prefix("/uniprotkb/")
+                .and_then(|rest| rest.strip_suffix(".txt"))
+                .map(|acc| {
+                    let b = acc.as_bytes();
+                    (6..=10).contains(&b.len())
+                        && b[0].is_ascii_uppercase()
+                        && b[1..].iter().all(|&c| is_upper_alnum(c))
+                })
+                .unwrap_or(false),
+            PublicFileSource::Pdb => path
+                .strip_prefix("/download/")
+                .and_then(|rest| rest.strip_suffix(".cif"))
+                .map(|id| {
+                    let b = id.as_bytes();
+                    b.len() == 4 && b[0].is_ascii_digit() && b[1..].iter().all(|&c| is_upper_alnum(c))
+                })
+                .unwrap_or(false),
+            PublicFileSource::BioArt => {
+                if let Some(entry) = path.strip_prefix("/bioart/") {
+                    return is_ascii_digits(entry, 1, 7);
+                }
+                path.strip_prefix("/api/bioarts/")
+                    .and_then(|rest| rest.split_once("/files/"))
+                    .map(|(entry, file)| is_ascii_digits(entry, 1, 7) && is_ascii_digits(file, 1, 12))
+                    .unwrap_or(false)
+            }
+        }
+    }
+}
+
+/// Validates the one URL a `public_file_request` may carry: HTTPS on default port 443, no embedded
+/// credentials, no query, no fragment, and a host and path that are exactly one of the three kinds
+/// of public file (`PublicFileSource::allows_path`). The checks run on the parsed URL, which is the
+/// very text that is sent, so a spelling the parser would tidy up cannot pass as something else.
+pub fn validate_public_file_url(raw_url: &str) -> Result<(PublicFileSource, url::Url), String> {
+    if raw_path_has_encoded_traversal(raw_url) {
+        return Err("Blocked encoded path traversal sequence in public file URL".to_string());
+    }
+    let parsed = parse_strict_https_443_url(raw_url, "Public file")?;
+
+    if parsed.query().is_some() || parsed.fragment().is_some() {
+        return Err("Public file URL must not contain a query or a fragment".to_string());
+    }
+
+    let host = match parsed.host() {
+        Some(url::Host::Domain(d)) => d.to_ascii_lowercase(),
+        Some(url::Host::Ipv4(ip)) => {
+            return Err(format!(
+                "Blocked raw IPv4 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+            ));
+        }
+        Some(url::Host::Ipv6(ip)) => {
+            return Err(format!(
+                "Blocked raw IPv6 host '{ip}': public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+            ));
+        }
+        None => return Err("Public file URL is missing a host".to_string()),
+    };
+
+    let Some(source) = PublicFileSource::for_host(&host) else {
+        return Err(format!(
+            "Host '{host}' is not allowed: public files are fetched only from {ALLOWED_UNIPROT_HOST}, {ALLOWED_PDB_HOST} and {ALLOWED_BIOART_HOST}"
+        ));
+    };
+
+    if !source.allows_path(parsed.path()) {
+        return Err(format!(
+            "Path '{}' is not allowed: this is not a file Panelwise fetches from {}",
+            parsed.path(),
+            source.display_name()
+        ));
+    }
+
+    Ok((source, parsed))
+}
+
+/// Validates a redirect hop for `public_file_request`: HTTPS on port 443 with no embedded
+/// credentials, and the very host the request began on. A redirect to any other site, port or
+/// scheme is refused, not followed.
+pub fn validate_public_file_redirect(
+    source: PublicFileSource,
+    current: &url::Url,
+    next: &url::Url,
+) -> Result<url::Url, String> {
+    if current.scheme() == "https" && next.scheme() != "https" {
+        return Err(format!(
+            "Blocked insecure HTTPS-to-{} redirect downgrade to '{next}'",
+            next.scheme()
+        ));
+    }
+
+    if !is_same_https_origin(current, next) {
+        return Err(format!(
+            "Blocked cross-origin redirect from '{}' to '{}': {} sent the request on to another site, which Panelwise does not follow",
+            current.origin().ascii_serialization(),
+            next.origin().ascii_serialization(),
+            source.display_name()
+        ));
+    }
+
+    let validated_next = parse_strict_https_443_url(next.as_str(), "Public file redirect")
+        .map_err(|reason| {
+            format!(
+                "Blocked disallowed redirect target from {}: {reason}",
+                source.display_name()
+            )
+        })?;
+    if validated_next.host_str() != Some(source.allowed_host()) {
+        return Err(format!(
+            "Blocked a redirect from {} that left '{}'",
+            source.display_name(),
+            source.allowed_host()
+        ));
+    }
+    Ok(validated_next)
+}
+
+/// The whole of what the caller may say: the address. The method is always GET and the caller
+/// supplies no headers and no body; a request that names any other field is refused.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct PublicFileRequest {
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublicFileResponse {
+    pub status: u16,
+    pub ok: bool,
+    pub text: String,
+}
+
+/// Validates the offline gate and the URL for `public_file_request` without performing network I/O.
+pub fn prepare_public_file_request(
+    state: &IntegrationState,
+    req: &PublicFileRequest,
+) -> Result<(PublicFileSource, url::Url), String> {
+    if state.is_strict_offline() {
+        return Err(
+            "Strict Offline Mode is active: internet access is off, so no public file is fetched. Turn on internet access to fetch from UniProt, the Protein Data Bank or NIH BioArt Source."
+                .to_string(),
+        );
+    }
+    validate_public_file_url(&req.url)
+}
+
+/// Core async execution routine for `public_file_request`: one GET of one allowlisted public
+/// file (an entry from UniProt, a structure from the Protein Data Bank, an entry page or SVG
+/// file from NIH BioArt Source), returned as text.
+/// - Hard-blocked whenever `strict_offline = true`, up front and again before each hop.
+/// - Sends nothing of the caller's but the URL: fixed `User-Agent` and `Accept`, no credentials,
+///   no body.
+/// - DNS private-IP guard on each hop; redirects only within the same host over HTTPS port 443.
+/// - A successful answer must be valid UTF-8 text within the response cap.
+pub async fn execute_public_file_request(
+    state: &IntegrationState,
+    req: PublicFileRequest,
+) -> Result<PublicFileResponse, String> {
+    let (source, mut current_url) = prepare_public_file_request(state, &req)?;
+
+    let client = state.client();
+    let mut resp = None;
+
+    for hop in 0..=MAX_PROXY_REDIRECTS {
+        // Re-check strict_offline before each outbound network hop.
+        if state.is_strict_offline() {
+            return Err(format!(
+                "Strict Offline Mode was enabled: aborting the fetch from {}.",
+                source.display_name()
+            ));
+        }
+
+        // Verify resolved DNS target does not point to loopback/private/IMDS ranges.
+        let host = current_url
+            .host_str()
+            .ok_or_else(|| "Public file URL is missing a host".to_string())?;
+        verify_dns_not_private(host, 443).await?;
+
+        let candidate = client
+            .get(current_url.as_str())
+            .header(reqwest::header::USER_AGENT, PUBLIC_FILE_USER_AGENT)
+            .header(reqwest::header::ACCEPT, "*/*")
+            .send()
+            .await
+            .map_err(|e| format!("The request to {} failed: {e}", source.display_name()))?;
+
+        let status = candidate.status();
+        if status.is_redirection() {
+            if hop >= MAX_PROXY_REDIRECTS {
+                return Err(format!(
+                    "Too many redirects (maximum {MAX_PROXY_REDIRECTS} allowed)"
+                ));
+            }
+            let Some(loc_header) = candidate.headers().get(reqwest::header::LOCATION) else {
+                resp = Some(candidate);
+                break;
+            };
+            let loc_str = loc_header
+                .to_str()
+                .map_err(|_| "Redirect Location header is not valid ASCII".to_string())?;
+            let next_url = current_url
+                .join(loc_str)
+                .map_err(|e| format!("Invalid redirect Location '{loc_str}': {e}"))?;
+
+            current_url = validate_public_file_redirect(source, &current_url, &next_url)?;
+            continue;
+        }
+
+        resp = Some(candidate);
+        break;
+    }
+
+    let mut resp = resp
+        .ok_or_else(|| format!("The request to {} produced no response", source.display_name()))?;
+    let status = resp.status().as_u16();
+    let ok = resp.status().is_success();
+
+    if let Some(cl) = resp.content_length() {
+        if cl > MAX_PROXY_RESPONSE_BYTES as u64 {
+            return Err(format!(
+                "Response size ({cl} bytes) exceeds {MAX_PROXY_RESPONSE_BYTES} byte proxy cap"
+            ));
+        }
+    }
+
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| format!("Failed reading the answer from {}: {e}", source.display_name()))?
+    {
+        if bytes.len().saturating_add(chunk.len()) > MAX_PROXY_RESPONSE_BYTES {
+            return Err(format!(
+                "Response stream exceeded {MAX_PROXY_RESPONSE_BYTES} byte proxy cap"
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+
+    // The file itself must be text. The body of an error answer is only ever shown, never read as
+    // a file, so it is taken as far as it reads.
+    let text = if ok {
+        String::from_utf8(bytes).map_err(|_| {
+            format!(
+                "The file {} sent is not text (it is not valid UTF-8), so it was not taken",
+                source.display_name()
+            )
+        })?
+    } else {
+        String::from_utf8_lossy(&bytes).into_owned()
+    };
+
+    Ok(PublicFileResponse { status, ok, text })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2266,5 +2582,277 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    // Every identifier below is made up (X0MADE7, 9ZZZ, entry 123): none names a real entry.
+    const PUBLIC_FILE_URLS: [(&str, PublicFileSource); 4] = [
+        (
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            PublicFileSource::UniProt,
+        ),
+        (
+            "https://files.rcsb.org/download/9ZZZ.cif",
+            PublicFileSource::Pdb,
+        ),
+        (
+            "https://bioart.niaid.nih.gov/bioart/123",
+            PublicFileSource::BioArt,
+        ),
+        (
+            "https://bioart.niaid.nih.gov/api/bioarts/123/files/456789",
+            PublicFileSource::BioArt,
+        ),
+    ];
+
+    #[test]
+    fn public_file_validator_accepts_only_the_three_exact_kinds_of_file() {
+        for (url, source) in PUBLIC_FILE_URLS {
+            let (found, parsed) = validate_public_file_url(url)
+                .unwrap_or_else(|e| panic!("public file URL '{url}' must be accepted: {e}"));
+            assert_eq!(found, source, "wrong site for '{url}'");
+            assert_eq!(parsed.as_str(), url, "what is sent must be what was asked for");
+        }
+
+        // The shortest and the longest of each identifier, and the default port written out.
+        for url in [
+            "https://rest.uniprot.org/uniprotkb/X0MADE.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7890.txt",
+            "https://rest.uniprot.org:443/uniprotkb/X0MADE7.txt",
+            "https://bioart.niaid.nih.gov/bioart/1",
+            "https://bioart.niaid.nih.gov/bioart/1234567",
+            "https://bioart.niaid.nih.gov/api/bioarts/1/files/1",
+            "https://bioart.niaid.nih.gov/api/bioarts/1234567/files/123456789012",
+        ] {
+            assert!(
+                validate_public_file_url(url).is_ok(),
+                "public file URL '{url}' must be accepted"
+            );
+        }
+
+        // A spelling the parser tidies up is judged, and sent, in its tidied form.
+        let (_, tidied) =
+            validate_public_file_url("HTTPS://REST.UNIPROT.ORG:443/other/../uniprotkb/X0MADE7.txt")
+                .expect("a tidied spelling of an allowed file");
+        assert_eq!(tidied.as_str(), "https://rest.uniprot.org/uniprotkb/X0MADE7.txt");
+
+        let blocked = [
+            "",
+            "   ",
+            // not https
+            "http://rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            "ftp://files.rcsb.org/download/9ZZZ.cif",
+            "file:///uniprotkb/X0MADE7.txt",
+            // a port
+            "https://rest.uniprot.org:8443/uniprotkb/X0MADE7.txt",
+            "https://files.rcsb.org:80/download/9ZZZ.cif",
+            // user info
+            "https://user@rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            "https://user:pass@files.rcsb.org/download/9ZZZ.cif",
+            "https://example.org\\@rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            // a query, a fragment
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt?fields=all",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt?",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt#top",
+            "https://bioart.niaid.nih.gov/bioart/123#",
+            // UniProt: any path but one entry as flat text
+            "https://rest.uniprot.org/",
+            "https://rest.uniprot.org/uniprotkb/search",
+            "https://rest.uniprot.org/uniprotkb/x0made7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0made7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MAD.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MADE78901.txt",
+            "https://rest.uniprot.org/uniprotkb/0XMADE7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0-MADE7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.json",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.TXT",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt/",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt/extra",
+            "https://rest.uniprot.org//uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7%2Etxt",
+            "https://rest.uniprot.org/uniprotkb/%2e%2e/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org/uniprotkb/X0MADE7.txt\r\nX-Injected: 1",
+            // PDB: any path but one structure as mmCIF
+            "https://files.rcsb.org/download/9ZZZ.pdb",
+            "https://files.rcsb.org/download/9zzz.cif",
+            "https://files.rcsb.org/download/AZZZ.cif",
+            "https://files.rcsb.org/download/9ZZ.cif",
+            "https://files.rcsb.org/download/9ZZZZ.cif",
+            "https://files.rcsb.org/download/9ZZZ.cif.gz",
+            "https://files.rcsb.org/view/9ZZZ.cif",
+            // the right path at the wrong site
+            "https://files.rcsb.org/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org/download/9ZZZ.cif",
+            "https://bioart.niaid.nih.gov/download/9ZZZ.cif",
+            // BioArt: any path but one entry page or one file of an entry
+            "https://bioart.niaid.nih.gov/discover",
+            "https://bioart.niaid.nih.gov/bioart/",
+            "https://bioart.niaid.nih.gov/bioart/12a",
+            "https://bioart.niaid.nih.gov/bioart/12345678",
+            "https://bioart.niaid.nih.gov/bioart/123/",
+            "https://bioart.niaid.nih.gov/api/bioarts/123",
+            "https://bioart.niaid.nih.gov/api/bioarts/123/files/",
+            "https://bioart.niaid.nih.gov/api/bioarts//files/456789",
+            "https://bioart.niaid.nih.gov/api/bioarts/12345678/files/456789",
+            "https://bioart.niaid.nih.gov/api/bioarts/123/files/1234567890123",
+            "https://bioart.niaid.nih.gov/api/bioarts/123/files/456789/zip",
+            "https://bioart.niaid.nih.gov/api/bioarts/123/files/456/files/789",
+            // any other host, however alike
+            "https://example.org/",
+            "https://example.org/uniprotkb/X0MADE7.txt",
+            "https://files.rcsb.org.example.org/download/9ZZZ.cif",
+            "https://files.rcsb.org./download/9ZZZ.cif",
+            "https://sub.files.rcsb.org/download/9ZZZ.cif",
+            "https://rcsb.org/download/9ZZZ.cif",
+            // a host that is an IP address
+            "https://127.0.0.1/uniprotkb/X0MADE7.txt",
+            "https://[::1]/download/9ZZZ.cif",
+            "https://169.254.169.254/bioart/123",
+            "https://203.0.113.7/bioart/123",
+        ];
+
+        for url in blocked {
+            assert!(
+                validate_public_file_url(url).is_err(),
+                "public file request MUST reject '{url}'"
+            );
+        }
+    }
+
+    #[test]
+    fn public_file_redirect_guard_stays_on_the_same_host_over_https() {
+        let current = url::Url::parse("https://rest.uniprot.org/uniprotkb/X0MADE7.txt").unwrap();
+
+        let same_host =
+            url::Url::parse("https://rest.uniprot.org/uniprotkb/X0MADE8.txt?from=X0MADE7").unwrap();
+        let followed =
+            validate_public_file_redirect(PublicFileSource::UniProt, &current, &same_host)
+                .expect("a redirect within the same host over https must be followed");
+        assert_eq!(followed.as_str(), same_host.as_str());
+
+        for bad in [
+            "http://rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org:8443/uniprotkb/X0MADE7.txt",
+            "https://user:pass@rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            "https://www.uniprot.org/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org.example.org/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org./uniprotkb/X0MADE7.txt",
+            // another of the three sites is still another site
+            "https://files.rcsb.org/download/9ZZZ.cif",
+            "https://example.org/",
+            "https://127.0.0.1/uniprotkb/X0MADE7.txt",
+            "https://169.254.169.254/latest/meta-data/",
+            "file:///uniprotkb/X0MADE7.txt",
+        ] {
+            let next = url::Url::parse(bad).unwrap();
+            assert!(
+                validate_public_file_redirect(PublicFileSource::UniProt, &current, &next).is_err(),
+                "public file redirect to '{bad}' MUST be refused"
+            );
+        }
+    }
+
+    #[test]
+    fn public_file_request_takes_only_a_url_and_answers_with_status_ok_and_text() {
+        let req: PublicFileRequest =
+            serde_json::from_str(r#"{"url":"https://files.rcsb.org/download/9ZZZ.cif"}"#).unwrap();
+        assert_eq!(req.url, "https://files.rcsb.org/download/9ZZZ.cif");
+
+        // The caller chooses no method, no headers and no body.
+        for extra in [
+            r#"{"url":"https://files.rcsb.org/download/9ZZZ.cif","method":"POST"}"#,
+            r#"{"url":"https://files.rcsb.org/download/9ZZZ.cif","headers":{"Cookie":"a=b"}}"#,
+            r#"{"url":"https://files.rcsb.org/download/9ZZZ.cif","body":"x"}"#,
+            r#"{"url":"https://files.rcsb.org/download/9ZZZ.cif","bodyBase64":"eA=="}"#,
+            r#"{}"#,
+        ] {
+            assert!(
+                serde_json::from_str::<PublicFileRequest>(extra).is_err(),
+                "public file request MUST refuse '{extra}'"
+            );
+        }
+
+        let answer = serde_json::to_value(PublicFileResponse {
+            status: 200,
+            ok: true,
+            text: "data_9ZZZ".to_string(),
+        })
+        .unwrap();
+        assert_eq!(
+            answer,
+            serde_json::json!({ "status": 200, "ok": true, "text": "data_9ZZZ" })
+        );
+    }
+
+    #[tokio::test]
+    async fn public_file_request_is_refused_offline_and_bad_urls_never_reach_the_network() {
+        let state = IntegrationState::new();
+        assert!(state.is_strict_offline());
+
+        // 1. strict_offline = true (the default): even a file that may be fetched is refused, and
+        // by the gate that has no network code behind it.
+        for (url, _) in PUBLIC_FILE_URLS {
+            let req = PublicFileRequest {
+                url: url.to_string(),
+            };
+            let gate = prepare_public_file_request(&state, &req)
+                .expect_err("strict_offline=true must refuse a public file at the gate");
+            let err = execute_public_file_request(&state, req)
+                .await
+                .expect_err("strict_offline=true must hard-block public file requests");
+            assert!(
+                err.contains("Strict Offline Mode"),
+                "expected Strict Offline Mode error for '{url}', got: {err}"
+            );
+            assert_eq!(err, gate, "the refusal must come from the gate, before any network use");
+        }
+
+        // 2. With internet access on, a file that may be fetched passes the gate (no network here).
+        state.set_strict_offline(false);
+        for (url, source) in PUBLIC_FILE_URLS {
+            let (found, parsed) = prepare_public_file_request(
+                &state,
+                &PublicFileRequest {
+                    url: url.to_string(),
+                },
+            )
+            .expect("an allowed public file must pass the gate when online");
+            assert_eq!(found, source);
+            assert_eq!(parsed.as_str(), url);
+        }
+
+        // 3. Any other address is still refused before any network connection is attempted.
+        for bad_url in [
+            "http://rest.uniprot.org/uniprotkb/X0MADE7.txt",
+            "https://rest.uniprot.org/uniprotkb/search",
+            "https://files.rcsb.org/download/9ZZZ.pdb",
+            "https://bioart.niaid.nih.gov/discover",
+            "https://example.org/",
+            "https://127.0.0.1/uniprotkb/X0MADE7.txt",
+            "http://169.254.169.254/latest/meta-data/",
+        ] {
+            let err = execute_public_file_request(
+                &state,
+                PublicFileRequest {
+                    url: bad_url.to_string(),
+                },
+            )
+            .await
+            .expect_err("a disallowed public file address must be refused when online");
+            assert!(
+                !err.contains("Strict Offline Mode"),
+                "'{bad_url}' must be refused for its address, got: {err}"
+            );
+        }
+
+        // 4. Turning internet access off again closes the gate again.
+        state.set_strict_offline(true);
+        assert!(prepare_public_file_request(
+            &state,
+            &PublicFileRequest {
+                url: "https://files.rcsb.org/download/9ZZZ.cif".to_string(),
+            },
+        )
+        .unwrap_err()
+        .contains("Strict Offline Mode"));
     }
 }
