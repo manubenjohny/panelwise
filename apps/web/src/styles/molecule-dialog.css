@@ -7,6 +7,12 @@
   display: flex;
   flex-direction: column;
   color: #1d1d22;
+  /* sliders, tick boxes and lists stay light too when the program is in its dark theme */
+  color-scheme: light;
+}
+/* The dark theme's accent is a light color, and a browser draws a slider with a light accent on a dark track. */
+.app[data-theme='dark'] .mfd-window {
+  --accent: #0f6e73;
 }
 
 .mfd-body {

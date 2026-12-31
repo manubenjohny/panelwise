@@ -442,7 +442,7 @@ export function readerNotes(model: StructureModel): string[] {
 }
 
 /** Where a molecule comes from and its license, before it is in a project: the words `describePart` gives. */
-export function describeNewMolecule(source: StructureSource, params: MoleculePartParams): Pick<PartOrigin, 'credit' | 'license'> {
+export function describeNewMolecule(source: StructureSource, params: MoleculePartParams): Pick<PartOrigin, 'credit' | 'license' | 'reference' | 'entryDoi' | 'emdbId'> {
   const part: MoleculePart = {
     type: 'molecule',
     id: 'new',
@@ -519,7 +519,7 @@ function fitToPicture(ws: SigCurveWorkspace, at: MoleculeAt, before: { widthMm: 
   if (widthMm === before.widthMm && heightMm === before.heightMm) return next;
   const layouts = next.layouts.map((l) => {
     if (l.template || !l.panels.some((p) => p.content?.kind === 'illustration' && p.content.illustrationId === d.id)) return l;
-    return {
+    const sized = {
       ...l,
       panels: l.panels.map((p) => {
         if (p.content?.kind !== 'illustration' || p.content.illustrationId !== d.id || p.unplaced) return p;
@@ -531,6 +531,8 @@ function fitToPicture(ws: SigCurveWorkspace, at: MoleculeAt, before: { widthMm: 
         return w === p.widthMm && h === p.heightMm ? p : { ...p, widthMm: w, heightMm: h };
       }),
     };
+    // a picture that became taller may reach under the page: the page grows with it
+    return sized.panels.reduce((page, p, i) => (p !== l.panels[i] ? pageHoldingPanel(page, p.id) : page), sized);
   });
   return layouts.some((l, i) => l !== next.layouts[i]) ? { ...next, layouts } : next;
 }
@@ -585,8 +587,16 @@ export function withMoleculeName(ws: SigCurveWorkspace, at: MoleculeAt, name: st
   return d.parts.length === 1 ? changeIllustration(next, d.id, { name: name.trim() }) : next;
 }
 
+/** The page made taller when this panel reaches under its bottom margin: an illustration keeps its real size. */
+export function pageHoldingPanel(layout: LayoutSpec, panelId: string): LayoutSpec {
+  const p = layout.panels.find((q) => q.id === panelId);
+  if (!p || p.unplaced || layout.template) return layout;
+  const needed = Math.ceil((p.yMm + p.heightMm + (layout.marginMm?.bottom ?? 4)) * 10 - 1e-6) / 10;
+  return needed > layout.heightMm ? { ...layout, heightMm: needed } : layout;
+}
+
 /** Sizes the panel so that it just holds the picture. Not in a layout grid, where a panel has its cell. */
 export function fitPanelToPicture(layout: LayoutSpec, panelId: string, picture: { widthMm: number; heightMm: number }): LayoutSpec {
   if (layout.template) return layout;
-  return { ...layout, panels: layout.panels.map((p) => (p.id === panelId ? { ...p, ...illustrationPanelSize(layout, picture, p.title) } : p)) };
+  return pageHoldingPanel({ ...layout, panels: layout.panels.map((p) => (p.id === panelId ? { ...p, ...illustrationPanelSize(layout, picture, p.title) } : p)) }, panelId);
 }

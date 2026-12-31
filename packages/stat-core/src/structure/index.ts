@@ -14,6 +14,7 @@ export * from './geometry.js';
 export * from './model.js';
 export { StructureReadError } from './cif.js';
 export { readMmcif, readPdb, readStructure, STRUCTURE_READER, STRUCTURE_READER_VERSION, structureFormat, type ReadStructureOptions } from './read.js';
+export { authorName, citationAuthors, citationText } from './references.js';
 export { packStructure, STORED_STRUCTURE_VERSION, unpackStructure, type UnpackedStructure } from './stored-model.js';
 export * from './assembly.js';
 export * from './fold.js';

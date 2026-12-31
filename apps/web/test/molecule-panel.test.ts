@@ -41,6 +41,7 @@ import {
   hiddenChains,
   hideGroup,
   illustrationPanelSize,
+  pageHoldingPanel,
   ionCount,
   membraneIsWeak,
   membraneView,
@@ -445,6 +446,28 @@ describe('a molecule changed in the dialog', () => {
     // "Fit panel to the picture" brings it back to the picture's size
     const fitted = fitPanelToPicture(roomy.layouts[0], 'mol', partOf(roomy).drawing);
     expect(fitted.panels[0]).toMatchObject(illustrationPanelSize(roomy.layouts[0], partOf(roomy).drawing));
+  });
+  it('makes the page taller when the picture becomes taller than the page, and never shorter', () => {
+    const { ws } = project();
+    const page = ws.layouts[0];
+    expect(page.heightMm).toBe(120);
+    // a picture much larger than the page: the panel keeps the picture's real size, so the page grows under it
+    const large: MoleculePartParams = { ...partOf(ws).params, size: { widthMm: 170 } };
+    const next = withMoleculeEdit(ws, AT, { params: large, name: 'made-up', pictureOnly: false }).workspace;
+    const panel = panelOf(next);
+    expect(panel.yMm + panel.heightMm).toBeGreaterThan(120 - page.marginMm.bottom);
+    expect(next.layouts[0].heightMm).toBeGreaterThan(120);
+    expect(next.layouts[0].heightMm).toBeCloseTo(panel.yMm + panel.heightMm + page.marginMm.bottom, 1);
+    expect(next.layouts[0].heightMm).toBeGreaterThanOrEqual(panel.yMm + panel.heightMm + page.marginMm.bottom);
+    // back to a small picture: the page stays as tall as it became
+    const small = withMoleculeEdit(next, AT, { params: partOf(ws).params, name: 'made-up', pictureOnly: false }).workspace;
+    expect(small.layouts[0].heightMm).toBe(next.layouts[0].heightMm);
+    // "Fit panel to the picture" on a short page grows the page too; a panel that is not on the page does nothing
+    const short = { ...next.layouts[0], heightMm: 40, panels: next.layouts[0].panels.map((p) => ({ ...p, heightMm: 20 })) };
+    const fitted = fitPanelToPicture(short, 'mol', partOf(next).drawing);
+    expect(fitted.heightMm).toBeGreaterThanOrEqual(fitted.panels[0].yMm + fitted.panels[0].heightMm + page.marginMm.bottom);
+    expect(pageHoldingPanel(short, 'not-there')).toBe(short);
+    expect(pageHoldingPanel(page, 'mol')).toBe(page);
   });
   it('reads another model of its file when the dialog has read it', () => {
     const text = TWO_MODELS_PDB;

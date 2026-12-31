@@ -25,6 +25,7 @@
  * unchanged parts with the old one.
  */
 
+import type { StructureCitation } from '../schema/illustration-types.js';
 import { movePoint, type RigidMove, type Vec3 } from './geometry.js';
 
 /** H helix (α, 3-10 and π alike), E strand, L everything else (loop). */
@@ -188,6 +189,18 @@ export interface StructureModel {
   counts: ReadCounts;
   /** Plain sentences for the user about anything that was skipped or looks wrong. */
   warnings: string[];
+  /** Where the file says it was published. Absent: it says nothing. Only on a model as it was just read. */
+  references?: StructureReferences;
+}
+
+/** What a structure file says about where it was published (see `references.ts`). */
+export interface StructureReferences {
+  /** The paper of its primary citation. */
+  citation?: StructureCitation;
+  /** The DOI of the entry itself. */
+  entryDoi?: string;
+  /** The EMDB map the structure was built into: `EMD-1234`. */
+  emdbId?: string;
 }
 
 export function chainResidues(model: StructureModel, chain: StructureChain): StructureResidue[] {

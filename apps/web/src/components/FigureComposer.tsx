@@ -93,7 +93,7 @@ import { EmptyFigureHint } from './figure/EmptyFigureHint';
 import { StructureDialog } from './figure/StructureDialog';
 import { StructureInsetCard } from './figure/StructureInsetCard';
 import { MoleculeFileDialog } from './figure/MoleculeFileDialog';
-import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
+import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
 import {
   clampMm,
@@ -689,7 +689,9 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   ): string => {
     const m = layout.marginMm;
     const w = Math.min(size.widthMm, layout.widthMm - m.left - m.right);
-    const h = Math.min(size.heightMm, layout.heightMm - m.top - m.bottom);
+    // An illustration is shown at its real size: the page grows for one that is taller than the page.
+    const realSize = content.kind === 'illustration';
+    const h = realSize ? size.heightMm : Math.min(size.heightMm, layout.heightMm - m.top - m.bottom);
     const at = options.atMm ?? { x: m.left + 2, y: m.top + 2 };
     const panel: LayoutPanel = {
       id: `panel-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`,
@@ -703,7 +705,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const place = (l: LayoutSpec): LayoutSpec => {
       const added = { ...l, panels: [...l.panels, panel] };
       // Drops at a point go where they were put.
-      if (options.atMm) return added;
+      if (options.atMm) return realSize ? pageHoldingPanel(added, panel.id) : added;
       // Text and shapes start in free space (not over a panel letter); the layout is untouched.
       if (!isArrangeablePanel(panel)) {
         const spot = findFreePanelRect(l, panel.widthMm, panel.heightMm);

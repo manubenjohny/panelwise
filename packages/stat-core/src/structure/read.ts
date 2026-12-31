@@ -24,6 +24,7 @@ import {
 } from './build.js';
 import { cifValue, parseCif, StructureReadError, type CifBlock, type CifCategory } from './cif.js';
 import { combineMoves, type RigidMove, type Vec3 } from './geometry.js';
+import { cifReferences, pdbReferences } from './references.js';
 import type { AssemblyPart, ChainSequence, MissingResidue, StructureAssembly, StructureModel } from './model.js';
 
 /**
@@ -308,6 +309,7 @@ export function readMmcif(text: string, options: ReadStructureOptions = {}): Str
     strands,
     assemblies: usableAssemblies([...assemblies.values()], broken, warnings),
     warnings,
+    references: cifReferences(block),
   });
 
   // ---- sequences, and what of them has no coordinates
@@ -446,6 +448,8 @@ export function readPdb(text: string, options: ReadStructureOptions = {}): Struc
   let ended = false;
   let entryId = '';
   let title = '';
+  const journalLines: string[] = [];
+  const relatedLines: string[] = [];
   let hasHeader = false;
   let declaredAtoms: number | null = null;
   let atomLines = 0;
@@ -496,6 +500,7 @@ export function readPdb(text: string, options: ReadStructureOptions = {}): Struc
       hasHeader = true;
       entryId = at(line, 62, 66);
     } else if (kind === 'TITLE ') title += ` ${line.slice(10, 80)}`;
+    else if (kind === 'JRNL  ') journalLines.push(line);
     else if (kind === 'HELIX ') {
       const h = pdbFold(at(line, 18, 20), line.slice(21, 25), at(line, 25), line.slice(33, 37), at(line, 37), toInteger(line.slice(38, 40)) ?? 1);
       // class 10 is polyproline, which is not drawn as a helix
@@ -513,7 +518,8 @@ export function readPdb(text: string, options: ReadStructureOptions = {}): Struc
         const list = missing.get(m[3]) ?? [];
         list.push({ name: m[2], number: Number(m[4]), insertion: m[5], sequenceIndex: null, model: toInteger(m[1] ?? '') });
         missing.set(m[3], list);
-      } else if (remark === '350') {
+      } else if (remark === '900') relatedLines.push(rest);
+      else if (remark === '350') {
         const assembly = assemblies[assemblies.length - 1];
         const part = assembly?.parts[assembly.parts.length - 1];
         if ((m = /BIOMOLECULE:\s*(\S+)/.exec(rest))) assemblies.push({ id: m[1], details: '', parts: [] });
@@ -564,6 +570,7 @@ export function readPdb(text: string, options: ReadStructureOptions = {}): Struc
       warnings,
     ),
     warnings,
+    references: pdbReferences(journalLines, relatedLines),
   });
 
   const sequences: ChainSequence[] = [];

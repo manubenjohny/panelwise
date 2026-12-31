@@ -13,6 +13,7 @@ import type {
   StructureAssembly,
   StructureChain,
   StructureModel,
+  StructureReferences,
   StructureResidue,
 } from './model.js';
 
@@ -79,6 +80,7 @@ export interface BuildInput {
   strands: FoldRecord[];
   assemblies: StructureAssembly[];
   warnings: string[];
+  references?: StructureReferences | undefined;
 }
 
 /** Order along a chain: by number, then by insertion code (none before A). */
@@ -311,6 +313,7 @@ export function buildModel(input: BuildInput): StructureModel {
     assembly: null,
     counts,
     warnings,
+    ...(input.references ? { references: input.references } : {}),
   };
 }
 

@@ -1445,6 +1445,9 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     for (const o of describeIllustration(ctx.workspace, illustration, content.stateId)) {
       rows.push(['Part', o.partName], ['Structure file', o.fileName], ['Structure ID', o.entryId || 'None in the file'], ['Chains', o.chains], ['Drawn by', `${o.method}, version ${o.version}`]);
       for (const change of o.changes) rows.push(['Changed in Panelwise', change]);
+      if (o.reference) rows.push(['Reference', o.reference]);
+      if (o.entryDoi) rows.push(['Entry DOI', o.entryDoi]);
+      if (o.emdbId) rows.push(['Map', `EMDB ${o.emdbId}`]);
       rows.push(['License', o.license], ['Credit', o.credit], []);
     }
     rows.push(['Note', 'Illustration (vector drawing); it has no underlying numerical data.']);

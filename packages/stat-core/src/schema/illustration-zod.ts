@@ -41,6 +41,21 @@ const StructureSourceSchema = z.object({
   read: z.object({ atoms: z.number().int().nonnegative(), residues: z.number().int().nonnegative(), chains: z.number().int().nonnegative() }),
   license: z.string().optional(),
   credit: z.string().optional(),
+  citation: z
+    .object({
+      authors: z.array(z.string()),
+      title: z.string().optional(),
+      journal: z.string().optional(),
+      volume: z.string().optional(),
+      firstPage: z.string().optional(),
+      lastPage: z.string().optional(),
+      year: z.number().int().optional(),
+      pubmedId: z.string().optional(),
+      doi: z.string().optional(),
+    })
+    .optional(),
+  entryDoi: z.string().optional(),
+  emdbId: z.string().optional(),
 });
 
 const MoleculePieceSchema = z.object({

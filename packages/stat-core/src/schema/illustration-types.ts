@@ -116,6 +116,29 @@ export interface StructureSource {
   /** Written by the user. Absent: worked out from the ID (see `structureLicense`). */
   license?: string;
   credit?: string;
+  /** The paper the file names as its primary reference, as it was read from the file. Absent: it names none. */
+  citation?: StructureCitation;
+  /** The DOI of the entry itself, when the file gives it. */
+  entryDoi?: string;
+  /** The EMDB map the structure was built into, when the file names it: `EMD-1234`. */
+  emdbId?: string;
+}
+
+/** A paper, as a structure file names it. Read from the file, never looked up. */
+export interface StructureCitation {
+  /** As `Surname Initials`, in the order of the file. */
+  authors: string[];
+  /** As the file writes it (a PDB file writes it in capitals). */
+  title?: string;
+  /** The journal's short name. Absent: the paper was not out when the file was written. */
+  journal?: string;
+  volume?: string;
+  firstPage?: string;
+  lastPage?: string;
+  year?: number;
+  pubmedId?: string;
+  /** In lower case, without `doi:` or a web address. */
+  doi?: string;
 }
 
 interface PartBase {

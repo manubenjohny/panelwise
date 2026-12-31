@@ -325,6 +325,9 @@ function originLines(o: PartOrigin, who: string): PanelSourceLine[] {
   add('Read', `${count(o.read.atoms, 'atom', 'atoms')}, ${count(o.read.residues, 'residue', 'residues')}, ${count(o.read.chains, 'chain', 'chains')}`);
   add('Drawn by', `${o.method}, version ${o.version}${o.olderMethod ? ' (a newer version is there)' : ''}`);
   for (const ch of o.changes) add('Changed', ch);
+  if (o.reference) add('Reference', o.reference);
+  if (o.entryDoi) add('Entry DOI', o.entryDoi);
+  if (o.emdbId) add('Map', `EMDB ${o.emdbId}`);
   add('License', o.license);
   add('Credit', o.credit);
   return lines;

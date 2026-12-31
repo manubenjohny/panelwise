@@ -5,6 +5,7 @@ import type { SigCurveWorkspace } from '../schema/types.js';
 import { shownParts, storedDrawing } from '../scene/stored-drawing.js';
 import { whatChanged } from '../structure/pieces.js';
 import { rangeText } from '../structure/ranges.js';
+import { citationAuthors, citationText } from '../structure/references.js';
 import { isDrawnByOlderMethod } from './molecule.js';
 
 /** Whether an ID has the form of a Protein Data Bank entry: `9XYZ`, `pdb_00009xyz`. */
@@ -44,6 +45,15 @@ export function moleculeChains(params: Pick<MoleculePartParams, 'groups'>): stri
   return [...chains, ...parts].join(', ');
 }
 
+/**
+ * The DOI of a structure's entry: the one its file gives, else the one every entry of the Protein Data Bank with
+ * an ID of four characters has. '' for any other structure.
+ */
+export function structureEntryDoi(source: Pick<StructureSource, 'entryId' | 'entryDoi'>): string {
+  if (source.entryDoi?.trim()) return source.entryDoi.trim();
+  return source.entryId && /^[1-9][a-z0-9]{3}$/i.test(source.entryId) ? `10.2210/pdb${source.entryId.toLowerCase()}/pdb` : '';
+}
+
 /** `missing`: not in the project. `damaged`: there, but it cannot be read. */
 export type StoredState = 'ok' | 'missing' | 'damaged';
 
@@ -63,6 +73,12 @@ export interface PartOrigin {
   license: string;
   /** One line that names the structure, for the legend. */
   credit: string;
+  /** The paper the structure file names for itself, in one line, or '' when it names none. Read from the file, not looked up. */
+  reference: string;
+  /** The DOI of the structure's entry, or ''. */
+  entryDoi: string;
+  /** The EMDB map the file names (`EMD-1234`), or ''. */
+  emdbId: string;
   /** Where the picture differs from the structure in the file. */
   changes: string[];
   /** `removed`: taken out on purpose. */
@@ -83,6 +99,9 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
   const moved = whatChanged(params.pieces ?? [], structureName);
   const chains = moleculeChains(params);
   const named = isPdbId(source.entryId) ? `PDB ID ${source.entryId}` : source.entryId ? `structure ${source.entryId}` : `structure file ${source.fileName}`;
+  // "Smith et al., 2020": enough to find the paper, which the Source record gives in full
+  const paper = source.citation ? [citationAuthors(source.citation), source.citation.journal ? source.citation.year : 'to be published'].filter(Boolean).join(', ') : '';
+  const inBrackets = [paper, chains].filter(Boolean).join('; ');
   const structure = has(params.structureAssetId) ? 'ok' : source.pictureOnly ? 'removed' : 'missing';
   const originalFile = source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing';
   return {
@@ -97,7 +116,10 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
     version: drawing.version,
     olderMethod: isDrawnByOlderMethod(drawing),
     license: structureLicense(source),
-    credit: `Drawn from ${named}${chains ? ` (${chains})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}`,
+    reference: source.citation ? citationText(source.citation) : '',
+    entryDoi: structureEntryDoi(source),
+    emdbId: source.emdbId ?? '',
+    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}`,
     changes: [
       ...(params.assembly !== undefined ? [`Biological assembly ${params.assembly} built from the operators in the file`] : []),
       ...(moved ? [moved] : []),

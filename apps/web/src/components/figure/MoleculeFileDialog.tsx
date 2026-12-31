@@ -1049,6 +1049,13 @@ export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, o
                     {sentence(origin.credit)} {sentence(origin.license)}
                   </p>
                 )}
+                {origin && (origin.reference || origin.emdbId) && (
+                  <p className="mfd-quiet" data-testid="molecule-reference">
+                    {origin.reference ? `Reference in the file: ${sentence(origin.reference)}` : ''}
+                    {origin.entryDoi ? ` Entry doi:${origin.entryDoi}.` : ''}
+                    {origin.emdbId ? ` Map: EMDB ${origin.emdbId}.` : ''}
+                  </p>
+                )}
                 {privateNote && (pictureOnly || needsFile ? null : <p data-testid="molecule-private-note">{privateNote}</p>)}
                 {source && !needsFile && (
                   <label className="pw-check mfd-picture-only">

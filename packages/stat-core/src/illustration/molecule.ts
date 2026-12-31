@@ -65,6 +65,8 @@ export function readMoleculeFile(file: MoleculeFileInput, options: { model?: num
       ...(model.entryId ? { entryId: model.entryId } : {}),
       ...(model.title ? { title: model.title } : {}),
       read: { atoms: model.atoms.count, residues: model.residues.length, chains: model.chains.length },
+      // where the file says it was published: only the model as it was just read has it
+      ...(read.references ?? {}),
     },
   };
 }
