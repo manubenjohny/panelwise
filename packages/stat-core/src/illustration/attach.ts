@@ -222,6 +222,18 @@ const firstPoint = (part: ArrowPart): Point => partToPage(part.place, part.param
 const lastPoint = (part: ArrowPart): Point => partToPage(part.place, part.params.points[part.params.points.length - 1]);
 
 /**
+ * The attachment of a part that sits on a path, when another point of the part has to stay where it is: the
+ * point `from` mm below the middle of the part was the one that stayed, now the one `to` mm below it is. A
+ * protein shape in a membrane is held where the membrane crosses it, and that depends on its height.
+ */
+export function attachmentForBand(attach: PartAttachment, from: number, to: number): PartAttachment {
+  if (attach.anchor.kind !== 'path' || from === to) return attach;
+  const turn = ((attach.turnDeg ?? 0) * Math.PI) / 180;
+  const [ox, oy] = attach.offsetMm ?? [0, 0];
+  return { ...attach, offsetMm: [fine(ox - (from - to) * Math.sin(turn)), fine(oy + (from - to) * Math.cos(turn))] };
+}
+
+/**
  * The same part with its attachments made to fit where it is now, for a part that was moved or changed by
  * hand: it stays attached to the same host, at its new distance.
  */

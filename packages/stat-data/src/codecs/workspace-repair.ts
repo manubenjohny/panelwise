@@ -3,7 +3,7 @@
  * time and as little as possible, so the rest of the project opens, and say what was taken out.
  * A whole project is never given up because one setting is out of range.
  */
-import { unlinkAnalysesOfOtherData } from '@sigcurve/stat-core';
+import { unlinkAnalysesOfOtherData, withTextsThatFit, type IllustrationPart } from '@sigcurve/stat-core';
 import { condenseProvenance, newerProjectMessage, safeParseWorkspace, type SigCurveWorkspace } from '@sigcurve/stat-core/schema';
 
 export interface WorkspaceRepair {
@@ -44,6 +44,34 @@ const KEY_WORDS: Record<string, string> = {
 
 function words(key: string): string {
   return KEY_WORDS[key] ?? key.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
+}
+
+/**
+ * For a complaint about a part of a drawing, or about the settings one of its states holds for a part: the
+ * texts of that part cut to what can be kept, in place. Null when no text of it is too long.
+ */
+function cutLongTexts(work: unknown, path: readonly PathKey[]): { who: string; cut: { what: string; had: number; most: number }[] } | null {
+  if (path[0] !== 'illustrations' || typeof path[1] !== 'number') return null;
+  const drawing = (work as { illustrations?: { name?: string; parts?: IllustrationPart[]; states?: { name?: string; overrides?: { partId?: string; params?: unknown }[] }[] }[] }).illustrations?.[path[1]];
+  if (!drawing) return null;
+  const named = (part: IllustrationPart): string => `${drawing.name?.trim() || 'the drawing'} › ${part.name?.trim() || 'a part'}`;
+  if (path[2] === 'parts' && typeof path[3] === 'number') {
+    const part = drawing.parts?.[path[3]];
+    const fitted = part && typeof part.params === 'object' && part.params ? withTextsThatFit(part) : null;
+    if (!part || !fitted) return null;
+    (part as { params: unknown }).params = fitted.part.params;
+    return { who: named(part), cut: fitted.cut };
+  }
+  if (path[2] === 'states' && typeof path[3] === 'number' && path[4] === 'overrides' && typeof path[5] === 'number') {
+    const state = drawing.states?.[path[3]];
+    const override = state?.overrides?.[path[5]];
+    const part = drawing.parts?.find((p) => p.id === override?.partId);
+    const fitted = part && override?.params && typeof override.params === 'object' ? withTextsThatFit({ ...part, params: override.params } as IllustrationPart) : null;
+    if (!part || !override || !fitted) return null;
+    override.params = fitted.part.params;
+    return { who: `${named(part)} in ${state?.name?.trim() || 'a state'}`, cut: fitted.cut };
+  }
+  return null;
 }
 
 /** "Figure 1 › panel 4 › scale bar", naming list items by their own names where they have one. */
@@ -123,6 +151,17 @@ export function safeParseWorkspaceWithRepair(raw: unknown): RepairedWorkspacePar
     const issue = parsed.error.issues[0];
     if (!issue) break;
     const path = issue.path as PathKey[];
+    // A text of a drawing that is longer than a project can hold is cut to that length. Taking it out instead
+    // would take the part along where the text is required: a label is nothing without its text.
+    const cut = cutLongTexts(work, path);
+    if (cut) {
+      const where = describeWorkspacePath(work, path);
+      for (const c of cut.cut) {
+        const [had, most] = [c.had.toLocaleString('en-US'), c.most.toLocaleString('en-US')];
+        repairs.push({ where, problem: issue.message, path: [...path], note: `The ${c.what} of ${cut.who} had ${had} characters, and at most ${most} can be kept. Its first ${most} characters are kept. The file itself still holds all of it until this project is saved over it.` });
+      }
+      continue;
+    }
     const key = `${issue.code}|${path.join('.')}`;
     let target = path.slice(0, Math.max(0, path.length - (climb.get(key) ?? 0)));
     let removed = false;

@@ -35,6 +35,7 @@ import {
   type DistributeHow,
   partAt,
   partHidden,
+  unsavableDrawing,
   removePart,
   removeState,
   renameState,
@@ -325,6 +326,13 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         return false;
       }
       if (done === base) return false;
+      // what a saved project could not give back is not kept: the reader of a project would repair it away
+      const [was, now] = [findIllustration(base, illustrationId), findIllustration(done, illustrationId)];
+      const problem = now && now !== was ? unsavableDrawing(now) : null;
+      if (problem && !(was && unsavableDrawing(was))) {
+        notify(problem);
+        return false;
+      }
       L.base = done;
       L.ws = worldOf(done, illustrationId, L.stateId);
       onCommit((prev) => {
@@ -1122,7 +1130,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             Fit page to parts
           </button>
         </span>
-        <span className="ilp-group" role="group" aria-label="Scale the drawing" title="Makes the page and everything on it larger or smaller. Text and line weights keep their size">
+        <span className="ilp-group" role="group" aria-label="Scale the drawing" title="Makes the page and everything on it larger or smaller, markers, ions and modifications too. Labels and line weights keep their size">
           <span className="ilp-bar-label">Scale drawing</span>
           <span className="ilp-bar-size ilp-bar-size-short">
             <span className="ilp-num">
@@ -1144,7 +1152,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
               <span className="ilp-unit">%</span>
             </span>
           </span>
-          <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-scale-apply" title="Text and line weights keep their size" onClick={scaleDrawing}>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-scale-apply" title="Shapes, markers, ions and modifications are scaled. Labels and line weights keep their size" onClick={scaleDrawing}>
             Apply
           </button>
         </span>

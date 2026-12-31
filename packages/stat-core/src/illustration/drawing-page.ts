@@ -23,7 +23,8 @@ import { turnView } from '../structure/view.js';
 import { withContentAssets } from './content-assets.js';
 import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, type PartAnchor } from './attach.js';
 import { drawnFrom, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
-import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, withPartPoints, type Point } from './part-geometry.js';
+import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, partToPage, withPartPoints, type Point } from './part-geometry.js';
+import { partTextProblem, unsavableDrawing } from './checks.js';
 import { changeIllustration, changeMolecule, conformationModels, illustrationOf, isMolecule, moleculeStructure, partOf, withChangedPart, withIllustration } from './project.js';
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -142,6 +143,27 @@ export interface DrawnPartChange {
 const without = <T extends object>(o: T): T => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 /** Changes a part of any kind: name, place, look, and for a drawn part its own settings and points. */
+/**
+ * A protein shape that sits in a membrane, after a change of its size, kind or form: where the membrane crosses
+ * it depends on its height, so the shape is moved until that place is where it was. A protein that was put a
+ * little above or below the membrane by hand stays that far from it. A kind that does not live in a membrane
+ * stays where it is.
+ */
+function keptSeated(ws: SigCurveWorkspace, illustrationId: string, was: IllustrationPart, next: IllustrationPart): IllustrationPart {
+  if (was.type !== 'protein' || next.type !== 'protein' || !was.attach) return next;
+  const now = proteinBand(next.params);
+  const before = proteinBand(was.params) ?? 0;
+  if (now === null || now === before) return next;
+  if (illustrationOf(ws, illustrationId).parts.find((p) => p.id === was.attach?.to)?.type !== 'membrane') return next;
+  const [held, moved] = [partToPage(was.place, [0, before]), partToPage(next.place, [0, now])];
+  // a resize by a handle gives the shape a new place: what that moved is kept, the rest is put back
+  const [dx, dy] = [next.place.xMm - was.place.xMm, next.place.yMm - was.place.yMm];
+  const along = partToPage({ ...next.place, xMm: 0, yMm: 0 }, [0, 1]);
+  const slid = dx * -along[1] + dy * along[0];
+  const target: Point = [held[0] - along[1] * slid, held[1] + along[0] * slid];
+  return { ...next, place: { ...next.place, xMm: round3(next.place.xMm + target[0] - moved[0]), yMm: round3(next.place.yMm + target[1] - moved[1]) } } as IllustrationPart;
+}
+
 export function changeDrawnPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, change: DrawnPartChange): SigCurveWorkspace {
   const part = partOf(ws, illustrationId, partId);
   let next: IllustrationPart = {
@@ -165,6 +187,10 @@ export function changeDrawnPart(ws: SigCurveWorkspace, illustrationId: string, p
       const { turnDeg: _turn, flipped: _flip, ...flat } = next.place;
       next = withPartPoints({ ...(next as DrawnPart), place: { ...flat, xMm: 0, yMm: 0 } }, change.pagePoints);
     }
+    // a text that a saved project cannot hold is not taken: it would be lost when the project is opened again
+    const long = partTextProblem(next);
+    if (long && !partTextProblem(part)) throw new Error(long);
+    if (!change.place) next = keptSeated(ws, illustrationId, part, next);
   }
   return withChangedPart(ws, illustrationId, next);
 }
@@ -440,7 +466,7 @@ export function resizePart(ws: SigCurveWorkspace, illustrationId: string, partId
     const sized = changeMolecule(ws, illustrationId, partId, { size }, drawn).workspace;
     return place ? changeDrawnPart(sized, illustrationId, partId, { place }) : sized;
   }
-  return withChangedPart(ws, illustrationId, { ...part, ...(place ? { place } : {}), params: scaledParams(part, sx, sy, 1) } as DrawnPart);
+  return withChangedPart(ws, illustrationId, keptSeated(ws, illustrationId, part, { ...part, ...(place ? { place } : {}), params: scaledParams(part, sx, sy, 1) } as DrawnPart));
 }
 
 /**
@@ -451,6 +477,32 @@ export function scaleIllustration(ws: SigCurveWorkspace, illustrationId: string,
   if (!(factor > 0.01) || !(factor < 100)) throw new Error('The scale has to be between 0.01 and 100');
   if (Math.abs(factor - 1) < 1e-9) return ws;
   const d = illustrationOf(ws, illustrationId);
+  const small = factor < 1 ? tooSmallAt(d, factor) : null;
+  if (small) {
+    // the smallest scale at which everything is still kept, to a tenth of a percent
+    let [fails, holds] = [factor, 1];
+    for (let i = 0; i < 16 && holds / fails > 1.0005; i++) {
+      const middle = Math.sqrt(fails * holds);
+      if (tooSmallAt(d, middle)) fails = middle;
+      else holds = middle;
+    }
+    const least = Math.ceil(holds * 1000) / 10;
+    throw new Error(least < 100 ? `${small} The smallest scale for this drawing is ${least}%.` : `${small} This drawing cannot be made smaller.`);
+  }
+  let next = withIllustration(ws, scaledDrawn(d, factor));
+  for (const p of d.parts) {
+    if (p.type !== 'molecule') continue;
+    const size = 'widthMm' in p.params.size ? { widthMm: round3(p.params.size.widthMm * factor) } : { mmPerAngstrom: p.params.size.mmPerAngstrom * factor };
+    next = changeMolecule(next, illustrationId, p.id, { size }).workspace;
+  }
+  return withIllustration(next, settleAttachments(next, illustrationOf(next, illustrationId)));
+}
+
+/** The smallest page a drawing is scaled down to, mm: the smallest the fields of the page take. */
+export const SMALLEST_PAGE_MM = 1;
+
+/** A drawing with its page and every part but its molecules at another scale. A molecule is drawn again at its new size. */
+function scaledDrawn(d: Illustration, factor: number): Illustration {
   const offset = <A extends PartAttachment | undefined>(a: A): A => (a?.offsetMm ? { ...a, offsetMm: [round3(a.offsetMm[0] * factor), round3(a.offsetMm[1] * factor)] } : a);
   const parts = d.parts.map((p): IllustrationPart => {
     const moved = { ...p, place: { ...p.place, xMm: round3(p.place.xMm * factor), yMm: round3(p.place.yMm * factor) }, ...(p.attach ? { attach: offset(p.attach) } : {}) };
@@ -458,13 +510,25 @@ export function scaleIllustration(ws: SigCurveWorkspace, illustrationId: string,
     const sized = { ...moved, params: scaledParams(moved as DrawnPart, factor, factor, factor) } as DrawnPart;
     return sized.type === 'arrow' && sized.attachEnd ? { ...sized, attachEnd: offset(sized.attachEnd) } : sized;
   });
-  let next = withIllustration(ws, { ...d, widthMm: round3(d.widthMm * factor), heightMm: round3(d.heightMm * factor), parts });
+  return { ...d, widthMm: round3(d.widthMm * factor), heightMm: round3(d.heightMm * factor), parts };
+}
+
+/**
+ * Why a drawing cannot be made as small as a scale asks, as a sentence; null when it can. Sizes are kept to a
+ * thousandth of a millimeter, so a part that is scaled down far enough gets a size of zero and is lost when the
+ * project is opened again.
+ */
+function tooSmallAt(d: Illustration, factor: number): string | null {
+  if (round3(d.widthMm * factor) < SMALLEST_PAGE_MM || round3(d.heightMm * factor) < SMALLEST_PAGE_MM) return `At this scale the page would be smaller than ${SMALLEST_PAGE_MM} mm.`;
   for (const p of d.parts) {
-    if (p.type !== 'molecule') continue;
-    const size = 'widthMm' in p.params.size ? { widthMm: round3(p.params.size.widthMm * factor) } : { mmPerAngstrom: p.params.size.mmPerAngstrom * factor };
-    next = changeMolecule(next, illustrationId, p.id, { size }).workspace;
+    if (p.type === 'molecule' && 'widthMm' in p.params.size && round3(p.params.size.widthMm * factor) < 0.1) return `At this scale ${p.name} would be too small to keep.`;
   }
-  return withIllustration(next, settleAttachments(next, illustrationOf(next, illustrationId)));
+  // only for a drawing that is in order now: one that is not is not held back by this
+  if (unsavableDrawing(d)) return null;
+  const scaled = scaledDrawn(d, factor);
+  if (!unsavableDrawing(scaled)) return null;
+  const lost = scaled.parts.find((p) => unsavableDrawing({ ...scaled, parts: [p], states: undefined } as Illustration));
+  return `At this scale ${lost?.name ?? 'a part'} would be too small to keep.`;
 }
 
 export interface AttachOptions {

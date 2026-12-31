@@ -18,7 +18,8 @@
 
 import type { DrawnPart, Illustration, IllustrationPart, IllustrationState, MoleculeCompare, MoleculePart, PartOverride, PartPlace } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace, WorkspaceAsset } from '../schema/types.js';
-import { settleAttachments } from './attach.js';
+import { attachmentForBand, settleAttachments } from './attach.js';
+import { proteinBand } from './proteins.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { scaledParams } from './drawing-page.js';
 import { drawnFrom, moleculeInputsHash, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
@@ -48,6 +49,18 @@ function partInState(part: IllustrationPart, o: PartOverride | undefined): Illus
   return next;
 }
 
+/**
+ * A protein shape that sits in a membrane and has a size of its own in a state: the membrane crosses it there
+ * where it crosses it in the drawing itself. What is stored is the seat of the drawing's own size.
+ */
+function seatedAs(d: Pick<Illustration, 'parts'>, base: IllustrationPart, shown: IllustrationPart, back = false): IllustrationPart {
+  if (base.type !== 'protein' || shown.type !== 'protein' || !shown.attach || shown.params === base.params) return shown;
+  const [own, here] = [proteinBand(base.params), proteinBand(shown.params)];
+  if (own === null || here === null || own === here) return shown;
+  if (d.parts.find((x) => x.id === shown.attach!.to)?.type !== 'membrane') return shown;
+  return { ...shown, attach: back ? attachmentForBand(shown.attach, here, own) : attachmentForBand(shown.attach, own, here) };
+}
+
 const resolved = new WeakMap<Illustration, Map<string, { assets: WorkspaceAsset[] | undefined; shown: Illustration }>>();
 
 /**
@@ -64,7 +77,7 @@ export function illustrationInState(ws: Assets, illustration: Illustration, stat
   const before = known.get(state.id);
   if (before && before.assets === ws.assets) return before.shown;
   const by = new Map(state.overrides.map((o) => [o.partId, o]));
-  const parts = illustration.parts.map((p) => partInState(p, by.get(p.id)));
+  const parts = illustration.parts.map((p) => seatedAs(illustration, p, partInState(p, by.get(p.id))));
   const shown = parts.every((p, i) => p === illustration.parts[i]) ? illustration : settleAttachments(ws, { ...illustration, parts });
   known.set(state.id, { assets: ws.assets, shown });
   return shown;
@@ -437,6 +450,11 @@ export function editInState(
       const { [key]: _own, ...rest } = next as unknown as Record<string, unknown>;
       next = (shared === undefined ? rest : { ...rest, [key]: shared }) as unknown as IllustrationPart;
       override(p.id, (o) => ({ ...o, [key]: same(here ?? {}, shared ?? {}) ? undefined : (here ?? {}) }));
+    }
+    // a protein shape in a membrane with a size of its own here: the drawing itself keeps the seat of its own size
+    if (next.type === 'protein' && p.type === 'protein' && next.params !== p.params) {
+      const kept = seatedAs(edited, next, { ...p, attach: next.attach } as IllustrationPart, true);
+      if (kept.attach !== next.attach) next = { ...next, attach: kept.attach } as IllustrationPart;
     }
     if (isMolecule(next) && isMolecule(b) && isMolecule(p)) {
       // the conformation shown here and what it is compared with belong to the state, every other setting to the molecule

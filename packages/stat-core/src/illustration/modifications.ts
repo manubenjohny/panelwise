@@ -93,6 +93,16 @@ function freeShare(host: IllustrationPart, line: Line, kind: PtmKind, taken: rea
       liking = (p) => (outside ? -p.point[1] : p.point[1]) + straight(p, outside);
     }
   }
+  if (host.type === 'protein' && host.params.kind === 'igg' && kind === 'n-glycan') {
+    // the sugar every antibody carries is on the upper domain of its stem, below the hinge: there on the outer
+    // side, and a second one on the other side. An arm is where a reader expects the antigen, not this.
+    const box = partBox(host);
+    const [hw, hh] = [(box.x1 - box.x0) / 2, (box.y1 - box.y0) / 2];
+    const [mx, my] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
+    const reach = (p: (typeof places)[number], side: number): number => Math.hypot(p.point[0] - (mx + side * 0.27 * hw), p.point[1] - (my + 0.26 * hh));
+    from = places;
+    liking = (p) => -Math.min(reach(p, 1), reach(p, -1) + 0.05);
+  }
   // how far a mark at a place is from the marks that are there, beyond the room the two need side by side:
   // their bodies, and their feet, so that two marks do not spring from one spot
   const air = (p: (typeof places)[number]): number =>

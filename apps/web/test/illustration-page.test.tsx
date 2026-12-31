@@ -28,6 +28,12 @@ import {
   defaultPart,
   figurePanelContentRect,
   findIllustration,
+  addState,
+  editInState,
+  partToPage,
+  proteinBand,
+  sitInMembrane,
+  withProteinKind,
   moleculeStructure,
   partAt,
   partBox,
@@ -64,6 +70,7 @@ import { IllustrationPage } from '../src/components/figure/IllustrationPage';
 import {
   fitPageToParts,
   fitZoom,
+  freePlaceNear,
   handlePoint,
   inkBox,
   kindName,
@@ -2539,5 +2546,160 @@ describe('the starter set on the screen', () => {
     expect(page.ill().parts.map((p) => p.name)).toEqual(['Membrane', 'Ions, many', 'Ions, few', 'Gradient wedge']);
     expect(page.ill().parts.map((p) => p.type)).toEqual(['membrane', 'ion', 'ion', 'shape']);
     for (const p of page.ill().parts) expect(p.libraryRef).toMatchObject({ id: 'panelwise-starter-gradient', name: 'Ion gradient across a membrane', source: STARTER_SOURCE });
+  });
+});
+
+// ---- what is kept can be opened again --------------------------------------------------------------------
+
+describe('the drawing page: nothing is kept that a saved project could not give back', () => {
+  it('leaves a text that is too long in its field with a count, and keeps it once it is shortened', async () => {
+    const page = await open(put(project(), 'label', [40, 20]));
+    page.click(40, 20);
+    await page.until(() => page.find('drawing-label-text'));
+    const long = 'x'.repeat(2001);
+    // pasted in: the count stands under the field
+    page.fire('drawing-label-text', 'onChange', { target: { value: long } });
+    await page.until(() => page.find('drawing-label-text-over'), 'the count under the field');
+    expect(page.text('drawing-label-text-over')).toBe('2,001 of 2,000 characters. It is not kept until it is shortened; Esc brings the old text back.');
+    expect(page.find('drawing-label-text')!.getAttribute('aria-invalid')).toBe('true');
+    // leaving the field, or Enter, keeps nothing; what was pasted is still there to be shortened
+    page.fire('drawing-label-text', 'onBlur');
+    page.fire('drawing-label-text', 'onKeyDown', { key: 'Enter' });
+    expect(page.commits).toEqual([]);
+    expect(page.part('part-1').params).toMatchObject({ text: 'Label' });
+    expect(page.find('drawing-label-text')!.value).toBe(long);
+    // one character less
+    page.fire('drawing-label-text', 'onChange', { target: { value: long.slice(1) } });
+    await page.until(() => !page.find('drawing-label-text-over'), 'the count gone');
+    page.fire('drawing-label-text', 'onBlur');
+    expect(page.commits).toEqual(['Changed the text of Label']);
+    expect((page.part('part-1').params as { text: string }).text).toHaveLength(2000);
+    // undone: the old text, in one step
+    page.key('z', { ctrlKey: true });
+    await page.until(() => (page.part('part-1').params as { text: string }).text === 'Label', 'the old text after undo');
+    expect(page.steps()).toBe(0);
+    // too long again, and given up with Esc
+    await page.until(() => page.find('drawing-label-text')?.value === 'Label');
+    page.fire('drawing-label-text', 'onChange', { target: { value: long } });
+    await page.until(() => page.find('drawing-label-text-over'));
+    page.fire('drawing-label-text', 'onKeyDown', { key: 'Escape' });
+    await page.until(() => page.find('drawing-label-text')?.value === 'Label' && !page.find('drawing-label-text-over'), 'the old text after Esc');
+    expect(page.steps()).toBe(0);
+  });
+
+  it('does the same for the name beside an ion', async () => {
+    const page = await open(put(project(), 'ion', [40, 20]));
+    page.click(40, 20);
+    await page.until(() => page.find('drawing-ion-name'));
+    page.type('drawing-ion-name', 'n'.repeat(201));
+    await page.until(() => page.find('drawing-ion-name-over'));
+    expect(page.text('drawing-ion-name-over')).toContain('201 of 200 characters');
+    expect(page.commits).toEqual([]);
+    page.type('drawing-ion-name', 'n'.repeat(200));
+    expect((page.part('part-1') as IonPart).params.label).toHaveLength(200);
+  });
+
+  it('does not scale a drawing down to nothing, and tells the smallest scale that works', async () => {
+    const page = await open(put(project(), 'rect', [20, 20]));
+    page.fire('drawing-scale', 'onChange', { target: { value: '1.2' } });
+    page.fire('drawing-scale-apply', 'onClick');
+    expect(page.commits).toEqual([]);
+    expect(page.notes).toEqual(['At this scale the page would be smaller than 1 mm. The smallest scale for this drawing is 1.7%.']);
+    expect(page.ill()).toMatchObject({ widthMm: 80, heightMm: 60 });
+    page.fire('drawing-scale', 'onChange', { target: { value: '1.7' } });
+    page.fire('drawing-scale-apply', 'onClick');
+    expect(page.commits).toEqual(['Scaled the drawing to 1.7%']);
+    expect(page.ill().heightMm).toBeGreaterThanOrEqual(1);
+    // what is scaled and what keeps its size is told where the scale is typed
+    expect(page.find('drawing-scale-apply')!.getAttribute('title')).toBe('Shapes, markers, ions and modifications are scaled. Labels and line weights keep their size');
+  });
+
+  it('checks the states too before a change is kept', async () => {
+    const start = put(project(), 'marker', [40, 30]);
+    const state = addState(start, ID);
+    const own = editInState(state.workspace, ID, state.stateId, (w) => changeDrawnPart(w, ID, 'part-1', { params: { sizeMm: 0.004 } }), { own: true });
+    const page = await open(own);
+    page.fire('drawing-scale', 'onChange', { target: { value: '10' } });
+    page.fire('drawing-scale-apply', 'onClick');
+    expect(page.commits).toEqual([]);
+    expect(page.notes).toEqual(['Marker would be too small to keep: a size has to be above zero.']);
+    expect(page.ill()).toMatchObject({ widthMm: 80, heightMm: 60 });
+  });
+
+  it('keeps a protein seated in its membrane when its height is typed', async () => {
+    const membrane = addDrawnPart(project(), ID, defaultPart('membrane', [10, 30], [70, 30]));
+    const first = defaultPart('protein', [40, 15]) as ProteinPart;
+    const host = addDrawnPart(membrane.workspace, ID, withProteinKind({ ...first, name: first.name ?? '' }, 'receptor'));
+    const page = await open(sitInMembrane(host.workspace, ID, host.partId, membrane.partId));
+    const shape = (): ProteinPart => page.part(host.partId) as ProteinPart;
+    const bandY = (): number => partToPage(shape().place, [0, proteinBand(shape().params)!])[1];
+    expect(bandY()).toBeCloseTo(30, 2);
+    page.fire(`drawing-part-${host.partId}`, 'onClick');
+    await page.until(() => page.find('drawing-protein-height'), 'the size of the protein');
+    page.type('drawing-protein-height', String(2 * PROTEIN_DEFAULTS.receptor.heightMm));
+    await page.until(() => shape().params.heightMm === 2 * PROTEIN_DEFAULTS.receptor.heightMm);
+    expect(bandY()).toBeCloseTo(30, 2);
+    // and as another kind
+    page.fire('drawing-protein-kind', 'onChange', { target: { value: 'pump' } });
+    await page.until(() => shape().params.kind === 'pump');
+    expect(bandY()).toBeCloseTo(30, 2);
+  });
+});
+
+describe('drawing page: a free place for a new part', () => {
+  /** The search as it was: every whole millimeter of the page is looked at. */
+  const everywhere = (d: Illustration, size: { widthMm: number; heightMm: number }, near: Point2): Point2 => {
+    const [hw, hh] = [size.widthMm / 2, size.heightMm / 2];
+    const boxes = d.parts.map((p) => partPageBox(p)).filter((b) => (b.x1 - b.x0) * (b.y1 - b.y0) < (d.widthMm * d.heightMm) / 3);
+    const free = ([x, y]: Point2): boolean => boxes.every((b) => x + hw + 1 <= b.x0 || x - hw - 1 >= b.x1 || y + hh + 1 <= b.y0 || y - hh - 1 >= b.y1);
+    if (free(near)) return near;
+    let best: Point2 | null = null;
+    for (let x = Math.ceil(hw); x <= d.widthMm - hw; x++)
+      for (let y = Math.ceil(hh); y <= d.heightMm - hh; y++) if (free([x, y]) && (!best || Math.hypot(x - near[0], y - near[1]) < Math.hypot(best[0] - near[0], best[1] - near[1]) - 1e-9)) best = [x, y];
+    return best ?? near;
+  };
+  /** Numbers that are the same every time. */
+  const numbers = (seed: number) => () => ((seed = (seed * 1664525 + 1013904223) >>> 0) / 4294967296);
+  const crowded = (page: { widthMm: number; heightMm: number }, count: number, seed: number): Illustration => {
+    const next = numbers(seed);
+    let ws = project(page);
+    for (let i = 0; i < count; i++) {
+      const at: Point2 = [Math.round(8 + next() * (page.widthMm - 16)), Math.round(6 + next() * (page.heightMm - 12))];
+      ws = put(ws, i % 3 ? 'rect' : 'ellipse', at);
+    }
+    return drawingOf(ws);
+  };
+
+  it('finds the same place as a look at every millimeter of the page', () => {
+    for (const seed of [1, 2, 3, 4, 5, 6]) {
+      const page = seed % 2 ? { widthMm: 80, heightMm: 60 } : { widthMm: 137, heightMm: 91 };
+      const d = crowded(page, 6 + seed * 3, seed);
+      const next = numbers(seed + 100);
+      for (let i = 0; i < 12; i++) {
+        const size = { widthMm: 4 + Math.round(next() * 14), heightMm: 4 + Math.round(next() * 10) };
+        const near: Point2 = i % 4 === 3 ? [next() * page.widthMm, next() * page.heightMm] : [Math.round(next() * page.widthMm), Math.round(next() * page.heightMm)];
+        expect(freePlaceNear(d, size, near, false), `seed ${seed}, try ${i}`).toEqual(everywhere(d, size, near).map((v) => Math.round(v * 1000) / 1000));
+      }
+    }
+  });
+
+  it('stays where it is asked when nothing is free, and on a page too small for the part', () => {
+    const full = drawingOf(put(put(project({ widthMm: 30, heightMm: 20 }), 'rect', [8, 10]), 'rect', [22, 10]));
+    expect(freePlaceNear(full, { widthMm: 16, heightMm: 10 }, [15, 10], false)).toEqual([15, 10]);
+    expect(freePlaceNear(full, { widthMm: 40, heightMm: 30 }, [15, 10], false)).toEqual([15, 10]);
+  });
+
+  it('is quick on a very large, crowded page', () => {
+    const d = crowded({ widthMm: 1000, heightMm: 1000 }, 200, 7);
+    // the middle is taken
+    const taken = drawingOf(put({ ...project({ widthMm: 1000, heightMm: 1000 }), illustrations: [d] } as SigCurveWorkspace, 'rect', [500, 500]));
+    const started = performance.now();
+    let found: Point2 = [0, 0];
+    for (let i = 0; i < 3; i++) found = freePlaceNear(taken, { widthMm: 10, heightMm: 10 }, [500, 500], false);
+    const each = (performance.now() - started) / 3;
+    expect(Math.hypot(found[0] - 500, found[1] - 500)).toBeLessThan(40);
+    expect(found).toEqual(everywhere(taken, { widthMm: 10, heightMm: 10 }, [500, 500]));
+    // looking at every millimeter took seconds here
+    expect(each).toBeLessThan(250);
   });
 });

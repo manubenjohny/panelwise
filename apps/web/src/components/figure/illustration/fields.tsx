@@ -209,9 +209,12 @@ export function TextField({
   placeholder,
   testId,
   focus,
+  max,
 }: {
   value: string;
   onCommit: (v: string) => void;
+  /** The most characters that can be kept. A longer text stays in the field, with a count, until it is shortened. */
+  max?: number;
   /** Called with what is typed while it is typed, and with null when typing ends. */
   onLive?: (v: string | null) => void;
   ariaLabel: string;
@@ -236,16 +239,24 @@ export function TextField({
     setDraft(null);
     onLive?.(null);
   };
+  const over = max !== undefined && draft !== null && draft.length > max;
   const commit = () => {
     const text = typed.current;
+    if (max !== undefined && text !== null && text.length > max) {
+      // too long to keep: it stays in the field to be shortened, and is no longer shown on the page
+      onLive?.(null);
+      return;
+    }
     drop();
     if (text !== null && text !== before.current) onCommit(text);
   };
   return (
+    <>
     <input
       ref={field}
-      className="sc-input"
+      className={over ? 'sc-input ilp-input-over' : 'sc-input'}
       type="text"
+      aria-invalid={over || undefined}
       aria-label={ariaLabel}
       title={title}
       data-testid={testId}
@@ -263,6 +274,12 @@ export function TextField({
         else if (e.key === 'Escape') drop();
       }}
     />
+    {over && (
+      <span className="ilp-over" role="alert" data-testid={testId ? `${testId}-over` : undefined}>
+        {draft.length.toLocaleString('en-US')} of {max.toLocaleString('en-US')} characters. It is not kept until it is shortened; Esc brings the old text back.
+      </span>
+    )}
+    </>
   );
 }
 

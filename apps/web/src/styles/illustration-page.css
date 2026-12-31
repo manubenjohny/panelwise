@@ -378,6 +378,20 @@
   font-size: 11px;
   line-height: 1.4;
 }
+/* a text that is too long to keep: the count stands under its field */
+.ilp-row-field:has(.ilp-over) {
+  flex-wrap: wrap;
+  row-gap: 3px;
+}
+.ilp-over {
+  flex-basis: 100%;
+  color: var(--danger, #b3261e);
+  font-size: 11px;
+  line-height: 1.35;
+}
+.ilp-side .sc-input.ilp-input-over {
+  border-color: var(--danger, #b3261e);
+}
 .ilp-buttons {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));

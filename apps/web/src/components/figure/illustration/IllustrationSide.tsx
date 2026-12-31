@@ -49,6 +49,7 @@ import {
   type DomainMapParams,
   type TopologyParams,
   findIllustration,
+  ILLUSTRATION_TEXT_LIMITS,
   LABEL_SIZE_PT,
   MEMBRANE_COLOR,
   orderPart,
@@ -465,6 +466,7 @@ function KindFields(props: KindProps) {
             value={p.text}
             ariaLabel="Text of the label"
             testId="drawing-label-text"
+            max={ILLUSTRATION_TEXT_LIMITS.labelText}
             focus={focusText?.partId === part.id ? focusText.n : undefined}
             onLive={(v) => show(v === null ? null : (ws) => changeDrawnPart(ws, id, part.id, { params: { text: v } }))}
             onCommit={setText}
@@ -611,7 +613,7 @@ function KindFields(props: KindProps) {
         </Row>
         {!cloud && (
           <Row label="Name" title="Written to the right of the ion">
-            <TextField value={p.label ?? ''} ariaLabel="Name written beside the ion" placeholder="none" testId="drawing-ion-name" onCommit={(v) => change({ params: { label: v.trim() ? v : undefined } })} />
+            <TextField value={p.label ?? ''} ariaLabel="Name written beside the ion" placeholder="none" testId="drawing-ion-name" max={ILLUSTRATION_TEXT_LIMITS.ionLabel} onCommit={(v) => change({ params: { label: v.trim() ? v : undefined } })} />
           </Row>
         )}
         {!cloud && sites.length > 0 && <SiteChoice sites={sites} onChoose={(hostId, siteId) => apply((ws) => attachPart(ws, id, part.id, { hostId, anchor: { kind: 'site', siteId } }, { onto: true }), `Put ${part.name} on a site`)} />}
@@ -803,11 +805,11 @@ function KindFields(props: KindProps) {
           </Row>
         )}
         <Row label="Site" title="Written beside the mark: S845, K48, N297">
-          <TextField value={p.site ?? ''} placeholder="S845" ariaLabel="Site of the modification" testId="drawing-ptm-site" onCommit={(v) => change({ params: { site: v.trim() ? v.trim().slice(0, 40) : undefined } }, 'Site named')} />
+          <TextField value={p.site ?? ''} placeholder="S845" ariaLabel="Site of the modification" testId="drawing-ptm-site" onCommit={(v) => change({ params: { site: v.trim() ? v.trim().slice(0, ILLUSTRATION_TEXT_LIMITS.ptmSite) : undefined } }, 'Site named')} />
         </Row>
         {group === 'mark' && (
           <Row label="Letters" title="In the mark, in place of the usual ones">
-            <TextField value={p.text ?? ''} placeholder={PTM_DEFAULTS[p.kind].letters || 'Ne'} ariaLabel="Letters in the mark" testId="drawing-ptm-text" onCommit={(v) => change({ params: { text: v.trim() ? v.trim().slice(0, 12) : undefined } }, 'Letters of the mark changed')} />
+            <TextField value={p.text ?? ''} placeholder={PTM_DEFAULTS[p.kind].letters || 'Ne'} ariaLabel="Letters in the mark" testId="drawing-ptm-text" onCommit={(v) => change({ params: { text: v.trim() ? v.trim().slice(0, ILLUSTRATION_TEXT_LIMITS.ptmLetters) : undefined } }, 'Letters of the mark changed')} />
           </Row>
         )}
         <Row label="Size" title={group === 'lipid' ? 'The length of the tail' : group === 'glycan' ? 'The reach of three sugars' : 'The width of the mark'}>

@@ -457,9 +457,40 @@ export function freePlaceNear(illustration: Illustration, size: { widthMm: numbe
     if (free) return rounded(free);
   }
   if (freeAt(near, false, 1)) return rounded(near);
-  const open: Point2[] = [];
-  for (let x = Math.ceil(hw); x <= illustration.widthMm - hw; x++) for (let y = Math.ceil(hh); y <= illustration.heightMm - hh; y++) if (freeAt([x, y], false, 1)) open.push([x, y]);
-  return rounded(nearest(open) ?? near);
+  // the nearest free point of a grid of whole millimeters. It is looked for outward from the point, ring by
+  // ring, so a large page costs no more than a small one; of two points equally near, the one further left
+  // wins, then the one further up.
+  const [x0, x1, y0, y1] = [Math.ceil(hw), Math.floor(illustration.widthMm - hw), Math.ceil(hh), Math.floor(illustration.heightMm - hh)];
+  if (x0 > x1 || y0 > y1) return rounded(near);
+  const [cx, cy] = [Math.min(x1, Math.max(x0, Math.round(near[0]))), Math.min(y1, Math.max(y0, Math.round(near[1])))];
+  let best: Point2 | null = null;
+  let least = Infinity;
+  const look = (x: number, y: number): void => {
+    if (x < x0 || x > x1 || y < y0 || y > y1 || !freeAt([x, y], false, 1)) return;
+    const d = far([x, y]);
+    if (d < least - 1e-9 || (best !== null && Math.abs(d - least) <= 1e-9 && (x < best[0] || (x === best[0] && y < best[1])))) {
+      best = [x, y];
+      least = Math.min(least, d);
+    }
+  };
+  const rings = Math.max(cx - x0, x1 - cx, cy - y0, y1 - cy);
+  // how far the middle of the rings is from the point itself: a ring is that much nearer than its number says
+  const off = far([cx, cy]);
+  for (let r = 0; r <= rings && r - off <= least + 1e-9; r++) {
+    if (r === 0) {
+      look(cx, cy);
+      continue;
+    }
+    for (let x = cx - r; x <= cx + r; x++) {
+      look(x, cy - r);
+      look(x, cy + r);
+    }
+    for (let y = cy - r + 1; y <= cy + r - 1; y++) {
+      look(cx - r, y);
+      look(cx + r, y);
+    }
+  }
+  return rounded(best ?? near);
 }
 
 /** Whether a part that sits in a membrane stands the other way round (its top to the right of the way the membrane runs). */

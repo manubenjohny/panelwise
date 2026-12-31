@@ -3,6 +3,12 @@
 import { z } from 'zod';
 import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ProteinPart, PtmPart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
 
+/**
+ * The most characters each text of a drawing can hold. The fields of the editor, the check before a change is
+ * kept, the check of a saved project and its repair all go by these.
+ */
+export const ILLUSTRATION_TEXT_LIMITS = { labelText: 2000, ionLabel: 200, ptmLetters: 12, ptmSite: 40 } as const;
+
 const Id = z.string().min(1);
 const Num = z.number().finite();
 const Positive = Num.positive();
@@ -232,7 +238,7 @@ const LabelPartSchema = z.object({
   type: z.literal('label'),
   ...base,
   params: z.object({
-    text: z.string().max(2000),
+    text: z.string().max(ILLUSTRATION_TEXT_LIMITS.labelText),
     sizePt: Positive.optional(),
     color: Color.optional(),
     bold: z.boolean().optional(),
@@ -256,7 +262,7 @@ const IonPartSchema = z.object({
   params: z.object({
     radiusMm: Positive,
     color: Color,
-    label: z.string().max(200).optional(),
+    label: z.string().max(ILLUSTRATION_TEXT_LIMITS.ionLabel).optional(),
     count: z.number().int().min(1).max(500).optional(),
     spreadMm: z.tuple([Positive, Positive]).optional(),
     seed: z.number().int().optional(),
@@ -324,8 +330,8 @@ const PtmPartSchema = z.object({
     sizeMm: Positive,
     count: z.number().int().min(1).max(12).optional(),
     form: z.enum(['core', 'high-mannose', 'complex']).optional(),
-    text: z.string().max(12).optional(),
-    site: z.string().max(40).optional(),
+    text: z.string().max(ILLUSTRATION_TEXT_LIMITS.ptmLetters).optional(),
+    site: z.string().max(ILLUSTRATION_TEXT_LIMITS.ptmSite).optional(),
     color: Color.optional(),
   }),
 }) satisfies z.ZodType<PtmPart>;
