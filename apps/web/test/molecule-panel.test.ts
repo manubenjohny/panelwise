@@ -26,6 +26,9 @@ import { checkFigure, decodePng, exportSceneToPdf, exportSceneToPng, packWorkspa
 import { unusedPictures } from '../src/store/fluorescence';
 import {
   chainRows,
+  cutFacts,
+  startCut,
+  withCut,
   changeAllGroups,
   changeGroup,
   DETAIL_SLIDER,
@@ -72,7 +75,7 @@ import {
   withNewMolecule,
   withUpdatedDrawing,
 } from '../src/store/moleculePanel';
-import { BARREL_PDB, PAIR_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
+import { BARREL_PDB, PAIR_PDB, PORE_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
 
 /** The drawing method, counted, and made to fail where nothing may be drawn. */
 const method = vi.hoisted(() => ({ draws: 0, forbidden: false }));
@@ -394,6 +397,86 @@ describe('a molecule put on a figure page', () => {
     expect([...unused.ids]).toEqual(['stray']);
     // also the picture of a state, and a structure kept for a picture-only molecule's neighbor
     expect([...unusedPictures(keepPictureOnly(ws, 'ill', 'part-1')).ids]).toEqual([]);
+  });
+});
+
+describe('the cut-away', () => {
+  it('is kept to whole percent with its sides in order, and leaves out what says nothing', () => {
+    const { params } = project();
+    expect(withCut(params, { depth: 0.5 }).cut).toEqual({ depth: 0.5 });
+    expect(withCut(params, { depth: 0.337, left: 0.8, right: 0.2, top: 0.1, bottom: 1 }).cut).toEqual({ depth: 0.34, left: 0.2, right: 0.8, top: 0.1, bottom: 1 });
+    expect(withCut(params, { depth: 3, left: -1, right: 2, top: 0, bottom: 1, shape: 'box', chains: [] }).cut).toEqual({ depth: 1 });
+    expect(withCut(params, { depth: 0.4, shape: 'oval', waist: 0.5, chains: ['A'] }).cut).toEqual({ depth: 0.4, shape: 'oval', chains: ['A'] });
+    expect(withCut(params, { depth: 0.4, shape: 'hourglass', waist: 0.3 }).cut).toEqual({ depth: 0.4, shape: 'hourglass' });
+    expect(withCut(params, { depth: 0.4, shape: 'hourglass', waist: 0.01 }).cut).toEqual({ depth: 0.4, shape: 'hourglass', waist: 0.05 });
+    expect(withCut(params, { depth: 0.4, shape: 'candlestick', waist: 0.2, half: 'top' }).cut).toEqual({ depth: 0.4, shape: 'candlestick', waist: 0.2, half: 'top' });
+    // half a box is a box
+    expect(withCut(params, { depth: 0.4, shape: 'box', half: 'bottom' }).cut).toEqual({ depth: 0.4 });
+    const without = withCut(withCut(params, { depth: 0.4 }), null);
+    expect('cut' in without).toBe(false);
+    expect(without).toEqual(params);
+  });
+
+  it('begins as an hourglass around the ions of a pore, as deep as they lie, and as an oval in a molecule without ions', () => {
+    const pore = read('pore.pdb', PORE_PDB);
+    const params = defaultMoleculeParams(pore);
+    const shown = shownStructure(pore.model, params.assembly);
+    const cut = startCut(shown, params);
+    expect(cut.shape).toBe('hourglass');
+    // one chain only: there is nothing to choose
+    expect(cut.chains).toBeUndefined();
+    expect(cut.depth).toBeGreaterThan(0.4);
+    expect(cut.depth).toBeLessThan(0.6);
+    // the ions are on the axis of the barrel: the window is around the middle
+    expect((cut.left! + cut.right!) / 2).toBeCloseTo(0.5, 1);
+    expect(((cut.top ?? 0) + (cut.bottom ?? 1)) / 2).toBeCloseTo(0.5, 1);
+    expect(cut.right! - cut.left!).toBeGreaterThan(0.2);
+    expect(cut.right! - cut.left!).toBeLessThan(0.5);
+    expect(withCut(params, cut).cut).toEqual(cut);
+
+    const two = read();
+    const start = defaultMoleculeParams(two);
+    const plain = startCut(shownStructure(two.model, undefined), start);
+    // two chains: the window is in the larger one, which has no ion inside it here or is opened as an oval
+    expect(plain.chains).toEqual(['A']);
+    expect(['oval', 'hourglass']).toContain(plain.shape);
+    expect(startCut(shownStructure(two.model, undefined), hideGroup(start, 'chain-A')).chains).toEqual(['B']);
+    expect(startCut(shownStructure(read('barrel.pdb', BARREL_PDB).model, undefined), defaultMoleculeParams(read('barrel.pdb', BARREL_PDB)))).toMatchObject({ depth: 0.5, shape: 'oval' });
+  });
+
+  it('can be put through the middle of the ions, those inside the window first', () => {
+    const file = read('pore.pdb', PORE_PDB);
+    const params = defaultMoleculeParams(file);
+    const shown = shownStructure(file.model, params.assembly);
+    const facts = cutFacts(shown, params.view);
+    // a barrel is about as deep as it is wide, and its ions are on its axis
+    expect(facts.deepAngstrom).toBeGreaterThan(15);
+    expect(facts.throughIons).toBeGreaterThan(0.4);
+    expect(facts.throughIons).toBeLessThan(0.6);
+    expect(cutFacts(shown, turned(params, { right: 0.7, down: 0.3 }).view).throughIons).toBeGreaterThan(0.3);
+    // a window that holds no ion: all of them count again
+    expect(cutFacts(shown, params.view, { depth: 0.2, left: 0, right: 0.05, top: 0, bottom: 0.05 }).throughIons).toBe(facts.throughIons);
+    expect(cutFacts(shownStructure(read('barrel.pdb', BARREL_PDB).model, undefined), params.view).throughIons).toBeNull();
+  });
+
+  it('is drawn when it is set in the dialog, and goes again when it is taken away there', () => {
+    const { ws } = project(read('pore.pdb', PORE_PDB));
+    const before = partOf(ws);
+    const window = { depth: 0.5, left: 0.3, right: 0.7, top: 0.2, bottom: 0.8, shape: 'hourglass' as const };
+    const cut = withMoleculeEdit(ws, AT, { params: withCut(before.params, window), name: before.name, pictureOnly: false });
+    expect(cut).toMatchObject({ changed: true, redrawn: true });
+    expect(partOf(cut.workspace).params.cut).toEqual(window);
+    expect(partOf(cut.workspace).drawing.assetId).not.toBe(before.drawing.assetId);
+    // the size of the picture, and so its panel, stay as they were
+    expect([partOf(cut.workspace).drawing.widthMm, partOf(cut.workspace).drawing.heightMm]).toEqual([before.drawing.widthMm, before.drawing.heightMm]);
+    expect(panelOf(cut.workspace)).toEqual(panelOf(ws));
+    expect(describePart(cut.workspace, partOf(cut.workspace)).changes.join(' ')).toContain('Cut open to show the inside: all chains, the front 50% of the depth of the molecule, in an hourglass-shaped window (30% to 70% of the width, 20% to 80% of the height)');
+    expect(checkFigure(cut.workspace, 'L').filter((i) => i.severity !== 'note')).toEqual([]);
+    const back = withMoleculeEdit(cut.workspace, AT, { params: withCut(partOf(cut.workspace).params, null), name: before.name, pictureOnly: false });
+    expect(back).toMatchObject({ changed: true, redrawn: true });
+    expect(partOf(back.workspace).params.cut).toBeUndefined();
+    expect(partOf(back.workspace).drawing.inputsHash).toBe(before.drawing.inputsHash);
+    expect(describePart(back.workspace, partOf(back.workspace)).changes.join(' ')).not.toContain('Cut open');
   });
 });
 

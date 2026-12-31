@@ -124,6 +124,34 @@ export interface StructureSource {
   emdbId?: string;
 }
 
+/**
+ * A cut-away, so that the inside of a molecule shows (a pore with its ions, a binding pocket): a window laid over
+ * the molecule and taken out of chosen chains, like a shape subtracted from the one below. Inside the window,
+ * what is nearer to the viewer than a plane is not drawn; the rest of the molecule stays whole. All numbers are
+ * shares of the box around the whole molecule as it is seen, so the cut follows the view when it is turned.
+ */
+export interface MoleculeCut {
+  /** How deep the cut goes, from the front of the molecule: 0 nothing, 1 through. */
+  depth: number;
+  /** The window's sides, from the left side and down from the top of the molecule. Absent: the side of the box. */
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+  /**
+   * Absent: a box. `oval`: the ellipse that fits the window. `hourglass`: as wide as the window at its top and
+   * bottom and narrow halfway, the shape of a pore between its two mouths. `candlestick`: a cup, a narrow neck,
+   * a knob, a narrow stem and a foot, the shape of a pore with its outer mouth, filter, cavity and gate.
+   */
+  shape?: 'box' | 'oval' | 'hourglass' | 'candlestick';
+  /** For an hourglass and a candlestick: the width at the narrow places, as a share of the window's width. Absent: 0.3. */
+  waist?: number;
+  /** Only the upper or the lower half of the shape, drawn over the whole window: half an hourglass is a funnel. */
+  half?: 'top' | 'bottom';
+  /** Chain names. Only these chains are opened. Absent: every chain. */
+  chains?: string[];
+}
+
 /** A paper, as a structure file names it. Read from the file, never looked up. */
 export interface StructureCitation {
   /** As `Surname Initials`, in the order of the file. */
@@ -244,6 +272,8 @@ export interface MoleculePartParams {
   ions: boolean;
   /** Where helices and strands come from. `auto`: the file's own records if it has any, or else the geometry. */
   fold: 'auto' | 'file' | 'geometry';
+  /** Absent: the whole molecule is drawn. */
+  cut?: MoleculeCut;
   pieces?: MoleculePiece[];
   added?: MoleculeAddedPiece[];
   sites?: MoleculeSite[];

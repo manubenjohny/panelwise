@@ -42,6 +42,7 @@ import {
 import { MOLECULE_FILE_ACCEPT } from '@sigcurve/stat-data';
 import {
   chainName,
+  chainRows,
   changeAllGroups,
   changeGroup,
   describeNewMolecule,
@@ -59,6 +60,13 @@ import {
   hiddenChains,
   hideGroup,
   ionCount,
+  CUT_SHAPE_NAMES,
+  CUT_SHAPES,
+  CUT_WAIST,
+  cutHasWaist,
+  cutFacts,
+  startCut,
+  withCut,
   MEMBRANE_HALF,
   membraneIsWeak,
   membraneView,
@@ -528,6 +536,7 @@ export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, o
   const sharedDetail = settings ? sharedByGroups(settings, 'detail') : null;
   const sharedFold = settings ? sharedByGroups(settings, 'foldLayer') : null;
   const ions = shown ? ionCount(shown) : 0;
+  const cutInfo = useMemo(() => (shown && params ? cutFacts(shown, params.view, params.cut) : null), [shown, params]);
   const assemblies = loaded ? loaded.model.assemblies.filter((a) => !isTheFileItself(loaded.model, a)) : [];
   const source = loaded?.source ?? part?.source;
   const origin = useMemo(() => {
@@ -998,6 +1007,98 @@ export function MoleculeFileDialog({ editing: given, seed, onCancel, onCreate, o
                       ))}
                     </div>
                   )}
+                </section>
+
+                <section>
+                  <h3 className="mfd-head">Cut-away</h3>
+                  <label className="pw-check" title="For a pore with its ions, or a binding pocket. The rest of the molecule stays whole.">
+                    <input type="checkbox" checked={!!settings.cut} data-testid="molecule-cut" onChange={(e) => change(withCut(settings, e.target.checked && shown && params ? startCut(shown, params) : null))} />
+                    Open a window in the molecule, to show the inside
+                  </label>
+                  {settings.cut &&
+                    (() => {
+                      const cut = settings.cut;
+                      const set = (next: Partial<typeof cut>): void => change(withCut(settings, { ...cut, ...next }));
+                      const sides = { left: cut.left ?? 0, right: cut.right ?? 1, top: cut.top ?? 0, bottom: cut.bottom ?? 1 };
+                      // a side never passes the one across from it
+                      const side = (key: keyof typeof sides, value: number): void => {
+                        const v = key === 'left' ? Math.min(value, sides.right - 0.02) : key === 'right' ? Math.max(value, sides.left + 0.02) : key === 'top' ? Math.min(value, sides.bottom - 0.02) : Math.max(value, sides.top + 0.02);
+                        set({ ...sides, [key]: v });
+                      };
+                      const slider = (key: string, name: string, label: string, value: number, onValue: (v: number) => void, text = `${Math.round(value * 100)} %`, min = 0) => (
+                        <label key={key} className="mfd-row">
+                          <span>{name}</span>
+                          <input type="range" className="mfd-slider" min={min} max={100} step={1} aria-label={label} title={label} data-testid={`molecule-cut-${key}`} value={Math.round(value * 100)} onChange={(e) => onValue(Number(e.target.value) / 100)} />
+                          <span className="mfd-detail-value" data-testid={`molecule-cut-${key}-value`}>
+                            {text}
+                          </span>
+                        </label>
+                      );
+                      const drawnChains = shown ? chainRows(shown).filter((c) => !hidden.some((h) => h.id === c.id)) : [];
+                      const shape = cut.shape ?? 'box';
+                      return (
+                        <div className="mfd-cut">
+                          {drawnChains.length > 1 && (
+                            <label className="mfd-row">
+                              <span>Chain</span>
+                              <select className="pw-select mfd-select wide" aria-label="The chain the window is cut in" data-testid="molecule-cut-chain" value={cut.chains?.length === 1 ? `chain:${cut.chains[0]}` : 'all'} onChange={(e) => set({ chains: e.target.value === 'all' ? [] : [e.target.value.slice(6)] })}>
+                                {drawnChains.map((c) => (
+                                  <option key={c.id} value={`chain:${c.id}`}>
+                                    {chainName(c.id)} only
+                                  </option>
+                                ))}
+                                <option value="all">All chains</option>
+                              </select>
+                            </label>
+                          )}
+                          <div className="mfd-row">
+                            <span>Shape</span>
+                            <div className="mfd-seg" role="radiogroup" aria-label="The shape of the window">
+                              {CUT_SHAPES.map((k) => (
+                                <button key={k} type="button" role="radio" className={shape === k ? 'on' : ''} aria-checked={shape === k} data-testid={`molecule-cut-shape-${k}`} onClick={() => set({ shape: k })}>
+                                  {CUT_SHAPE_NAMES[k]}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          {shape !== 'box' && (
+                            <div className="mfd-row">
+                              <span>Use</span>
+                              <div className="mfd-seg" role="radiogroup" aria-label="How much of the shape is used">
+                                {([undefined, 'top', 'bottom'] as const).map((k) => (
+                                  <button key={k ?? 'whole'} type="button" role="radio" className={cut.half === k ? 'on' : ''} aria-checked={cut.half === k} title={k ? `Only the ${k} half of the shape, over the whole window` : 'The whole shape'} data-testid={`molecule-cut-half-${k ?? 'whole'}`} onClick={() => set({ half: k })}>
+                                    {k === 'top' ? 'Its top half' : k === 'bottom' ? 'Its bottom half' : 'The whole shape'}
+                                  </button>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                          {slider('depth', 'Depth', 'How deep the window goes, from the front of the molecule. At 100 % it goes through.', cut.depth, (depth) => set({ depth }), cut.depth >= 1 ? 'Through' : undefined, 1)}
+                          <div className="mfd-row">
+                            <span />
+                            {cutInfo?.throughIons != null && (
+                              <button type="button" className="pw-btn mfd-btn" title="As deep as the ions lie: the wall behind them stays" data-testid="molecule-cut-ions" onClick={() => set({ depth: cutInfo.throughIons! })}>
+                                To the ions
+                              </button>
+                            )}
+                            <button type="button" className="pw-btn mfd-btn" title="A hole through the chain: nothing of it is left inside the window" data-testid="molecule-cut-through" onClick={() => set({ depth: 1 })}>
+                              Through
+                            </button>
+                          </div>
+                          {slider('left', 'Left side', 'The left side of the window, from the left of the molecule', sides.left, (v) => side('left', v))}
+                          {slider('right', 'Right side', 'The right side of the window, from the left of the molecule', sides.right, (v) => side('right', v))}
+                          {slider('top', 'Top', 'The top of the window, down from the top of the molecule', sides.top, (v) => side('top', v))}
+                          {slider('bottom', 'Bottom', 'The bottom of the window, down from the top of the molecule', sides.bottom, (v) => side('bottom', v))}
+                          {cutHasWaist(shape) && slider('waist', 'Waist', 'How wide the shape is at its narrow places, as a share of the window', cut.waist ?? CUT_WAIST, (waist) => set({ waist }), undefined, 5)}
+                          <div className="mfd-quiet" data-testid="molecule-cut-note">
+                            {cut.depth >= 1
+                              ? 'Inside the window the chain is taken out altogether.'
+                              : `Inside the window, what is nearer to you than the cut is taken out${cutInfo ? ` (${(cut.depth * cutInfo.deepAngstrom).toFixed(0)} of ${cutInfo.deepAngstrom.toFixed(0)} Å)` : ''}, and the wall behind it is drawn in a darker tone.`}{' '}
+                            Ions are never cut. The sides are measured across the whole molecule as you see it, so turn it first. A cut reads best with the fold layer set to None.
+                          </div>
+                        </div>
+                      );
+                    })()}
                 </section>
 
                 <section>

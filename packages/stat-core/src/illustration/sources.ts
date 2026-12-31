@@ -102,6 +102,8 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
   // "Smith et al., 2020": enough to find the paper, which the Source record gives in full
   const paper = source.citation ? [citationAuthors(source.citation), source.citation.journal ? source.citation.year : 'to be published'].filter(Boolean).join(', ') : '';
   const inBrackets = [paper, chains].filter(Boolean).join('; ');
+  const percent = (shareOf: number): string => `${Math.round(shareOf * 100)}%`;
+  const cutOpen = params.cut && params.cut.depth > 0 ? cutText(params.cut, percent) : '';
   const structure = has(params.structureAssetId) ? 'ok' : source.pictureOnly ? 'removed' : 'missing';
   const originalFile = source.fileAssetId === undefined ? 'removed' : has(source.fileAssetId) ? 'kept' : 'missing';
   return {
@@ -119,11 +121,12 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Illust
     reference: source.citation ? citationText(source.citation) : '',
     entryDoi: structureEntryDoi(source),
     emdbId: source.emdbId ?? '',
-    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}`,
+    credit: `Drawn from ${named}${inBrackets ? ` (${inBrackets})` : ''}${source.credit?.trim() ? `, ${source.credit.trim()}` : ''}${moved || params.added?.length ? '; positions are schematic' : ''}${cutOpen ? '; cut open to show the inside' : ''}`,
     changes: [
       ...(params.assembly !== undefined ? [`Biological assembly ${params.assembly} built from the operators in the file`] : []),
       ...(moved ? [moved] : []),
       ...(params.added ?? []).map((a) => `${a.name} added by hand, not in the structure`),
+      ...(cutOpen ? [cutOpen] : []),
       ...(place.flipped ? ['Shown as a mirror image, which has the wrong hand'] : []),
     ],
     originalFile,
@@ -138,6 +141,20 @@ export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illu
   return shownParts(illustration, stateId)
     .filter((s) => !s.hidden)
     .map((s) => describePart(ws, s.part, s));
+}
+
+/** "Cut open to show the inside: chain A, the front 60% of the depth, in an oval window (30% to 70% of the width, 20% to 80% of the height)". */
+function cutText(cut: NonNullable<MoleculePartParams['cut']>, percent: (share: number) => string): string {
+  const [l, r] = [Math.min(cut.left ?? 0, cut.right ?? 1), Math.max(cut.left ?? 0, cut.right ?? 1)];
+  const [t, b] = [Math.min(cut.top ?? 0, cut.bottom ?? 1), Math.max(cut.top ?? 0, cut.bottom ?? 1)];
+  const whole = l <= 0 && r >= 1 && t <= 0 && b >= 1;
+  const chains = cut.chains?.length ? `${cut.chains.length === 1 ? 'chain' : 'chains'} ${listed(cut.chains)}` : 'all chains';
+  const deep = cut.depth >= 1 ? 'cut through' : `the front ${percent(cut.depth)} of the depth of the molecule`;
+  const kind = cut.shape ?? 'box';
+  const halved = kind !== 'box' && cut.half ? `the ${cut.half} half of ` : '';
+  const shape = halved + (kind === 'oval' ? 'an oval window' : kind === 'hourglass' ? 'an hourglass-shaped window' : kind === 'candlestick' ? 'a candlestick-shaped window' : 'a window');
+  const where = whole && kind === 'box' ? '' : `, in ${shape} (${percent(l)} to ${percent(r)} of the width, ${percent(t)} to ${percent(b)} of the height)`;
+  return `Cut open to show the inside: ${chains}, ${deep}${where}`;
 }
 
 /** The credit line for the figure legend: one sentence for each different structure. '' when there is nothing to credit. */

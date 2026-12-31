@@ -129,7 +129,7 @@ export function drawMolecule(model: StructureModel, params: MoleculePartParams):
   if (params.pieces?.some((p) => p.hidden)) throw new Error('This version cannot hide a piece of a molecule yet');
   const inputsHash = moleculeInputsHash(params);
   // the numbers exactly as a saved project gives them back (a zero has no sign there)
-  const { assembly, view, size, groups, lines, ions, fold, pieces = [] } = JSON.parse(canonicalText(params)) as MoleculePartParams;
+  const { assembly, view, size, groups, lines, ions, fold, cut, pieces = [] } = JSON.parse(canonicalText(params)) as MoleculePartParams;
   const whole = assembly === undefined ? model : buildAssembly(model, assembly);
   const { structure, cords } = applyPieces(whole, pieces);
   const drawn = drawStructure(structure, view, {
@@ -139,6 +139,7 @@ export function drawMolecule(model: StructureModel, params: MoleculePartParams):
     cords,
     ions,
     fold: secondaryStructure(whole, fold).fold,
+    ...(cut ? { cut } : {}),
   });
   return { ...drawn, inputsHash };
 }

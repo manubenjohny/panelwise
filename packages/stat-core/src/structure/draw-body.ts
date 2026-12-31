@@ -42,6 +42,8 @@ export interface BodyGroup {
   detail: number;
   /** 0 the full color, 1 a pale body for a fold layer drawn inside. */
   pale: number;
+  /** Per atom of the model: 1 for an atom of these residues that is not part of this body (a cut-away). */
+  skip?: Uint8Array;
 }
 export interface BodyLayer {
   /** Index of the group. */
@@ -147,10 +149,15 @@ interface GroupGrid {
 }
 
 function groupGrid(model: StructureModel, screen: ScreenAtoms, group: BodyGroup, grid: Grid, sizes: DetailSizes): GroupGrid {
+  const dropped = group.skip;
   const { cell } = grid;
   const { element } = model.atoms;
   let count = 0;
-  for (const r of group.residues) count += model.residues[r].atomEnd - model.residues[r].atomStart;
+  for (const r of group.residues) {
+    const { atomStart, atomEnd } = model.residues[r];
+    if (!dropped) count += atomEnd - atomStart;
+    else for (let a = atomStart; a < atomEnd; a++) if (!dropped[a]) count++;
+  }
   const atoms = new Float64Array(count * ROW);
   let q = 0;
   let sum = 0;
@@ -158,7 +165,8 @@ function groupGrid(model: StructureModel, screen: ScreenAtoms, group: BodyGroup,
   let [ua, va, ub, vb] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const r of group.residues) {
     const { atomStart, atomEnd } = model.residues[r];
-    for (let a = atomStart; a < atomEnd; a++, q += ROW) {
+    for (let a = atomStart; a < atomEnd; a++) {
+      if (dropped?.[a]) continue;
       const [u, v, w] = [screen.u[a], screen.v[a], screen.w[a]];
       atoms[q + U] = u;
       atoms[q + V] = v;
@@ -172,6 +180,7 @@ function groupGrid(model: StructureModel, screen: ScreenAtoms, group: BodyGroup,
       ub = Math.max(ub, u);
       va = Math.min(va, v);
       vb = Math.max(vb, v);
+      q += ROW;
     }
   }
   const pad = Math.max(sizes.probe, 1.8 * sizes.blur) + 3;

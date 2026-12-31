@@ -84,6 +84,61 @@ export interface DrawStructureOptions {
   fold?: readonly Fold[];
   /** Default true. */
   ions?: boolean;
+  /** Absent: the whole structure is drawn. */
+  cut?: StructureCut;
+}
+
+export type CutShape = 'box' | 'oval' | 'hourglass' | 'candlestick';
+
+const smooth = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
+/**
+ * How wide a window shape is at a height, as a share of the window's width: `down` runs from 0 at its top to 1
+ * at its bottom. `waist` is the width of the narrow places of an hourglass and a candlestick.
+ */
+export function cutShapeWidth(shape: CutShape, down: number, waist: number): number {
+  const t = Math.max(0, Math.min(1, down));
+  if (shape === 'oval') return Math.sqrt(Math.max(0, 1 - (2 * t - 1) ** 2));
+  if (shape === 'hourglass') return waist + (1 - waist) * (2 * t - 1) ** 2;
+  if (shape === 'candlestick') {
+    const knob = Math.max(waist, 0.62);
+    const foot = Math.max(waist, 0.8);
+    if (t < 0.2) return 1 - (1 - waist) * smooth(t / 0.2);
+    if (t < 0.34) return waist;
+    if (t < 0.62) return waist + (knob - waist) * Math.sin((Math.PI * (t - 0.34)) / 0.28) ** 2;
+    if (t < 0.84) return waist;
+    return waist + (foot - waist) * smooth((t - 0.84) / 0.16);
+  }
+  return 1;
+}
+
+/**
+ * A cut-away, so that the inside shows: a window laid over the structure and taken out of it, like a shape
+ * subtracted from the one below. Inside the window the atoms nearer to the viewer than a plane are not drawn.
+ * The rest of the structure stays whole, and so do the chains that are not named.
+ *
+ * All numbers are shares of the box around the whole structure as it is seen: `depth` from its front (0 cuts
+ * nothing, 1 goes through), `left` and `right` from its left side, `top` and `bottom` down from its top. An
+ * edge left out is the side of the box. The picture keeps its size and place. Ions are never cut: they are
+ * what a cut is made to show.
+ */
+export interface StructureCut {
+  depth: number;
+  left?: number;
+  right?: number;
+  top?: number;
+  bottom?: number;
+  /**
+   * Default a box. `oval`: the ellipse that fits the window. `hourglass`: as wide as the window at its top and
+   * bottom, and `waist` times as wide halfway (default 0.3), with curved sides: a pore between its two mouths.
+   * `candlestick`: a cup at the top, a narrow neck, a knob, a narrow stem and a foot: a pore with its outer
+   * mouth, filter, cavity and gate.
+   */
+  shape?: CutShape;
+  waist?: number;
+  /** Only the upper or the lower half of the shape, drawn over the whole window: half an hourglass is a funnel. */
+  half?: 'top' | 'bottom';
+  /** Chain names (`StructureChain.id`). Only these are opened. Absent: every chain. */
+  chains?: readonly string[];
 }
 
 export interface DrawingFacts {
@@ -105,6 +160,10 @@ export interface StructureDrawing {
 }
 
 const ION = { color: '#e2762f', radius: 1.9, smallestMm: 0.45 };
+/** The inside of a cut-away: how much darker than its chain, and how far it reaches under the edge of the window, Å. */
+const CUT_INSIDE = 0.24;
+const CUT_RIM = 5;
+const CUT_WAIST = 0.3;
 const CORD = { color: '#2a3140', points: 1.25, dashMm: 1.5, gapMm: 1 };
 /** Room around the atom centers: Å for the atoms, mm for the lines. */
 const MARGIN = { angstrom: 2, mm: 1 };
@@ -124,7 +183,7 @@ export function drawStructure(model: StructureModel, view: StructureView, option
 
   // ---- the groups
   const taken = new Uint8Array(model.residues.length);
-  const groups = options.groups.flatMap((g) => {
+  const named = options.groups.flatMap((g) => {
     const color = hexColor(g.color);
     if (!Number.isFinite(g.detail)) throw new Error(`The detail of ${g.id} is not a number`);
     const detail = Math.max(DETAIL_RANGE.min, Math.min(DETAIL_RANGE.max, g.detail));
@@ -141,12 +200,82 @@ export function drawStructure(model: StructureModel, view: StructureView, option
     residues.sort((a, b) => a - b);
     return residues.length ? [{ id: g.id, color, detail, layer: g.foldLayer ?? 'none', residues }] : [];
   });
-  if (!groups.length) throw new Error('There is nothing to draw: no group has residues in this structure');
+  if (!named.length) throw new Error('There is nothing to draw: no group has residues in this structure');
 
   // ---- its place on the page
   const screen = projectStructure(model, view);
   const bounds = screenBounds(model, screen);
   if (!bounds) throw new Error('This structure has no atoms to draw');
+  // ---- the cut-away: a window taken out of its chains. What lay in front of its plane is gone; what lies behind
+  // is the inside, a body of its own in a darker tone, so that the edge of the window throws its shade on it
+  const share = (value: number | undefined, otherwise: number): number => (value !== undefined && Number.isFinite(value) ? Math.max(0, Math.min(1, value)) : otherwise);
+  const { cut } = options;
+  const cutDepth = share(cut?.depth, 0);
+  type Drawn = (typeof named)[number] & { folded: number[]; skip?: Uint8Array };
+  let groups: Drawn[] = named.map((g) => ({ ...g, folded: g.residues }));
+  if (cut && cutDepth > 0) {
+    const plane = bounds.w1 - cutDepth * (bounds.w1 - bounds.w0);
+    const [wide, tall] = [bounds.u1 - bounds.u0, bounds.v1 - bounds.v0];
+    const [l, r] = [share(cut.left, 0), share(cut.right, 1)];
+    const [t, b] = [share(cut.top, 0), share(cut.bottom, 1)];
+    const [ua, ub] = [bounds.u0 + Math.min(l, r) * wide, bounds.u0 + Math.max(l, r) * wide];
+    const [va, vb] = [bounds.v0 + Math.min(t, b) * tall, bounds.v0 + Math.max(t, b) * tall];
+    const [cu, ru, rv] = [(ua + ub) / 2, (ub - ua) / 2, (vb - va) / 2];
+    const shape = cut.shape ?? 'box';
+    const waist = share(cut.waist, CUT_WAIST);
+    const [from, part] = cut.half === 'top' ? [0, 0.5] : cut.half === 'bottom' ? [0.5, 0.5] : [0, 1];
+    /** Inside the window made larger by `more` Å all around. */
+    const inWindow = (u: number, v: number, more: number): boolean => {
+      if (!(ru > 0 && rv > 0) || v < va - more - 1e-6 || v > vb + more + 1e-6) return false;
+      const down = Math.max(0, Math.min(1, (v - va) / (vb - va)));
+      return Math.abs(u - cu) <= ru * cutShapeWidth(shape, from + part * down, waist) + more + 1e-6;
+    };
+    const only = cut.chains ? new Set(cut.chains) : null;
+    const through = cutDepth >= 1;
+    // per atom: 0 as it was, FRONT cut away, INSIDE behind the plane in the window, RIM behind the plane just
+    // around it (part of the body, and also of the inside, which so reaches under the edge of the window)
+    const [FRONT, INSIDE, RIM] = [1, 2, 3];
+    const mark = new Uint8Array(screen.u.length);
+    let any = false;
+    for (const g of named)
+      for (const i of g.residues) {
+        const { chain, atomStart, atomEnd } = model.residues[i];
+        if (only && !(chain >= 0 && only.has(model.chains[chain].id))) continue;
+        for (let a = atomStart; a < atomEnd; a++) {
+          const behind = !through && screen.w[a] <= plane;
+          if (inWindow(screen.u[a], screen.v[a], 0)) {
+            mark[a] = behind ? INSIDE : FRONT;
+            any = true;
+          } else if (behind && inWindow(screen.u[a], screen.v[a], CUT_RIM)) mark[a] = RIM;
+        }
+      }
+    if (any) {
+      const notBody = mark.map((m) => (m === FRONT || m === INSIDE ? 1 : 0));
+      const notInside = mark.map((m) => (m === INSIDE || m === RIM ? 0 : 1));
+      const has = (i: number, skip: Uint8Array): boolean => {
+        const { atomStart, atomEnd } = model.residues[i];
+        for (let a = atomStart; a < atomEnd; a++) if (!skip[a]) return true;
+        return false;
+      };
+      // a residue has its ribbon or cylinder where its Cα is: in the body, in the inside, or cut away
+      const folds = (i: number, skip: Uint8Array, inside: boolean): boolean => {
+        const { ca } = model.residues[i];
+        return ca >= 0 ? (inside ? mark[ca] === INSIDE : !skip[ca]) : has(i, skip);
+      };
+      groups = named.flatMap((g): Drawn[] => {
+        const body: Drawn = { ...g, residues: g.residues.filter((i) => has(i, notBody)), folded: g.residues.filter((i) => folds(i, notBody, false)), skip: notBody };
+        const within = g.residues.filter((i) => model.residues[i].atomEnd > model.residues[i].atomStart && has(i, notInside) && hasInside(i));
+        const inside: Drawn = { ...g, id: `${g.id}-inside`, color: darker(g.color, CUT_INSIDE), residues: within, folded: within.filter((i) => folds(i, notInside, true)), skip: notInside };
+        return [body, inside].filter((x) => x.residues.length);
+      });
+      if (!groups.length) throw new Error('The cut-away leaves nothing to draw: make it less deep, or its window smaller');
+    }
+    function hasInside(i: number): boolean {
+      const { atomStart, atomEnd } = model.residues[i];
+      for (let a = atomStart; a < atomEnd; a++) if (mark[a] === INSIDE) return true;
+      return false;
+    }
+  }
   const ions = options.ions === false ? [] : heteroResidues(model).filter((r) => r.kind === 'ion');
   const cordPoints = cords.map((c) => c.points.map((p) => projectPoint(view, p)));
   const { size } = options;
@@ -192,16 +321,16 @@ export function drawStructure(model: StructureModel, view: StructureView, option
   };
   const planned = groups.map((g) => {
     // only residues with a Cα have a fold to draw
-    const folds = g.layer !== 'none' && g.residues.some((r) => model.residues[r].ca >= 0);
+    const folds = g.layer !== 'none' && g.folded.some((r) => model.residues[r].ca >= 0);
     const plan = foldPlan(folds ? g.layer : 'none', g.detail);
-    const runs = folds ? foldRuns(source, g.residues) : [];
+    const runs = folds ? foldRuns(source, g.folded) : [];
     return { ...g, plan, runs };
   });
   const bodies = drawBodies(
     model,
     screen,
     place,
-    planned.map((g): BodyGroup => ({ residues: g.residues, color: g.color, detail: g.detail, pale: palenessFor(g.runs, g.plan) })),
+    planned.map((g): BodyGroup => ({ residues: g.residues, color: g.color, detail: g.detail, pale: palenessFor(g.runs, g.plan), ...(g.skip ? { skip: g.skip } : {}) })),
     lines,
   );
   const items: VectorItem[] = [];

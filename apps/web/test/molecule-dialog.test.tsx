@@ -34,7 +34,7 @@ import { requestFigurePicture } from '../src/store/figurePicture';
 import { illustrationPanelSize, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../src/store/moleculePanel';
 import { ProjectUiProvider } from '../src/store/projectUi';
 import { StudioProvider, useStudio, type StudioContextValue } from '../src/store/workspaceStore';
-import { BARREL_PDB, PAIR_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
+import { BARREL_PDB, PAIR_PDB, PORE_PDB, SMALL_PDB, TWO_MODELS_PDB } from './made-up-molecules';
 import { installStandInPage, type StandInPage } from './stand-in-page';
 
 /** The drawing method, counted. */
@@ -350,6 +350,84 @@ describe('Molecule dialog: a new molecule', () => {
     await page.drawn();
     page.fire('molecule-done', 'onClick');
     expect(page.made[0].params).toMatchObject({ size: { widthMm: 60 }, ions: false });
+  });
+
+  it('opens a window in one chain to show the inside, of a shape, to a depth or through, and closes it again', async () => {
+    const page = open();
+    await page.until(() => page.find('molecule-file-input'));
+    page.choose(fileOf('made-up.pdb', TEXT));
+    await page.drawn();
+    expect(page.find('molecule-cut')!.checked).toBe(false);
+    expect(page.find('molecule-cut-depth')).toBeFalsy();
+    method.draws = 0;
+    set(page, 'molecule-cut', true);
+    await page.until(() => page.find('molecule-cut-depth'));
+    await page.until(() => method.draws > 0, 'the drawing');
+    await page.drawn();
+    // two chains: the window begins in the larger one, and the other can be chosen
+    const chain = (): unknown => page.find('molecule-cut-chain')!.options.find((o) => o.selected)?.value;
+    expect(chain()).toBe('chain:A');
+    page.fire('molecule-cut-shape-hourglass', 'onClick');
+    await page.until(() => page.button('molecule-cut-shape-hourglass').pressed === 'true');
+    expect(page.find('molecule-cut-waist')!.value).toBe('30');
+    set(page, 'molecule-cut-waist', '20');
+    await page.until(() => page.text('molecule-cut-waist-value') === '20 %');
+    page.fire('molecule-cut-half-top', 'onClick');
+    await page.until(() => page.button('molecule-cut-half-top').pressed === 'true');
+    page.fire('molecule-cut-shape-candlestick', 'onClick');
+    await page.until(() => page.button('molecule-cut-shape-candlestick').pressed === 'true');
+    // the waist and the half stay when the shape changes
+    expect(page.find('molecule-cut-waist')!.value).toBe('20');
+    expect(page.button('molecule-cut-half-top').pressed).toBe('true');
+    set(page, 'molecule-cut-depth', '40');
+    await page.until(() => page.text('molecule-cut-depth-value') === '40 %');
+    expect(page.text('molecule-cut-note')).toMatch(/what is nearer to you than the cut is taken out \(\d+ of \d+ Å\), and the wall behind it is drawn in a darker tone/);
+    set(page, 'molecule-cut-left', '25');
+    await page.until(() => page.text('molecule-cut-left-value') === '25 %');
+    // a side stops before the one across from it
+    set(page, 'molecule-cut-right', '10');
+    await page.until(() => page.text('molecule-cut-right-value') === '27 %');
+    set(page, 'molecule-cut-right', '70');
+    await page.until(() => page.text('molecule-cut-right-value') === '70 %');
+    set(page, 'molecule-cut-chain', 'all');
+    await page.until(() => chain() === 'all');
+    set(page, 'molecule-cut-chain', 'chain:B');
+    await page.until(() => chain() === 'chain:B');
+    await page.drawn();
+    page.fire('molecule-done', 'onClick');
+    expect(page.made[0].params.cut).toMatchObject({ depth: 0.4, left: 0.25, right: 0.7, shape: 'candlestick', waist: 0.2, half: 'top', chains: ['B'] });
+    expect(page.made[0].drawn?.inputsHash).toBe(moleculeInputsHash(page.made[0].params));
+    page.fire('molecule-cut-through', 'onClick');
+    await page.until(() => page.text('molecule-cut-depth-value') === 'Through');
+    expect(page.text('molecule-cut-note')).toContain('Inside the window the chain is taken out altogether.');
+    // and closed again: the settings have no cut at all
+    set(page, 'molecule-cut', false);
+    await page.until(() => !page.find('molecule-cut-depth'));
+    await page.drawn();
+    page.fire('molecule-done', 'onClick');
+    expect('cut' in page.made[1].params).toBe(false);
+  });
+
+  it('opens a pore at its ions when the box is ticked', async () => {
+    const page = open();
+    await page.until(() => page.find('molecule-file-input'));
+    page.choose(fileOf('pore.pdb', PORE_PDB));
+    await page.drawn();
+    set(page, 'molecule-cut', true);
+    await page.until(() => page.find('molecule-cut-depth'));
+    // one chain: no choice of chain, an hourglass, as deep as the ions
+    expect(page.find('molecule-cut-chain')).toBeFalsy();
+    expect(page.button('molecule-cut-shape-hourglass').pressed).toBe('true');
+    const depth = Number(page.find('molecule-cut-depth')!.value);
+    expect(depth).toBeGreaterThan(40);
+    expect(depth).toBeLessThan(60);
+    set(page, 'molecule-cut-depth', '20');
+    await page.until(() => page.text('molecule-cut-depth-value') === '20 %');
+    page.fire('molecule-cut-ions', 'onClick');
+    await page.until(() => page.text('molecule-cut-depth-value') === `${depth} %`);
+    await page.drawn();
+    page.fire('molecule-done', 'onClick');
+    expect(page.made[0].params.cut).toMatchObject({ depth: depth / 100, shape: 'hourglass' });
   });
 
   it('offers the models and the biological assembly of a file that has them', async () => {

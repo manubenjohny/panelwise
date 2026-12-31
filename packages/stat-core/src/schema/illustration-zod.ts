@@ -6,6 +6,8 @@ import type { Illustration, IllustrationPanelContent, MoleculePart } from './ill
 const Id = z.string().min(1);
 const Num = z.number().finite();
 const Positive = Num.positive();
+/** A share of a length: 0 to 1. */
+const Share = z.number().min(0).max(1);
 const Color = z.string().max(32);
 const Vec3 = z.tuple([Num, Num, Num]);
 const Turn = z.tuple([Vec3, Vec3, Vec3]);
@@ -83,6 +85,19 @@ const MoleculePartParamsSchema = z.object({
   lines: z.object({ outline: Positive, between: Positive, inner: Positive }),
   ions: z.boolean(),
   fold: z.enum(['auto', 'file', 'geometry']),
+  cut: z
+    .object({
+      depth: Share,
+      left: Share.optional(),
+      right: Share.optional(),
+      top: Share.optional(),
+      bottom: Share.optional(),
+      shape: z.enum(['box', 'oval', 'hourglass', 'candlestick']).optional(),
+      waist: Share.optional(),
+      half: z.enum(['top', 'bottom']).optional(),
+      chains: z.array(z.string()).optional(),
+    })
+    .optional(),
   pieces: z.array(MoleculePieceSchema).optional(),
   added: z
     .array(

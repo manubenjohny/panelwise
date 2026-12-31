@@ -26,6 +26,8 @@ import {
   moleculeChains,
   NO_TURN,
   orientView,
+  projectStructure,
+  screenBounds,
   STRUCTURE_DRAWING_METHOD,
   STRUCTURE_DRAWING_VERSION,
   turnView,
@@ -34,6 +36,8 @@ import {
   type LayoutPanel,
   type LayoutSpec,
   type MembraneSlab,
+  type MoleculeChange,
+  type MoleculeCut,
   type MoleculeDrawing,
   type MoleculeFile,
   type MoleculeFoldLayer,
@@ -416,6 +420,112 @@ export function ionCount(shown: StructureModel): number {
   return shown.residues.slice(shown.heteroStart).filter((r) => r.kind === 'ion').length;
 }
 
+// ---- the cut-away ---------------------------------------------------------------------------------------
+
+export const CUT_SHAPES = ['box', 'oval', 'hourglass', 'candlestick'] as const;
+export const CUT_SHAPE_NAMES: Record<CutShape, string> = { box: 'Box', oval: 'Oval', hourglass: 'Hourglass', candlestick: 'Candlestick' };
+/** Shapes with narrow places, whose width the Waist setting gives. */
+export const cutHasWaist = (shape: CutShape | undefined): boolean => shape === 'hourglass' || shape === 'candlestick';
+export type CutShape = (typeof CUT_SHAPES)[number];
+/** The waist of an hourglass when none is given, as the drawing method has it. */
+export const CUT_WAIST = 0.3;
+
+const share = (v: number): number => Math.round(Math.max(0, Math.min(1, v)) * 100) / 100;
+
+/**
+ * The settings with this cut, or without one. Numbers are kept to whole percent, the sides of the window in
+ * order, and what says nothing is left out: a side at the edge of the molecule, the shape of a box, the waist
+ * of a shape that has none, half of a box (which is a box), an empty list of chains.
+ */
+export function withCut(params: MoleculePartParams, cut: MoleculeCut | null): MoleculePartParams {
+  const { cut: _before, ...rest } = params;
+  return cut ? { ...rest, cut: tidyCut(cut) } : rest;
+}
+function tidyCut(cut: MoleculeCut): MoleculeCut {
+  const [left, right] = [share(Math.min(cut.left ?? 0, cut.right ?? 1)), share(Math.max(cut.left ?? 0, cut.right ?? 1))];
+  const [top, bottom] = [share(Math.min(cut.top ?? 0, cut.bottom ?? 1)), share(Math.max(cut.top ?? 0, cut.bottom ?? 1))];
+  const shape = cut.shape ?? 'box';
+  return {
+    depth: share(cut.depth),
+    ...(left > 0 || right < 1 ? { left, right } : {}),
+    ...(top > 0 || bottom < 1 ? { top, bottom } : {}),
+    ...(shape !== 'box' ? { shape } : {}),
+    ...(cutHasWaist(shape) && cut.waist !== undefined && share(cut.waist) !== CUT_WAIST ? { waist: Math.max(0.05, share(cut.waist)) } : {}),
+    ...(shape !== 'box' && cut.half ? { half: cut.half } : {}),
+    ...(cut.chains?.length ? { chains: [...cut.chains] } : {}),
+  };
+}
+
+/** Where things lie in a molecule as it is seen, as shares of the box around it: across, down, and into the depth. */
+interface SeenBox {
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+function seen(shown: StructureModel, view: StructureView): { deep: number; chains: Map<string, SeenBox & { residues: number }>; ions: { x: number; y: number; depth: number }[] } | null {
+  const screen = projectStructure(shown, view);
+  const box = screenBounds(shown, screen);
+  if (!box || !(box.w1 > box.w0) || !(box.u1 > box.u0) || !(box.v1 > box.v0)) return null;
+  const at = (a: number) => ({ x: (screen.u[a] - box.u0) / (box.u1 - box.u0), y: (screen.v[a] - box.v0) / (box.v1 - box.v0), depth: (box.w1 - screen.w[a]) / (box.w1 - box.w0) });
+  const chains = new Map<string, SeenBox & { residues: number }>();
+  for (const c of shown.chains) {
+    const row = chains.get(c.id) ?? { left: 1, right: 0, top: 1, bottom: 0, residues: 0 };
+    row.residues += c.residueEnd - c.residueStart;
+    for (const r of shown.residues.slice(c.residueStart, c.residueEnd))
+      for (let a = r.atomStart; a < r.atomEnd; a++) {
+        const p = at(a);
+        row.left = Math.min(row.left, p.x);
+        row.right = Math.max(row.right, p.x);
+        row.top = Math.min(row.top, p.y);
+        row.bottom = Math.max(row.bottom, p.y);
+      }
+    chains.set(c.id, row);
+  }
+  const ions = shown.residues.slice(shown.heteroStart).filter((r) => r.kind === 'ion').map((r) => at(r.atomStart));
+  return { deep: box.w1 - box.w0, chains, ions };
+}
+const within = (p: { x: number; y: number }, b: SeenBox): boolean => p.x >= b.left && p.x <= b.right && p.y >= b.top && p.y <= b.bottom;
+const mean = (values: number[]): number => values.reduce((a, b) => a + b, 0) / values.length;
+
+/**
+ * The cut a molecule begins with: a window in its largest chain that is drawn. With ions inside that chain it is
+ * an hourglass around them, as deep as they lie: a pore. Without ions it is an oval in the middle of the chain,
+ * half as deep as the molecule.
+ */
+export function startCut(shown: StructureModel, params: Pick<MoleculePartParams, 'view' | 'groups'>): MoleculeCut {
+  const facts = seen(shown, params.view);
+  const drawn = new Set(params.groups.flatMap((g) => g.parts.map((p) => p.chainId)));
+  const largest = facts && [...facts.chains].filter(([id]) => drawn.has(id)).sort((a, b) => b[1].residues - a[1].residues)[0];
+  if (!facts || !largest) return tidyCut({ depth: 0.5, shape: 'oval' });
+  const [id, box] = largest;
+  const [wide, tall] = [box.right - box.left, box.bottom - box.top];
+  const chains = facts.chains.size > 1 ? { chains: [id] } : {};
+  const ions = facts.ions.filter((p) => within(p, box));
+  if (ions.length) {
+    const [x, y] = [mean(ions.map((p) => p.x)), mean(ions.map((p) => p.y))];
+    // as far below the ions as the chain reaches above them, so that the waist is where they are
+    const half = Math.max(0.1 * tall, Math.min(y - box.top, box.bottom - y));
+    return tidyCut({ depth: mean(ions.map((p) => p.depth)), left: x - 0.17 * wide, right: x + 0.17 * wide, top: y - half, bottom: y + half, shape: 'hourglass', ...chains });
+  }
+  const [x, y] = [(box.left + box.right) / 2, (box.top + box.bottom) / 2];
+  return tidyCut({ depth: 0.5, left: x - 0.2 * wide, right: x + 0.2 * wide, top: y - 0.25 * tall, bottom: y + 0.25 * tall, shape: 'oval', ...chains });
+}
+
+/**
+ * What a cut needs to know about a molecule as it is seen: how deep it is from front to back (Å), and the depth
+ * of a cut that goes through the middle of its ions (a share, as in `MoleculeCut`), or null without ions. With
+ * a window, only the ions that are seen inside it count, if there are any.
+ */
+export function cutFacts(shown: StructureModel, view: StructureView, cut?: MoleculeCut): { deepAngstrom: number; throughIons: number | null } {
+  const facts = seen(shown, view);
+  if (!facts) return { deepAngstrom: 0, throughIons: null };
+  const window: SeenBox = { left: Math.min(cut?.left ?? 0, cut?.right ?? 1), right: Math.max(cut?.left ?? 0, cut?.right ?? 1), top: Math.min(cut?.top ?? 0, cut?.bottom ?? 1), bottom: Math.max(cut?.top ?? 0, cut?.bottom ?? 1) };
+  const inside = facts.ions.filter((p) => within(p, window));
+  const ions = inside.length ? inside : facts.ions;
+  return { deepAngstrom: facts.deep, throughIons: ions.length ? share(mean(ions.map((p) => p.depth))) : null };
+}
+
 // ---- what the file says ---------------------------------------------------------------------------------
 
 /** The default name of a molecule: its file's name without the endings. */
@@ -557,7 +667,10 @@ export function withMoleculeEdit(ws: SigCurveWorkspace, at: MoleculeAt, edit: Mo
   const before = findIllustration(ws, at.illustrationId)?.parts.find((p) => p.id === at.partId);
   if (!before) throw new Error('This molecule is not in the project any more');
   let next = edit.link ? linkOriginalFile(ws, at.illustrationId, at.partId, moleculeFileInput(edit.link.name, edit.link.bytes), edit.read) : ws;
-  const { structureAssetId: _same, ...change } = edit.params;
+  // a setting that was taken away (the cut, the assembly) has to be named, or the old one would stay
+  const { structureAssetId: _same, ...settings } = edit.params;
+  const gone: MoleculeChange = Object.fromEntries(Object.keys(before.params).filter((k) => !(k in edit.params)).map((k) => [k, undefined]));
+  const change: MoleculeChange = { ...gone, ...settings };
   const made = changeMolecule(next, at.illustrationId, at.partId, change, edit.drawn, edit.read);
   next = made.workspace;
   const name = edit.name.trim() || before.name;

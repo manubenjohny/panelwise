@@ -545,6 +545,18 @@
 .pw-check.mfd-ions {
   margin-top: 7px;
 }
+.mfd-cut {
+  display: grid;
+  gap: 5px;
+  margin-top: 6px;
+}
+.mfd-cut .mfd-row > span:first-child {
+  min-width: 104px;
+}
+.mfd-cut .mfd-detail-value {
+  min-width: 44px;
+  text-align: right;
+}
 .mfd-about {
   display: grid;
   gap: 6px;

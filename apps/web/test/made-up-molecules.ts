@@ -40,3 +40,8 @@ export const TWO_MODELS_PDB = (() => {
 
 /** A barrel of strands with an oily band around it: a membrane protein. */
 export const BARREL_PDB = made.pdbText({ atoms: made.barrel() });
+
+/** The same barrel with three ions on its axis: a pore. */
+export const PORE_PDB = made.pdbText({
+  atoms: [...made.barrel(), ...[-8, 0, 8].map((z, i) => ({ chain: 'A', number: 901 + i, residue: 'CA', name: 'CA', element: 'CA', at: [0, 0, z], hetero: true, ligand: true }))],
+});
