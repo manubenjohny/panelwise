@@ -1,0 +1,110 @@
+// The starter set: ready items and scenes drawn with Panelwise's own shapes.
+import { describe, expect, it } from 'vitest';
+import {
+  STARTER_SET,
+  STARTER_SOURCE,
+  addIllustration,
+  addStarterScene,
+  artOriginText,
+  artOrigins,
+  checkLibraryItem,
+  createEmptyWorkspace,
+  illustrationInState,
+  illustrationOf,
+  missingItemAssets,
+  parseWorkspace,
+  placeLibraryItem,
+  stateDifferences,
+  starterItem,
+  statesOf,
+  type Illustration,
+  type IllustrationPart,
+  type SigCurveWorkspace,
+} from '../src/index.js';
+
+const empty = (): SigCurveWorkspace => createEmptyWorkspace({ id: 'ws', name: 'Paper', now: '2026-01-01T00:00:00Z' });
+const named = (d: Illustration, name: string): IllustrationPart => d.parts.find((p) => p.name === name)!;
+/** Only what a user can draw with the tools: nothing that needs a file or a picture. */
+const OWN_KINDS = ['shape', 'label', 'arrow', 'ion', 'membrane', 'strand', 'organelle', 'domains'];
+
+describe('the starter set', () => {
+  it('lists items and scenes, each with a name, a note and words to find it by', () => {
+    expect(STARTER_SET.length).toBeGreaterThanOrEqual(10);
+    expect(new Set(STARTER_SET.map((e) => e.id)).size).toBe(STARTER_SET.length);
+    expect(STARTER_SET.some((e) => e.kind === 'item')).toBe(true);
+    expect(STARTER_SET.filter((e) => e.kind === 'scene').map((e) => e.id)).toEqual(['gating', 'gene-to-protein', 'cell-named', 'signal']);
+    for (const e of STARTER_SET) {
+      expect(e.name.length).toBeGreaterThan(3);
+      expect(e.note.length).toBeGreaterThan(10);
+      expect(e.keywords.length).toBeGreaterThan(1);
+    }
+    expect(() => starterItem('no-such-thing')).toThrow('The starter set has nothing of this name');
+  });
+
+  it('builds every one as a whole library item from its own shapes, the same each time', () => {
+    for (const e of STARTER_SET) {
+      const item = starterItem(e.id);
+      expect(checkLibraryItem(JSON.parse(JSON.stringify(item)))).toEqual(item);
+      expect(item.id).toBe(`panelwise-starter-${e.id}`);
+      expect(item.name).toBe(e.name);
+      expect(item.source).toBe(STARTER_SOURCE);
+      expect(item.license).toBeUndefined();
+      expect(item.parts.length).toBeGreaterThan(1);
+      expect(item.parts.every((p) => OWN_KINDS.includes(p.type))).toBe(true);
+      expect(missingItemAssets(item, [])).toEqual([]);
+      // a page a figure panel can hold
+      expect(item.widthMm).toBeLessThan(110);
+      expect(item.heightMm).toBeLessThan(80);
+      expect(starterItem(e.id)).toBe(item);
+    }
+  });
+
+  it('is placed on a drawing like an item of the library, and says where it is from', () => {
+    const ws = addIllustration(empty(), { id: 'ill', name: 'Scheme', widthMm: 100, heightMm: 60 });
+    const placed = placeLibraryItem(ws, 'ill', starterItem('channel'), []);
+    const d = illustrationOf(placed.workspace, 'ill');
+    expect(placed.partIds).toHaveLength(4);
+    expect(d.parts.map((p) => p.name)).toEqual(['Membrane, left', 'Membrane, right', 'Subunit, left', 'Subunit, right']);
+    expect(artOrigins(d).map(artOriginText)).toEqual([`Ion channel in a membrane, placed from the library. Source: ${STARTER_SOURCE}.`]);
+    // the pore between the subunits is open
+    const gap = named(d, 'Subunit, right').place.xMm - named(d, 'Subunit, left').place.xMm - 5;
+    expect(gap).toBeCloseTo(2.4, 6);
+  });
+
+  it('opens a scene as a drawing of its own, with states where it has them', () => {
+    const made = addStarterScene(empty(), 'gating', 'ill-2');
+    const d = illustrationOf(made.workspace, 'ill-2');
+    expect(d.name).toBe('Ion channel: closed and open');
+    expect(statesOf(d).map((s) => s.name)).toEqual(['Closed', 'Open']);
+    const open = statesOf(d)[1].id;
+
+    // closed: the subunits touch and no ion is in the pore
+    const width = (x: Illustration): number => named(x, 'Subunit, right').place.xMm - named(x, 'Subunit, left').place.xMm;
+    expect(width(d)).toBeCloseTo(5.2, 6);
+    expect(named(d, 'Ion in the pore 2').hidden).toBe(true);
+    // open: they stand apart and the ions show
+    const shown = illustrationInState(made.workspace, d, open);
+    expect(width(shown)).toBeCloseTo(8, 6);
+    expect(named(shown, 'Ion in the pore 2').hidden).toBeUndefined();
+    expect(stateDifferences(d, open)).toContain('Subunit, left moved');
+
+    // a scene without states is the drawing alone
+    const plain = illustrationOf(addStarterScene(made.workspace, 'gene-to-protein', 'ill-3').workspace, 'ill-3');
+    expect(plain.states).toBeUndefined();
+    expect(() => addStarterScene(made.workspace, 'gating', 'ill-2')).toThrow();
+  });
+
+  it('gives a state its own looks and places, and the project with it is saved and read back', () => {
+    const made = addStarterScene(empty(), 'signal', 'ill-2');
+    const d = illustrationOf(made.workspace, 'ill-2');
+    expect(statesOf(d).map((s) => s.name)).toEqual(['Resting', 'Stimulated']);
+    const lit = illustrationInState(made.workspace, d, statesOf(d)[1].id);
+    expect(named(lit, 'Kinase A').style?.fill).not.toBe(named(d, 'Kinase A').style?.fill);
+    expect(named(lit, 'Ligand').place).not.toEqual(named(d, 'Ligand').place);
+    // on the receptor: over its middle
+    expect(named(lit, 'Ligand').place.xMm).toBeCloseTo(named(d, 'Receptor').place.xMm, 6);
+    const read = parseWorkspace(JSON.parse(JSON.stringify(made.workspace)));
+    expect(read.illustrations![0].states).toEqual(d.states);
+    expect(read.illustrations![0].parts).toEqual(d.parts);
+  });
+});
