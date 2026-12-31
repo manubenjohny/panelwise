@@ -294,7 +294,7 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 
 /** "Drawn in Panelwise: 2 shapes, 1 arrow and 3 labels." for the visible parts that were drawn by hand, or '' when there are none. */
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
-  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map'], ['strand', 'strand'], ['organelle', 'organelle'], ['protein', 'protein shape'], ['ptm', 'modification']];
+  const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map'], ['timeline', 'timeline'], ['strand', 'strand'], ['organelle', 'organelle'], ['protein', 'protein shape'], ['ptm', 'modification']];
   // art from a file is not drawn here: it is listed with its source
   const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
@@ -304,7 +304,9 @@ export function describeDrawnParts(illustration: Illustration, stateId?: string)
   });
   const read = topologySources(illustration, stateId).map((s) => `Topology of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', pieces added or taken away by hand since' : ''}: a schematic, lengths not to scale.`);
   const maps = domainMapSources(illustration, stateId).map((s) => `Domains of ${s.protein || s.entryName || s.accession} read from UniProt entry ${[s.accession, s.entryName].filter(Boolean).join(', ')} (file ${s.fileName}${s.license ? `; ${s.license.replace(/\.$/, '')}` : ''})${s.edited ? ', changed by hand since' : ''}.`);
-  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read, ...maps].filter(Boolean).join(' ');
+  // a timeline row that follows a recording says which
+  const followed = [...new Set(shown.flatMap((s) => (s.part.type === 'timeline' ? s.part.params.rows.flatMap((r) => (r.recording ? [r.recording.name] : [])) : [])))].map((name) => `Protocol of the recording ${name}.`);
+  return [counts.length ? `Drawn in Panelwise: ${listed(counts)}.` : '', ...read, ...maps, ...followed].filter(Boolean).join(' ');
 }
 
 /** The entries that the visible domain maps of a drawing were read from, each once. */

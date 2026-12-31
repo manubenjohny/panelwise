@@ -250,6 +250,7 @@ const KIND_WORDS: Record<IllustrationPart['type'], [string, string]> = {
   marker: ['marker', 'markers'],
   topology: ['topology diagram', 'topology diagrams'],
   domains: ['domain map', 'domain maps'],
+  timeline: ['timeline', 'timelines'],
   strand: ['strand', 'strands'],
   organelle: ['organelle', 'organelles'],
   protein: ['protein shape', 'protein shapes'],

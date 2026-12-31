@@ -24,6 +24,7 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'wedge', title: 'Gradient wedge: high where there is more, down to a point where there is less' },
   { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'domains', title: 'Domain map: a protein as a bar with its domains, no structure needed' },
+  { id: 'timeline', title: 'Timeline: the course of an experiment or a protocol, in rows over an axis of time' },
   { id: 'protein', title: 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein' },
   { id: 'ptm', title: 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
@@ -172,6 +173,14 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
       return (
         <svg {...frame}>
           <path d="M2 4.5v7h12z" />
+        </svg>
+      );
+    case 'timeline':
+      return (
+        <svg {...frame}>
+          <path d="M1.5 12.5h13M3 12.5v1.3M8 12.5v1.3M13 12.5v1.3" />
+          <rect x="2.6" y="3" width="6.2" height="2.8" rx="0.6" />
+          <path d="M2 10h3.2V7.4h4V10h4.8" />
         </svg>
       );
     case 'domains':

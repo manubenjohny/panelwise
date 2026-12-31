@@ -14,6 +14,7 @@ import { ORGANELLE_DEFAULTS, STRAND_DEFAULTS } from './biology.js';
 import { PROTEIN_DEFAULTS, PROTEIN_KINDS, proteinBand } from './proteins.js';
 import { PTM_DEFAULTS, ptmName } from './ptm.js';
 import { defaultDomainMap } from './domain-map.js';
+import { defaultTimeline } from './timeline.js';
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
 import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, MoleculePart, MoleculePartParams, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
@@ -33,7 +34,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'timeline' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -51,6 +52,7 @@ const TOOL_NAMES: Record<PartTool, string> = {
   marker: 'Marker',
   topology: 'Topology',
   domains: 'Domain map',
+  timeline: 'Timeline',
   strand: 'DNA',
   organelle: 'Nucleus',
   protein: 'Seven-helix receptor',
@@ -111,6 +113,8 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
       return { type: 'topology', name, place, params: topologyFromNumbers(TOPOLOGY_STARTS[0]!.numbers) };
     case 'domains':
       return { type: 'domains', name, place, params: defaultDomainMap() };
+    case 'timeline':
+      return { type: 'timeline', name, place, params: defaultTimeline() };
     case 'strand':
       return { type: 'strand', name, place: middle, params: { kind: 'dna', points: span(15), widthMm: STRAND_DEFAULTS.dna.widthMm } };
     case 'organelle':
@@ -435,6 +439,9 @@ export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness:
     case 'domains':
       // the bar gets longer and its domains higher; names and numbers keep their size
       return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), heightMm: round3(part.params.heightMm * Math.abs(sy)) };
+    case 'timeline':
+      // the axis gets longer and the rows higher; what is written keeps its size
+      return { ...part.params, widthMm: round3(part.params.widthMm * Math.abs(sx)), rowMm: round3(part.params.rowMm * Math.abs(sy)) };
     case 'topology': {
       // helices and gaps get wider, helices, loops and the membrane higher; names keep their size
       const p = part.params;

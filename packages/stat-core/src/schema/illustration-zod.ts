@@ -1,7 +1,7 @@
 /** Checks for `illustration-types.ts`, 1-to-1. */
 
 import { z } from 'zod';
-import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ProteinPart, PtmPart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
+import type { ArrowPart, ArtworkPart, DrawnPart, DomainMapPart, TimelinePart, Illustration, IllustrationPanelContent, IonPart, LabelPart, MarkerPart, MembranePart, MoleculePart, OrganellePart, ProteinPart, PtmPart, ShapePart, StrandPart, TopologyPart } from './illustration-types.js';
 
 /**
  * The most characters each text of a drawing can hold. The fields of the editor, the check before a change is
@@ -407,6 +407,46 @@ const DomainMapPartSchema = z.object({
   }),
 }) satisfies z.ZodType<DomainMapPart>;
 
+const TimelineItemSchema = z.object({
+  id: z.string().min(1),
+  from: Num,
+  to: Num.optional(),
+  label: z.string().max(200).optional(),
+  color: Color.optional(),
+  value: Num.optional(),
+  endValue: Num.optional(),
+  levels: z.array(Num).max(60).optional(),
+});
+const TimelinePartSchema = z.object({
+  type: z.literal('timeline'),
+  ...base,
+  params: z.object({
+    from: Num,
+    to: Num,
+    unit: z.string().max(40).optional(),
+    widthMm: Positive,
+    rowMm: Positive,
+    rows: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          name: z.string().max(200).optional(),
+          kind: z.enum(['periods', 'events', 'protocol']),
+          items: z.array(TimelineItemSchema).max(400),
+          color: Color.optional(),
+          mark: z.enum(['arrow', 'line', 'dot', 'ring', 'star', 'triangle', 'square', 'diamond']).optional(),
+          base: Num.optional(),
+          unit: z.string().max(40).optional(),
+          recording: z.object({ id: z.string().min(1), name: z.string().max(400) }).optional(),
+        }),
+      )
+      .max(48),
+    axis: z.enum(['bar', 'none']).optional(),
+    tickEvery: Positive.optional(),
+    names: z.object({ rows: z.boolean().optional(), items: z.boolean().optional(), levels: z.boolean().optional(), unit: z.boolean().optional() }).optional(),
+  }),
+}) satisfies z.ZodType<TimelinePart>;
+
 const ArtworkPartSchema = z.object({
   type: z.literal('artwork'),
   ...base,
@@ -414,7 +454,7 @@ const ArtworkPartSchema = z.object({
   params: z.object({ widthMm: Positive, source: z.string().optional(), author: z.string().optional(), license: z.string().optional(), credit: z.string().optional() }),
 }) satisfies z.ZodType<ArtworkPart>;
 
-const AnyPartSchema = z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, ProteinPartSchema, PtmPartSchema, TopologyPartSchema, DomainMapPartSchema, ArtworkPartSchema]);
+const AnyPartSchema = z.discriminatedUnion('type', [MoleculePartSchema, ShapePartSchema, LabelPartSchema, ArrowPartSchema, IonPartSchema, MembranePartSchema, MarkerPartSchema, StrandPartSchema, OrganellePartSchema, ProteinPartSchema, PtmPartSchema, TopologyPartSchema, DomainMapPartSchema, TimelinePartSchema, ArtworkPartSchema]);
 
 // Annotated, because the type of the whole project would be too long for the compiler to write out.
 export const IllustrationSchema: z.ZodType<Illustration> = z.object({

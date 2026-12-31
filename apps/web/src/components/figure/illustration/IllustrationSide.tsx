@@ -6,10 +6,12 @@
  * left, not at every key.
  */
 import { DomainMapSection } from './DomainMapSection';
+import { TimelineSection } from './TimelineSection';
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
 import { ArtworkFields, OriginNote } from './ArtworkSection';
 import { useRef, useState } from 'react';
 import {
+  recordingsWithProtocol,
   addMoleculeSite,
   canCombine,
   combineShapes,
@@ -41,11 +43,13 @@ import {
   changeDrawnPart,
   addMoleculeView,
   domainMapPatch,
+  timelinePatch,
   MOLECULE_SIDES,
   topologyPatch,
   type MoleculePart,
   type MoleculeSide,
   type DomainMapParams,
+  type TimelineParams,
   type TopologyParams,
   findIllustration,
   ILLUSTRATION_TEXT_LIMITS,
@@ -973,6 +977,16 @@ function KindFields(props: KindProps) {
         return fresh ? fittedOnPage(next, id, part.id) : next;
       }, summary);
     return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} />;
+  }
+
+  if (part.type === 'timeline') {
+    // the page stays as it is: a ready timeline is made to fit on it, and is resized by its handles from then on
+    const store = (params: TimelineParams, summary: string, fresh?: boolean) =>
+      void apply((ws) => {
+        const next = changeDrawnPart(ws, id, part.id, { params: timelinePatch(params) });
+        return fresh ? fittedOnPage(next, id, part.id) : next;
+      }, summary);
+    return <TimelineSection key={part.id} part={part} recordings={recordingsWithProtocol(props.workspace)} store={store} />;
   }
 
   if (part.type === 'artwork') return <ArtworkFields illustration={illustration} part={part} apply={apply} onSelect={props.onSelect} onTell={props.onTell} />;

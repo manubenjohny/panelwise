@@ -789,6 +789,65 @@ export interface DomainMapPart extends PartBase {
 }
 
 /**
+ * One thing on a row of a timeline. A period lasts from `from` to `to`. An event is at `from`. A step of a
+ * protocol holds `value` from `from` to `to`; with `endValue` it is a ramp from the one to the other, and with
+ * `levels` a family of steps: the further levels are drawn fainter over the first.
+ */
+export interface TimelineItem {
+  id: string;
+  from: number;
+  to?: number;
+  label?: string;
+  /** `#rrggbb`. Absent: the color of its row. */
+  color?: string;
+  value?: number;
+  endValue?: number;
+  levels?: number[];
+}
+export interface TimelineRow {
+  id: string;
+  name?: string;
+  /** `periods`: bars that last. `events`: marks at single times. `protocol`: a line of steps and ramps. */
+  kind: 'periods' | 'events' | 'protocol';
+  items: TimelineItem[];
+  /** `#rrggbb` of its bars or marks. Absent: one by its place among the rows. */
+  color?: string;
+  /** Of events: how each is drawn. Absent: an arrow that points down. */
+  mark?: 'arrow' | 'line' | 'dot' | 'ring' | 'star' | 'triangle' | 'square' | 'diamond';
+  /** Of a protocol: the level between the steps (absent: 0), and the unit of the levels (`mV`). */
+  base?: number;
+  unit?: string;
+  /**
+   * Of a protocol: the recording of the project whose protocol this row follows. `items`, `base` and `unit` are
+   * then a copy of that protocol, kept in step with it (see `illustration/timeline-recording.ts`); `name` is the
+   * name of the recording when the copy was made.
+   */
+  recording?: { id: string; name: string };
+}
+export interface TimelineParams {
+  /** The times at the two ends of the axis, in `unit`. */
+  from: number;
+  to: number;
+  /** `min`, `days`, `weeks`, `ms`: written at the axis. */
+  unit?: string;
+  /** The length of the axis and the height of a row, mm. */
+  widthMm: number;
+  rowMm: number;
+  rows: TimelineRow[];
+  /** What is drawn under the rows. Absent: a line with ticks and numbers. `bar`: a scale bar. `none`: nothing. */
+  axis?: 'bar' | 'none';
+  /** A tick with its number every so many units. Absent: chosen for the length of the axis. */
+  tickEvery?: number;
+  /** What is written; all unless set to false. `items`: the labels of periods and events. `levels`: the levels of a protocol. `unit`: the line under the numbers. */
+  names?: { rows?: boolean; items?: boolean; levels?: boolean; unit?: boolean };
+}
+/** The course of an experiment along an axis of time, in rows. It needs no data; see `illustration/timeline.ts`. */
+export interface TimelinePart extends PartBase {
+  type: 'timeline';
+  params: TimelineParams;
+}
+
+/**
  * Art brought in from a file (an SVG), drawn as it is at the width the user sets. It is moved, turned, mirrored
  * and resized as one thing; its lines and text grow and shrink with it.
  */
@@ -817,7 +876,7 @@ export interface ArtworkPart extends PartBase {
 }
 
 /** The parts that are drawn from their inputs each time. */
-export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | StrandPart | OrganellePart | ProteinPart | PtmPart | TopologyPart | DomainMapPart | ArtworkPart;
+export type DrawnPart = ShapePart | LabelPart | ArrowPart | IonPart | MembranePart | MarkerPart | StrandPart | OrganellePart | ProteinPart | PtmPart | TopologyPart | DomainMapPart | TimelinePart | ArtworkPart;
 /** Each kind has its own `type` and `params`; a molecule also has a stored picture and a source. */
 export type IllustrationPart = MoleculePart | DrawnPart;
 

@@ -1048,3 +1048,39 @@ describe('readers of shared tables and results do not write into them', () => {
     expect(ws).toEqual(pristine);
   }, 120_000);
 });
+
+// ---- a drawing that follows a recording --------------------------------------------------------------------
+import { addDrawnPart, addIllustration, defaultPart, designedProtocol, timelineOfRecording, type StimulusDesign } from '@sigcurve/stat-core';
+
+describe('a timeline row that follows a recording', () => {
+  it('changes with the protocol of the recording in the same step, and comes back with undo', async () => {
+    const bare = createTraceSet({ id: 'rec', name: 'Cell 3', samplingInterval: 1, timeUnit: 'ms', channels: [{ name: 'Im', unit: 'pA', sweeps: [new Float32Array(401), new Float32Array(401)] }] });
+    const design = (level: number): StimulusDesign => ({ holding: -80, delay: 50, epochs: [{ id: 'e1', type: 'step', level, levelDelta: 20, duration: 200 }] });
+    const set = { ...bare, protocol: designedProtocol(bare, design(-60), { name: 'Vcmd', unit: 'mV' }) };
+    const layout = createDefaultLayoutSpec({ id: 'L', name: 'Figure 1', journalPreset: 'nature-2col', widthMm: 174, heightMm: 120 });
+    const page = { widthMm: 100, heightMm: 60 };
+    let ws = addIllustration({ ...createEmptyWorkspace({ id: 'follow', name: 'Follow', now: NOW }), traceSets: [set] }, { id: 'ill', name: 'Scheme', ...page });
+    const part = defaultPart('timeline', [50, 30]);
+    ws = addDrawnPart(ws, 'ill', { ...part, params: timelineOfRecording(set)! } as typeof part).workspace;
+    ws = { ...ws, layouts: [{ ...layout, panels: [{ id: 'pan', plotId: '', xMm: 10, yMm: 10, widthMm: 100, heightMm: 60, content: { kind: 'illustration', illustrationId: 'ill' } }] }] };
+
+    const m = await mount(ws);
+    const steps = (): unknown => {
+      const drawn = m.studio.workspace.illustrations?.[0]?.parts[0];
+      return drawn?.type === 'timeline' ? drawn.params.rows[0]?.items : undefined;
+    };
+    expect(steps()).toEqual([{ id: 'i1', from: 50, to: 250, value: -60, levels: [-40] }]);
+    // what the stimulus designer does: the recording gets another protocol
+    await user(() =>
+      m.studio.commitWorkspace((prev) => ({ ...prev, traceSets: (prev.traceSets ?? []).map((t) => ({ ...t, protocol: designedProtocol(t, design(-30), { name: 'Vcmd', unit: 'mV' }) })) }), { action: 'edit_traces', targetId: 'rec', summary: 'Stimulus changed' }),
+    );
+    expect(steps()).toEqual([{ id: 'i1', from: 50, to: 250, value: -30, levels: [-10] }]);
+    // a change that leaves the recordings alone does not look at them
+    const before = m.studio.workspace.illustrations;
+    await user(() => m.studio.commitWorkspace((prev) => ({ ...prev, name: 'Follow, renamed' })));
+    expect(m.studio.workspace.illustrations).toBe(before);
+    await user(() => m.studio.undo());
+    await user(() => m.studio.undo());
+    expect(steps()).toEqual([{ id: 'i1', from: 50, to: 250, value: -60, levels: [-40] }]);
+  });
+});

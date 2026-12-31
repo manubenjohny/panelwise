@@ -131,6 +131,8 @@ export function kindName(part: IllustrationPart): string {
       return 'Topology';
     case 'domains':
       return 'Domain map';
+    case 'timeline':
+      return 'Timeline';
     case 'strand':
       return STRAND_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Strand';
     case 'organelle':

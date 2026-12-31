@@ -53,7 +53,7 @@ import {
   appendProvenance,
 } from '@sigcurve/stat-core';
 import { GRAPH_LOOK_FIELDS, seriesStylesByPlace, withGraphType, withSeriesStylesByPlace, type TableGraphType } from '@sigcurve/stat-core';
-import { copyIllustration, withoutUnshownIllustrations } from '@sigcurve/stat-core';
+import { copyIllustration, followRecordings, withoutUnshownIllustrations } from '@sigcurve/stat-core';
 import {
   applyAiPatchToWorkspace,
   BIOSUITE_BROADCAST_CHANNEL,
@@ -2455,6 +2455,8 @@ export function StudioProvider({
         // An illustration is reached through its panel: when the last panel that shows it goes, it goes with
         // its structure and picture (undo brings all of it back).
         next = withoutUnshownIllustrations(next);
+        // A timeline row that follows the protocol of a recording changes with the recording, in the same step.
+        if (next.traceSets !== prev.traceSets) next = followRecordings(next);
         // Results a project arrived with (an import, Auto-Analyze) describe its data before this
         // edit. The store keeps results in its snapshot, so drop them from the project itself.
         if (next.computedSnapshot) {

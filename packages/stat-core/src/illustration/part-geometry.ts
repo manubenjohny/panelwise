@@ -10,6 +10,7 @@ import { strandBox } from './biology.js';
 import { proteinOutline } from './proteins.js';
 import { ptmBox, ptmReach } from './ptm.js';
 import { layoutDomainMap } from './domain-map.js';
+import { layoutTimeline } from './timeline.js';
 import { layoutTopology } from './topology.js';
 import type { DrawnPart, IllustrationPart, IonPart, MembranePart, PartPathCommand, PartPlace, PartPoint, PtmPart } from '../schema/illustration-types.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
@@ -487,6 +488,8 @@ export function partBox(part: IllustrationPart): PartBox {
       return layoutTopology(part.params).box;
     case 'domains':
       return layoutDomainMap(part.params).box;
+    case 'timeline':
+      return layoutTimeline(part.params).box;
     case 'strand':
       return strandBox(part.params);
     case 'organelle':

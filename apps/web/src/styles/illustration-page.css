@@ -999,6 +999,22 @@
   min-width: 0;
 }
 /* The variants to mark on a line of their own, then their class and the button. */
+.pw-input.ilp-timeline-items {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  height: auto;
+  min-height: 62px;
+  box-sizing: border-box;
+  margin: 2px 0 6px;
+  padding: 5px 7px;
+  font: inherit;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.45;
+  white-space: pre;
+  overflow-x: auto;
+  resize: vertical;
+}
 .ilp-variant-add {
   flex-wrap: wrap;
   margin: 6px 0 4px;

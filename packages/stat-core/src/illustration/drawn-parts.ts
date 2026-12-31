@@ -9,13 +9,14 @@
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
 import type { VectorDrawing, VectorLinearGradient, VectorPaint } from '../scene/vector.js';
-import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, ProteinPart, PtmPart, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
+import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, TimelinePart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, ProteinPart, PtmPart, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
 import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
 import { layoutProtein } from './proteins.js';
 import { layoutPtm } from './ptm.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
 import { layoutTopology, type TopologyCurve } from './topology.js';
+import { layoutTimeline, type TimelineBox } from './timeline.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter, mixColors } from '../structure/draw-colors.js';
 import { movedCommands, silhouetteOfNodes } from './silhouette.js';
@@ -704,6 +705,83 @@ function drawDomainMap(part: DomainMapPart, place: PartPlace, ctx: DrawPartConte
   return out;
 }
 
+/** How heavy the lines of a timeline are, pt. */
+const TIMELINE_LINE_PT = { axis: 0.5, protocol: 0.9, family: 0.5, leader: LEADER_LINE_PT, event: 0.75, scale: 1.4 } as const;
+/** A timeline: bars, marks and the lines of protocols in rows, over an axis of time or a scale bar. */
+function drawTimeline(part: TimelinePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+  const layout = layoutTimeline(part.params);
+  const to = (p: Readonly<Point>): Point => partToPage(place, p);
+  const opacity = part.style?.opacity;
+  const out: SceneNode[] = [];
+  const at = (x: number, y: number): Point => to([x, y]).map(round3) as Point;
+  const line = (x: number, y: number, op: 'M' | 'L' = 'L'): PathCommand => ({ op, x: at(x, y)[0], y: at(x, y)[1] });
+  const bend = (x1: number, y1: number, x2: number, y2: number, x: number, y: number): PathCommand => {
+    const [a, b, e] = [at(x1, y1), at(x2, y2), at(x, y)];
+    return { op: 'C', x1: a[0], y1: a[1], x2: b[0], y2: b[1], x: e[0], y: e[1] };
+  };
+  /** A bar with slightly rounded corners. */
+  const bar = ({ x0, y0, x1, y1 }: TimelineBox): PathCommand[] => {
+    const r = Math.min(0.5, (x1 - x0) / 4, (y1 - y0) / 4);
+    const k = r * 0.448;
+    return [line(x0 + r, y0, 'M'), line(x1 - r, y0), bend(x1 - k, y0, x1, y0 + k, x1, y0 + r), line(x1, y1 - r), bend(x1, y1 - k, x1 - k, y1, x1 - r, y1), line(x0 + r, y1), bend(x0 + k, y1, x0, y1 - k, x0, y1 - r), line(x0, y0 + r), bend(x0, y0 + k, x0 + k, y0, x0 + r, y0), { op: 'Z' }];
+  };
+  for (const b of layout.bars) out.push(...pathNode(bar(b.box), { fill: ctx.look === 'line' ? ctx.paper : b.color, stroke: darker(b.color, 0.42), weight: SHAPE_LINE_PT }, opacity));
+  for (const l of layout.lines) {
+    const faint = l.role === 'family' ? 0.55 : 1;
+    const nodes = pathNode(polyline(l.points.map(to)), { stroke: l.color ? darker(l.color, 0.3) : ctx.ink, weight: TIMELINE_LINE_PT[l.role] }, faint * (opacity ?? 1) < 1 ? round3(faint * (opacity ?? 1)) : undefined);
+    // the corners of a protocol are square, and a scale bar ends flat
+    out.push(...(l.role === 'protocol' || l.role === 'family' || l.role === 'scale' ? nodes.map((n) => ({ ...n, strokeLinejoin: 'miter' as const, strokeLinecap: 'butt' as const })) : nodes));
+  }
+  // an event as an arrow that points at its time
+  for (const a of layout.arrows) {
+    const [from, tip] = [to(a.from), to(a.to)];
+    const length = Math.hypot(tip[0] - from[0], tip[1] - from[1]) || 1;
+    const along: Point = [(tip[0] - from[0]) / length, (tip[1] - from[1]) / length];
+    const color = darker(a.color, 0.3);
+    const head = Math.min((4.5 + 3 * ARROW_LINE_PT) * PT_TO_MM, length * 0.6);
+    const neck: Point = [tip[0] - along[0] * head * 0.7, tip[1] - along[1] * head * 0.7];
+    const [nx, ny] = [-along[1], along[0]];
+    const back: Point = [tip[0] - along[0] * head, tip[1] - along[1] * head];
+    out.push(...pathNode(polyline([from, neck]), { stroke: color, weight: ARROW_LINE_PT }, opacity));
+    out.push(
+      ...pathNode(
+        [
+          { op: 'M', x: round3(tip[0]), y: round3(tip[1]) },
+          { op: 'L', x: round3(back[0] + nx * head * 0.42), y: round3(back[1] + ny * head * 0.42) },
+          { op: 'L', x: round3(back[0] - nx * head * 0.42), y: round3(back[1] - ny * head * 0.42) },
+          { op: 'Z' },
+        ],
+        { fill: color },
+        opacity,
+      ),
+    );
+  }
+  for (const m of layout.marks) {
+    const [x, y] = to(m.at);
+    out.push(...drawMarker({ ...part, type: 'marker', params: { mark: m.mark, sizeMm: m.sizeMm, color: m.color } }, { ...place, xMm: x, yMm: y }, ctx));
+  }
+  const turn = place.turnDeg ?? 0;
+  for (const t of layout.texts) {
+    const [x, y] = to(t.at);
+    const on = t.on ? layout.bars.find((b) => b.id === t.on) : undefined;
+    const faint = t.role === 'number' || t.role === 'unit' ? 0.8 : 1;
+    out.push({
+      kind: 'text',
+      x: round3(x),
+      y: round3(y),
+      text: t.text,
+      fontSizePt: LABEL_SIZE_PT,
+      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      fill: on && ctx.look !== 'line' && isDark(on.color) ? ctx.paper : ctx.ink,
+      textAnchor: t.anchor,
+      dominantBaseline: 'central',
+      ...(turn ? { rotateDeg: turn } : {}),
+      ...(faint * (opacity ?? 1) < 1 ? { opacity: round3(faint * (opacity ?? 1)) } : {}),
+    });
+  }
+  return out;
+}
+
 /** Art from a file at its width, turned and mirrored as its place says. Without its picture: an empty box that says so. */
 function drawArtwork(part: ArtworkPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const [w, h] = [part.params.widthMm, part.params.widthMm * part.art.ratio];
@@ -855,6 +933,8 @@ function drawPartAlone(part: DrawnPart, place: PartPlace, ctx: DrawPartContext):
       return { art: drawTopology(part, place, ctx), top: [] };
     case 'domains':
       return { art: drawDomainMap(part, place, ctx), top: [] };
+    case 'timeline':
+      return { art: drawTimeline(part, place, ctx), top: [] };
     case 'artwork':
       return { art: drawArtwork(part, place, ctx), top: [] };
     case 'label':

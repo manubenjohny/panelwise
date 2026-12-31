@@ -29,6 +29,8 @@ export * from './states.js';
 export * from './place-on.js';
 export * from './topology.js';
 export * from './domain-map.js';
+export * from './timeline.js';
+export * from './timeline-recording.js';
 export * from './biology.js';
 export * from './proteins.js';
 export * from './ptm.js';

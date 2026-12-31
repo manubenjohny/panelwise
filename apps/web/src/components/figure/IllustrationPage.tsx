@@ -491,7 +491,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           return ends[1] ? attachPart(first, illustrationId, added.partId, ends[1], { onto: true, end: true }) : first;
         }
         // a diagram that is larger than the page is made to fit on it: the page, and the figure with it, stay as they are
-        if (part.type === 'domains' || part.type === 'topology') return fittedOnPage(added.workspace, illustrationId, added.partId);
+        if (part.type === 'domains' || part.type === 'topology' || part.type === 'timeline') return fittedOnPage(added.workspace, illustrationId, added.partId);
         // a receptor, a channel, a transporter or a pump put on a membrane stands in it
         return part.type === 'protein' ? seatedWhereItLies(added.workspace, illustrationId, added.partId) : added.workspace;
       };

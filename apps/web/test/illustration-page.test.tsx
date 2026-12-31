@@ -14,6 +14,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBrowserOnline } from '../src/store/onlineFetch';
 import {
   type ArrowPart,
+  type TimelinePart,
+  createTraceSet,
+  designedProtocol,
+  timelineStart,
   statesOf,
   groupParts,
   lockParts,
@@ -491,6 +495,7 @@ describe('the drawing page: tools', () => {
       ['wedge', 'Gradient wedge: high where there is more, down to a point where there is less'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
+      ['timeline', 'Timeline: the course of an experiment or a protocol, in rows over an axis of time'],
       ['protein', 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein'],
       ['ptm', 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan'],
       ['molecule', 'Molecule from a structure file…'],
@@ -3216,5 +3221,152 @@ describe('drawing page: connectors', () => {
     await page.until(() => (page.part('part-4') as ArrowPart).params.route === undefined, 'as drawn');
     await page.until(() => page.text('drawing-arrow-note').includes('Double-click the line to add a point'), 'the note of a drawn arrow');
     expect(page.find('drawing-arrow-curved')).toBeDefined();
+  });
+});
+
+describe('drawing page: a timeline', () => {
+  const timeline = (page: { part: (id: string) => IllustrationPart }): TimelinePart => page.part('part-1') as TimelinePart;
+
+  it('adds a timeline with its tool: it fits on the page, and its settings are in the side panel', async () => {
+    const page = await open(project({ widthMm: 80, heightMm: 60 }));
+    await page.tool('timeline');
+    page.click(40, 30);
+    await page.until(() => page.ill().parts.length === 1, 'the timeline');
+    await page.selected('part-1');
+    expect(page.commits).toEqual(['Added a timeline']);
+    const made = timeline(page);
+    expect(made).toMatchObject({ type: 'timeline', name: 'Timeline', params: { from: -7, to: 28, unit: 'days' } });
+    // made to fit: the ready timeline is wider than this page with its names
+    const box = partPageBox(made);
+    expect(box.x0).toBeGreaterThanOrEqual(0);
+    expect(box.x1).toBeLessThanOrEqual(80);
+    expect(made.params.widthMm).toBeLessThan(timelineStart('treatment').widthMm);
+    expect(page.ill()).toMatchObject({ widthMm: 80, heightMm: 60 });
+    await page.until(() => page.find('drawing-kind-timeline') !== undefined, 'the settings of the timeline');
+    expect(page.text('drawing-part-fields')).toContain('Timeline');
+    expect(page.findAll('timeline-row-r').map((n) => n.getAttribute('data-testid'))).toEqual(['timeline-row-r1', 'timeline-row-r2', 'timeline-row-r3']);
+    expect(page.find('timeline-r1-items')!.props.value).toBe('-7-0 Acclimation #c9ced6\n0-21 Treatment\n21-28 Washout #c9ced6');
+    expect(page.find('timeline-r2-items')!.props.value).toBe('0\n7\n14');
+
+    // its span, its unit, what is under it, what is written
+    page.type('timeline-to', '35');
+    await page.until(() => timeline(page).params.to === 35, 'the end of the axis');
+    page.type('timeline-unit', 'd');
+    await page.until(() => timeline(page).params.unit === 'd', 'the unit');
+    page.fire('timeline-names-rows', 'onChange', { target: { checked: false } });
+    await page.until(() => timeline(page).params.names?.rows === false, 'the names of the rows hidden');
+    page.fire('timeline-names-rows', 'onChange', { target: { checked: true } });
+    await page.until(() => timeline(page).params.names === undefined, 'the names of the rows shown');
+    expect(page.find('timeline-tick')!.props.value).toBe('7');
+    page.fire('timeline-axis', 'onChange', { target: { value: 'bar' } });
+    await page.until(() => timeline(page).params.axis === 'bar', 'a scale bar');
+    await page.until(() => page.find('timeline-tick') === undefined, 'no ticks to set for a scale bar');
+    page.fire('timeline-axis', 'onChange', { target: { value: 'numbers' } });
+    await page.until(() => timeline(page).params.axis === undefined, 'the axis again');
+    expect(page.commits.slice(1)).toEqual(['End of the timeline', 'Unit of time', 'Names of the rows hidden', 'Names of the rows shown', 'Under the timeline', 'Under the timeline']);
+  });
+
+  it('takes what a row holds as typed lines, says which line it could not read, and has rows added, changed and removed', async () => {
+    const page = await open(project({ widthMm: 120, heightMm: 60 }));
+    await page.tool('timeline');
+    page.click(60, 30);
+    await page.until(() => page.ill().parts.length === 1, 'the timeline');
+    await page.until(() => page.find('timeline-r2-items') !== undefined, 'the rows');
+
+    page.fire('timeline-r2-items', 'onChange', { target: { value: '0 First\n7\n14\n21 Last #d1495b' } });
+    await page.until(() => page.find('timeline-r2-apply') !== undefined, 'the Apply button while typing');
+    expect(timeline(page).params.rows[1]!.items).toHaveLength(3);
+    page.fire('timeline-r2-items', 'onBlur');
+    await page.until(() => timeline(page).params.rows[1]!.items.length === 4, 'the typed events');
+    expect(timeline(page).params.rows[1]!.items).toEqual([{ id: 'i1', from: 0, label: 'First' }, { id: 'i2', from: 7 }, { id: 'i3', from: 14 }, { id: 'i4', from: 21, label: 'Last', color: '#d1495b' }]);
+    expect(page.commits.at(-1)).toBe('Row: 4 lines');
+    await page.until(() => page.find('timeline-r2-apply') === undefined, 'typing ended');
+
+    // a line that cannot be read: the others are stored, the line stays in the box with what is wrong
+    page.fire('timeline-r1-items', 'onChange', { target: { value: '0-21 Treatment\nlater Washout' } });
+    await page.until(() => page.find('timeline-r1-apply') !== undefined, 'the Apply button of the first row');
+    page.fire('timeline-r1-apply', 'onClick');
+    await page.until(() => timeline(page).params.rows[0]!.items.length === 1, 'the line that could be read');
+    await page.until(() => page.find('timeline-r1-problem') !== undefined, 'what is wrong');
+    expect(page.text('timeline-r1-problem')).toBe('Line 2: "later Washout" does not begin with two times. Write the start and the end, then what it is: 0-14 Vehicle.');
+    expect(page.find('timeline-r1-items')!.props.value).toBe('0-21 Treatment\nlater Washout');
+    page.fire('timeline-r1-items', 'onChange', { target: { value: '0-21 Treatment\n21-28 Washout' } });
+    page.fire('timeline-r1-items', 'onBlur');
+    await page.until(() => timeline(page).params.rows[0]!.items.length === 2, 'the line put right');
+    await page.until(() => page.find('timeline-r1-problem') === undefined, 'nothing wrong any more');
+
+    // a row of another kind, its mark, a new row, the order of the rows, a row removed
+    page.fire('timeline-r3-mark', 'onChange', { target: { value: 'star' } });
+    await page.until(() => timeline(page).params.rows[2]!.mark === 'star', 'stars');
+    page.fire('timeline-r3-kind', 'onChange', { target: { value: 'periods' } });
+    await page.until(() => timeline(page).params.rows[2]!.kind === 'periods', 'a row of periods');
+    expect(timeline(page).params.rows[2]!.mark).toBeUndefined();
+    expect(timeline(page).params.rows[2]!.items.every((i) => i.to !== undefined && i.to > i.from)).toBe(true);
+    page.fire('timeline-add-protocol', 'onClick');
+    await page.until(() => timeline(page).params.rows.length === 4, 'a protocol row');
+    expect(timeline(page).params.rows[3]).toMatchObject({ id: 'r4', kind: 'protocol', base: 0 });
+    await page.until(() => page.find('timeline-r4-base') !== undefined, 'the settings of the protocol row');
+    page.type('timeline-r4-base', '-80');
+    await page.until(() => timeline(page).params.rows[3]!.base === -80, 'the level between the steps');
+    page.type('timeline-r4-unit', 'mV');
+    await page.until(() => timeline(page).params.rows[3]!.unit === 'mV', 'the unit of the levels');
+    page.fire('timeline-r4-items', 'onChange', { target: { value: '0-14 -60..40/20' } });
+    page.fire('timeline-r4-items', 'onBlur');
+    await page.until(() => timeline(page).params.rows[3]!.items[0]?.levels?.length === 5, 'a family of steps');
+    page.fire('timeline-r4-up', 'onClick');
+    await page.until(() => timeline(page).params.rows[2]!.id === 'r4', 'the row moved up');
+    await page.until(() => page.findAll('timeline-row-r').map((n) => n.getAttribute('data-testid')).join() === 'timeline-row-r1,timeline-row-r2,timeline-row-r4,timeline-row-r3', 'the rows drawn in their new order');
+    page.fire('timeline-r2-remove', 'onClick');
+    await page.until(() => timeline(page).params.rows.length === 3, 'a row removed');
+    expect(timeline(page).params.rows.map((r) => r.id)).toEqual(['r1', 'r4', 'r3']);
+
+    await page.until(() => page.findAll('timeline-row-r').length === 3, 'three rows drawn');
+    // a ready timeline takes its place, at the size this one has
+    const width = timeline(page).params.widthMm;
+    page.fire('timeline-start', 'onChange', { target: { value: 'steps' } });
+    await page.until(() => timeline(page).params.axis === 'bar', 'the voltage steps');
+    expect(timeline(page).params).toMatchObject({ from: 0, to: 500, unit: 'ms', widthMm: width, rows: [{ kind: 'protocol', base: -80, unit: 'mV' }] });
+    expect(page.commits.at(-1)).toBe('Timeline: Voltage steps (ms)');
+  });
+
+  it('takes the protocol of a recording of the project, and a row follows it or is typed here', async () => {
+    const bare = createTraceSet({ id: 'rec', name: 'Cell 3', samplingInterval: 1, timeUnit: 'ms', channels: [{ name: 'Im', unit: 'pA', sweeps: Array.from({ length: 5 }, () => new Float32Array(401)) }] });
+    const set = { ...bare, protocol: designedProtocol(bare, { holding: -80, delay: 50, epochs: [{ id: 'e1', type: 'step', level: -60, levelDelta: 20, duration: 200 }] }, { name: 'Vcmd', unit: 'mV' }) };
+    const page = await open({ ...project({ widthMm: 120, heightMm: 60 }), traceSets: [set] });
+    await page.tool('timeline');
+    page.click(60, 30);
+    await page.until(() => page.ill().parts.length === 1, 'the timeline');
+    await page.until(() => page.find('timeline-start') !== undefined, 'the settings of the timeline');
+    // no row of the ready timeline is a protocol, so none can follow yet
+    expect(page.find('timeline-r1-recording')).toBeUndefined();
+
+    page.fire('timeline-start', 'onChange', { target: { value: 'recording:rec' } });
+    await page.until(() => timeline(page).params.rows[0]?.recording?.id === 'rec', 'the protocol of the recording');
+    expect(timeline(page).params).toMatchObject({ from: 0, to: 400, unit: 'ms', axis: 'bar', rows: [{ id: 'r1', kind: 'protocol', base: -80, unit: 'mV', recording: { id: 'rec', name: 'Cell 3' }, items: [{ id: 'i1', from: 50, to: 250, value: -60, levels: [-40, -20, 0, 20] }] }] });
+    expect(page.commits.at(-1)).toBe('Timeline: protocol of Cell 3');
+    await page.until(() => page.find('timeline-r1-follows') !== undefined, 'what the row follows');
+    expect(page.text('timeline-r1-follows')).toBe('The steps are those of the protocol Vcmd of Cell 3. Change them in the recording, with its stimulus designer: this row changes with it.');
+    // nothing to type, no level or unit to set, and the time is that of the recording already
+    for (const id of ['timeline-r1-items', 'timeline-r1-base', 'timeline-r1-unit', 'timeline-r1-time']) expect(page.find(id)).toBeUndefined();
+    expect(page.find('timeline-r1-recording')!.props.value).toBe('rec');
+
+    // typed here again: the steps stay, and can be changed
+    page.fire('timeline-r1-recording', 'onChange', { target: { value: '' } });
+    await page.until(() => timeline(page).params.rows[0]!.recording === undefined, 'steps typed here');
+    await page.until(() => page.find('timeline-r1-items') !== undefined, 'the box of the steps');
+    expect(page.find('timeline-r1-items')!.props.value).toBe('50-250 -60..20/20');
+    expect(page.find('timeline-r1-base')!.props.value).toBe('-80');
+
+    // a row of a timeline with another span of time follows, and takes the time of the recording when asked
+    page.type('timeline-to', '1000');
+    await page.until(() => timeline(page).params.to === 1000, 'another end');
+    await page.until(() => page.find('timeline-to')!.props.value === '1000', 'the new end shown');
+    page.fire('timeline-r1-recording', 'onChange', { target: { value: 'rec' } });
+    await page.until(() => timeline(page).params.rows[0]!.recording?.id === 'rec', 'the row follows again');
+    expect(page.commits.at(-1)).toBe('Row follows Cell 3');
+    await page.until(() => page.find('timeline-r1-time') !== undefined, 'the button for the time of the recording');
+    page.fire('timeline-r1-time', 'onClick');
+    await page.until(() => timeline(page).params.to === 400, 'the time of the recording');
+    await page.until(() => page.find('timeline-r1-time') === undefined, 'no button once the time is that of the recording');
   });
 });
