@@ -306,3 +306,50 @@ export function largeComplex(): MadeFile {
   });
   return { atoms, helices };
 }
+
+// ---- nucleic acids and ligands ---------------------------------------------------------------------
+
+/**
+ * A made-up double helix of `n` base pairs along z, with the shape of B-DNA (10 pairs a turn, 3.38 Å a pair):
+ * chain D runs up, chain E down. Each nucleotide has its phosphorus, two sugar atoms and the two ends of its
+ * base, which is all a drawing reads.
+ */
+export function duplex(n = 12, options: { chains?: [string, string]; at?: P } = {}): MadeAtom[] {
+  const [up, down] = options.chains ?? ['D', 'E'];
+  const origin = options.at ?? [0, 0, 0];
+  const bases = ['DA', 'DC', 'DG', 'DT'];
+  const partner: Record<string, string> = { DA: 'DT', DT: 'DA', DG: 'DC', DC: 'DG' };
+  const atoms: MadeAtom[] = [];
+  const put = (chain: string, number: number, residue: string, name: string, radius: number, degrees: number, z: number): void => {
+    const a = (degrees * Math.PI) / 180;
+    atoms.push({ chain, number, residue, name, element: name[0], at: add(origin, [radius * Math.cos(a), radius * Math.sin(a), z]) });
+  };
+  const nucleotide = (chain: string, number: number, residue: string, turn: number, z: number, side: 1 | -1): void => {
+    const purine = residue === 'DA' || residue === 'DG';
+    put(chain, number, residue, 'P', 8.9, turn, z);
+    put(chain, number, residue, "C4'", 7.8, turn + side * 14, z + side * 0.6);
+    put(chain, number, residue, "C1'", 5.8, turn + side * 28, z + side * 0.3);
+    put(chain, number, residue, purine ? 'N9' : 'N1', 4.5, turn + side * 32, z + side * 0.2);
+    put(chain, number, residue, purine ? 'N1' : 'N3', 1.4, turn + side * 60, z);
+  };
+  for (let i = 0; i < n; i++) nucleotide(up, i + 1, bases[i % 4], 36 * i, 3.38 * i, 1);
+  // the partner strand is read from the top down
+  for (let j = 0; j < n; j++) {
+    const i = n - 1 - j;
+    nucleotide(down, j + 1, partner[bases[i % 4]], 36 * i + 155, 3.38 * i, -1);
+  }
+  return atoms;
+}
+
+/** A made-up ligand: a ring of six carbons with a tail of two atoms, named LIG. With `hydrogens`, one on each ring atom. */
+export function ringLigand(at: P, options: { chain?: string; number?: number; residue?: string; hydrogens?: boolean } = {}): MadeAtom[] {
+  const { chain = 'A', number = 201, residue = 'LIG' } = options;
+  const atom = (name: string, element: string, p: P): MadeAtom => ({ chain, number, residue, name, element, at: add(at, p), hetero: true, ligand: true });
+  const ring = Array.from({ length: 6 }, (_, k): P => [1.4 * Math.cos((k * Math.PI) / 3), 1.4 * Math.sin((k * Math.PI) / 3), 0]);
+  return [
+    ...ring.map((p, k) => atom(`C${k + 1}`, 'C', p)),
+    atom('C7', 'C', [2.9, 0, 0.2]),
+    atom('O1', 'O', [3.6, 1.1, 0.4]),
+    ...(options.hydrogens ? ring.slice(1).map((p, k) => atom(`H${k + 2}`, 'H', [p[0] * 1.75, p[1] * 1.75, 0])) : []),
+  ];
+}

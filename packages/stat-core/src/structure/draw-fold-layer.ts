@@ -197,6 +197,44 @@ export interface FoldGroup {
   color: string;
   /** The color of the body behind it. */
   bodyFill: string;
+  /** Stretches of nucleotides to draw as a ladder (`nucleicRuns`). Absent: none. */
+  nucleic?: readonly (readonly StructureResidue[])[];
+}
+
+// ---- nucleic acids -------------------------------------------------------------------------------------
+/** Å. Phosphates that follow each other are 6 to 7 apart. */
+const NUCLEOTIDE_STEP = 6.4;
+const NUCLEOTIDE_JUMP = 9;
+/** The ladder: widths in Å, with the thinnest they may be in points. */
+const LADDER = { spine: 2.4, spinePt: 0.9, rung: 1.2, rungPt: 0.5, shortestRung: 3, inward: 0.5 };
+
+function atomNamed(model: StructureModel, r: StructureResidue, names: readonly string[]): number {
+  for (const name of names) for (let a = r.atomStart; a < r.atomEnd; a++) if (model.atoms.name[a] === name) return a;
+  return -1;
+}
+/** The atom the backbone is drawn through: the phosphorus, or the sugar where a first nucleotide has none. */
+function spineAtom(model: StructureModel, r: StructureResidue): number {
+  const a = atomNamed(model, r, ['P', "C4'", 'C4*']);
+  return a >= 0 ? a : r.anchor;
+}
+
+/** The stretches of nucleotides that follow each other in a chain. `residues`: indices into the model, ascending. */
+export function nucleicRuns(model: StructureModel, residues: readonly number[]): StructureResidue[][] {
+  const mine = residues.map((i) => model.residues[i]).filter((r) => r.kind === 'nucleic' && r.chain >= 0);
+  const gap = (a: StructureResidue, b: StructureResidue): number => distance3(atomPosition(model, spineAtom(model, a)), atomPosition(model, spineAtom(model, b)));
+  const follows = (a: StructureResidue, b: StructureResidue): boolean => a.chain === b.chain && b.index === a.index + 1;
+  // a piece drawn larger has its neighbors farther apart
+  const steps: number[] = [];
+  for (let i = 1; i < mine.length; i++) if (follows(mine[i - 1], mine[i])) steps.push(gap(mine[i - 1], mine[i]));
+  steps.sort((a, b) => a - b);
+  const larger = (steps[steps.length >> 1] ?? NUCLEOTIDE_STEP) / NUCLEOTIDE_STEP;
+  const jump = larger > 1.1 ? NUCLEOTIDE_JUMP * larger : NUCLEOTIDE_JUMP;
+  const runs: StructureResidue[][] = [];
+  mine.forEach((r, i) => {
+    if (i && follows(mine[i - 1], r) && gap(mine[i - 1], r) <= jump) runs[runs.length - 1].push(r);
+    else runs.push([r]);
+  });
+  return runs.filter((run) => run.length >= 2);
 }
 
 /** Width of a ribbon in Å, to warn when it gets too small on the page. */
@@ -484,6 +522,48 @@ export function drawFoldLayer(source: FoldSource, screen: ScreenAtoms, place: Dr
       });
     }
   };
+  /** A nucleic acid: its backbone as a thick cord through the phosphates, and a rung along each base. */
+  const addLadder = (run: readonly StructureResidue[]): void => {
+    // a little inside the phosphates, toward the sugars, so that the cord stays within the body
+    const spine = relax(
+      run.map((r) => {
+        const sugar = atomNamed(model, r, ["C4'", 'C4*']);
+        const p = at(spineAtom(model, r));
+        return sugar >= 0 ? mix3(p, at(sugar), LADDER.inward) : p;
+      }),
+      1,
+    );
+    const wide = Math.max(LADDER.spinePt, (LADDER.spine * frame.scale) / MM_PER_POINT);
+    const thin = Math.max(LADDER.rungPt, (LADDER.rung * frame.scale) / MM_PER_POINT);
+    const cord = (points: readonly Vec3[], smooth: boolean, tone: string, weight: number, lift: number): void => {
+      const commands = smooth ? line(points, false) : [moveTo(...toPage(frame, points[0][0], points[0][1])), lineTo(...toPage(frame, points[points.length - 1][0], points[points.length - 1][1]))];
+      pieces.push({
+        depth: mean3(points)[2] + lift,
+        sink: 0,
+        stamps: points.flat(),
+        color: tone,
+        ink: '',
+        draw: (shade) => [{ type: 'path', commands, fill: null, stroke: { ...edge(shade, weight), lineCap: 'round' } }],
+      });
+    };
+    for (let i = 0; i + 1 < run.length; i++) cord([0, 0.25, 0.5, 0.75, 1].map((t) => onCurve(spine, i, t)), true, darker(color, 0.3), wide, 0);
+    run.forEach((r, i) => {
+      // the far end of the base, where it meets its partner: N1 of a purine, N3 of a pyrimidine
+      let tip = atomNamed(model, r, atomNamed(model, r, ['N9']) >= 0 ? ['N1'] : ['N3']);
+      if (tip < 0) {
+        // a base with other atom names: the atom farthest from the backbone
+        let far = 0;
+        for (let a = r.atomStart; a < r.atomEnd; a++) {
+          const d = distance3(spine[i], at(a));
+          if (d > far) [far, tip] = [d, a];
+        }
+      }
+      if (tip < 0 || distance3(spine[i], at(tip)) < LADDER.shortestRung) return;
+      cord([0, 1 / 3, 2 / 3, 1].map((t) => mix3(spine[i], at(tip), t)), false, darker(color, 0.12), thin, -0.2);
+    });
+  };
+  for (const run of group.nucleic ?? []) addLadder(run);
+
   /** Short dashes stand for a stretch missing from the file. */
   const addMissing = (from: Vec3, to: Vec3): void => {
     const [ax, ay] = toPage(frame, from[0], from[1]);

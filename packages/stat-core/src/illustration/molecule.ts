@@ -100,6 +100,8 @@ export function defaultMoleculeParams(file: Pick<MoleculeFile, 'model' | 'struct
     groups: chains.map((id, i): MoleculeGroup => ({ id: `chain-${id}`, parts: [{ chainId: id }], color: MOLECULE_COLORS[i % MOLECULE_COLORS.length], detail: 6, foldLayer: 'auto' })),
     lines: { ...DEFAULT_LINE_WEIGHTS },
     ions: true,
+    // DNA and RNA read as what they are only with their backbone and bases
+    ...(shown.chains.some((c) => c.kind === 'nucleic') ? { nucleic: 'ladder' as const } : {}),
     fold: 'auto',
   };
 }
@@ -201,7 +203,7 @@ export function drawMolecule(model: StructureModel, params: MoleculePartParams, 
   if (before) return before;
   // the numbers exactly as a saved project gives them back (a zero has no sign there)
   const p = JSON.parse(canonicalText(params)) as MoleculePartParams;
-  const { view, lines, ions, fold, cut, added = [] } = p;
+  const { view, lines, ions, fold, cut, added = [], ligands, nucleic } = p;
   const shown = shownMolecule(model, p, others);
   const all = p.conformations?.length ? ['', ...p.conformations.map((c) => c.id)] : [];
   const shownId = shown.conformation?.id ?? '';
@@ -211,7 +213,7 @@ export function drawMolecule(model: StructureModel, params: MoleculePartParams, 
     const union: ScreenBox = { u0: Infinity, u1: -Infinity, v0: Infinity, v1: -Infinity };
     for (const id of all) {
       const s = of(id);
-      const box = structureBox(s.structure, view, { ions, cords: s.cords, added });
+      const box = structureBox(s.structure, view, { ions, cords: s.cords, added, ...(ligands ? { ligands } : {}) });
       [union.u0, union.u1, union.v0, union.v1] = [Math.min(union.u0, box.u0), Math.max(union.u1, box.u1), Math.min(union.v0, box.v0), Math.max(union.v1, box.v1)];
     }
     size = pageForBox(union, p.size);
@@ -235,6 +237,8 @@ export function drawMolecule(model: StructureModel, params: MoleculePartParams, 
     fold: secondaryStructure(shown.whole, fold).fold,
     ...(cut ? { cut } : {}),
     ...(added.length ? { added } : {}),
+    ...(ligands ? { ligands } : {}),
+    ...(nucleic ? { nucleic } : {}),
   });
   const { frame } = drawn.facts;
   let items = drawn.drawing.items;

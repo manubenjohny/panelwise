@@ -20,7 +20,8 @@ import type { VectorDrawing, VectorItem, VectorPathItem } from '../scene/vector.
 import { addedExtent, addedShapes, drawAdded, type AddedPiece } from './draw-added.js';
 import { drawBodies, type BodyGroup, type DrawingPlace, type LineWeights } from './draw-body.js';
 import { darker, hexColor, lighter } from './draw-colors.js';
-import { drawFoldLayer, foldPlan, foldRuns, palenessFor, RIBBON_WIDTH, type FoldLayer, type FoldSource } from './draw-fold-layer.js';
+import { drawFoldLayer, foldPlan, foldRuns, nucleicRuns, palenessFor, RIBBON_WIDTH, type FoldLayer, type FoldSource } from './draw-fold-layer.js';
+import { drawLigands, shownLigands, type LigandOptions } from './draw-ligands.js';
 import { circlePath, lineMm, round3, smoothLine } from './draw-paths.js';
 import { secondaryStructure } from './fold.js';
 import { heteroResidues, type Fold, type StructureModel } from './model.js';
@@ -31,6 +32,7 @@ import { pageFrame, projectPoint, projectStructure, screenBounds, toPage, type P
 export type { AddedPiece, AddedPieceType } from './draw-added.js';
 export type { LineWeights } from './draw-body.js';
 export type { FoldLayer } from './draw-fold-layer.js';
+export { LIGAND_COLOR, ligandNames, type LigandLook, type LigandOptions } from './draw-ligands.js';
 
 /**
  * Name and version of this way of drawing. They are stored with every picture beside its inputs, so that a
@@ -92,6 +94,10 @@ export interface DrawStructureOptions {
   cut?: StructureCut;
   /** Pieces drawn by hand at a residue: a tail, a loop, a phosphate, a lipid anchor, a motif. They are not in the structure. */
   added?: readonly AddedPiece[];
+  /** The small molecules bound to the chains, as sticks or as one shape each. Absent: they are not drawn. */
+  ligands?: LigandOptions;
+  /** `ladder`: nucleic acids get a backbone cord and a rung for each base inside a pale body. Absent: a body only. */
+  nucleic?: 'ladder';
 }
 
 /** A box on the screen, Å: u to the right, v down. */
@@ -107,13 +113,13 @@ export interface ScreenBox {
  * pieces and the pieces added by hand. For drawings that have to share one page (`pageForBox`), such as two
  * conformations of one molecule.
  */
-export function structureBox(model: StructureModel, view: StructureView, options: Pick<DrawStructureOptions, 'ions' | 'cords' | 'added'> = {}): ScreenBox {
+export function structureBox(model: StructureModel, view: StructureView, options: Pick<DrawStructureOptions, 'ions' | 'cords' | 'added' | 'ligands'> = {}): ScreenBox {
   const screen = projectStructure(model, view);
   const bounds = screenBounds(model, screen);
   if (!bounds) throw new Error('This structure has no atoms to draw');
   const ions = options.ions === false ? [] : heteroResidues(model).filter((r) => r.kind === 'ion');
   const cordPoints = (options.cords ?? []).map((c) => c.points.map((p) => projectPoint(view, p)));
-  return boxAround(bounds, screen, ions, cordPoints, addedShapes(model, screen, bounds, options.added ?? []).shapes);
+  return boxAround(bounds, screen, [...ions, ...shownLigands(model, options.ligands)], cordPoints, addedShapes(model, screen, bounds, options.added ?? []).shapes);
 }
 
 function boxAround(bounds: ScreenBounds, screen: ScreenAtoms, ions: readonly { atomStart: number; atomEnd: number }[], cordPoints: readonly (readonly number[])[][], added: Parameters<typeof addedExtent>[0]): ScreenBounds {
@@ -342,6 +348,7 @@ export function drawStructure(model: StructureModel, view: StructureView, option
     }
   }
   const ions = options.ions === false ? [] : heteroResidues(model).filter((r) => r.kind === 'ion');
+  const ligandsShown = shownLigands(model, options.ligands);
   const cordPoints = cords.map((c) => c.points.map((p) => projectPoint(view, p)));
   const byHand = addedShapes(model, screen, bounds, options.added ?? []);
   leftOut.push(...byHand.notes);
@@ -353,7 +360,7 @@ export function drawStructure(model: StructureModel, view: StructureView, option
     widthMm = positive(size.widthMm, 'The width of a drawing');
     heightMm = positive(size.heightMm, 'The height of a drawing');
   } else {
-    ({ frame, widthMm, heightMm } = pageForBox(boxAround(bounds, screen, ions, cordPoints, byHand.shapes), size));
+    ({ frame, widthMm, heightMm } = pageForBox(boxAround(bounds, screen, [...ions, ...ligandsShown], cordPoints, byHand.shapes), size));
   }
   const place: DrawingPlace = { frame, bounds };
 
@@ -369,13 +376,14 @@ export function drawStructure(model: StructureModel, view: StructureView, option
     const folds = g.layer !== 'none' && g.folded.some((r) => model.residues[r].ca >= 0);
     const plan = foldPlan(folds ? g.layer : 'none', g.detail);
     const runs = folds ? foldRuns(source, g.folded) : [];
-    return { ...g, plan, runs };
+    const nucleic = options.nucleic === 'ladder' ? nucleicRuns(model, g.folded) : [];
+    return { ...g, plan, runs, nucleic };
   });
   const bodies = drawBodies(
     model,
     screen,
     place,
-    planned.map((g): BodyGroup => ({ residues: g.residues, color: g.color, detail: g.detail, pale: palenessFor(g.runs, g.plan), ...(g.skip ? { skip: g.skip } : {}) })),
+    planned.map((g): BodyGroup => ({ residues: g.residues, color: g.color, detail: g.detail, pale: g.nucleic.length ? 1 : palenessFor(g.runs, g.plan), ...(g.skip ? { skip: g.skip } : {}) })),
     lines,
   );
   const items: VectorItem[] = [];
@@ -388,19 +396,21 @@ export function drawStructure(model: StructureModel, view: StructureView, option
   for (const layer of bodies.layers) {
     const g = planned[layer.group];
     const list = layer.items;
-    if (g.plan.mode !== 'none') {
-      const fold = drawFoldLayer(source, screen, place, bodies, { group: layer.group, runs: g.runs, plan: g.plan, color: g.color, bodyFill: layer.fill }, lines);
+    if (g.plan.mode !== 'none' || g.nucleic.length) {
+      const fold = drawFoldLayer(source, screen, place, bodies, { group: layer.group, runs: g.plan.mode !== 'none' ? g.runs : [], plan: g.plan, color: g.color, bodyFill: layer.fill, ...(g.nucleic.length ? { nucleic: g.nucleic } : {}) }, lines);
       for (const item of fold) list.push(item);
       const ribbon = RIBBON_WIDTH * frame.scale;
       if (g.plan.mode === 'ribbons' && ribbon < 0.5) notes.push(`The ribbons of ${g.id} are ${ribbon.toFixed(2)} mm wide at this size. Cylinders or no fold layer would read better`);
     }
     addGroup(g.id, list);
   }
+  if (options.ligands) addGroup('ligands', drawLigands(model, ligandsShown, screen, frame, lines, options.ligands));
   addGroup('ions', drawIons(ions.flatMap((r) => Array.from({ length: r.atomEnd - r.atomStart }, (_, k) => r.atomStart + k)), screen, frame, lines));
   addGroup('cords', cordPoints.flatMap((points) => drawCord(points.map(([u, v]) => toPage(frame, u, v)))));
   addGroup('added', drawAdded(byHand.shapes, frame, { dashed: CORD.points, solid: Math.max(lines.outline, 0.5) }));
 
-  const ligands = heteroResidues(model).filter((r) => r.kind !== 'ion');
+  const drawnLigands = new Set(ligandsShown);
+  const ligands = heteroResidues(model).filter((r) => r.kind !== 'ion' && !drawnLigands.has(r));
   if (ligands.length) {
     const names = [...new Set(ligands.map((r) => r.name))];
     const list = names.slice(0, 5).join(', ') + (names.length > 5 ? ` and ${names.length - 5} more` : '');

@@ -40,7 +40,7 @@ import {
   type StructureModel,
 } from '../src/index.js';
 import { drawStructure } from '../src/structure/draw.js';
-import { barrel, cifText, complex, helixBundle, largeComplex, modelOf, pdbText, smallScene } from './support/made-up-structures.js';
+import { barrel, cifText, complex, duplex, helixBundle, largeComplex, modelOf, pdbText, ringLigand, smallScene } from './support/made-up-structures.js';
 
 /** The drawing method, counted, and made to fail where nothing may be drawn. */
 const method = vi.hoisted(() => ({ forbidden: false }));
@@ -284,6 +284,49 @@ describe('a molecule in an illustration', () => {
     expect(own.assetId).not.toBe(other.assetId);
     expect(kinds(workspace)).toEqual(['drawing', 'drawing', 'file', 'structure']);
     expect(removePart(workspace, 'ill', id).assets).toHaveLength(0);
+  });
+});
+
+describe('ligands and nucleic acids of a molecule', () => {
+  const bound = { name: 'bound.pdb', text: pdbText({ atoms: [...helixBundle(12).map((a) => ({ ...a, at: [a.at[0] + 26, a.at[1], a.at[2] + 10] as [number, number, number] })), ...duplex(10), ...ringLigand([13, 0, 12])] }) };
+
+  const seen = (ws: SigCurveWorkspace): string => Buffer.from(pictureOf(ws), 'base64').toString();
+
+  it('begins with a ladder where the file has a nucleic acid, and with nothing new where it has none', () => {
+    const read = readMoleculeFile(bound);
+    expect(defaultMoleculeParams(read)).toMatchObject({ nucleic: 'ladder', ions: true });
+    expect('ligands' in defaultMoleculeParams(read)).toBe(false);
+    const plain = defaultMoleculeParams(readMoleculeFile(FILE));
+    expect('nucleic' in plain || 'ligands' in plain).toBe(false);
+  });
+
+  it('draws the ligands when they are switched on, keeps that in the project, and goes back', () => {
+    const { ws, id } = project(bound);
+    const before = partOf(ws).drawing.inputsHash;
+    expect(seen(ws)).not.toContain('#d9a514');
+    expect(partOf(ws).drawing.notes).toContain('1 ligand is not drawn (LIG)');
+    const { workspace: shown, redrawn } = changeMolecule(ws, 'ill', id, { ligands: { show: 'sticks' } });
+    expect(redrawn).toBe(true);
+    expect(seen(shown)).toContain('#d9a514');
+    expect((partOf(shown).drawing.notes ?? []).some((n) => /not drawn/.test(n))).toBe(false);
+    const again = parseWorkspace(JSON.parse(JSON.stringify(shown)));
+    expect(partOf(again).params.ligands).toEqual({ show: 'sticks' });
+    const other = changeMolecule(shown, 'ill', id, { ligands: { show: 'shape', color: '#b0409a', names: ['LIG'] } }).workspace;
+    expect(seen(other)).toContain('#b0409a');
+    expect(partOf(changeMolecule(other, 'ill', id, { ligands: undefined }).workspace).drawing.inputsHash).toBe(before);
+    // a look that is not known is refused when a project is read
+    const wrong = JSON.parse(JSON.stringify(shown));
+    wrong.illustrations[0].parts[0].params.ligands.show = 'balls';
+    expect(safeParseWorkspace(wrong).success).toBe(false);
+  });
+
+  it('draws a nucleic acid as a body only when the ladder is switched off', () => {
+    const { ws, id } = project(bound);
+    const ladder = seen(ws);
+    const { workspace: plain, redrawn } = changeMolecule(ws, 'ill', id, { nucleic: undefined });
+    expect(redrawn).toBe(true);
+    expect(seen(plain).length).toBeLessThan(ladder.length);
+    expect(partOf(changeMolecule(plain, 'ill', id, { nucleic: 'ladder' }).workspace).drawing.inputsHash).toBe(partOf(ws).drawing.inputsHash);
   });
 });
 

@@ -84,6 +84,8 @@ const MoleculePartParamsSchema = z.object({
   ),
   lines: z.object({ outline: Positive, between: Positive, inner: Positive }),
   ions: z.boolean(),
+  ligands: z.object({ show: z.enum(['sticks', 'shape']), names: z.array(z.string()).optional(), color: Color.optional() }).optional(),
+  nucleic: z.literal('ladder').optional(),
   fold: z.enum(['auto', 'file', 'geometry']),
   cut: z
     .object({

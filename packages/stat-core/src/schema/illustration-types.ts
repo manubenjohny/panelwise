@@ -326,6 +326,14 @@ export interface MoleculeConformation {
   pieces?: MoleculePiecePlace[];
 }
 
+export interface MoleculeLigands {
+  show: 'sticks' | 'shape';
+  /** Residue names as in the file (`ATP`). Absent: every ligand. */
+  names?: string[];
+  /** `#rrggbb`. Absent: the color for ligands. */
+  color?: string;
+}
+
 /** The inputs of a molecule. */
 export interface MoleculePartParams {
   /** The asset with the structure as it was read. The drawing reads only this. */
@@ -342,6 +350,10 @@ export interface MoleculePartParams {
   /** Points. */
   lines: { outline: number; between: number; inner: number };
   ions: boolean;
+  /** The small molecules bound to the chains: as sticks along their bonds, or each as one shape. Absent: not drawn. */
+  ligands?: MoleculeLigands;
+  /** `ladder`: nucleic acids are drawn with a backbone and a rung for each base. Absent: as a body only. */
+  nucleic?: 'ladder';
   /** Where helices and strands come from. `auto`: the file's own records if it has any, or else the geometry. */
   fold: 'auto' | 'file' | 'geometry';
   /** Absent: the whole molecule is drawn. */
