@@ -1154,3 +1154,152 @@
 .ilp-swatch {
   border-radius: 6px;
 }
+
+/* ---- modifications of a protein: the buttons that add one, and the list of what a part carries ---- */
+.ilp-ptm-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.ilp-ptm-buttons .sc-btn {
+  flex: 0 0 auto;
+  min-width: 34px;
+  padding-left: 7px;
+  padding-right: 7px;
+}
+.ilp-ptm-list {
+  list-style: none;
+  margin: 8px 0 0;
+  padding: 0;
+  display: grid;
+  gap: 4px;
+}
+.ilp-ptm-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 76px 22px;
+  align-items: center;
+  gap: 6px;
+}
+.ilp-ptm-name {
+  border: 0;
+  background: none;
+  padding: 2px 0;
+  text-align: left;
+  font: inherit;
+  color: var(--text);
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ilp-ptm-name:hover {
+  color: var(--accent);
+}
+.ilp-ptm-remove {
+  border: 0;
+  background: none;
+  color: var(--mute);
+  font-size: 15px;
+  line-height: 1;
+  cursor: pointer;
+  border-radius: 4px;
+  height: 22px;
+}
+.ilp-ptm-remove:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+.ilp-swatch-btn {
+  padding: 3px;
+}
+.ilp-swatch {
+  display: block;
+  width: 100%;
+  height: 14px;
+  border-radius: 3px;
+}
+
+/* ---- the kinds of a tool that has many: protein shapes, modifications ---- */
+.ilp-picker {
+  position: absolute;
+  z-index: 6;
+  left: 64px;
+  top: 12px;
+  width: 268px;
+  max-height: calc(100% - 56px);
+  overflow-y: auto;
+  padding: 8px 10px 10px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  box-shadow:
+    0 1px 2px rgba(15, 23, 42, 0.08),
+    0 8px 24px rgba(15, 23, 42, 0.12);
+}
+@media (max-height: 1010px) {
+  .ilp-picker {
+    left: 98px;
+  }
+}
+.ilp-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-weight: 600;
+  margin-bottom: 6px;
+}
+.ilp-picker-close {
+  border: 0;
+  background: none;
+  color: var(--mute);
+  font-size: 16px;
+  line-height: 1;
+  width: 22px;
+  height: 22px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+.ilp-picker-close:hover {
+  background: var(--hover-bg);
+  color: var(--text);
+}
+.ilp-picker-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+.ilp-pick {
+  appearance: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 3px;
+  padding: 5px 3px 4px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: #ffffff;
+  color: #1c2430;
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.15;
+  text-align: center;
+  cursor: pointer;
+}
+.ilp-pick svg {
+  width: 46px;
+  height: 46px;
+  display: block;
+}
+.ilp-pick:hover {
+  border-color: var(--accent);
+}
+.ilp-pick.on {
+  border-color: var(--accent);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+.ilp-picker-note {
+  margin-top: 8px;
+  color: var(--mute);
+  font-size: 11.5px;
+  line-height: 1.35;
+}

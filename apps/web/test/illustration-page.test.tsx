@@ -37,6 +37,10 @@ import {
   type Illustration,
   type IonPart,
   type OrganellePart,
+  type ProteinPart,
+  type PtmPart,
+  PROTEIN_DEFAULTS,
+  BARREL_COLORS,
   type StrandPart,
   type IllustrationPart,
   type LayoutSpec,
@@ -460,6 +464,8 @@ describe('the drawing page: tools', () => {
       ['wedge', 'Gradient wedge: high where there is more, down to a point where there is less'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
+      ['protein', 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein'],
+      ['ptm', 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan'],
       ['molecule', 'Molecule from a structure file…'],
       ['artwork', 'Art from an SVG file…'],
       ['library', 'Library: ready scenes and items of the starter set, your own saved items, and saving the selected parts'],
@@ -1725,6 +1731,232 @@ describe('the drawing page: biology shapes', () => {
   });
 });
 
+describe('the drawing page: ready protein shapes', () => {
+  it('adds a shape with one click on its picture, and a click on the page adds the kind that was chosen last', async () => {
+    const page = await open(project());
+    await page.tool('protein');
+    await page.until(() => page.find('drawing-protein-picker'), 'the protein shapes');
+    expect(page.findAll('drawing-pick-protein-').map((n) => n.getAttribute('data-testid')!.slice('drawing-pick-protein-'.length))).toEqual(['gpcr', 'g-protein', 'receptor', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'barrel']);
+    page.fire('drawing-pick-protein-igg', 'onClick');
+    await page.until(() => page.ill().parts.length === 1);
+    expect(page.part('part-1')).toMatchObject({ type: 'protein', name: 'Antibody (IgG)', params: { kind: 'igg', widthMm: PROTEIN_DEFAULTS.igg.widthMm } });
+    expect(page.commits).toEqual(['Added an antibody (igg)']);
+    await page.selected('part-1');
+    // the shape is on the page, and the tool is put down
+    expect(page.pressed('drawing-tool-select')).toBe('true');
+    expect(page.find('drawing-protein-picker')).toBeUndefined();
+    const at = page.part('part-1').place;
+    expect(at.xMm).toBeGreaterThanOrEqual(0);
+    expect(at.xMm).toBeLessThanOrEqual(80);
+    // the tool again: a click on the page puts an antibody there, the kind chosen last
+    await page.tool('protein');
+    page.click(20, 15);
+    await page.until(() => page.ill().parts.length === 2);
+    expect(page.part('part-2')).toMatchObject({ type: 'protein', params: { kind: 'igg' }, place: { xMm: 20, yMm: 15 } });
+    expect(page.steps()).toBe(2);
+  });
+
+  it('stands a receptor that is added over a membrane in that membrane, and one that is dropped on it', async () => {
+    const page = await open(put(project(), 'membrane', [10, 30], [70, 30]));
+    await page.tool('protein');
+    page.click(30, 30);
+    await page.until(() => page.ill().parts.length === 2);
+    const receptor = (): ProteinPart => page.part('part-2') as ProteinPart;
+    expect(receptor()).toMatchObject({ type: 'protein', params: { kind: 'gpcr' }, attach: { to: 'part-1', anchor: { kind: 'path' } } });
+    expect(receptor().place.yMm).toBeCloseTo(30, 1);
+    expect(page.steps()).toBe(1);
+    await page.until(() => page.text('drawing-attached') === 'Sits in Membrane');
+    expect(page.find('drawing-turn-over')).toBeDefined();
+    const apart = (a: string, b: string): boolean => {
+      const [p, q] = [partPageBox(page.part(a)), partPageBox(page.part(b))];
+      return p.x1 <= q.x0 || p.x0 >= q.x1 || p.y1 <= q.y0 || p.y0 >= q.y1;
+    };
+    // a second receptor, picked from the pictures: into the membrane, beside the first and not past its end
+    await page.tool('protein');
+    page.fire('drawing-pick-protein-gpcr', 'onClick');
+    await page.until(() => page.ill().parts.length === 3);
+    expect(page.part('part-3')).toMatchObject({ params: { kind: 'gpcr' }, attach: { to: 'part-1', anchor: { kind: 'path' } } });
+    expect(apart('part-3', 'part-2')).toBe(true);
+    expect(partPageBox(page.part('part-3')).x1).toBeLessThanOrEqual(70);
+    // an antibody has no place in a membrane: it goes to a free place beside it and is not attached
+    await page.tool('protein');
+    page.fire('drawing-pick-protein-igg', 'onClick');
+    await page.until(() => page.ill().parts.length === 4);
+    expect(page.part('part-4').attach).toBeUndefined();
+    for (const id of ['part-1', 'part-2', 'part-3']) expect(apart('part-4', id), id).toBe(true);
+    // one more receptor: the antibody may be in its way above the membrane, and it still goes into the membrane
+    await page.tool('protein');
+    page.fire('drawing-pick-protein-receptor', 'onClick');
+    await page.until(() => page.ill().parts.length === 5);
+    expect(page.part('part-5').attach).toMatchObject({ to: 'part-1' });
+    expect(apart('part-5', 'part-2') && apart('part-5', 'part-3')).toBe(true);
+    expect(page.commits).toEqual(['Added a seven-helix receptor', 'Added a seven-helix receptor', 'Added an antibody (igg)', 'Added a single-pass receptor']);
+  });
+
+  it('is set in the side panel: which shape, its form, its size and its color', async () => {
+    const page = await open(put(project(), 'protein', [40, 30]));
+    const shape = (): ProteinPart => page.part('part-1') as ProteinPart;
+    page.click(40, 30);
+    await page.until(() => page.find('drawing-protein-kind'), 'the section of the protein shape');
+    expect(optionsOf(page, 'drawing-protein-kind')).toEqual(['Seven-helix receptor', 'G protein', 'Single-pass receptor', 'Ligand-gated channel', 'Transporter', 'Pump', 'Antibody (IgG)', 'Fab', 'Nanobody', 'Fluorescent protein']);
+    expect(page.find('drawing-protein-form')).toBeUndefined();
+    page.fire('drawing-protein-kind', 'onChange', { target: { value: 'transporter' } });
+    await page.until(() => shape().params.kind === 'transporter');
+    expect(shape()).toMatchObject({ name: 'Transporter', params: { widthMm: PROTEIN_DEFAULTS.transporter.widthMm, heightMm: PROTEIN_DEFAULTS.transporter.heightMm } });
+    expect(page.commits).toEqual(['Seven-helix receptor as Transporter']);
+    await page.until(() => page.find('drawing-protein-form'), 'the form of a transporter');
+    expect(optionsOf(page, 'drawing-protein-form')).toEqual(['Open to the outside', 'Open to the inside']);
+    page.fire('drawing-protein-form', 'onChange', { target: { value: 'inward' } });
+    await page.until(() => shape().params.form === 'inward');
+    page.fire('drawing-protein-form', 'onChange', { target: { value: 'outward' } });
+    await page.until(() => shape().params.form === undefined);
+    page.type('drawing-protein-width', '22');
+    await page.until(() => shape().params.widthMm === 22);
+    page.type('drawing-protein-height', '18');
+    await page.until(() => shape().params.heightMm === 18);
+    // a fluorescent protein has its five colors as buttons
+    expect(page.find('drawing-barrel-red')).toBeUndefined();
+    page.fire('drawing-protein-kind', 'onChange', { target: { value: 'barrel' } });
+    await page.until(() => shape().params.kind === 'barrel' && page.find('drawing-barrel-red'));
+    expect(shape().params.form).toBeUndefined();
+    page.fire('drawing-barrel-red', 'onClick');
+    await page.until(() => shape().params.color === BARREL_COLORS[3]!.color);
+    page.fire('drawing-barrel-green', 'onClick');
+    await page.until(() => shape().params.color === undefined);
+  });
+});
+
+describe('the drawing page: modifications of a protein', () => {
+  const withAntibody = (): SigCurveWorkspace => {
+    const ws = put(project(), 'protein', [40, 30]);
+    return changeDrawnPart(ws, ID, 'part-1', { name: 'Antibody', params: { kind: 'igg', widthMm: PROTEIN_DEFAULTS.igg.widthMm, heightMm: PROTEIN_DEFAULTS.igg.heightMm } });
+  };
+  const marks = (page: Opened): PtmPart[] => page.ill().parts.filter((p): p is PtmPart => p.type === 'ptm');
+
+  it('adds one with a click in the side panel, names its site there, and takes it away', async () => {
+    const page = await open(withAntibody());
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-ptms'), 'the modifications of the selected part');
+    expect(page.findAll('drawing-ptm-add-').map((n) => n.textContent)).toEqual(['P', 'Ub', 'Poly-Ub', 'SUMO', 'Ac', 'Me', 'Palmitoyl', 'Myristoyl', 'Prenyl', 'GPI', 'N-glycan', 'Complex', 'O-glycan', 'Other']);
+    expect(page.find('drawing-ptm-list')).toBeUndefined();
+    page.fire('drawing-ptm-add-phosphate', 'onClick');
+    await page.until(() => marks(page).length === 1);
+    expect(marks(page)[0]).toMatchObject({ id: 'part-2', name: 'Phosphate', params: { kind: 'phosphate' }, attach: { to: 'part-1', anchor: { kind: 'path' } } });
+    expect(page.commits).toEqual(['Added phosphate to Antibody']);
+    // the antibody stays selected, so the next one is one click too
+    await page.selected('part-1');
+    page.fire('drawing-ptm-add-poly-ubiquitin', 'onClick');
+    await page.until(() => marks(page).length === 2);
+    expect(marks(page)[1]).toMatchObject({ name: 'Poly-ubiquitin', params: { kind: 'ubiquitin', count: 4 } });
+    page.fire('drawing-ptm-add-n-glycan-complex', 'onClick');
+    await page.until(() => marks(page).length === 3);
+    expect(marks(page)[2]!.params).toMatchObject({ kind: 'n-glycan', form: 'complex' });
+    expect(page.steps()).toBe(3);
+    // the marks do not lie on each other
+    const feet = marks(page).map((m) => [m.place.xMm, m.place.yMm]);
+    expect(Math.hypot(feet[0]![0]! - feet[1]![0]!, feet[0]![1]! - feet[1]![1]!)).toBeGreaterThan(2);
+    // the list of what it carries: the site of one, and one taken away
+    await page.until(() => page.findAll('drawing-ptm-open-').length === 3, 'the list of three');
+    page.type('drawing-ptm-site-part-2', 'S845');
+    await page.until(() => marks(page)[0]!.params.site === 'S845');
+    page.fire('drawing-ptm-remove-part-3', 'onClick');
+    await page.until(() => marks(page).length === 2);
+    expect(page.commits.slice(-2)).toEqual(['Site named', 'Removed Poly-ubiquitin']);
+    expect(marks(page).map((m) => m.id)).toEqual(['part-2', 'part-4']);
+  });
+
+  it('sets a selected modification: its kind, the length of a chain, its letters, its site, its size and its color', async () => {
+    const page = await open(withAntibody());
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-ptm-add-ubiquitin'));
+    page.fire('drawing-ptm-add-ubiquitin', 'onClick');
+    await page.until(() => marks(page).length === 1);
+    const mark = (): PtmPart => page.part('part-2') as PtmPart;
+    await page.until(() => page.find('drawing-ptm-open-part-2'), 'the list of what it carries');
+    page.fire('drawing-ptm-open-part-2', 'onClick');
+    await page.selected('part-2');
+    await page.until(() => page.find('drawing-kind-ptm'), 'the section of the modification');
+    expect(optionsOf(page, 'drawing-ptm-kind')).toEqual(['Phosphate', 'Ubiquitin', 'SUMO', 'Acetyl', 'Methyl', 'Other mark', 'Palmitoyl', 'Myristoyl', 'Prenyl', 'GPI anchor', 'N-glycan', 'O-glycan']);
+    page.type('drawing-ptm-count', '6');
+    await page.until(() => mark().params.count === 6 && page.find('drawing-ptm-count')!.value === '6', 'a chain of six');
+    expect(mark().name).toBe('Poly-ubiquitin');
+    page.type('drawing-ptm-count', '1');
+    await page.until(() => mark().params.count === undefined, 'one alone');
+    expect(mark().name).toBe('Ubiquitin');
+    page.type('drawing-ptm-site', 'K48');
+    await page.until(() => mark().params.site === 'K48', 'the site');
+    page.type('drawing-ptm-text', 'Ub*');
+    await page.until(() => mark().params.text === 'Ub*', 'the letters');
+    page.type('drawing-ptm-size', '4');
+    await page.until(() => mark().params.sizeMm === 4, 'the size');
+    // another kind: what only the old kind had is gone, the site stays
+    page.fire('drawing-ptm-kind', 'onChange', { target: { value: 'n-glycan' } });
+    await page.until(() => mark().params.kind === 'n-glycan', 'the kind');
+    expect(mark()).toMatchObject({ name: 'N-glycan', params: { site: 'K48' } });
+    expect(mark().params.text).toBeUndefined();
+    await page.until(() => page.find('drawing-ptm-form') && !page.find('drawing-ptm-count') && !page.find('drawing-ptm-text') && !page.find('drawing-ptm-color'), 'the fields of a glycan');
+    page.fire('drawing-ptm-form', 'onChange', { target: { value: 'high-mannose' } });
+    await page.until(() => mark().params.form === 'high-mannose', 'the form');
+    // a mark carries no marks of its own
+    expect(page.find('drawing-ptms')).toBeUndefined();
+  });
+
+  it('has the Modification tool: with a part selected a click on a picture adds it; without, the next click on a part does, at that place', async () => {
+    const page = await open(put(withAntibody(), 'ellipse', [15, 45]));
+    await page.tool('ptm');
+    await page.until(() => page.find('drawing-ptm-picker'), 'the modifications');
+    expect(page.findAll('drawing-pick-ptm-')).toHaveLength(14);
+    expect(page.text('drawing-ptm-picker-note')).toBe('Choose one, then click the protein, shape or molecule that carries it, at the place where it goes.');
+    // nothing is selected: the choice waits for a click on a part
+    page.fire('drawing-pick-ptm-sumo', 'onClick');
+    await page.until(() => page.find('drawing-pick-ptm-sumo')!.getAttribute('class')!.includes(' on'), 'SUMO chosen');
+    expect(page.ill().parts).toHaveLength(2);
+    const oval = page.part('part-2');
+    const box = partBox(oval);
+    page.click(oval.place.xMm + box.x1 - 0.3, oval.place.yMm);
+    await page.until(() => marks(page).length === 1);
+    expect(marks(page)[0]).toMatchObject({ name: 'SUMO', attach: { to: 'part-2' } });
+    expect(marks(page)[0]!.place.xMm).toBeCloseTo(oval.place.xMm + box.x1, 0);
+    expect(page.commits).toEqual(['Added sumo to Ellipse']);
+    await page.selected('part-3');
+    // a click beside every part adds nothing, and says what to click
+    await page.tool('ptm');
+    page.click(70, 5);
+    expect(marks(page)).toHaveLength(1);
+    expect(page.notes[page.notes.length - 1]).toBe('Click the protein, shape or molecule that carries the modification');
+    // with the antibody selected, a click on a picture adds that one to it
+    page.fire('drawing-tool-select', 'onClick');
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.selected('part-1');
+    await page.tool('ptm');
+    await page.until(() => page.text('drawing-ptm-picker-note').startsWith('Click one to add it to Antibody'));
+    page.fire('drawing-pick-ptm-phosphate', 'onClick');
+    await page.until(() => marks(page).length === 2);
+    expect(marks(page)[1]).toMatchObject({ name: 'Phosphate', attach: { to: 'part-1' } });
+  });
+
+  it('moves, copies and deletes the modifications with their protein', async () => {
+    const page = await open(withAntibody());
+    page.fire('drawing-part-part-1', 'onClick', {});
+    await page.until(() => page.find('drawing-ptm-add-phosphate'));
+    page.fire('drawing-ptm-add-phosphate', 'onClick');
+    await page.until(() => marks(page).length === 1);
+    const before = marks(page)[0]!.place;
+    // the arrow keys move the antibody: the phosphate goes along
+    page.key('ArrowRight', { shiftKey: true });
+    await page.until(() => page.part('part-1').place.xMm === 41);
+    expect(marks(page)[0]!.place.xMm).toBeCloseTo(before.xMm + 1, 2);
+    page.fire('drawing-duplicate', 'onClick');
+    await page.until(() => marks(page).length === 2);
+    const copy = page.ill().parts.find((p) => p.type === 'protein' && p.id !== 'part-1')!;
+    expect(marks(page)[1]!.attach!.to).toBe(copy.id);
+    // the copy is selected: Delete takes it and its phosphate, and leaves the first
+    page.key('Delete');
+    await page.until(() => page.ill().parts.length === 2);
+    expect(page.ill().parts.map((p) => p.id)).toEqual(['part-1', 'part-2']);
+  });
+});
+
 describe('the drawing page: two shapes combined', () => {
   const oval = (ws: SigCurveWorkspace, at: Point2): SigCurveWorkspace => addDrawnPart(ws, ID, { ...defaultPart('ellipse', at), params: { shape: 'ellipse', widthMm: 14, heightMm: 8 } } as never).workspace;
 
@@ -2187,7 +2419,7 @@ describe('the starter set on the screen', () => {
     expect(page.findAll('starter-item')).toHaveLength(STARTER_SET.length);
     expect(page.text('library-starter')).toBe('Back to my library');
     // a scene says which states it has
-    expect(page.findAll('starter-states').map((n) => n.textContent)).toEqual(['States: Closed, Open', 'States: Resting, Stimulated']);
+    expect(page.findAll('starter-states').map((n) => n.textContent)).toEqual(['States: Closed, Open', 'States: Resting, Stimulated', 'States: Apart, Together', 'States: Closed, Open', 'States: Open to the outside, Open to the inside']);
 
     page.fire('library-starter-find', 'onChange', { target: { value: 'gradient' } });
     await page.until(() => page.findAll('starter-item').length === 1, 'one match');

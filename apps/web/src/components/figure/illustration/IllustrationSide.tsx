@@ -22,6 +22,20 @@ import {
   strandPitch,
   withOrganelleKind,
   withStrandKind,
+  addPtm,
+  BARREL_COLORS,
+  canCarryPtm,
+  MOST_IN_CHAIN,
+  PROTEIN_DEFAULTS,
+  PROTEIN_KINDS,
+  proteinBand,
+  PTM_DEFAULTS,
+  PTM_KINDS,
+  ptmName,
+  ptmsOn,
+  removePart,
+  withProteinKind,
+  withPtmKind,
   type CombineHow,
   ARROW_LINE_PT,
   attachPart,
@@ -56,6 +70,7 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Icon } from '../../UI';
+import { PTM_CHOICES } from './ToolPicker';
 import { mm3 } from '../../../store/moleculePanel';
 import {
   attachmentText,
@@ -269,6 +284,7 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
         </div>
       </Section>
       <KindFields {...props} change={change} />
+      {canCarryPtm(part) && part.type !== 'ion' && part.type !== 'strand' && part.type !== 'membrane' && <Modifications {...props} />}
       {part.type !== 'shape' && part.type !== 'label' && (
         <Section title="Shadow and glow" testId="drawing-effects">
           <EffectRows style={part.style} change={change} />
@@ -679,6 +695,134 @@ function KindFields(props: KindProps) {
     );
   }
 
+  if (part.type === 'protein') {
+    const p = part.params;
+    const kind = PROTEIN_KINDS.find((k) => k.id === p.kind)!;
+    return (
+      <Section title={kind.name} testId="drawing-kind-protein">
+        <Row label="Kind">
+          <SelectField
+            value={p.kind}
+            ariaLabel="Which protein shape"
+            testId="drawing-protein-kind"
+            options={PROTEIN_KINDS.map((k) => ({ id: k.id, label: k.name }))}
+            onChange={(v) =>
+              change((now) => {
+                if (now.type !== 'protein') return null;
+                const next = withProteinKind(now, v);
+                return { name: next.name, params: { ...next.params, form: undefined, color: undefined } };
+              }, `${part.name} as ${PROTEIN_KINDS.find((k) => k.id === v)!.name}`)
+            }
+          />
+        </Row>
+        {kind.forms && (
+          <Row label="Form" title="Its conformation. Give each form to a state of the drawing to show the two side by side">
+            <SelectField value={p.form ?? kind.forms[0]!.id} ariaLabel="Conformation" testId="drawing-protein-form" options={kind.forms.map((f) => ({ id: f.id, label: f.name }))} onChange={(v) => change({ params: { form: v === kind.forms![0]!.id ? undefined : v } }, `${part.name}: ${kind.forms!.find((f) => f.id === v)!.name.toLowerCase()}`)} />
+          </Row>
+        )}
+        <Row label="Width">
+          <NumField value={p.widthMm} min={0.5} max={2000} unit="mm" ariaLabel="Width, mm" testId="drawing-protein-width" onCommit={(v) => change({ params: { widthMm: round3(v) } })} />
+        </Row>
+        <Row label="Height">
+          <NumField value={p.heightMm} min={0.5} max={2000} unit="mm" ariaLabel="Height, mm" testId="drawing-protein-height" onCommit={(v) => change({ params: { heightMm: round3(v) } })} />
+        </Row>
+        <Row label="Color">
+          <ColorField value={p.color} fallback={PROTEIN_DEFAULTS[p.kind].color} ariaLabel="Color of the protein shape" testId="drawing-protein-color" onCommit={(v) => v !== 'none' && change({ params: { color: v } })} />
+        </Row>
+        {p.kind === 'barrel' && (
+          <div className="ilp-buttons ilp-buttons-6" role="group" aria-label="Color of the fluorescent protein">
+            {BARREL_COLORS.map((c) => (
+              <button key={c.color} type="button" className="sc-btn sc-btn-sm ilp-swatch-btn" title={c.name} aria-label={c.name} data-testid={`drawing-barrel-${c.name.toLowerCase()}`} onClick={() => change({ params: { color: c.color === PROTEIN_DEFAULTS.barrel.color ? undefined : c.color } }, `${part.name} in ${c.name.toLowerCase()}`)}>
+                <span className="ilp-swatch" style={{ background: c.color }} />
+              </button>
+            ))}
+          </div>
+        )}
+        {proteinBand(p) !== null && <div className="ilp-note">Drop it on a membrane and it stands in it, with the outside of the cell at its top.</div>}
+      </Section>
+    );
+  }
+
+  if (part.type === 'ptm') {
+    const p = part.params;
+    const group = PTM_KINDS.find((k) => k.id === p.kind)!.group;
+    const chain = p.kind === 'ubiquitin' || p.kind === 'sumo';
+    const host = illustration.parts.find((h) => h.id === part.attach?.to);
+    return (
+      <Section title="Modification" testId="drawing-kind-ptm">
+        <Row label="Kind">
+          <SelectField
+            value={p.kind}
+            ariaLabel="Which modification"
+            testId="drawing-ptm-kind"
+            options={PTM_KINDS.map((k) => ({ id: k.id, label: k.name }))}
+            onChange={(v) =>
+              change((now) => {
+                if (now.type !== 'ptm') return null;
+                const next = withPtmKind(now, v);
+                return { name: next.name, params: { ...next.params, count: undefined, form: undefined, text: undefined, color: undefined } };
+              }, `${part.name} as ${PTM_KINDS.find((k) => k.id === v)!.name.toLowerCase()}`)
+            }
+          />
+        </Row>
+        {(chain || p.kind === 'methyl') && (
+          <Row label={chain ? 'In the chain' : 'Groups'} title={chain ? 'One alone, or a chain of up to twelve' : 'One, two or three methyl groups'}>
+            <NumField
+              value={p.count ?? 1}
+              decimals={0}
+              tidy
+              min={1}
+              max={chain ? MOST_IN_CHAIN : 3}
+              ariaLabel={chain ? 'How many in the chain' : 'How many methyl groups'}
+              testId="drawing-ptm-count"
+              onCommit={(v) =>
+                change((now) => {
+                  if (now.type !== 'ptm') return null;
+                  const count = Math.round(v) > 1 ? Math.round(v) : undefined;
+                  const params = { ...now.params, count };
+                  // the name follows while it is the name of its kind: Ubiquitin, Poly-ubiquitin
+                  return { ...(now.name === ptmName(now.params) ? { name: ptmName(params) } : {}), params: { count } };
+                }, 'Length of the chain changed')
+              }
+            />
+          </Row>
+        )}
+        {p.kind === 'n-glycan' && (
+          <Row label="Form">
+            <SelectField
+              value={p.form ?? 'core'}
+              ariaLabel="Form of the glycan"
+              testId="drawing-ptm-form"
+              options={[
+                { id: 'core', label: 'Core' },
+                { id: 'high-mannose', label: 'High mannose' },
+                { id: 'complex', label: 'Complex, two arms' },
+              ]}
+              onChange={(v) => change({ params: { form: v === 'core' ? undefined : v } }, 'Form of the glycan changed')}
+            />
+          </Row>
+        )}
+        <Row label="Site" title="Written beside the mark: S845, K48, N297">
+          <TextField value={p.site ?? ''} placeholder="S845" ariaLabel="Site of the modification" testId="drawing-ptm-site" onCommit={(v) => change({ params: { site: v.trim() ? v.trim().slice(0, 40) : undefined } }, 'Site named')} />
+        </Row>
+        {group === 'mark' && (
+          <Row label="Letters" title="In the mark, in place of the usual ones">
+            <TextField value={p.text ?? ''} placeholder={PTM_DEFAULTS[p.kind].letters || 'Ne'} ariaLabel="Letters in the mark" testId="drawing-ptm-text" onCommit={(v) => change({ params: { text: v.trim() ? v.trim().slice(0, 12) : undefined } }, 'Letters of the mark changed')} />
+          </Row>
+        )}
+        <Row label="Size" title={group === 'lipid' ? 'The length of the tail' : group === 'glycan' ? 'The reach of three sugars' : 'The width of the mark'}>
+          <NumField value={p.sizeMm} min={0.5} max={50} unit="mm" ariaLabel="Size of the modification, mm" testId="drawing-ptm-size" onCommit={(v) => change({ params: { sizeMm: round3(v) } })} />
+        </Row>
+        {group !== 'glycan' && (
+          <Row label="Color">
+            <ColorField value={p.color} fallback={PTM_DEFAULTS[p.kind].color} ariaLabel="Color of the modification" testId="drawing-ptm-color" onCommit={(v) => v !== 'none' && change({ params: { color: v } })} />
+          </Row>
+        )}
+        <div className="ilp-note">{host ? `On ${host.name}: it goes, is copied and is deleted with it. Drag it to slide it along the edge.` : 'It is not on a part. Use the Modification tool and click the part that carries it.'} To show it in one state only, hide it in the others.</div>
+      </Section>
+    );
+  }
+
   if (part.type === 'marker') {
     const p = part.params;
     const sites = sitesOf(illustration);
@@ -931,6 +1075,53 @@ function Sites({ illustration, part, apply }: KindProps) {
   );
 }
 
+/** The modifications a part carries: one click adds one at a free place of its edge; each can be named by its site or taken away. */
+function Modifications({ illustration, part, apply, onSelect }: IllustrationSideProps & { part: IllustrationPart }) {
+  const id = illustration.id;
+  const marks = ptmsOn(illustration, part.id);
+  return (
+    <Section title="Modifications" testId="drawing-ptms">
+      <div className="ilp-buttons ilp-ptm-buttons" role="group" aria-label="Add a modification">
+        {PTM_CHOICES.map((b) => (
+          <button
+            key={b.id}
+            type="button"
+            className="sc-btn sc-btn-sm"
+            title={`Add: ${b.title}`}
+            data-testid={`drawing-ptm-add-${b.id}`}
+            onClick={() => apply((ws) => addPtm(ws, id, part.id, b.kind, { ...(b.count ? { count: b.count } : {}), ...(b.form ? { form: b.form } : {}) }).workspace, `Added ${b.title.toLowerCase()} to ${part.name}`)}
+          >
+            {b.label}
+          </button>
+        ))}
+      </div>
+      {marks.length > 0 && (
+        <ul className="ilp-ptm-list" data-testid="drawing-ptm-list">
+          {marks.map((m) => (
+            <li key={m.id} className="ilp-ptm-row">
+              <button type="button" className="ilp-ptm-name" title="Select it, to change its kind, size or color" data-testid={`drawing-ptm-open-${m.id}`} onClick={() => onSelect([m.id])}>
+                {m.name}
+              </button>
+              <TextField
+                value={m.params.site ?? ''}
+                placeholder="Site"
+                ariaLabel={`Site of ${m.name}`}
+                title="Written beside the mark: S845"
+                testId={`drawing-ptm-site-${m.id}`}
+                onCommit={(v) => apply((ws) => changeDrawnPart(ws, id, m.id, { params: { site: v.trim() ? v.trim().slice(0, 40) : undefined } }), 'Site named')}
+              />
+              <button type="button" className="ilp-ptm-remove" title={`Take ${m.name} away`} aria-label={`Take ${m.name} away`} data-testid={`drawing-ptm-remove-${m.id}`} onClick={() => apply((ws) => removePart(ws, id, m.id), `Removed ${m.name}`)}>
+                ×
+              </button>
+            </li>
+          ))}
+        </ul>
+      )}
+      {marks.length === 0 && <div className="ilp-note">A click adds one at a free place of the edge. Drag it to where it belongs.</div>}
+    </Section>
+  );
+}
+
 /** What the part is attached to, with a way to set it free; for a molecule or a shape, sitting in a membrane. */
 function Attached({ illustration, part, apply }: IllustrationSideProps & { part: IllustrationPart }) {
   const id = illustration.id;
@@ -948,7 +1139,7 @@ function Attached({ illustration, part, apply }: IllustrationSideProps & { part:
       },
       `Detached ${part.name}`,
     );
-  const sits = part.type === 'molecule' || part.type === 'shape';
+  const sits = part.type === 'molecule' || part.type === 'shape' || (part.type === 'protein' && proteinBand(part.params) !== null);
   const endAttach = part.type === 'arrow' ? part.attachEnd : undefined;
   if (!part.attach && !endAttach && !(sits && membranes.length)) return null;
   const words = part.attach ? attachmentText(illustration, part.attach) : '';

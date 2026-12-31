@@ -65,8 +65,14 @@ import {
   placeLibraryItem,
   type AddArtworkOptions,
   startFromStarterScene,
+  addPtm,
+  canCarryPtm,
+  PROTEIN_DEFAULTS,
+  withProteinKind,
+  type ProteinKind,
   type ArtworkFile,
 } from '@sigcurve/stat-core';
+import { PTM_CHOICES, ProteinPicker, PtmPicker, type PtmChoice } from './illustration/ToolPicker';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
 import { ArrangeBar } from './illustration/ArrangeBar';
 
@@ -104,6 +110,8 @@ import {
   snapForEnd,
   pageGrownForChanges,
   snapForPart,
+  seatedWhereItLies,
+  freePlaceNear,
   turnAbout,
   turnedPlace,
   withDrop,
@@ -194,6 +202,11 @@ const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string 
 const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'curve', 'membrane', 'strand'];
 const told = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 /** "a rectangle", "an ion", "ions". */
+/** A new protein shape of one kind at a point of the page, at the usual size of that kind. */
+const newProtein = (kind: ProteinKind, at: Point2): ReturnType<typeof defaultPart> => {
+  const first = defaultPart('protein', at);
+  return first.type === 'protein' ? withProteinKind({ ...first, name: first.name ?? '' }, kind) : first;
+};
 const withArticle = (name: string): string => (name === 'Ions' ? 'ions' : name === 'DNA' ? 'DNA' : `${/^[aeiou]/i.test(name) ? 'an' : 'a'} ${name.toLowerCase()}`);
 const partIn = (d: Illustration | undefined, id: string) => d?.parts.find((p) => p.id === id);
 const moleculeIn = (d: Illustration | undefined, id: string): MoleculePart | undefined => {
@@ -216,6 +229,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const artRef = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState(false);
   const [tool, setTool] = useState<PageTool>('select');
+  /** The protein shape and the modification that a click on the page adds: the ones chosen last. */
+  const [picked, setPicked] = useState<{ protein: ProteinKind; ptm: PtmChoice }>({ protein: 'gpcr', ptm: PTM_CHOICES[0]! });
+  const pickedRef = useRef(picked);
+  pickedRef.current = picked;
   const [stateChosen, setStateChosen] = useState<string | undefined>(openIn);
   const [pieces, setPieces] = useState<PiecesOf | null>(null);
   /** The piece of the selected topology diagram that is chosen: a helix, a loop, a tail, a marker. */
@@ -390,10 +407,28 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const changed: Op = (w) => changeDrawnPart(w, illustrationId, host.id, { params: topologyPatch(changeTopologyLink(host.params, g.linkId, { sizeMm: size })) });
       return { op: changed, summary: `Changed a loop of ${host.name}`, extras: {} };
     }
+    if (g.kind === 'draw' && g.tool === 'ptm') {
+      // a modification goes on the part that was clicked, at the place of its edge nearest to the click
+      const hit = partIn(ill, partAt(ws, ill, d.start, reach) ?? '');
+      // a click on a mark that is there puts the new one on the same part
+      const host = hit?.type === 'ptm' ? partIn(ill, hit.attach?.to ?? '') : hit;
+      if (!host || !canCarryPtm(host)) {
+        if (final) throw new Error('Click the protein, shape or molecule that carries the modification');
+        return null;
+      }
+      const c = pickedRef.current.ptm;
+      return { op: (w) => addPtm(w, illustrationId, host.id, c.kind, { near: d.start, ...(c.count ? { count: c.count } : {}), ...(c.form ? { form: c.form } : {}) }).workspace, summary: `Added ${c.title.toLowerCase()} to ${host.name}`, extras: {}, quiet: true, made: `part-${ill.nextPart}` };
+    }
     if (g.kind === 'draw') {
       const drawn = LINE_TOOLS.includes(g.tool) && d.moved;
-      const part = drawn ? defaultPart(g.tool, d.start, d.last) : defaultPart(g.tool, d.start);
-      return { op: (w) => addDrawnPart(w, illustrationId, part).workspace, summary: `Added ${withArticle(part.name ?? 'part')}`, extras: drawn ? { line: [d.start, d.last] } : {}, quiet: true, made: `part-${ill.nextPart}` };
+      const first = drawn ? defaultPart(g.tool, d.start, d.last) : defaultPart(g.tool, d.start);
+      const part = g.tool === 'protein' ? newProtein(pickedRef.current.protein, d.start) : first;
+      const add: Op = (w) => {
+        const added = addDrawnPart(w, illustrationId, part);
+        // a receptor, a channel, a transporter or a pump put on a membrane stands in it
+        return part.type === 'protein' ? seatedWhereItLies(added.workspace, illustrationId, added.partId) : added.workspace;
+      };
+      return { op: add, summary: `Added ${withArticle(part.name ?? 'part')}`, extras: drawn ? { line: [d.start, d.last] } : {}, quiet: true, made: `part-${ill.nextPart}` };
     }
     if (g.kind === 'piece' || g.kind === 'piece-turn') {
       // only the box of the piece follows the mouse: the picture is drawn once, when it is let go
@@ -900,6 +935,34 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (id === 'library') return setLibrary(true);
     setTool(id);
   };
+  /** A ready protein shape, put in the middle of what is seen of the page, or at the free place nearest to it; one that lives in a membrane goes into the membrane. */
+  const addProteinHere = (kind: ProteinKind) => {
+    setPicked((p) => ({ ...p, protein: kind }));
+    const d = drawing();
+    if (!d) return;
+    const room = canvasRef.current?.getBoundingClientRect?.();
+    const seen: Point2 = room && room.width > 0 ? pageAt({ clientX: room.left + room.width / 2, clientY: room.top + room.height / 2 }) : [d.widthMm / 2, d.heightMm / 2];
+    const middle: Point2 = [Math.min(d.widthMm, Math.max(0, seen[0])), Math.min(d.heightMm, Math.max(0, seen[1]))];
+    const usual = PROTEIN_DEFAULTS[kind];
+    const part = newProtein(kind, freePlaceNear(d, usual, middle, usual.band !== undefined));
+    let made = '';
+    const done = apply((w) => {
+      const added = addDrawnPart(w, illustrationId, part);
+      made = added.partId;
+      return seatedWhereItLies(added.workspace, illustrationId, added.partId);
+    }, `Added ${withArticle(part.name ?? 'protein shape')}`);
+    if (!done) return;
+    select([made]);
+    setTool('select');
+  };
+  /** A modification: onto the one selected part that can carry it, at a free place of its edge; without one, it is what the next click on a part adds. */
+  const pickPtm = (choice: PtmChoice) => {
+    setPicked((p) => ({ ...p, ptm: choice }));
+    const d = drawing();
+    const host = live.current.selection.length === 1 ? d?.parts.find((p) => p.id === live.current.selection[0]) : undefined;
+    if (!host || !canCarryPtm(host)) return;
+    apply((w) => addPtm(w, illustrationId, host.id, choice.kind, { ...(choice.count ? { count: choice.count } : {}), ...(choice.form ? { form: choice.form } : {}) }).workspace, `Added ${choice.title.toLowerCase()} to ${host.name}`);
+  };
   /** Art from an SVG file, put in the middle of the page at the size the file states. */
   const addArtHere = async (file: File, terms?: AddArtworkOptions) => {
     let art: ArtworkFile;
@@ -968,6 +1031,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
 
   if (!stored || !committed || !illustration) return null;
   const chosen = selection.filter((id) => partIn(illustration, id));
+  /** The one selected part, when it can carry a modification: its name, for the list of modifications. */
+  const onlyChosen = chosen.length === 1 ? partIn(illustration, chosen[0]!) : undefined;
+  const ptmHost = onlyChosen && canCarryPtm(onlyChosen) ? onlyChosen.name : null;
   const look = committed.look ?? 'flat';
   const hint = pointing
     ? 'Click on the part the label names. Esc leaves it as it is.'
@@ -977,7 +1043,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         ? 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.'
         : LINE_TOOLS.includes(tool as PartTool)
           ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.'
-          : 'Click on the page. Esc leaves the tool.';
+          : tool === 'ptm'
+            ? 'Click the protein, shape or molecule that carries the modification, at the place where it goes. Esc leaves the tool.'
+            : tool === 'protein'
+              ? 'Click a picture to add that shape, or click on the page to put it there. Esc leaves the tool.'
+              : 'Click on the page. Esc leaves the tool.';
   const editing = dialog?.mode === 'edit' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
   const conforming = dialog?.mode === 'conformation' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
 
@@ -1102,6 +1172,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             </Fragment>
           ))}
         </nav>
+        {tool === 'protein' && <ProteinPicker armed={picked.protein} onAdd={addProteinHere} onClose={() => setTool('select')} />}
+        {tool === 'ptm' && <PtmPicker armed={picked.ptm.id} host={ptmHost} onPick={pickPtm} onClose={() => setTool('select')} />}
         <div className="ilp-middle">
           <div
             className={`ilp-canvas${tool !== 'select' || pointing ? ' adding' : ''}`}

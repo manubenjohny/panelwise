@@ -19,15 +19,21 @@ import {
   findIllustration,
   isArrangeablePanel,
   labelSize,
+  lineLength,
   lineThrough,
   ORGANELLE_KINDS,
   STRAND_KINDS,
+  PROTEIN_KINDS,
+  proteinBand,
+  ptmName,
   movePiece,
   pageToPart,
   partBox,
+  partLine,
   partPageBox,
   partPoints,
   partToPage,
+  pointOnLine,
   pieceAt,
   pieceBox,
   piecePlace,
@@ -115,6 +121,10 @@ export function kindName(part: IllustrationPart): string {
       return STRAND_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Strand';
     case 'organelle':
       return ORGANELLE_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Organelle';
+    case 'protein':
+      return PROTEIN_KINDS.find((k) => k.id === part.params.kind)?.name ?? 'Protein shape';
+    case 'ptm':
+      return ptmName(part.params);
     case 'artwork':
       return 'Art';
     case 'membrane':
@@ -336,12 +346,12 @@ export function moveParts(ws: SigCurveWorkspace, illustrationId: string, partIds
 export function snapKind(part: IllustrationPart): 'any' | 'membrane' | null {
   if (isCloud(part)) return null;
   if (part.type === 'ion' || part.type === 'marker') return 'any';
-  if (part.type === 'molecule' || part.type === 'shape') return 'membrane';
+  if (part.type === 'molecule' || part.type === 'shape' || part.type === 'protein') return 'membrane';
   return null;
 }
 /** Where a molecule or a shape meets a membrane it sits in: the oily band of a molecule, the middle of a shape. On the page. */
 export function bandPoint(ws: SigCurveWorkspace, part: IllustrationPart, place: PartPlace = part.place): Point2 {
-  const below = part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : 0;
+  const below = part.type === 'molecule' ? (suggestedMembraneBand(ws, part)?.belowMiddleMm ?? 0) : part.type === 'protein' ? (proteinBand(part.params) ?? 0) : 0;
   return partToPage(place, [0, below]);
 }
 /**
@@ -380,7 +390,9 @@ export function withDrop(ws: SigCurveWorkspace, illustrationId: string, partId: 
   if (!part) return ws;
   if (part.type === 'ion' || part.type === 'marker') return attachPart(ws, illustrationId, partId, target, { onto: true });
   const moved = moveParts(ws, illustrationId, [partId], by[0], by[1]);
-  if (part.type !== 'molecule' && part.type !== 'shape') return moved;
+  if (part.type !== 'molecule' && part.type !== 'shape' && part.type !== 'protein') return moved;
+  // a protein shape in solution (an antibody, a fluorescent protein) is not stood in a membrane by being dropped on one
+  if (part.type === 'protein' && proteinBand(part.params) === null) return moved;
   if (quick && part.type === 'molecule') return moved;
   if (part.attach?.to === target.hostId && part.attach.anchor.kind === 'path') {
     // it rides this membrane already: it keeps its side and its turn to the membrane where it is now
@@ -394,6 +406,62 @@ export function withDrop(ws: SigCurveWorkspace, illustrationId: string, partId: 
   return sitInMembrane(moved, illustrationId, partId, target.hostId, target.anchor.kind === 'path' ? { at: target.anchor.at } : {});
 }
 
+/**
+ * A protein shape that was just put on the page: when it is one that lives in a membrane and it lies on one,
+ * it stands in that membrane at once, as if it had been dropped there.
+ */
+export function seatedWhereItLies(ws: SigCurveWorkspace, illustrationId: string, partId: string): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  const part = d?.parts.find((p) => p.id === partId);
+  if (!d || part?.type !== 'protein' || proteinBand(part.params) === null) return ws;
+  const target = snapForPart(ws, d, part, bandPoint(ws, part), 3, [0, 0]);
+  return target ? withDrop(ws, illustrationId, partId, target, [0, 0]) : ws;
+}
+
+/**
+ * Where a ready shape that is added with one click goes: the place nearest to a point at which it lies on no
+ * other part. One that lives in a membrane goes into a membrane, beside what stands in it already (and when
+ * something else is in the way there, still beside the others in the membrane); any other keeps clear of the
+ * membranes too. A part that fills much of the page (a cell, a background) is not in the
+ * way. The point itself when no place is free.
+ */
+export function freePlaceNear(illustration: Illustration, size: { widthMm: number; heightMm: number }, near: Readonly<Point2>, inMembrane: boolean): Point2 {
+  const [hw, hh] = [size.widthMm / 2, size.heightMm / 2];
+  const page = illustration.widthMm * illustration.heightMm;
+  const shown = illustration.parts.filter((p) => !p.hidden);
+  const boxes = shown
+    .map((p) => ({ part: p, box: partPageBox(p) }))
+    .filter(({ part, box }) => !(part.type === 'membrane' && part.params.closed) && (box.x1 - box.x0) * (box.y1 - box.y0) < page / 3);
+  const membranes = new Set(shown.filter((p) => p.type === 'membrane').map((p) => p.id));
+  const rides = (p: IllustrationPart): boolean => p.attach !== undefined && membranes.has(p.attach.to);
+  /** Whether the shape at a place lies on nothing; `inIt`: in a membrane, where the membrane itself is not in the way, and with `ridersOnly` nothing but what stands in a membrane is. */
+  const freeAt = ([x, y]: Readonly<Point2>, inIt: boolean, gap: number, ridersOnly = false): boolean =>
+    boxes.every(({ part, box }) => (inIt && part.type === 'membrane') || (ridersOnly && !rides(part)) || x + hw + gap <= box.x0 || x - hw - gap >= box.x1 || y + hh + gap <= box.y0 || y - hh - gap >= box.y1);
+  const far = (p: Readonly<Point2>): number => Math.hypot(p[0] - near[0], p[1] - near[1]);
+  const nearest = (points: readonly Point2[]): Point2 | null => points.reduce<Point2 | null>((best, p) => (!best || far(p) < far(best) - 1e-9 ? p : best), null);
+  const rounded = ([x, y]: Readonly<Point2>): Point2 => [Math.round(x * 1000) / 1000, Math.round(y * 1000) / 1000];
+  if (inMembrane) {
+    const along: Point2[] = [];
+    for (const m of shown) {
+      const line = m.type === 'membrane' ? partLine(m) : null;
+      if (!line) continue;
+      // not past an end of a sheet of membrane
+      const [length, margin] = [lineLength(line), hw + 0.5];
+      for (let i = 1; i <= 79; i++) {
+        if (!line.closed && Math.min(i, 80 - i) * (length / 80) < margin) continue;
+        const on = pointOnLine(line, i / 80);
+        if (on) along.push(partToPage(m.place, on.point));
+      }
+    }
+    const free = nearest(along.filter((p) => freeAt(p, true, 0.5))) ?? nearest(along.filter((p) => freeAt(p, true, 0.5, true)));
+    if (free) return rounded(free);
+  }
+  if (freeAt(near, false, 1)) return rounded(near);
+  const open: Point2[] = [];
+  for (let x = Math.ceil(hw); x <= illustration.widthMm - hw; x++) for (let y = Math.ceil(hh); y <= illustration.heightMm - hh; y++) if (freeAt([x, y], false, 1)) open.push([x, y]);
+  return rounded(nearest(open) ?? near);
+}
+
 /** Whether a part that sits in a membrane stands the other way round (its top to the right of the way the membrane runs). */
 export function sitsTurnedOver(part: IllustrationPart): boolean {
   const t = part.attach?.turnDeg;
@@ -401,7 +469,7 @@ export function sitsTurnedOver(part: IllustrationPart): boolean {
 }
 /** The membrane a molecule or a shape sits in, or null. */
 export function membraneOf(illustration: Illustration, part: IllustrationPart): IllustrationPart | null {
-  if (part.type !== 'molecule' && part.type !== 'shape') return null;
+  if (part.type !== 'molecule' && part.type !== 'shape' && part.type !== 'protein') return null;
   const host = part.attach ? illustration.parts.find((p) => p.id === part.attach!.to) : undefined;
   return host?.type === 'membrane' ? host : null;
 }

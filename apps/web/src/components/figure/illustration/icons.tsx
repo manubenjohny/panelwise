@@ -23,6 +23,8 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'wedge', title: 'Gradient wedge: high where there is more, down to a point where there is less' },
   { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'domains', title: 'Domain map: a protein as a bar with its domains, no structure needed' },
+  { id: 'protein', title: 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein' },
+  { id: 'ptm', title: 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
   { id: 'artwork', title: 'Art from an SVG file…' },
   { id: 'library', title: 'Library: ready scenes and items of the starter set, your own saved items, and saving the selected parts' },
@@ -141,6 +143,21 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
         <svg {...frame}>
           <rect x="1.5" y="4" width="13" height="8" rx="4" />
           <path d="M4.2 6.2c1 0 1 3.6 2 3.6s1-3.6 2-3.6 1 3.6 2 3.6 1-3.6 1.8-3.6" />
+        </svg>
+      );
+    case 'protein':
+      return (
+        <svg {...frame}>
+          <path d="M7.2 14V8.6L3.4 3.4M8.8 14V8.6l3.8-5.2" />
+          <path d="M1.9 5.4l2.6 3.5M14.1 5.4l-2.6 3.5" />
+        </svg>
+      );
+    case 'ptm':
+      return (
+        <svg {...frame}>
+          <circle cx="8" cy="5.6" r="3.4" />
+          <path d="M7 7.4V3.9h1.2a1.05 1.05 0 010 2.1H7" />
+          <path d="M8 9v2.6M3 13.2c1.4-2 8.6-2 10 0" />
         </svg>
       );
     case 'wedge':
