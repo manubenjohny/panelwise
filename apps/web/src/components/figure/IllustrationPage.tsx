@@ -21,6 +21,8 @@ import {
   copyState,
   defaultPart,
   duplicatePart,
+  changePart,
+  clearStateOverride,
   editInState,
   figureTypography,
   findIllustration,
@@ -70,6 +72,7 @@ import { ConformationDialog } from './illustration/ConformationDialog';
 import { IllustrationSheet, type HandleGrab, type SheetExtras } from './illustration/IllustrationSheet';
 import { IllustrationSide } from './illustration/IllustrationSide';
 import { StatesBar } from './illustration/StatesBar';
+import { StatesTableDialog } from './illustration/StatesTableDialog';
 import { NumField, TextField } from './illustration/fields';
 import { BackIcon, ToolIcon, TOOLS, type PageTool } from './illustration/icons';
 import { mm3, moleculeNameFromFile, withMoleculeEdit, type MoleculeEdit, type NewMolecule } from '../../store/moleculePanel';
@@ -232,8 +235,14 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const world = useMemo(() => worldOf(workspace, illustrationId, stateId), [workspace, illustrationId, stateId]);
   // What the handlers read: the state as of the last picture of the page, and what they changed since.
   // `ws` is the project as the chosen state shows it, `base` the project as it is stored.
+  /** "Only this state": a part moved, its look and its settings then change only in the state that is shown. */
+  const [own, setOwn] = useState(false);
+  const ownRef = useRef(own);
+  ownRef.current = own;
+  /** Whether the table of states is open. */
+  const [table, setTable] = useState(false);
   const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library });
-  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library };
+  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library || table };
 
   const typography = useMemo(() => figureTypography(layout), [layout.journalPreset]); // eslint-disable-line react-hooks/exhaustive-deps
   const committed = findIllustration(world, illustrationId);
@@ -311,7 +320,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const at = live.current.stateId;
       // a molecule or a topology diagram that the change made larger than the page: the page grows with it
       const grown: Op = (w) => pageGrownForChanges(w, op(w), illustrationId);
-      return applyStored(at === undefined ? grown : (ws) => editInState(ws, illustrationId, at, grown), summary);
+      // also without a state: what the states hold of their own goes along when the whole page moves
+      return applyStored((ws) => editInState(ws, illustrationId, at, grown, { own: ownRef.current }), summary);
     },
     [applyStored, illustrationId],
   );
@@ -806,7 +816,22 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
 
   // ---- states --------------------------------------------------------------------------------------------
 
+  /** Makes a part in a state as the drawing itself has it. */
+  const clearOwn = (inState: string | undefined, partId: string) => {
+    const d = findIllustration(live.current.base, illustrationId);
+    const name = d?.parts.find((p) => p.id === partId)?.name ?? 'The part';
+    if (!d || inState === undefined) return;
+    applyStored((ws) => clearStateOverride(ws, illustrationId, inState, partId), `${name} as in ${statesOf(d)[0].name}`);
+  };
+  /** From the table of states: a part shown or hidden in one state, or in the drawing itself. */
+  const shownIn = (inState: string | undefined, partId: string, shown: boolean) => {
+    const d = findIllustration(live.current.base, illustrationId);
+    const name = d?.parts.find((p) => p.id === partId)?.name ?? 'The part';
+    const where = d ? (statesOf(d).find((s) => s.id === inState)?.name ?? '') : '';
+    applyStored((ws) => editInState(ws, illustrationId, inState, (w) => changePart(w, illustrationId, partId, { hidden: !shown })), `${name} ${shown ? 'shown' : 'hidden'} in ${where}`);
+  };
   const chooseState = (to: string | undefined) => {
+    setOwn(false);
     if (dragRef.current) onCanvasCancel();
     endPreview();
     const L = live.current;
@@ -1028,7 +1053,19 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           </button>
         </span>
       </header>
-      <StatesBar illustration={stored} stateId={stateId} onChoose={chooseState} onAdd={addStateHere} onRename={renameStateHere} onDelete={removeStateHere} />
+      <StatesBar
+        illustration={stored}
+        stateId={stateId}
+        onChoose={chooseState}
+        onAdd={addStateHere}
+        onRename={renameStateHere}
+        onDelete={removeStateHere}
+        own={own}
+        onOwn={setOwn}
+        onTable={() => setTable(true)}
+        selection={chosen}
+        onClear={(partId) => clearOwn(stateId, partId)}
+      />
       <div className="ilp-body">
         <nav className="ilp-tools" aria-label="Tools">
           {TOOLS.map((t) => (
@@ -1098,6 +1135,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       </div>
       {dialog?.mode === 'add' && <MoleculeFileDialog addLabel="Add to drawing" onCancel={() => setDialog(null)} onCreate={addMoleculeHere} onApply={() => setDialog(null)} />}
       {editing && <MoleculeFileDialog editing={{ workspace: world, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
+      {table && <StatesTableDialog illustration={stored} stateId={stateId} onClose={() => setTable(false)} onShown={shownIn} onClear={clearOwn} />}
       {library && <LibraryDialog workspace={world} illustrationId={illustrationId} selection={chosen} onCancel={() => setLibrary(false)} onPlace={placeItemHere} folder={libraryFolder} />}
       <input
         ref={artRef}

@@ -1444,3 +1444,87 @@ describe('states of a drawing in the figure', () => {
     }
   });
 });
+
+describe('the drawing page: a state with parts of its own', () => {
+  it('moves a part in only this state when asked, says what the state holds, and makes it as in the first state again', async () => {
+    const page = await open(put(put(project(), 'rect', [30, 30]), 'ellipse', [80, 30]));
+    // nothing to choose in the first state, which is the drawing itself
+    expect(page.find('drawing-state-scope-own')).toBeUndefined();
+    expect(page.find('drawing-state-table')).toBeUndefined();
+    page.press('drawing-state-add');
+    await page.until(() => page.pressed('drawing-state-1') === 'true', 'the new state shown');
+    await page.stored(1);
+    expect(page.pressed('drawing-state-scope-all')).toBe('true');
+    expect(page.pressed('drawing-state-scope-own')).toBe('false');
+    expect(page.find('drawing-state-table')).toBeDefined();
+
+    // a move for all states is shared, as before
+    await page.pick('part-1');
+    page.type('drawing-x', '40');
+    await page.stored(2);
+    expect(page.ill().parts[0].place.xMm).toBe(40);
+    expect(page.ill().states![0].overrides).toEqual([]);
+
+    // a move for only this state leaves the drawing where it was
+    page.press('drawing-state-scope-own');
+    await page.until(() => page.pressed('drawing-state-scope-own') === 'true', 'only this state chosen');
+    page.type('drawing-x', '55');
+    await page.stored(3);
+    expect(page.ill().parts[0].place.xMm).toBe(40);
+    expect(page.ill().states![0].overrides).toHaveLength(1);
+    expect(page.ill().states![0].overrides[0]).toMatchObject({ partId: 'part-1', place: { xMm: 55, yMm: 30 } });
+    await page.until(() => page.text('drawing-state-note') === 'Rectangle moved', 'the note beside the states');
+    expect(page.text('drawing-state-own')).toContain('Rectangle here: Moved');
+
+    // and back to what the drawing has
+    page.press('drawing-state-own-clear');
+    await page.stored(4);
+    expect(page.commits[3]).toBe('Rectangle as in State 1');
+    expect(page.ill().states![0].overrides).toEqual([]);
+    await page.until(() => page.find('drawing-state-own') === undefined, 'nothing of its own any more');
+
+    // another state shown: changes go to all states again
+    page.press('drawing-state-0');
+    await page.until(() => page.pressed('drawing-state-0') === 'true');
+    page.press('drawing-state-1');
+    await page.until(() => page.pressed('drawing-state-1') === 'true');
+    expect(page.pressed('drawing-state-scope-all')).toBe('true');
+  });
+
+  it('shows parts by states in a table, where a part is hidden in one state and made as in the first again', async () => {
+    const page = await open(put(put(project(), 'rect', [30, 30]), 'ellipse', [80, 30]));
+    page.press('drawing-state-add');
+    await page.until(() => page.pressed('drawing-state-1') === 'true', 'the new state shown');
+    await page.stored(1);
+    page.press('drawing-state-table');
+    await page.until(() => page.find('states-table') !== undefined, 'the table of states');
+    expect(page.text('states-table-head-0')).toBe('State 1');
+    expect(page.text('states-table-head-1')).toBe('State 2');
+    expect(page.checked('states-table-shown-1-part-2')).toBe(true);
+    expect(page.find('states-table-clear-1-part-2')).toBeUndefined();
+
+    page.check('states-table-shown-1-part-2', false);
+    await page.stored(2);
+    expect(page.commits[1]).toBe('Ellipse hidden in State 2');
+    expect(page.ill().parts[1].hidden).toBeUndefined();
+    expect(page.ill().states![0].overrides).toEqual([{ partId: 'part-2', hidden: true }]);
+    await page.until(() => page.find('states-table-clear-1-part-2') !== undefined, 'the button that makes it as in the first state');
+    expect(page.checked('states-table-shown-1-part-2')).toBe(false);
+    expect(page.checked('states-table-shown-0-part-2')).toBe(true);
+
+    page.press('states-table-clear-1-part-2');
+    await page.stored(3);
+    expect(page.commits[2]).toBe('Ellipse as in State 1');
+    expect(page.ill().states![0].overrides).toEqual([]);
+
+    // the first column is the drawing itself
+    await page.until(() => page.checked('states-table-shown-1-part-2') === true, 'shown again');
+    page.check('states-table-shown-0-part-2', false);
+    await page.stored(4);
+    expect(page.commits[3]).toBe('Ellipse hidden in State 1');
+    expect(page.ill().parts[1].hidden).toBe(true);
+
+    page.press('states-table-close');
+    await page.until(() => page.find('states-table') === undefined, 'the table closed');
+  });
+});
