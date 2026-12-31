@@ -12,13 +12,16 @@
 
 import { defaultDomainMap } from './domain-map.js';
 import { TOPOLOGY_STARTS, topologyFromNumbers } from './topology.js';
-import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
+import type { ArrowPart, DrawnPart, Illustration, IllustrationLook, IllustrationPart, MoleculePart, MoleculePartParams, PartAttachment, PartPathCommand, PartPlace, PartPoint, PartStyle } from '../schema/illustration-types.js';
 import type { SigCurveWorkspace } from '../schema/types.js';
 import { round3 } from '../structure/draw-paths.js';
+import type { Turn } from '../structure/geometry.js';
+import { turnView } from '../structure/view.js';
+import { withContentAssets } from './content-assets.js';
 import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, type PartAnchor } from './attach.js';
-import type { MoleculeDrawing } from './molecule.js';
+import { drawnFrom, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
 import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, withPartPoints, type Point } from './part-geometry.js';
-import { changeIllustration, changeMolecule, illustrationOf, partOf, withChangedPart, withIllustration } from './project.js';
+import { changeIllustration, changeMolecule, conformationModels, illustrationOf, isMolecule, moleculeStructure, partOf, withChangedPart, withIllustration } from './project.js';
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
 /** A drawn part before it is in a drawing: without its id, and with a name only when one is wanted. */
@@ -169,6 +172,78 @@ export function duplicatePart(ws: SigCurveWorkspace, illustrationId: string, par
   const id = `part-${d.nextPart}`;
   const made = { ...copy, id, name: `${part.name} copy`, place: { ...copy.place, xMm: round3(part.place.xMm + by[0]), yMm: round3(part.place.yMm + by[1]) } } as IllustrationPart;
   return { workspace: withIllustration(ws, { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, made] }), partId: id };
+}
+
+/** The other sides a molecule can be shown from. */
+export type MoleculeSide = 'above' | 'below' | 'left' | 'right' | 'behind';
+export const MOLECULE_SIDES: ReadonlyArray<{ id: MoleculeSide; name: string }> = [
+  { id: 'above', name: 'From above' },
+  { id: 'below', name: 'From below' },
+  { id: 'left', name: 'From the left' },
+  { id: 'right', name: 'From the right' },
+  { id: 'behind', name: 'From behind' },
+];
+/** In the eye's frame (x to the right, y up, z toward the viewer): the turn that brings that side to the front. */
+const SIDE_TURNS: Record<MoleculeSide, Turn> = {
+  above: [[1, 0, 0], [0, 0, -1], [0, 1, 0]],
+  below: [[1, 0, 0], [0, 0, 1], [0, -1, 0]],
+  right: [[0, 0, -1], [0, 1, 0], [1, 0, 0]],
+  left: [[0, 0, 1], [0, 1, 0], [-1, 0, 0]],
+  behind: [[-1, 0, 0], [0, 1, 0], [0, 0, -1]],
+};
+/**
+ * The settings of a second picture of a molecule, seen from another side: everything as it is, turned by a
+ * quarter (from behind: a half), at the same scale. A window that was cut belongs to the first view and is left out.
+ */
+export function otherViewParams(part: Pick<MoleculePart, 'params' | 'drawing'>, side: MoleculeSide): MoleculePartParams {
+  const { cut: _cut, placed: _placed, ...rest } = part.params;
+  const scale = part.drawing.frame?.scale;
+  return { ...rest, view: turnView(part.params.view, SIDE_TURNS[side]), ...(scale ? { size: { mmPerAngstrom: scale } } : {}) };
+}
+export interface OtherViewOptions {
+  /** The picture, when it was drawn already from `otherViewParams`. */
+  drawn?: MoleculeDrawing;
+  /** Between the two pictures, mm. */
+  gapMm?: number;
+  /** Set to false for no arrow with "90°" between the two. */
+  mark?: boolean;
+}
+/**
+ * Puts a second picture of a molecule to the right of the first: the same molecule from another side, at the
+ * same scale, with a bent arrow and "90°" (or "180°") between them. The second is a molecule of its own: what
+ * is changed in one later is not changed in the other.
+ */
+export function addMoleculeView(ws: SigCurveWorkspace, illustrationId: string, partId: string, side: MoleculeSide, options: OtherViewOptions = {}): { workspace: SigCurveWorkspace; partId: string; markIds: string[] } {
+  const d = illustrationOf(ws, illustrationId);
+  const part = partOf(ws, illustrationId, partId);
+  if (!isMolecule(part)) throw new Error('Only a molecule can be shown from another side');
+  const params = otherViewParams(part, side);
+  const name = `${part.name} (${MOLECULE_SIDES.find((s) => s.id === side)!.name.toLowerCase()})`;
+  const made = storeMoleculeDrawing(name, drawnFrom(moleculeStructure(ws, part), params, options.drawn, conformationModels(ws, params)));
+  const gap = options.gapMm ?? 10;
+  const id = `part-${d.nextPart}`;
+  const edge = part.place.xMm + part.drawing.widthMm / 2;
+  const copy: MoleculePart = {
+    type: 'molecule',
+    id,
+    name,
+    place: { xMm: round3(edge + gap + made.drawing.widthMm / 2), yMm: part.place.yMm },
+    params,
+    drawing: made.drawing,
+    source: part.source,
+    ...(part.style ? { style: { ...part.style } } : {}),
+  };
+  let next = withIllustration(withContentAssets(ws, [made.asset]), { ...d, nextPart: d.nextPart + 1, parts: [...d.parts, copy] });
+  const markIds: string[] = [];
+  if (options.mark !== false) {
+    const at: PartPlace = { xMm: round3(edge + gap / 2), yMm: part.place.yMm };
+    const reach = round3(Math.min(2.8, gap / 2 - 1.2));
+    const arrow = addDrawnPart(next, illustrationId, { type: 'arrow', name: 'Turn', place: at, params: { points: [[-reach, 0.9], [0, -0.7], [reach, 0.9]], curved: true, head: 'arrow' } });
+    const label = addDrawnPart(arrow.workspace, illustrationId, { type: 'label', name: 'Turn', place: { xMm: at.xMm, yMm: round3(at.yMm - 2.9) }, params: { text: side === 'behind' ? '180°' : '90°' } });
+    next = label.workspace;
+    markIds.push(arrow.partId, label.partId);
+  }
+  return { workspace: next, partId: id, markIds };
 }
 
 export type AlignHow = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';

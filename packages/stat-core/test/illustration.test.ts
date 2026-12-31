@@ -2,8 +2,10 @@
 import { createHash } from 'node:crypto';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  addDrawnPart,
   addIllustration,
   addMolecule,
+  addMoleculeView,
   buildLayoutScene,
   canonicalText,
   changeIllustration,
@@ -13,6 +15,7 @@ import {
   createDefaultLayoutSpec,
   createEmptyWorkspace,
   defaultMoleculeParams,
+  defaultPart,
   describePart,
   drawMolecule,
   illustrationCredit,
@@ -20,6 +23,7 @@ import {
   keepPictureOnly,
   linkOriginalFile,
   moleculeStructure,
+  otherViewParams,
   packStructure,
   parseWorkspace,
   privateStructureNote,
@@ -327,6 +331,54 @@ describe('ligands and nucleic acids of a molecule', () => {
     expect(redrawn).toBe(true);
     expect(seen(plain).length).toBeLessThan(ladder.length);
     expect(partOf(changeMolecule(plain, 'ill', id, { nucleic: 'ladder' }).workspace).drawing.inputsHash).toBe(partOf(ws).drawing.inputsHash);
+  });
+});
+
+describe('a molecule from another side', () => {
+  it('puts a second picture to the right at the same scale, with a turn mark between the two', () => {
+    const { ws, id } = project();
+    const first = partOf(ws);
+    const { workspace, partId, markIds } = addMoleculeView(ws, 'ill', id, 'above');
+    const parts = workspace.illustrations![0].parts;
+    const second = parts.find((p) => p.id === partId) as MoleculePart;
+    expect(parts[0]).toEqual(first);
+    expect(second).toMatchObject({ type: 'molecule', name: 'made-up (from above)', source: first.source });
+    expect(second.params.structureAssetId).toBe(first.params.structureAssetId);
+    expect(second.params.size).toEqual({ mmPerAngstrom: first.drawing.frame!.scale });
+    expect(second.drawing.frame!.scale).toBe(first.drawing.frame!.scale);
+    expect(second.drawing.assetId).not.toBe(first.drawing.assetId);
+    // what was up now points at the viewer; left and right are as they were
+    const rounded = (row: readonly number[]): number[] => row.map((v) => Math.round(v * 1e6) / 1e6 + 0);
+    expect(rounded(second.params.view.turn[2])).toEqual(rounded(first.params.view.turn[1]));
+    expect(rounded(second.params.view.turn[0])).toEqual(rounded(first.params.view.turn[0]));
+    // 10 mm between the two boxes, on one line
+    expect(second.place.xMm - second.drawing.widthMm / 2 - (first.place.xMm + first.drawing.widthMm / 2)).toBeCloseTo(10, 2);
+    expect(second.place.yMm).toBe(first.place.yMm);
+    const marks = markIds.map((m) => parts.find((p) => p.id === m)!);
+    expect(marks.map((m) => m.type)).toEqual(['arrow', 'label']);
+    expect(marks[1]).toMatchObject({ params: { text: '90°' } });
+    expect(marks[0].place.xMm).toBeCloseTo(first.place.xMm + first.drawing.widthMm / 2 + 5, 2);
+    expect(safeParseWorkspace(JSON.parse(JSON.stringify(workspace))).success).toBe(true);
+  });
+
+  it('from behind is the mirror picture, four quarter turns come back to the start, and a cut window stays with the first view', () => {
+    const { ws, id } = project();
+    const first = partOf(ws);
+    const back = addMoleculeView(ws, 'ill', id, 'behind', { mark: false });
+    const second = back.workspace.illustrations![0].parts.find((p) => p.id === back.partId) as MoleculePart;
+    expect(back.markIds).toEqual([]);
+    expect(back.workspace.illustrations![0].parts.length).toBe(2);
+    expect(second.drawing.widthMm).toBeCloseTo(first.drawing.widthMm, 1);
+    expect(second.drawing.heightMm).toBeCloseTo(first.drawing.heightMm, 1);
+    let turned = { params: first.params, drawing: first.drawing };
+    for (let i = 0; i < 4; i++) turned = { params: otherViewParams(turned, 'left'), drawing: first.drawing };
+    turned.params.view.turn.flat().forEach((v, i) => expect(v).toBeCloseTo(first.params.view.turn.flat()[i], 9));
+    const cut = changeMolecule(ws, 'ill', id, { cut: { depth: 0.5 } }).workspace;
+    expect(partOf(cut).params.cut).toEqual({ depth: 0.5 });
+    expect('cut' in otherViewParams(partOf(cut), 'right')).toBe(false);
+    // only a molecule has other sides
+    const label = addDrawnPart(ws, 'ill', defaultPart('label', [10, 10]));
+    expect(() => addMoleculeView(label.workspace, 'ill', label.partId, 'above')).toThrow('Only a molecule can be shown from another side');
   });
 });
 
