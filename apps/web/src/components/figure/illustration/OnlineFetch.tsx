@@ -3,10 +3,10 @@
  * Data Bank), an entry (NIH BioArt Source), the name of an icon (Bioicons) or the address of a drawing
  * (SciDraw). While internet access is off it says so and offers to turn it on. It says what is sent and where.
  */
-import { useState, type ReactNode } from 'react';
+import { useContext, useState, type ReactNode } from 'react';
 import { ONLINE_HOSTS, ONLINE_SITES, type OnlineRequest, type OnlineSource } from '@sigcurve/stat-core';
 import { isDesktopRuntime } from '../../../store/desktopBridge';
-import { fetchOnlineText, setBrowserOnline, useBrowserOnline, WEB_PAGES_REFUSED, type OnlineFile } from '../../../store/onlineFetch';
+import { fetchOnlineText, OnlineWayContext, setBrowserOnline, useBrowserOnline, WEB_PAGES_REFUSED, type OnlineFile } from '../../../store/onlineFetch';
 import { useOfflineSwitch } from '../../../store/workspaceStore';
 
 interface OnlineFetchProps {
@@ -29,9 +29,11 @@ interface OnlineFetchProps {
 
 export function OnlineFetch({ source, label, placeholder, action, testId, run, sends, keepTyped, children }: OnlineFetchProps) {
   const s = useOfflineSwitch();
-  const desktop = isDesktopRuntime();
+  // a drawing in a window of its own goes online through the window of the project
+  const way = useContext(OnlineWayContext);
+  const desktop = way ? way.desktop : isDesktopRuntime();
   const browser = useBrowserOnline();
-  const online = desktop ? !!s && !s.strictOffline : browser;
+  const online = way ? way.on : desktop ? !!s && !s.strictOffline : browser;
   const [typed, setTyped] = useState('');
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState('');
@@ -50,7 +52,7 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run, s
           Internet access is off. When it is on, Panelwise goes online only when you press a button such as “{action}”, and sends nothing but {sends ?? `the ${label} you type`}, to {ONLINE_HOSTS[source]}.
         </p>
         <div className="ilp-buttons">
-          <button type="button" className="sc-btn sc-btn-sm" data-testid={`${testId}-turn-on`} onClick={() => (desktop ? void s?.toggleStrictOffline(false) : setBrowserOnline(true))}>
+          <button type="button" className="sc-btn sc-btn-sm" data-testid={`${testId}-turn-on`} onClick={() => (way ? way.turnOn() : desktop ? void s?.toggleStrictOffline(false) : setBrowserOnline(true))}>
             Turn on internet access
           </button>
         </div>
@@ -62,7 +64,7 @@ export function OnlineFetch({ source, label, placeholder, action, testId, run, s
     setBusy(true);
     setProblem('');
     try {
-      await run(typed, (request) => fetchOnlineText(request, true));
+      await run(typed, (request) => (way ? way.fetchFile(request) : fetchOnlineText(request, true)));
       if (!keepTyped) setTyped('');
     } catch (e) {
       setProblem(e instanceof Error ? e.message : String(e));

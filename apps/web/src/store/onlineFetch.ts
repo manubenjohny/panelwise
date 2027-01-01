@@ -9,7 +9,7 @@
  * behind the same switch as its other connections. In a browser the page fetches directly, which UniProt, the
  * Protein Data Bank and Bioicons permit and BioArt and SciDraw do not; a site that refuses a web page is named as such.
  */
-import { useSyncExternalStore } from 'react';
+import { createContext, useSyncExternalStore } from 'react';
 import { ONLINE_HOSTS, ONLINE_SITES, allowedOnlineUrl, type OnlineRequest, type OnlineSource } from '@sigcurve/stat-core';
 import { invokeDesktop, isDesktopRuntime } from './desktopBridge';
 
@@ -32,6 +32,18 @@ export function useBrowserOnline(): boolean {
     () => browserOnline,
   );
 }
+
+/**
+ * The way online of a window that does not go online itself: a drawing in a window of its own asks the window of
+ * the project, which has the switch and makes the request. Null in the window of the project.
+ */
+export interface OnlineWay {
+  desktop: boolean;
+  on: boolean;
+  turnOn: () => void;
+  fetchFile: (request: OnlineRequest) => Promise<OnlineFile>;
+}
+export const OnlineWayContext = createContext<OnlineWay | null>(null);
 
 /** No file of these kinds comes near this size; a larger answer is refused. */
 export const ONLINE_LIMIT_CHARS = 64 * 1024 * 1024;

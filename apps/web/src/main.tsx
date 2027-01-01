@@ -29,7 +29,9 @@ import './styles/plain.css';
 import './styles/welcome.css';
 import './styles/colour.css';
 import { App } from './App';
+import { DrawingWindow } from './components/figure/DrawingWindow';
 import { drawPictureTextWithScreenFonts } from './store/canvasText';
+import { drawingAddress } from './store/drawingLink';
 import { getInitialFontPreset, getInitialTheme } from './store/workspaceStore';
 
 drawPictureTextWithScreenFonts();
@@ -44,10 +46,8 @@ if (typeof document !== 'undefined') {
 }
 
 const rootEl = document.getElementById('root');
+// A window of a drawing shows its drawing page only; the project stays with the window that opened it.
+const drawing = drawingAddress(window.location.search);
 if (rootEl) {
-  createRoot(rootEl).render(
-    <StrictMode>
-      <App />
-    </StrictMode>,
-  );
+  createRoot(rootEl).render(<StrictMode>{drawing ? <DrawingWindow address={drawing} /> : <App />}</StrictMode>);
 }

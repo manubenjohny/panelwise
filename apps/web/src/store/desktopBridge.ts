@@ -8,6 +8,7 @@
  * - Embedded localhost `:47841` WS bridge status & broadcast (`ws_bridge_status` / `ws_bridge_broadcast`)
  * - Pinned workspace vault (`vault_get_root`, `vault_list_files`, `vault_read_workspace`, `vault_write_workspace`)
  * - OS file association listener (`sigcurve:open-file`, `get_opened_files`, `read_opened_file`)
+ * - Windows of drawings (`drawing_window_open`, `drawing_window_front`, `drawing_window_close`, `main_window_front`)
  */
 
 export interface OpenedFileEntry {

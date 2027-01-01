@@ -1,6 +1,6 @@
 /**
  * What was copied or cut on a drawing page. Kept while the program is open, so that it can be pasted into another
- * drawing and, after another project is opened, into that one. The clipboard of the computer is left alone: what
+ * drawing, also one in a window of its own, and, after another project is opened, into that one. The clipboard of the computer is left alone: what
  * another program put there stays, and parts of a drawing go to other programs by Copy figure.
  */
 import { useSyncExternalStore } from 'react';
@@ -16,11 +16,22 @@ let held: HeldParts | null = null;
 /** How often it was pasted into each drawing, so that no copy lies exactly on the one before. */
 let pasted = new Map<string, number>();
 const heard = new Set<() => void>();
+const passedOn = new Set<(held: HeldParts | null) => void>();
 
-export function holdParts(copied: CopiedParts | null, cut = false): void {
-  held = copied && copied.parts.length ? { copied, cut } : null;
+/** Holds what came from another window. */
+export function takeHeldParts(from: HeldParts | null): void {
+  held = from;
   pasted = new Map();
   for (const tell of heard) tell();
+}
+export function holdParts(copied: CopiedParts | null, cut = false): void {
+  takeHeldParts(copied && copied.parts.length ? { copied, cut } : null);
+  for (const pass of passedOn) pass(held);
+}
+/** Told of what is copied or cut in this window, to pass it on to the others. */
+export function passOnHeldParts(pass: (held: HeldParts | null) => void): () => void {
+  passedOn.add(pass);
+  return () => passedOn.delete(pass);
 }
 export const heldParts = (): HeldParts | null => held;
 /** For a button that is grayed while there is nothing to paste. */

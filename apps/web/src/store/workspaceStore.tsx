@@ -1537,6 +1537,8 @@ export interface StudioContextValue {
   redoCount: number;
   undo: () => void;
   redo: () => void;
+  /** The project as it is now and the ones Undo and Redo lead to, read at the moment it is called. */
+  steps: () => { now: SigCurveWorkspace; past: readonly SigCurveWorkspace[]; future: readonly SigCurveWorkspace[] };
 
   // Desktop & Live WS Sync
   isDesktop: boolean;
@@ -2549,6 +2551,7 @@ export function StudioProvider({
   );
   const undo = useCallback(() => stepHistory('undo'), [stepHistory]);
   const redo = useCallback(() => stepHistory('redo'), [stepHistory]);
+  const steps = useCallback(() => ({ now: workspaceRef.current, past: pastRef.current, future: futureRef.current }), []);
 
   const setSplitRatio = useCallback((ratio: number) => {
     const clamped = clampSplitRatio(ratio);
@@ -4542,6 +4545,7 @@ export function StudioProvider({
       redoCount: future.length,
       undo,
       redo,
+      steps,
       isDesktop,
       strictOffline,
       toggleStrictOffline,
@@ -4672,6 +4676,7 @@ export function StudioProvider({
       future.length,
       undo,
       redo,
+      steps,
       isDesktop,
       strictOffline,
       toggleStrictOffline,

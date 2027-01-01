@@ -53,6 +53,7 @@ import { CytometryImportHost } from './components/cytometry/CytometryImportHost'
 import { EarlierVersionsHost } from './components/modals/EarlierVersionsDialog';
 import { PictureExportHost } from './components/modals/PictureExportHost';
 import { BackupNotice } from './components/BackupNotice';
+import { DrawingWindowsHost } from './components/figure/DrawingWindowsHost';
 import { FrameStripDialogHost } from './components/figure/FrameStripDialog';
 import { ProjectUiProvider, useProjectUi } from './store/projectUi';
 import { STUDIO_FIXTURES } from './store/fixtures';
@@ -995,6 +996,7 @@ export function StudioShell({ forceEmbed }: { forceEmbed?: boolean } = {}) {
       <EarlierVersionsHost />
       <PictureExportHost />
       <FrameStripDialogHost />
+      <DrawingWindowsHost />
       {ui.welcome && <WelcomeDialog state={ui.welcome} />}
       {s.excelImport && <ExcelImportDialog key={s.excelImport.fileName} session={s.excelImport} />}
 

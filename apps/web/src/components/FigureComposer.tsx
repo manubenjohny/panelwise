@@ -113,6 +113,7 @@ import { IllustrationPage } from './figure/IllustrationPage';
 import { fitPageToParts, outgrewPage, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
+import { drawingHasWindows, drawingWindowIsOpen, openDrawingWindow } from '../store/drawingWindows';
 import {
   clampMm,
   DRAG_THRESHOLD_PX,
@@ -286,6 +287,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   >(null);
   /** The drawing page: the illustration of this panel on a page of its own, over the figure, in the state it shows. */
   const [drawingPage, setDrawingPage] = useState<{ panelId: string; stateId?: string } | null>(null);
+  /** A drawing that is to be shown in a window of its own. */
+  const [drawingToShow, setDrawingToShow] = useState<{ panelId: string; drawingId: string; stateId?: string } | null>(null);
   /** The window that offers the ready scenes of the starter set. */
   const [sceneDialog, setSceneDialog] = useState(false);
   /** A structure placed on a panel, selected on the figure. */
@@ -1817,11 +1820,29 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   useEffect(() => {
     if (drawingPage && !drawnIllustration) setDrawingPage(null);
   }, [drawingPage, drawnIllustration]);
+  /**
+   * The drawing page opens in a window of its own, so that the figure and its graphs can be changed beside it.
+   * Where no window can be opened it opens here, over the figure.
+   */
+  const showDrawing = (panelId: string, drawingId: string, stateId?: string) => {
+    setDrawingPage(null);
+    setDrawingToShow({ panelId, drawingId, ...(stateId ? { stateId } : {}) });
+  };
+  // once the drawing is in the project: one that was just made is not there before
+  useEffect(() => {
+    if (!drawingToShow) return;
+    const { drawingId, ...at } = drawingToShow;
+    setDrawingToShow(null);
+    openDrawingWindow({ drawingId, ...at }, () => {
+      if (drawingHasWindows()) s.notify('No window could be opened for the drawing, so it is shown here');
+      setDrawingPage(at);
+    });
+  }, [drawingToShow]); // eslint-disable-line react-hooks/exhaustive-deps
   const openDrawingPage = (panelId: string) => {
     setMoleculeDialog(null);
     // the page opens in the state this panel shows
     const c = layout.panels.find((p) => p.id === panelId)?.content;
-    setDrawingPage({ panelId, ...(c?.kind === 'illustration' && c.stateId ? { stateId: c.stateId } : {}) });
+    if (c?.kind === 'illustration') showDrawing(panelId, c.illustrationId, c.stateId);
   };
   const closeDrawingPage = () => {
     const shown = drawingPage;
@@ -1848,7 +1869,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
           return start ? fitPageToParts(addDrawnPart(made, illustrationId, defaultPart(start, [page.widthMm / 2, page.heightMm / 2])).workspace, illustrationId, 2) : made;
         },
       });
-      setDrawingPage({ panelId });
+      showDrawing(panelId, illustrationId);
     } catch (err) {
       s.notify(`The drawing could not be added: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1864,7 +1885,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         first: (ws) => addStarterScene(ws, starterId, illustrationId).workspace,
       });
       setSceneDialog(false);
-      setDrawingPage({ panelId });
+      showDrawing(panelId, illustrationId);
     } catch (err) {
       s.notify(`The scene could not be added: ${err instanceof Error ? err.message : String(err)}`);
     }
@@ -1879,7 +1900,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const only = d?.parts.length === 1 && d.parts[0].type === 'molecule' ? d.parts[0] : undefined;
     const plain = only && !d?.states?.length && !only.params.conformations?.length && !only.params.pieces?.length && !only.params.added?.length;
     if (!d) setPropertiesOpen(true);
-    else if (plain) setMoleculeDialog({ mode: 'edit', panelId: p.id });
+    else if (plain && !drawingWindowIsOpen(d.id)) setMoleculeDialog({ mode: 'edit', panelId: p.id });
     else openDrawingPage(p.id);
   };
   /** A second panel of the drawing of this panel, beside it, that shows another state. One step. */

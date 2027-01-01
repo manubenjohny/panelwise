@@ -199,6 +199,8 @@ export interface IllustrationPageProps {
   canUndo?: boolean;
   canRedo?: boolean;
   onBack: () => void;
+  /** The page is in a window of its own: the button for the figure shows the window of the project and this one stays open. */
+  ownWindow?: boolean;
   notify: (message: string) => void;
   /** A library folder to work with in place of the one the user chooses (for tests). */
   libraryFolder?: LibraryFolder;
@@ -314,7 +316,7 @@ function worldOf(ws: SigCurveWorkspace, illustrationId: string, stateId: string 
 /** How far the arrow keys move a piece of a molecule, mm; with Shift. */
 const PIECE_STEP = { small: 0.5, large: 2 };
 
-export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, notify, stateId: openIn, onState, libraryFolder }: IllustrationPageProps) {
+export function IllustrationPage({ workspace, layout, illustrationId, onCommit, onUndo, onRedo, canUndo = true, canRedo = true, onBack, ownWindow = false, notify, stateId: openIn, onState, libraryFolder }: IllustrationPageProps) {
   const artRef = useRef<HTMLInputElement>(null);
   const [library, setLibrary] = useState(false);
   const [tool, setTool] = useState<PageTool>('select');
@@ -1665,9 +1667,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   return (
     <div className="ilp-page" data-testid="drawing-page" role="region" aria-label={`Drawing: ${committed.name}`}>
       <header className="ilp-bar">
-        <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-back" title="Back to the figure. The drawing stays as it is here" onClick={onBack}>
+        <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-back" title={ownWindow ? 'Shows the figure in the Panelwise window. This window stays open; close it when you are done. The drawing is kept in the project as you draw' : 'Back to the figure. The drawing stays as it is here'} onClick={onBack}>
           <BackIcon />
-          Back to figure
+          {ownWindow ? 'Go to figure' : 'Back to figure'}
         </button>
         <span className="ilp-name">
           <TextField value={committed.name} ariaLabel="Name of the drawing" testId="drawing-name" onCommit={(v) => v.trim() && apply((w) => changeIllustration(w, illustrationId, { name: v.trim() }), 'Renamed the drawing')} />

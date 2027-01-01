@@ -1558,3 +1558,25 @@
   background: var(--active);
   color: var(--accent);
 }
+
+/* ---- a drawing in a window of its own ---- */
+
+/* over the page while the project cannot be reached; the page under it stays as it was */
+.ilp-window-note {
+  position: fixed;
+  inset: 0;
+  z-index: 59;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+  background: color-mix(in srgb, var(--bg) 82%, transparent);
+  color: var(--text);
+  font-size: 13px;
+  text-align: center;
+}
+.ilp-window-note p {
+  max-width: 420px;
+  margin: 0 0 12px;
+  line-height: 1.5;
+}

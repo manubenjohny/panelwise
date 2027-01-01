@@ -1009,6 +1009,128 @@ pub fn register_startup_file_args(state: &DesktopState, args: &[String]) -> Vec<
     opened
 }
 
+/// Windows of drawings are named `drawing-…`; the main window is `main`.
+const DRAWING_WINDOW_PREFIX: &str = "drawing-";
+/// The smallest a window of a drawing gets, in logical pixels.
+const DRAWING_WINDOW_MIN: (f64, f64) = (900.0, 600.0);
+/// How long a window of a drawing that is being closed has to store what is being typed.
+const DRAWING_WINDOW_GOODBYE: std::time::Duration = std::time::Duration::from_millis(1500);
+
+pub fn is_drawing_window(label: &str) -> bool {
+    label.starts_with(DRAWING_WINDOW_PREFIX)
+}
+
+/// A name as the page makes them: letters, digits and hyphens.
+fn checked_window_name(name: &str) -> Result<&str, String> {
+    let plain = !name.is_empty()
+        && name.len() <= 64
+        && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-');
+    if plain {
+        Ok(name)
+    } else {
+        Err("not a name of a window".to_string())
+    }
+}
+fn drawing_window_label(name: &str) -> Result<String, String> {
+    Ok(format!("{DRAWING_WINDOW_PREFIX}{}", checked_window_name(name)?))
+}
+fn drawing_window_page(name: &str, project: &str) -> Result<String, String> {
+    Ok(format!(
+        "index.html?drawing={}&project={}",
+        checked_window_name(name)?,
+        checked_window_name(project)?
+    ))
+}
+
+/// The screen the main window is on, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct ScreenArea {
+    x: f64,
+    y: f64,
+    width: f64,
+    height: f64,
+}
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct WindowPlace {
+    width: f64,
+    height: f64,
+    /// None: in the middle of the screen.
+    at: Option<(f64, f64)>,
+}
+
+/// Where a window of a drawing opens: a little right of and below the corner of the main window, so that both
+/// are seen, a step further for each one that is open, and never off the screen or larger than it.
+fn drawing_window_place(
+    screen: Option<ScreenArea>,
+    main_at: Option<(f64, f64)>,
+    asked: (f64, f64),
+    others: usize,
+) -> WindowPlace {
+    let wanted = |v: f64, least: f64| if v.is_finite() { v.max(least) } else { least };
+    let (mut width, mut height) = (
+        wanted(asked.0, DRAWING_WINDOW_MIN.0),
+        wanted(asked.1, DRAWING_WINDOW_MIN.1),
+    );
+    let (Some(screen), Some((x, y))) = (screen, main_at) else {
+        return WindowPlace { width, height, at: None };
+    };
+    // room for the title bar and the bar of the system
+    const BARS: f64 = 90.0;
+    width = width.min((screen.width - 20.0).max(DRAWING_WINDOW_MIN.0));
+    height = height.min((screen.height - BARS).max(DRAWING_WINDOW_MIN.1));
+    let step = 28.0 * (others % 6) as f64;
+    let inside = |v: f64, from: f64, room: f64| v.min(from + room.max(0.0)).max(from);
+    let at = (
+        inside(x + 120.0 + step, screen.x, screen.width - width - 16.0),
+        inside(y + 64.0 + step, screen.y, screen.height - height - BARS),
+    );
+    WindowPlace { width, height, at: Some(at) }
+}
+
+/// What the main window is told of a window of a drawing: it is about to be closed, or it is closed.
+#[derive(Debug, Clone, Serialize)]
+struct DrawingWindowNews {
+    window: String,
+    closed: bool,
+}
+
+/// Closing a window of a drawing closes nothing else. The first request is passed on, so that the page can store
+/// what is being typed; the window goes when the page is done, and after a moment in any case. Closing the main
+/// window closes the program, with the drawings it has open.
+#[cfg(has_tauri_context)]
+fn on_window_event(window: &tauri::Window, event: &tauri::WindowEvent) {
+    use tauri::{Emitter, Manager};
+    let app = window.app_handle();
+    let label = window.label();
+    if let Some(name) = label.strip_prefix(DRAWING_WINDOW_PREFIX) {
+        let tell = |closed: bool| {
+            let news = DrawingWindowNews { window: name.to_string(), closed };
+            let _ = app.emit_to("main", "panelwise:drawing-window", news);
+        };
+        match event {
+            tauri::WindowEvent::CloseRequested { api, .. } if app.get_webview_window("main").is_some() => {
+                api.prevent_close();
+                tell(false);
+                let (app, label) = (app.clone(), label.to_string());
+                std::thread::spawn(move || {
+                    std::thread::sleep(DRAWING_WINDOW_GOODBYE);
+                    if let Some(open) = app.get_webview_window(&label) {
+                        let _ = open.destroy();
+                    }
+                });
+            }
+            tauri::WindowEvent::Destroyed => tell(true),
+            _ => {}
+        }
+    } else if label == "main" && matches!(event, tauri::WindowEvent::Destroyed) {
+        for (other, open) in app.webview_windows() {
+            if is_drawing_window(&other) {
+                let _ = open.destroy();
+            }
+        }
+    }
+}
+
 pub mod commands {
     use super::*;
 
@@ -1033,6 +1155,100 @@ pub mod commands {
 
     fn require_main_window(window: &tauri::WebviewWindow) -> Result<(), String> {
         ensure_main_window_label(window.label())
+    }
+
+    /// A drawing in a window of its own: the same page with an address that says which drawing it shows.
+    /// The main window opens it, brings it to the front and closes it, and talks to it inside the page. It
+    /// may use none of the commands here, so files, the switch for the internet and every request stay with
+    /// the main window.
+    #[tauri::command]
+    pub async fn drawing_window_open(
+        app_handle: tauri::AppHandle,
+        window: tauri::WebviewWindow,
+        name: String,
+        project: String,
+        width: f64,
+        height: f64,
+    ) -> Result<(), String> {
+        use tauri::Manager;
+        require_main_window(&window)?;
+        let label = drawing_window_label(&name)?;
+        let page = drawing_window_page(&name, &project)?;
+        if let Some(open) = app_handle.get_webview_window(&label) {
+            let _ = open.unminimize();
+            return open.set_focus().map_err(|e| e.to_string());
+        }
+        let others = app_handle
+            .webview_windows()
+            .keys()
+            .filter(|l| is_drawing_window(l))
+            .count();
+        let scale = window.scale_factor().unwrap_or(1.0);
+        let screen = window.current_monitor().ok().flatten().map(|m| {
+            let (size, at) = (m.size().to_logical::<f64>(scale), m.position().to_logical::<f64>(scale));
+            ScreenArea { x: at.x, y: at.y, width: size.width, height: size.height }
+        });
+        let main_at = window
+            .outer_position()
+            .ok()
+            .map(|p| p.to_logical::<f64>(scale))
+            .map(|p| (p.x, p.y));
+        let place = drawing_window_place(screen, main_at, (width, height), others);
+        let mut builder = tauri::WebviewWindowBuilder::new(
+            &app_handle,
+            &label,
+            tauri::WebviewUrl::App(page.into()),
+        )
+        .title("Schematic \u{2014} Panelwise")
+        .inner_size(place.width, place.height)
+        .min_inner_size(DRAWING_WINDOW_MIN.0, DRAWING_WINDOW_MIN.1)
+        .resizable(true)
+        .disable_drag_drop_handler()
+        .on_document_title_changed(|w, title| {
+            let _ = w.set_title(&title);
+        });
+        builder = match place.at {
+            Some((x, y)) => builder.position(x, y),
+            None => builder.center(),
+        };
+        builder.build().map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    #[tauri::command]
+    pub fn drawing_window_front(
+        app_handle: tauri::AppHandle,
+        window: tauri::WebviewWindow,
+        name: String,
+    ) -> Result<(), String> {
+        use tauri::Manager;
+        require_main_window(&window)?;
+        if let Some(open) = app_handle.get_webview_window(&drawing_window_label(&name)?) {
+            let _ = open.unminimize();
+            open.set_focus().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    /// Closes it at once: the page has stored what was being typed.
+    #[tauri::command]
+    pub fn drawing_window_close(
+        app_handle: tauri::AppHandle,
+        window: tauri::WebviewWindow,
+        name: String,
+    ) -> Result<(), String> {
+        use tauri::Manager;
+        require_main_window(&window)?;
+        if let Some(open) = app_handle.get_webview_window(&drawing_window_label(&name)?) {
+            open.destroy().map_err(|e| e.to_string())?;
+        }
+        Ok(())
+    }
+
+    #[tauri::command]
+    pub fn main_window_front(window: tauri::WebviewWindow) -> Result<(), String> {
+        require_main_window(&window)?;
+        let _ = window.unminimize();
+        window.set_focus().map_err(|e| e.to_string())
     }
 
     #[tauri::command]
@@ -1591,7 +1807,12 @@ pub fn run() {
                 commands::get_platform_info,
                 commands::clipboard_drawing_formats,
                 commands::read_clipboard_drawing,
+                commands::drawing_window_open,
+                commands::drawing_window_front,
+                commands::drawing_window_close,
+                commands::main_window_front,
             ])
+            .on_window_event(on_window_event)
             .build(tauri::generate_context!())
             .expect("error while building Panelwise desktop application");
 
@@ -1849,6 +2070,40 @@ mod tests {
         )
         .is_err());
         assert!(commands::install_agent_configs_ipc(vec![], None, Some(true)).is_err());
+    }
+
+    #[test]
+    fn windows_of_drawings_are_named_plainly_and_open_beside_the_main_window() {
+        assert_eq!(drawing_window_label("w1a2b3").unwrap(), "drawing-w1a2b3");
+        assert_eq!(
+            drawing_window_page("w1a2b3", "p9").unwrap(),
+            "index.html?drawing=w1a2b3&project=p9"
+        );
+        for bad in ["", "a b", "a&b", "../x", "ä", &"x".repeat(65)] {
+            assert!(drawing_window_label(bad).is_err(), "{bad}");
+            assert!(drawing_window_page("w1", bad).is_err(), "{bad}");
+        }
+        assert!(is_drawing_window("drawing-w1"));
+        assert!(!is_drawing_window("main"));
+        // a window of a drawing may use no command of the program
+        assert!(commands::ensure_main_window_label("drawing-w1").is_err());
+
+        let screen = ScreenArea { x: 0.0, y: 0.0, width: 1920.0, height: 1080.0 };
+        let first = drawing_window_place(Some(screen), Some((-8.0, -8.0)), (1280.0, 860.0), 0);
+        assert_eq!(first, WindowPlace { width: 1280.0, height: 860.0, at: Some((112.0, 56.0)) });
+        let second = drawing_window_place(Some(screen), Some((-8.0, -8.0)), (1280.0, 860.0), 1);
+        assert_eq!(second.at, Some((140.0, 84.0)));
+        // never off the screen, and never larger than it
+        let far = drawing_window_place(Some(screen), Some((1700.0, 900.0)), (1280.0, 860.0), 0);
+        assert_eq!(far.at, Some((624.0, 130.0)));
+        let small = ScreenArea { x: 1920.0, y: 0.0, width: 1366.0, height: 768.0 };
+        let fitted = drawing_window_place(Some(small), Some((1920.0, 0.0)), (1900.0, 1000.0), 0);
+        assert_eq!(fitted, WindowPlace { width: 1346.0, height: 678.0, at: Some((1924.0, 0.0)) });
+        // a size that makes no sense, and no screen to go by
+        assert_eq!(
+            drawing_window_place(None, None, (f64::NAN, 10.0), 0),
+            WindowPlace { width: 900.0, height: 600.0, at: None }
+        );
     }
 
     #[test]
