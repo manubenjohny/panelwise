@@ -72,7 +72,11 @@ export interface PartStyle {
   strokeWidthPt?: number;
   /** The line is dashed. */
   dashed?: boolean;
-  /** A second color of the fill (`#rrggbb`): the fill of a closed shape runs from `fill` to this color. */
+  /**
+   * A second color of the fill (`#rrggbb`): the fill of a closed shape runs from `fill` to this color. A part
+   * with a color of its own (a protein shape, an organelle, a strand, a membrane, an ion, a marker, a
+   * modification) runs from that color to this one, in all its tones.
+   */
   fillTo?: string;
   /** The way the fill runs to its second color, on the page. Absent: down. Not used when `fillAngleDeg` is given or the fill is round. */
   fillRun?: 'down' | 'up' | 'right' | 'left';
@@ -87,6 +91,17 @@ export interface PartStyle {
   fillVia?: string;
   /** Where the middle of the run lies, 0 to 1: below 0.5 the first color gives way early, above it late. Absent: 0.5. */
   fillMiddle?: number;
+  /**
+   * How much of the color is left where the fill ends, 0 to 1. 0: the fill fades out to nothing there, and what
+   * lies behind shows through. Without a second color the fill fades from its own color. Absent: 1.
+   */
+  fillEndOpacity?: number;
+  /**
+   * Where a round fill begins: 0 to 1 across the box of the part, from its left and from its top edge. The fill
+   * is then a circle about that point that reaches the farthest point of the part. Absent: the middle of the
+   * part, and the fill is an oval as wide and as high as the part.
+   */
+  fillFrom?: [number, number];
   /** A shadow behind a shape. */
   shadow?: PartShadow;
   /** A glow around a shape. */
@@ -578,7 +593,33 @@ export interface StrandPart extends PartBase {
   };
 }
 
-export type ProteinKind = 'gpcr' | 'g-protein' | 'receptor' | 'ligand-channel' | 'transporter' | 'pump' | 'igg' | 'fab' | 'nanobody' | 'barrel';
+export type ProteinKind =
+  | 'gpcr'
+  | 'g-protein'
+  | 'receptor'
+  | 'ligand-channel'
+  | 'transporter'
+  | 'pump'
+  | 'igg'
+  | 'fab'
+  | 'nanobody'
+  | 'barrel'
+  | 'ion-channel'
+  | 'voltage-channel'
+  | 'rtk'
+  | 'kinase'
+  | 'kinase-complex'
+  | 'phosphatase'
+  | 'enzyme'
+  | 'gtpase'
+  | 'transcription-factor'
+  | 'scaffold'
+  | 'e2'
+  | 'e3-ring'
+  | 'e3-hect'
+  | 'crl'
+  | 'proteasome'
+  | 'protease';
 /**
  * A ready protein shape, as a schematic of a width and a height: a seven-helix receptor, a G protein of three
  * subunits, a receptor with one helix, a ligand-gated channel, a transporter, a pump, an antibody (IgG), a Fab,
@@ -593,8 +634,15 @@ export interface ProteinPart extends PartBase {
     heightMm: number;
     /** `#rrggbb`. Absent: the usual color of its kind. */
     color?: string;
-    /** Its conformation. A transporter: open to the outside (absent) or to the inside. A ligand-gated channel: closed (absent) or open. */
+    /** Its conformation. A transporter: open to the outside (absent) or to the inside. A channel: closed (absent) or open. */
     form?: 'outward' | 'inward' | 'closed' | 'open';
+    /**
+     * The color of its hole: the pore of a channel, the cavity of a transporter, the pocket of a receptor, a
+     * kinase or an enzyme. `#rrggbb`. Absent: the color of the paper, so that the hole is empty.
+     */
+    holeColor?: string;
+    /** A receptor: it has a pocket where its ligand binds. Absent: none, as it was drawn before there was one. */
+    pocket?: boolean;
   };
 }
 

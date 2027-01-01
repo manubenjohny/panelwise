@@ -8,6 +8,8 @@
 import { useMemo, type PointerEvent as ReactPointerEvent, type Ref } from 'react';
 import {
   buildIllustrationPanelScene,
+  linePath,
+  lineThrough,
   partCorners,
   partHidden,
   renderSceneToSvg,
@@ -32,6 +34,12 @@ export interface SheetExtras {
   box?: [Point2, Point2, Point2, Point2] | null;
   /** A line or an arrow that is being drawn. */
   line?: [Point2, Point2] | null;
+  /**
+   * A line that is drawn point by point, or by hand: what is there of it. `smooth`: a curve through the
+   * points. `dots`: the points are shown, the first one filled (a click on it closes the shape). `to`: where
+   * the pointer is, to which the line would go next.
+   */
+  trail?: { points: Point2[]; smooth?: boolean; dots?: boolean; to?: Point2 | null } | null;
   /** A molecule that is being turned: its picture is turned on the screen until the mouse is let go. */
   turning?: { partId: string; byDeg: number; place: PartPlace } | null;
   /** The box of a piece of a molecule where a drag would put it. The picture is drawn again when the mouse is let go. */
@@ -147,6 +155,24 @@ function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heigh
   return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
 }
 
+/** A line that is being drawn point by point or by hand. */
+function Trail({ trail, px }: { trail: NonNullable<SheetExtras['trail']>; px: (p: Readonly<Point2>) => Point2 }) {
+  const all = trail.to ? [...trail.points, trail.to] : trail.points;
+  const at = (p: Readonly<Point2>): string => px(p).map((v) => v.toFixed(1)).join(' ');
+  let d = all.map((p, i) => `${i ? 'L' : 'M'}${at(p)}`).join('');
+  if (trail.smooth && all.length > 2) {
+    d = linePath(lineThrough(all, true), (p) => px(p))
+      .map((c) => (c.op === 'Z' ? 'Z' : c.op === 'C' ? `C${c.x1.toFixed(1)} ${c.y1.toFixed(1)} ${c.x2.toFixed(1)} ${c.y2.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}` : c.op === 'Q' ? `Q${c.x1.toFixed(1)} ${c.y1.toFixed(1)} ${c.x.toFixed(1)} ${c.y.toFixed(1)}` : `${c.op}${c.x.toFixed(1)} ${c.y.toFixed(1)}`))
+      .join('');
+  }
+  return (
+    <g data-testid="drawing-trail">
+      {all.length > 1 && <path className="ilp-trail" d={d} />}
+      {trail.dots && trail.points.map((p, i) => <circle key={i} className={`ilp-trail-dot${i === 0 ? ' first' : ''}`} data-testid={`drawing-trail-point-${i}`} cx={px(p)[0]} cy={px(p)[1]} r={i === 0 ? 4.5 : 3} />)}
+    </g>
+  );
+}
+
 export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, rulers = false, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
@@ -204,6 +230,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
         })}
         {extras.box && <polygon className="ilp-chosen ilp-ghost" data-testid="drawing-resize-box" points={extras.box.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
         {extras.line && <line className="ilp-rubber" x1={px(extras.line[0])[0]} y1={px(extras.line[0])[1]} x2={px(extras.line[1])[0]} y2={px(extras.line[1])[1]} />}
+        {extras.trail && extras.trail.points.length > 0 && <Trail trail={extras.trail} px={px} />}
         {pieceBox && <polygon className="ilp-chosen ilp-piece" data-testid="drawing-piecebox" points={pieceBox.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
         {knob && (
           <>

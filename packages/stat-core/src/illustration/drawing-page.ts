@@ -27,6 +27,7 @@ import { drawnFrom, storeMoleculeDrawing, type MoleculeDrawing } from './molecul
 import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, partToPage, withPartPoints, type Point } from './part-geometry.js';
 import { partTextProblem, unsavableDrawing } from './checks.js';
 import { freeGroupId } from './groups.js';
+import { readyShapePart, shapeThrough } from './ready-shapes.js';
 import { changeIllustration, changeMolecule, conformationModels, illustrationOf, isMolecule, moleculeStructure, partOf, withChangedPart, withIllustration } from './project.js';
 
 type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never;
@@ -34,7 +35,7 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'timeline' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'wedge';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'timeline' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'shape' | 'freeform' | 'scribble';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
@@ -57,12 +58,15 @@ const TOOL_NAMES: Record<PartTool, string> = {
   organelle: 'Nucleus',
   protein: 'Seven-helix receptor',
   ptm: 'Phosphate',
-  wedge: 'Gradient wedge',
+  shape: 'Shape',
+  freeform: 'Freeform shape',
+  scribble: 'Freehand line',
 };
 
 /**
  * A new part of a usual size with its middle at a point of the page. `to` is the far end of a line, an arrow,
- * a curve or a sheet of membrane that was drawn by dragging: the part then runs from `at` to `to`.
+ * a curve or a sheet of membrane that was drawn by dragging: the part then runs from `at` to `to`. For a
+ * rectangle or an ellipse it is the far corner of the box that was dragged, which the part then fills.
  */
 export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<Point>): NewDrawnPart {
   const place: PartPlace = { xMm: round3(at[0]), yMm: round3(at[1]) };
@@ -73,11 +77,12 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
     return [[round3(-dx), round3(-dy)], [round3(dx), round3(dy)]];
   };
   const middle: PartPlace = to ? { xMm: round3((at[0] + to[0]) / 2), yMm: round3((at[1] + to[1]) / 2) } : place;
+  const boxed = (): { widthMm: number; heightMm: number } => ({ widthMm: round3(Math.max(0.5, Math.abs(to![0] - at[0]))), heightMm: round3(Math.max(0.5, Math.abs(to![1] - at[1]))) });
   switch (tool) {
     case 'rect':
-      return { type: 'shape', name, place, params: { shape: 'rect', widthMm: 16, heightMm: 10 } };
+      return to ? { type: 'shape', name, place: middle, params: { shape: 'rect', ...boxed() } } : { type: 'shape', name, place, params: { shape: 'rect', widthMm: 16, heightMm: 10 } };
     case 'ellipse':
-      return { type: 'shape', name, place, params: { shape: 'ellipse', widthMm: 14, heightMm: 10 } };
+      return to ? { type: 'shape', name, place: middle, params: { shape: 'ellipse', ...boxed() } } : { type: 'shape', name, place, params: { shape: 'ellipse', widthMm: 14, heightMm: 10 } };
     case 'line':
       return { type: 'shape', name, place: middle, params: { shape: 'line', points: span(8) } };
     case 'curve': {
@@ -120,12 +125,18 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
     case 'organelle':
       return { type: 'organelle', name, place, params: { kind: 'nucleus', widthMm: ORGANELLE_DEFAULTS.nucleus.widthMm, heightMm: ORGANELLE_DEFAULTS.nucleus.heightMm } };
     case 'protein':
-      return { type: 'protein', name, place, params: { kind: 'gpcr', widthMm: PROTEIN_DEFAULTS.gpcr.widthMm, heightMm: PROTEIN_DEFAULTS.gpcr.heightMm } };
+      // a receptor that is new has the pocket where its ligand binds
+      return { type: 'protein', name, place, params: { kind: 'gpcr', widthMm: PROTEIN_DEFAULTS.gpcr.widthMm, heightMm: PROTEIN_DEFAULTS.gpcr.heightMm, pocket: true } };
     case 'ptm':
       return { type: 'ptm', name, place, params: { kind: 'phosphate', sizeMm: PTM_DEFAULTS.phosphate.sizeMm } };
-    case 'wedge':
-      // high at its left end and down to a point at its right: more there, less here
-      return { type: 'shape', name, place, params: { shape: 'line', points: [[-10, -2], [10, 2], [-10, 2]], closed: true }, style: { fill: '#c9ced6' } };
+    case 'shape':
+      // the ready shape that was chosen goes through `readyShapePart`; without a choice, a triangle
+      return readyShapePart('triangle', [at[0], at[1]], to ? [to[0], to[1]] : undefined);
+    case 'freeform':
+      // drawn point by point on the page; as it is when nothing was drawn
+      return shapeThrough([[at[0] - 6, at[1] + 4], [at[0], at[1] - 5], [at[0] + 6, at[1] + 4]], { closed: true });
+    case 'scribble':
+      return shapeThrough([[at[0] - 8, at[1]], [at[0] - 3, at[1] - 3], [at[0] + 3, at[1] + 3], [at[0] + 8, at[1]]], { smooth: true });
   }
 }
 

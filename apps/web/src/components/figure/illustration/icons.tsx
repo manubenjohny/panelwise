@@ -5,10 +5,13 @@ export type PageTool = 'select' | PartTool | 'molecule' | 'artwork' | 'library';
 
 export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'select', title: 'Select and move' },
-  { id: 'rect', title: 'Rectangle' },
-  { id: 'ellipse', title: 'Ellipse' },
+  { id: 'rect', title: 'Rectangle: click for the usual size, or drag it out to a size (with Shift: a square)' },
+  { id: 'ellipse', title: 'Ellipse: click for the usual size, or drag it out to a size (with Shift: a circle)' },
+  { id: 'shape', title: 'More shapes: triangles, polygons, parts of a circle, block arrows, stars, callouts, flow-chart shapes, signs, brackets, and shapes that come with a gradient' },
   { id: 'line', title: 'Line' },
-  { id: 'curve', title: 'Curve' },
+  { id: 'curve', title: 'Curve: click point after point, and the curve runs smooth through them. Double-click or Enter ends it; a click on the first point closes it' },
+  { id: 'freeform', title: 'Freeform shape: click corner after corner. A click on the first corner closes the shape; double-click or Enter ends it as a line' },
+  { id: 'scribble', title: 'Freehand: hold the mouse down and draw. End where you began to close the shape' },
   { id: 'arrow', title: 'Arrow' },
   { id: 'inhibit', title: 'Blocking line' },
   { id: 'connector', title: 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both' },
@@ -21,11 +24,10 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'vesicle', title: 'Vesicle' },
   { id: 'strand', title: 'DNA, RNA or a filament along a line: drag from its start to its end' },
   { id: 'organelle', title: 'Organelle: a nucleus, a mitochondrion, ER or a Golgi' },
-  { id: 'wedge', title: 'Gradient wedge: high where there is more, down to a point where there is less' },
   { id: 'topology', title: 'Topology of a membrane protein: helices, loops and tails, no structure needed' },
   { id: 'domains', title: 'Domain map: a protein as a bar with its domains, no structure needed' },
   { id: 'timeline', title: 'Timeline: the course of an experiment or a protocol, in rows over an axis of time' },
-  { id: 'protein', title: 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein' },
+  { id: 'protein', title: 'Protein shape: receptors, ion channels, a transporter, a pump, kinases, a phosphatase, ubiquitin ligases, a proteasome, an antibody, a nanobody, a fluorescent protein and more' },
   { id: 'ptm', title: 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan' },
   { id: 'molecule', title: 'Molecule from a structure file…' },
   { id: 'artwork', title: 'Art from an SVG file…' },
@@ -169,10 +171,28 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
           <path d="M8 9v2.6M3 13.2c1.4-2 8.6-2 10 0" />
         </svg>
       );
-    case 'wedge':
+    case 'shape':
       return (
         <svg {...frame}>
-          <path d="M2 4.5v7h12z" />
+          <path d="M8 1.6l3.3 5.6H4.7z" />
+          <rect x="1.7" y="9.2" width="5" height="5" rx="0.6" />
+          <circle cx="11.6" cy="11.7" r="2.6" />
+        </svg>
+      );
+    case 'freeform':
+      return (
+        <svg {...frame}>
+          <path d="M2.8 12.6L4.2 4.2l4.6 2.9 3.6-4.4 1 9.3z" />
+          <circle cx="4.2" cy="4.2" r="0.9" fill="currentColor" />
+          <circle cx="8.8" cy="7.1" r="0.9" fill="currentColor" />
+          <circle cx="12.4" cy="2.7" r="0.9" fill="currentColor" />
+        </svg>
+      );
+    case 'scribble':
+      return (
+        <svg {...frame}>
+          <path d="M1.8 11.2c1-5.6 3.2-6.8 4-2.2.6 3.6 2 4.2 3 .2.9-3.6 2.6-4.4 5.4-1.4" />
+          <path d="M11.2 13.8l3-3" />
         </svg>
       );
     case 'timeline':

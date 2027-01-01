@@ -16,6 +16,7 @@ import {
   parseWorkspace,
   partAt,
   partBox,
+  readyShapePart,
   partPoints,
   resizePart,
   safeParseWorkspace,
@@ -231,9 +232,9 @@ describe('a gradient', () => {
     expect(safeParseWorkspace(wrong).success).toBe(false);
   });
 
-  it('is also a wedge: a filled triangle that is high at one end and comes to a point at the other', () => {
-    const wedge = defaultPart('wedge', [50, 30]);
-    expect(wedge).toMatchObject({ type: 'shape', name: 'Gradient wedge', params: { shape: 'line', closed: true, points: [[-10, -2], [10, 2], [-10, 2]] }, style: { fill: '#c9ced6' } });
+  it('is also a wedge: a filled triangle that is high at one end and comes to a point at the other, dark to pale the same way', () => {
+    const wedge = readyShapePart('gradient-wedge', [50, 30]);
+    expect(wedge).toMatchObject({ type: 'shape', name: 'Gradient wedge', params: { shape: 'line', closed: true, points: [[-10, -2], [10, 2], [-10, 2]] }, style: { fill: '#475569', fillTo: '#e2e8f0', fillAngleDeg: 0 } });
     const box = partBox(wedge as never);
     [box.x0, box.y0, box.x1, box.y1].forEach((v, i) => expect(v).toBeCloseTo([-10, -2, 10, 2][i], 6));
   });

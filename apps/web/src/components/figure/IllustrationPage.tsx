@@ -76,8 +76,20 @@ import {
   withProteinKind,
   type ProteinKind,
   type ArtworkFile,
+  READY_SHAPES,
+  readyShapePart,
+  shapeThrough,
+  simplifyTrail,
+  partBox,
+  canCombine,
+  combineParts,
+  divideShapes,
+  outlineShapes,
+  COMBINE_NAMES,
+  type CombineHow,
 } from '@sigcurve/stat-core';
-import { PTM_CHOICES, ProteinPicker, PtmPicker, type PtmChoice } from './illustration/ToolPicker';
+import { PTM_CHOICES, ProteinPicker, PtmPicker, ShapePicker, type PtmChoice } from './illustration/ToolPicker';
+import { ShapeMathBar } from './illustration/ShapeMathBar';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
 import { ArrangeBar } from './illustration/ArrangeBar';
 
@@ -205,6 +217,8 @@ interface Dragging {
   alt: boolean;
   shift: boolean;
   pointerId?: number;
+  /** Where the pointer went while a line is drawn by hand. */
+  trail?: Point2[];
 }
 /** What a drag gives: the change, its name for the history, and what to show meanwhile. */
 interface Outcome {
@@ -226,6 +240,24 @@ const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string 
 ];
 /** Tools that also draw from where the mouse went down to where it is let go. */
 const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'connector', 'curve', 'membrane', 'strand'];
+/** Tools that also draw a box: from the corner where the mouse went down to the one where it is let go. */
+const BOX_TOOLS: readonly PartTool[] = ['rect', 'ellipse', 'shape'];
+/** Tools that draw point by point, a click each: a curve through the points, or straight sides. */
+type PenTool = 'curve' | 'freeform';
+const isPenTool = (tool: PartTool): tool is PenTool => tool === 'curve' || tool === 'freeform';
+/** A line that is being drawn point by point. */
+interface Pen {
+  tool: PenTool;
+  points: Point2[];
+  /** Where the pointer is. */
+  hover: Point2 | null;
+}
+/** The box of a part that is not in the drawing yet, on the page. */
+const boxOfNew = (part: ReturnType<typeof defaultPart>): [Point2, Point2, Point2, Point2] => {
+  const b = partBox(part as never);
+  const [x, y] = [part.place.xMm, part.place.yMm];
+  return [[x + b.x0, y + b.y0], [x + b.x1, y + b.y0], [x + b.x1, y + b.y1], [x + b.x0, y + b.y1]];
+};
 const told = (err: unknown): string => (err instanceof Error ? err.message : String(err));
 /** "a rectangle", "an ion", "ions". */
 /** A new protein shape of one kind at a point of the page, at the usual size of that kind. */
@@ -256,9 +288,20 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const [library, setLibrary] = useState(false);
   const [tool, setTool] = useState<PageTool>('select');
   /** The protein shape and the modification that a click on the page adds: the ones chosen last. */
-  const [picked, setPicked] = useState<{ protein: ProteinKind; ptm: PtmChoice }>({ protein: 'gpcr', ptm: PTM_CHOICES[0]! });
+  const [picked, setPicked] = useState<{ protein: ProteinKind; ptm: PtmChoice; shape: string }>({ protein: 'gpcr', ptm: PTM_CHOICES[0]!, shape: 'triangle' });
   const pickedRef = useRef(picked);
   pickedRef.current = picked;
+  /** A curve or a freeform shape that is being drawn point by point. */
+  const [pen, setPen] = useState<Pen | null>(null);
+  const penRef = useRef<Pen | null>(null);
+  const setPenNow = useCallback((next: Pen | null) => {
+    penRef.current = next;
+    setPen(next);
+  }, []);
+  // another tool ends what was begun with this one
+  useEffect(() => {
+    if (penRef.current && penRef.current.tool !== tool) setPenNow(null);
+  }, [tool, setPenNow]);
   const [stateChosen, setStateChosen] = useState<string | undefined>(openIn);
   const [pieces, setPieces] = useState<PiecesOf | null>(null);
   /** The piece of the selected topology diagram that is chosen: a helix, a loop, a tail, a marker. */
@@ -488,9 +531,23 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const c = pickedRef.current.ptm;
       return { op: (w) => addPtm(w, illustrationId, host.id, c.kind, { near: d.start, ...(c.count ? { count: c.count } : {}), ...(c.form ? { form: c.form } : {}) }).workspace, summary: `Added ${c.title.toLowerCase()} to ${host.name}`, extras: {}, quiet: true, made: `part-${ill.nextPart}` };
     }
+    if (g.kind === 'draw' && g.tool === 'scribble' && d.moved) {
+      // drawn by hand: the way the pointer went, with only the points that matter for its course
+      const trail = [...(d.trail ?? [d.start]), d.last];
+      if (!final) return { op: (w) => w, summary: '', extras: { trail: { points: trail } }, quiet: true };
+      const closes = trail.length > 8 && Math.hypot(d.last[0] - d.start[0], d.last[1] - d.start[1]) <= Math.max(1.5, reach);
+      const points = simplifyTrail(closes ? trail.slice(0, -1) : trail, Math.max(0.12, reach / 8));
+      if (points.length < 2) return null;
+      const part = shapeThrough(points, { smooth: true, closed: closes });
+      return { op: (w) => addDrawnPart(w, illustrationId, part).workspace, summary: `Added ${withArticle(part.name ?? 'line')}`, extras: {}, quiet: true, made: `part-${ill.nextPart}` };
+    }
     if (g.kind === 'draw') {
       const drawn = LINE_TOOLS.includes(g.tool) && d.moved;
-      const first = drawn ? defaultPart(g.tool, d.start, d.last) : defaultPart(g.tool, d.start);
+      // a rectangle, an ellipse or a ready shape dragged out to a size; with Shift square, or in its own proportions
+      const boxed = BOX_TOOLS.includes(g.tool) && d.moved;
+      const side = Math.max(Math.abs(by[0]), Math.abs(by[1]));
+      const corner: Point2 = boxed && d.shift && g.tool !== 'shape' ? [d.start[0] + (Math.sign(by[0]) || 1) * side, d.start[1] + (Math.sign(by[1]) || 1) * side] : d.last;
+      const first = g.tool === 'shape' ? readyShapePart(pickedRef.current.shape, d.start, boxed ? d.last : undefined, d.shift) : drawn || boxed ? defaultPart(g.tool, d.start, corner) : defaultPart(g.tool, d.start);
       const part = g.tool === 'protein' ? newProtein(pickedRef.current.protein, d.start) : first;
       // a connector holds on to the part under each of its ends, at the side that looks at the other end
       const ends = g.tool === 'connector' && drawn && snapping ? connectorEnds(ws, ill, d.start, d.last, reach) : null;
@@ -505,7 +562,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         // a receptor, a channel, a transporter or a pump put on a membrane stands in it
         return part.type === 'protein' ? seatedWhereItLies(added.workspace, illustrationId, added.partId) : added.workspace;
       };
-      return { op: add, summary: `Added ${withArticle(part.name ?? 'part')}`, extras: drawn ? { line: [d.start, d.last] } : {}, quiet: true, made: `part-${ill.nextPart}` };
+      return { op: add, summary: `Added ${withArticle(part.name ?? 'part')}`, extras: drawn ? { line: [d.start, d.last] } : boxed ? { box: boxOfNew(part) } : {}, quiet: true, made: `part-${ill.nextPart}` };
     }
     if (g.kind === 'piece' || g.kind === 'piece-turn') {
       // only the box of the piece follows the mouse: the picture is drawn once, when it is let go
@@ -616,10 +673,42 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     d.alt = e.altKey === true;
     d.shift = e.shiftKey === true;
     if (!d.moved && Math.hypot(e.clientX - d.startPx[0], e.clientY - d.startPx[1]) >= 3) d.moved = true;
+    if (d.drag.kind === 'draw' && d.drag.tool === 'scribble') {
+      const trail = d.trail ?? (d.trail = [d.start]);
+      const was = trail[trail.length - 1]!;
+      if (Math.hypot(d.last[0] - was[0], d.last[1] - was[1]) >= Math.max(0.05, reachMm() / 12)) trail.push(d.last);
+    }
+  };
+  /** Ends a line that was drawn point by point: it becomes a part. */
+  const penDone = (tool: PenTool, points: Point2[], closed: boolean) => {
+    setPenNow(null);
+    if (points.length < 2) return;
+    const part = shapeThrough(points, { smooth: tool === 'curve', closed });
+    let made = '';
+    const done = apply((w) => {
+      const added = addDrawnPart(w, illustrationId, part);
+      made = added.partId;
+      return added.workspace;
+    }, `Added ${withArticle(part.name ?? 'shape')}`);
+    if (!done) return;
+    select([made]);
+    setTool('select');
+  };
+  /** One more point of a line that is drawn point by point. On the first point it closes; on the last one again it ends. */
+  const penPoint = (tool: PenTool, d: Dragging) => {
+    const now = penRef.current?.tool === tool ? penRef.current.points : [];
+    const at = d.last;
+    const near = (p: Point2): boolean => Math.hypot(at[0] - p[0], at[1] - p[1]) <= reachMm();
+    if (now.length >= 3 && near(now[0]!)) return penDone(tool, now, true);
+    if (now.length >= 2 && near(now[now.length - 1]!)) return penDone(tool, now, false);
+    if (now.length && near(now[now.length - 1]!)) return;
+    setPenNow({ tool, points: d.moved && !now.length ? [d.start, at] : [...now, at], hover: null });
   };
   const finish = (d: Dragging) => {
     endPreview();
     const g = d.drag;
+    // a curve or a freeform shape is drawn point by point; a curve can also be dragged out as a simple bow
+    if (g.kind === 'draw' && isPenTool(g.tool) && (penRef.current !== null || !d.moved || g.tool === 'freeform')) return penPoint(g.tool, d);
     if (!d.moved && g.kind !== 'draw') {
       // a click on one of several selected parts leaves that one selected
       if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) {
@@ -726,7 +815,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   };
   const onCanvasMove = (e: ReactPointerEvent) => {
     const d = dragRef.current;
-    if (!d) return;
+    if (!d) {
+      // a line that is drawn point by point follows the pointer
+      const drawn = penRef.current;
+      if (drawn && typeof e.clientX === 'number') setPenNow({ ...drawn, hover: pageAt(e) });
+      return;
+    }
     track(d, e);
     if (d.moved) showDrag();
   };
@@ -921,6 +1015,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       select(all?.parts.filter((p) => !partHidden(all, p) && !p.locked).map((p) => p.id) ?? []);
     }
     else if (mod || e.altKey) mine = false;
+    else if (penRef.current && key === 'Enter') penDone(penRef.current.tool, penRef.current.points, false);
+    else if (penRef.current && (key === 'Delete' || key === 'Backspace')) setPenNow(penRef.current.points.length > 1 ? { ...penRef.current, points: penRef.current.points.slice(0, -1) } : null);
     else if (key === 'Delete' || key === 'Backspace') {
       if (!moving) removeChosen();
     } else if (key === 'ArrowLeft') push(-far, 0);
@@ -930,6 +1026,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (key === 'Escape') {
       // first what is in progress, then moving pieces, then the tool, then the selection
       if (dragRef.current) onCanvasCancel();
+      else if (penRef.current) setPenNow(null);
       else if (L.pointing) setPointing(null);
       else if (moving && L.pieces) movePieces(L.pieces.partId, false);
       else if (L.tool !== 'select') setTool('select');
@@ -1059,6 +1156,44 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (applyStored((ws) => removeState(ws, illustrationId, at), `Deleted the state ${name}`)) chooseState(undefined);
   };
 
+  // ---- shape math ----------------------------------------------------------------------------------------
+
+  /** The selected parts in the order they were selected: the first gives its look, and is what the others are cut out of. */
+  const chosenInOrder = (): string[] => {
+    const d = drawing();
+    return d ? live.current.selection.filter((id) => d.parts.some((p) => p.id === id)) : [];
+  };
+  const combineChosen = (how: CombineHow) => {
+    const ids = chosenInOrder();
+    let made = '';
+    const done = apply((w) => {
+      const out = combineParts(w, illustrationId, ids, how);
+      made = out.partId;
+      return out.workspace;
+    }, COMBINE_NAMES[how].step);
+    if (done) select([made]);
+  };
+  const divideChosen = () => {
+    const ids = chosenInOrder();
+    let made: string[] = [];
+    const done = apply((w) => {
+      const out = divideShapes(w, illustrationId, ids[0] ?? '', ids[1] ?? '');
+      made = out.partIds;
+      return out.workspace;
+    }, 'Divided two shapes into their pieces');
+    if (done) select(made);
+  };
+  const outlineChosen = () => {
+    const ids = chosenInOrder();
+    let made = '';
+    const done = apply((w) => {
+      const out = outlineShapes(w, illustrationId, ids);
+      made = out.partId;
+      return out.workspace;
+    }, 'Drew the outline of shapes');
+    if (done) select([made]);
+  };
+
   // ---- the bar -------------------------------------------------------------------------------------------
 
   const pickTool = (id: PageTool) => {
@@ -1069,8 +1204,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (id === 'molecule') return setDialog({ mode: 'add' });
     if (id === 'artwork') return artRef.current?.click();
     if (id === 'library') return setLibrary(true);
+    setPenNow(null);
     setTool(id);
   };
+  /** A ready shape is chosen: the next click or drag on the page draws it. */
+  const pickShape = (id: string) => setPicked((p) => ({ ...p, shape: id }));
   /** A ready protein shape, put in the middle of what is seen of the page, or at the free place nearest to it; one that lives in a membrane goes into the membrane. */
   const addProteinHere = (kind: ProteinKind) => {
     setPicked((p) => ({ ...p, protein: kind }));
@@ -1181,19 +1319,23 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const onlyChosen = chosen.length === 1 ? partIn(illustration, chosen[0]!) : undefined;
   const ptmHost = onlyChosen && canCarryPtm(onlyChosen) ? onlyChosen.name : null;
   const look = committed.look ?? 'flat';
+  const boxHint = 'Click on the page, or drag to draw it at a size; Shift keeps it as wide as it is high. Esc leaves the tool.';
+  const toolHints: Partial<Record<PageTool, string>> = {
+    select: 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.',
+    rect: boxHint,
+    ellipse: boxHint,
+    shape: `Click on the page, or drag to draw the chosen shape (${READY_SHAPES.find((s) => s.id === picked.shape)?.name ?? 'shape'}) at a size; Shift keeps its proportions. Esc leaves the tool.`,
+    curve: 'Click point after point: the curve runs smooth through them. Double-click or Enter ends it, a click on the first point closes it, Backspace takes the last point back. Or drag for a simple bow.',
+    freeform: 'Click corner after corner. A click on the first corner closes the shape; double-click or Enter ends it as a line. Backspace takes the last corner back.',
+    scribble: 'Hold the mouse down and draw. End where you began to close the shape. Esc leaves the tool.',
+    ptm: 'Click the protein, shape or molecule that carries the modification, at the place where it goes. Esc leaves the tool.',
+    protein: 'Click a picture to add that shape, or click on the page to put it there. Esc leaves the tool.',
+  };
   const hint = pointing
     ? 'Click on the part the label names. Esc leaves it as it is.'
     : movingPieces && piecesHost
       ? `Click a piece of ${piecesHost.name} to choose it. Drag to move it. Esc when done.`
-      : tool === 'select'
-        ? 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.'
-        : LINE_TOOLS.includes(tool as PartTool)
-          ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.'
-          : tool === 'ptm'
-            ? 'Click the protein, shape or molecule that carries the modification, at the place where it goes. Esc leaves the tool.'
-            : tool === 'protein'
-              ? 'Click a picture to add that shape, or click on the page to put it there. Esc leaves the tool.'
-              : 'Click on the page. Esc leaves the tool.';
+      : (toolHints[tool] ?? (LINE_TOOLS.includes(tool as PartTool) ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.' : 'Click on the page. Esc leaves the tool.'));
   const editing = dialog?.mode === 'edit' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
   const conforming = dialog?.mode === 'conformation' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
 
@@ -1308,6 +1450,13 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           onLock={lockChosen}
           onUnlockAll={unlockAll}
         />
+        <ShapeMathBar
+          count={chosen.length}
+          shapes={(illustration?.parts ?? []).filter((p) => chosen.includes(p.id) && canCombine(p)).length}
+          onCombine={combineChosen}
+          onDivide={divideChosen}
+          onOutline={outlineChosen}
+        />
       </header>
       <StatesBar
         illustration={stored}
@@ -1333,6 +1482,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             </Fragment>
           ))}
         </nav>
+        {tool === 'shape' && <ShapePicker armed={picked.shape} onPick={pickShape} onClose={() => setTool('select')} />}
         {tool === 'protein' && <ProteinPicker armed={picked.protein} onAdd={addProteinHere} onClose={() => setTool('select')} />}
         {tool === 'ptm' && <PtmPicker armed={picked.ptm.id} host={ptmHost} onPick={pickPtm} onClose={() => setTool('select')} />}
         <div className="ilp-middle">
@@ -1354,7 +1504,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
                 typography={typography}
                 pxPerMm={pxPerMm}
                 selection={chosen}
-                extras={extras}
+                extras={pen ? { ...extras, trail: { points: pen.points, smooth: pen.tool === 'curve', dots: true, to: pen.hover } } : extras}
                 piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : topologyCorners ? { corners: topologyCorners, moving: false } : null}
                 linkKnob={topologyKnob}
                 rulers={rulersOn}

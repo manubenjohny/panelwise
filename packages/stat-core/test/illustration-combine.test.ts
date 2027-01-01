@@ -5,8 +5,13 @@ import {
   addIllustration,
   attachPart,
   canCombine,
+  COMBINE_NAMES,
   combineOutlines,
+  combineParts,
   combineShapes,
+  divideShapes,
+  outlineShapes,
+  shapeRegion,
   createEmptyWorkspace,
   defaultPart,
   loopsArea,
@@ -147,6 +152,132 @@ describe('two shapes of a drawing combined', () => {
     // the result of one can be combined again
     const again = combineShapes(addDrawnPart(joined.workspace, 'ill', oval(22, 30, 8, 8)).workspace, 'ill', joined.partId, 'part-6', 'cut');
     expect(parts(again.workspace).find((p) => p.id === again.partId)!.name).toBe('Cut shape');
+  });
+
+  it('combines more than two shapes, and shapes that have holes or are in pieces', () => {
+    const ws = project(rect(20, 20, 20, 20, { style: { fill: '#aabbcc' } }), rect(30, 20, 20, 20), rect(40, 20, 20, 20), defaultPart('label', [5, 5]));
+    const ill = (w: SigCurveWorkspace) => w.illustrations![0]!;
+    const areaOf = (w: SigCurveWorkspace, id: string): number => loopsArea(shapeRegion(parts(w).find((p) => p.id === id)!)!);
+    // three squares of 20 in a row, each 10 on from the last: 40 by 20 joined
+    const joined = combineParts(ws, 'ill', ['part-1', 'part-2', 'part-3'], 'join');
+    expect(parts(joined.workspace).map((p) => p.id)).toEqual([joined.partId, 'part-4']);
+    expect(parts(joined.workspace)[0]).toMatchObject({ name: 'Joined shape', style: { fill: '#aabbcc' } });
+    expect(areaOf(joined.workspace, joined.partId)).toBeCloseTo(800, 1);
+    // the first without the two others: its left half
+    const cut = combineParts(ws, 'ill', ['part-1', 'part-2', 'part-3'], 'cut');
+    expect(areaOf(cut.workspace, cut.partId)).toBeCloseTo(200, 1);
+    // what all three cover: nothing (the first and the third only touch), and of the first two a strip of 10 by 20
+    expect(() => combineParts(ws, 'ill', ['part-1', 'part-2', 'part-3'], 'overlap')).toThrow('The shapes do not all overlap');
+    expect(areaOf(combineParts(ws, 'ill', ['part-1', 'part-2'], 'overlap').workspace, 'part-5')).toBeCloseTo(200, 1);
+    // a frame (a square with a hole) joined with a bar across it: the hole is cut in two, and a point in the bar is filled
+    const frame = combineParts(project(rect(30, 30, 30, 30), rect(30, 30, 20, 20)), 'ill', ['part-1', 'part-2'], 'cut');
+    expect(shapeRegion(parts(frame.workspace)[0])).toHaveLength(2);
+    expect(areaOf(frame.workspace, frame.partId)).toBeCloseTo(900 - 400, 1);
+    const barred = combineParts(addDrawnPart(frame.workspace, 'ill', rect(30, 30, 40, 4)).workspace, 'ill', [frame.partId, 'part-4'], 'join');
+    expect(areaOf(barred.workspace, barred.partId)).toBeCloseTo(500 + 20 * 4 + 2 * 5 * 4, 1);
+    expect(shapeRegion(parts(barred.workspace)[0])).toHaveLength(3);
+    expect(partAt(barred.workspace, ill(barred.workspace), [30, 30])).toBe(barred.partId);
+    expect(partAt(barred.workspace, ill(barred.workspace), [30, 36])).toBeNull();
+    // and a disc cut out of the frame takes a bite of its ring and leaves the hole
+    const bitten = combineParts(addDrawnPart(frame.workspace, 'ill', oval(45, 30, 10, 10)).workspace, 'ill', [frame.partId, 'part-4'], 'cut');
+    expect(areaOf(bitten.workspace, bitten.partId)).toBeLessThan(500);
+    expect(areaOf(bitten.workspace, bitten.partId)).toBeGreaterThan(500 - Math.PI * 25);
+    expect(partAt(bitten.workspace, ill(bitten.workspace), [43, 30])).toBeNull();
+  });
+
+  it('combines shapes that share an edge, are of one height, or lie exactly on each other, and leaves no trace of it', () => {
+    const area = (w: SigCurveWorkspace, id: string): number => loopsArea(shapeRegion(parts(w).find((p) => p.id === id)!)!);
+    const points = (w: SigCurveWorkspace, id: string): number => shapeRegion(parts(w).find((p) => p.id === id)!)!.reduce((n, loop) => n + loop.length, 0);
+    const done = (w: SigCurveWorkspace, how: 'join' | 'cut' | 'overlap' | 'exclude'): [number, number] => {
+      const out = combineParts(w, 'ill', ['part-1', 'part-2'], how);
+      return [shapeRegion(parts(out.workspace).find((p) => p.id === out.partId)!)!.length, Math.round(area(out.workspace, out.partId) * 1000) / 1000];
+    };
+    // two rectangles side by side, with one edge in common
+    const beside = project(rect(20, 20, 20, 10), rect(40, 20, 20, 10));
+    expect(done(beside, 'join')).toEqual([1, 400]);
+    expect(done(beside, 'cut')).toEqual([1, 200]);
+    expect(done(beside, 'exclude')).toEqual([2, 400]);
+    expect(() => combineParts(beside, 'ill', ['part-1', 'part-2'], 'overlap')).toThrow('The two shapes do not overlap');
+    // a T: one under the other, along a part of its edge
+    expect(done(project(rect(30, 20, 40, 10), rect(30, 30, 10, 10)), 'join')).toEqual([1, 500]);
+    // of one height, half over each other: every piece is a plain rectangle of four corners, with no line left sticking out
+    const row = project(rect(20, 30, 16, 10), rect(32, 30, 16, 10), rect(44, 30, 16, 10));
+    const cut = combineParts(row, 'ill', ['part-1', 'part-2'], 'cut');
+    expect(shapeRegion(parts(cut.workspace)[0])).toEqual([[[24, 35], [12, 35], [12, 25], [24, 25]]]);
+    const divided = divideShapes(row, 'ill', 'part-1', 'part-2');
+    expect(divided.partIds.map((id) => [points(divided.workspace, id), area(divided.workspace, id)])).toEqual([[4, 120], [4, 40], [4, 120]]);
+    // the pieces joined again are the two rectangles joined, and the outline around all of it is one line
+    const again = combineParts(divided.workspace, 'ill', divided.partIds, 'join');
+    expect(area(again.workspace, again.partId)).toBeCloseTo(280, 2);
+    expect(shapeRegion(parts(again.workspace).find((p) => p.id === again.partId)!)).toHaveLength(1);
+    const around = outlineShapes(divided.workspace, 'ill', [...divided.partIds, 'part-3']);
+    expect(shapeRegion(parts(around.workspace).find((p) => p.id === around.partId)!)).toHaveLength(1);
+    expect(area(around.workspace, around.partId)).toBeCloseTo(400, 2);
+    // one in a corner of the other, with two edges in common
+    const corner = project(rect(30, 20, 20, 10), rect(25, 17.5, 10, 5));
+    expect([done(corner, 'join'), done(corner, 'cut'), done(corner, 'overlap')]).toEqual([[1, 200], [1, 150], [1, 50]]);
+    // exactly on each other: together and in common they are the one shape, and nothing is left of one without the other
+    const same = project(rect(30, 20, 20, 10), rect(30, 20, 20, 10));
+    expect([done(same, 'join'), done(same, 'overlap')]).toEqual([[1, 200], [1, 200]]);
+    expect(() => combineParts(same, 'ill', ['part-1', 'part-2'], 'cut')).toThrow('Nothing is left of the first shape');
+    expect(() => combineParts(same, 'ill', ['part-1', 'part-2'], 'exclude')).toThrow('Nothing is left: the shapes cover the same');
+    // two circles that touch in one point are joined as two rounds in one part
+    const circles = project(oval(20, 20, 10, 10), oval(30, 20, 10, 10));
+    const [loops, both] = done(circles, 'join');
+    expect(loops).toBeLessThanOrEqual(2);
+    expect(both).toBeCloseTo(2 * Math.PI * 25, 0);
+  });
+
+  it('leaves out the overlap of shapes: what an odd number of them cover', () => {
+    const ws = project(rect(20, 20, 20, 20, { style: { fill: '#aabbcc' } }), rect(30, 20, 20, 20));
+    const { workspace, partId } = combineParts(ws, 'ill', ['part-1', 'part-2'], 'exclude');
+    const made = parts(workspace)[0] as ShapePart;
+    expect(parts(workspace)).toHaveLength(1);
+    expect(made).toMatchObject({ id: partId, name: 'Excluded shape', style: { fill: '#aabbcc' }, params: { shape: 'path', evenOdd: true } });
+    expect(loopsArea(shapeRegion(made)!)).toBeCloseTo(400, 1);
+    const ill = workspace.illustrations![0]!;
+    expect(partAt(workspace, ill, [13, 20])).toBe(partId);
+    expect(partAt(workspace, ill, [37, 20])).toBe(partId);
+    expect(partAt(workspace, ill, [25, 20])).toBeNull();
+    expect(COMBINE_NAMES.exclude.button).toBe('Exclude');
+    expect([COMBINE_NAMES.join.button, COMBINE_NAMES.cut.button, COMBINE_NAMES.overlap.button]).toEqual(['Union', 'Subtract', 'Intersect']);
+  });
+
+  it('divides two shapes that overlap into their pieces, each a shape of its own', () => {
+    const ws = project(defaultPart('label', [5, 5]), rect(20, 20, 20, 20, { name: 'Box', style: { fill: '#aabbcc' } }), oval(30, 20, 20, 20), defaultPart('ion', [80, 50]));
+    const { workspace, partIds } = divideShapes(ws, 'ill', 'part-2', 'part-3');
+    expect(partIds).toHaveLength(3);
+    // in the place of the first among the parts, in their order
+    expect(parts(workspace).map((p) => p.id)).toEqual(['part-1', ...partIds, 'part-4']);
+    const [rest, both, other] = partIds.map((id) => parts(workspace).find((p) => p.id === id)! as ShapePart);
+    expect([rest.name, both.name, other.name]).toEqual(['Box, piece', 'Overlap', 'Ellipse, piece']);
+    expect([rest.style, both.style, other.style]).toEqual([{ fill: '#aabbcc' }, { fill: '#aabbcc' }, undefined]);
+    const area = (p: ShapePart): number => loopsArea(shapeRegion(p)!);
+    // together they are what the two covered, and no more
+    expect(area(rest) + area(both)).toBeCloseTo(400, 1);
+    expect(area(both) + area(other)).toBeCloseTo(Math.PI * 100, 0);
+    expect(area(both)).toBeCloseTo((Math.PI * 100) / 2, 0);
+    expect(() => divideShapes(project(rect(20, 20, 10, 10), rect(60, 20, 10, 10)), 'ill', 'part-1', 'part-2')).toThrow('The two shapes do not overlap');
+  });
+
+  it('draws the outline around shapes as a line of its own, on top, and leaves the shapes', () => {
+    const ws = project(rect(20, 20, 20, 20, { style: { fill: '#aabbcc', stroke: '#224466', strokeWidthPt: 1 } }), rect(30, 30, 20, 20), defaultPart('ion', [80, 50]));
+    const { workspace, partId } = outlineShapes(ws, 'ill', ['part-1', 'part-2']);
+    expect(parts(workspace).map((p) => p.id)).toEqual(['part-1', 'part-2', 'part-3', partId]);
+    const made = parts(workspace)[3] as ShapePart;
+    expect(made).toMatchObject({ name: 'Outline', style: { fill: 'none', stroke: '#224466', strokeWidthPt: 1 }, params: { shape: 'path' } });
+    // one line around both: the area inside it is the two squares less what they share
+    expect(shapeRegion(made)).toHaveLength(1);
+    expect(loopsArea(shapeRegion(made)!)).toBeCloseTo(800 - 100, 1);
+    // of one shape: its own outline; of a shape with a hole: without the hole
+    const one = outlineShapes(ws, 'ill', ['part-2']);
+    expect(loopsArea(shapeRegion(parts(one.workspace)[3])!)).toBeCloseTo(400, 1);
+    expect((parts(one.workspace)[3] as ShapePart).style).toEqual({ fill: 'none', stroke: '#111114' });
+    const frame = combineParts(project(rect(30, 30, 30, 30), rect(30, 30, 20, 20)), 'ill', ['part-1', 'part-2'], 'cut');
+    const around = outlineShapes(frame.workspace, 'ill', [frame.partId]);
+    expect(loopsArea(shapeRegion(parts(around.workspace)[1])!)).toBeCloseTo(900, 1);
+    expect(() => outlineShapes(ws, 'ill', ['part-3'])).toThrow('Only closed shapes can be combined');
+    expect(() => outlineShapes(ws, 'ill', [])).toThrow('Select a closed shape');
   });
 
   it('says in plain words what cannot be combined', () => {

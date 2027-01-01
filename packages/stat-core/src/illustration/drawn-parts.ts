@@ -3,12 +3,12 @@
  * membranes and markers. `drawPart` gives scene nodes on the page of the illustration, in mm.
  *
  * Line weights and text are in points and are never scaled with anything, so a line of 0.5 pt is 0.5 pt in
- * every export and Check Project sees a line or a label that is too small. Only solid paint is used, so every
- * export shows the same picture.
+ * every export and Check Project sees a line or a label that is too small. A part of one color is drawn with
+ * solid paint; a fill that runs from one color to another is a small drawing of its own.
  */
 
 import { turnedDrawing } from '../scene/stored-drawing.js';
-import type { VectorDrawing, VectorLinearGradient, VectorPaint } from '../scene/vector.js';
+import type { VectorDrawing, VectorGradientStop, VectorLinearGradient, VectorPaint, VectorPathItem } from '../scene/vector.js';
 import type { ArtworkPart, ArrowEnd, ArrowPart, DomainMapPart, TimelinePart, DrawnPart, IllustrationLook, IonPart, LabelPart, MarkerPart, MembranePart, OrganellePart, PartPlace, ProteinPart, PtmPart, PartGlow, PartShadow, PartStyle, ShapePart, StrandPart, TopologyPart } from '../schema/illustration-types.js';
 import { layoutOrganelle, layoutStrand, type BioPiece } from './biology.js';
 import { layoutProtein } from './proteins.js';
@@ -102,48 +102,109 @@ interface FillFrame {
   place: PartPlace;
   box: { x0: number; y0: number; x1: number; y1: number };
 }
+/** How a fill runs: its second and third color, where its middle lies, and how much of the color is left at its end. */
+interface FillRun {
+  /** Absent: the fill keeps its color and only fades. */
+  to?: string;
+  via?: string;
+  middle: number;
+  end: number;
+}
+/** The run of a style. Null when it asks for one color that does not fade. */
+function fillRunOf(style: PartStyle | undefined): FillRun | null {
+  const end = Math.max(0, Math.min(1, style?.fillEndOpacity ?? 1));
+  const to = style?.fillTo && style.fillTo !== 'none' ? style.fillTo : undefined;
+  if (!to && end >= 1) return null;
+  const via = to && style?.fillVia && style.fillVia !== 'none' ? style.fillVia : undefined;
+  return { ...(to ? { to } : {}), ...(via ? { via } : {}), middle: Math.max(0.05, Math.min(0.95, style?.fillMiddle ?? 0.5)), end };
+}
+/** The stops of a run from one color to another, perhaps by way of a third. A fade is even along the run, wherever the middle color lies. */
+function runStops(run: FillRun, from: string, to: string | undefined, via: string | undefined): VectorGradientStop[] {
+  const last = to ?? from;
+  const left = (opacity: number): { opacity?: number } => (opacity < 1 ? { opacity: round3(opacity) } : {});
+  if (via === undefined && Math.abs(run.middle - 0.5) <= 1e-6) return [{ offset: 0, color: from }, { offset: 1, color: last, ...left(run.end) }];
+  return [{ offset: 0, color: from }, { offset: round3(run.middle), color: via ?? mixColors(from, last, 0.5), ...left(1 - (1 - run.end) * run.middle) }, { offset: 1, color: last, ...left(run.end) }];
+}
+/** The color and how much of it there is at a place along a run, 0 to 1. */
+function stopAt(stops: readonly VectorGradientStop[], t: number): { color: string; opacity: number } {
+  const at = Math.max(0, Math.min(1, t));
+  let i = 1;
+  while (i < stops.length - 1 && stops[i].offset < at) i++;
+  const [a, b] = [stops[i - 1], stops[i]];
+  const k = b.offset > a.offset ? Math.max(0, Math.min(1, (at - a.offset) / (b.offset - a.offset))) : 1;
+  return { color: mixColors(a.color, b.color, k), opacity: (a.opacity ?? 1) + ((b.opacity ?? 1) - (a.opacity ?? 1)) * k };
+}
+/** Where a fill runs on the page: a paint for any stops, and how far along the run a point of the page lies (0 to 1). */
+interface FillGeometry {
+  paint: (stops: VectorGradientStop[]) => VectorPaint;
+  at: (x: number, y: number) => number;
+}
 /**
- * The fill of a shape that runs from its color to a second one, perhaps by way of a third. Straight: along
- * `fillAngleDeg` in the frame of the shape, from one end of the shape to the other (or, for a drawing made
- * before there was an angle, down, up, right or left on the page). Round: from the middle of the shape out to
- * its edge, as an oval of the shape's own width and height. Null when the style asks for one color only.
+ * Where the fill of a style runs. Straight: along `fillAngleDeg` in the frame of the part, from one end of the
+ * part to the other (or, for a drawing made before there was an angle, down, up, right or left on the page).
+ * Round: from the middle of the part out to its edge, as an oval of the part's own width and height; or, with
+ * `fillFrom`, a circle about that point that reaches the farthest point of the outline.
  */
-function runningFill(style: PartStyle | undefined, fill: string, commands: PathCommand[], frame?: FillFrame): VectorPaint | null {
-  const to = style?.fillTo;
-  if (!to || to === 'none' || fill === 'none') return null;
-  const via = style?.fillVia && style.fillVia !== 'none' ? style.fillVia : undefined;
-  if (!via && to.toLowerCase() === fill.toLowerCase()) return null;
-  const middle = Math.max(0.05, Math.min(0.95, style?.fillMiddle ?? 0.5));
-  const stops = via || Math.abs(middle - 0.5) > 1e-6 ? [{ offset: 0, color: fill }, { offset: round3(middle), color: via ?? mixColors(fill, to, 0.5) }, { offset: 1, color: to }] : [{ offset: 0, color: fill }, { offset: 1, color: to }];
-  const b = commandBox(commands);
+function fillGeometry(style: PartStyle | undefined, commands: readonly PathCommand[], frame?: FillFrame): FillGeometry {
+  const b = commandBox(commands as PathCommand[]);
+  const six = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
+  const round = (m: [number, number, number, number, number, number]): FillGeometry => {
+    const det = m[0] * m[3] - m[1] * m[2] || 1e-9;
+    return {
+      paint: (stops) => ({ type: 'radial', cx: 0, cy: 0, r: 1, stops, transform: m }),
+      at: (x, y) => Math.hypot((m[3] * (x - m[4]) - m[2] * (y - m[5])) / det, (-m[1] * (x - m[4]) + m[0] * (y - m[5])) / det),
+    };
+  };
+  const straight = (x1: number, y1: number, x2: number, y2: number): FillGeometry => {
+    const [p, q] = [[round3(x1), round3(y1)], [round3(x2), round3(y2)]];
+    const long = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2 || 1e-9;
+    return { paint: (stops) => ({ type: 'linear', x1: p[0], y1: p[1], x2: q[0], y2: q[1], stops }), at: (x, y) => ((x - p[0]) * (q[0] - p[0]) + (y - p[1]) * (q[1] - p[1])) / long };
+  };
   if (style?.fillKind === 'radial') {
     if (!frame) {
       const [rx, ry] = [Math.max(0.01, (b.x1 - b.x0) / 2), Math.max(0.01, (b.y1 - b.y0) / 2)];
-      return { type: 'radial', cx: 0, cy: 0, r: 1, stops, transform: [round3(rx), 0, 0, round3(ry), round3((b.x0 + b.x1) / 2), round3((b.y0 + b.y1) / 2)] };
+      return round([round3(rx), 0, 0, round3(ry), round3((b.x0 + b.x1) / 2), round3((b.y0 + b.y1) / 2)]);
     }
-    // a circle of radius 1 is made as wide and as high as the shape, then turned and put where the shape is
     const { place, box } = frame;
+    if (style.fillFrom) {
+      // a circle about a point of the part, out to the farthest point of its outline
+      const from = partToPage(place, [box.x0 + style.fillFrom[0] * (box.x1 - box.x0), box.y0 + style.fillFrom[1] * (box.y1 - box.y0)]);
+      let r = 0;
+      for (const c of commands) if (c.op !== 'Z') r = Math.max(r, Math.hypot(c.x - from[0], c.y - from[1]));
+      r = Math.max(0.01, round3(r));
+      return round([r, 0, 0, r, round3(from[0]), round3(from[1])]);
+    }
+    // a circle of radius 1 is made as wide and as high as the part, then turned and put where the part is
     const [rx, ry] = [Math.max(0.01, (box.x1 - box.x0) / 2), Math.max(0.01, (box.y1 - box.y0) / 2)];
     const middleAt = partToPage(place, [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2]);
     const turn = ((place.turnDeg ?? 0) * Math.PI) / 180;
     const [c, s] = [Math.cos(turn), Math.sin(turn)];
     const flip = place.flipped ? -1 : 1;
-    const six = (v: number): number => Math.round(v * 1e6) / 1e6 + 0;
-    return { type: 'radial', cx: 0, cy: 0, r: 1, stops, transform: [six(flip * c * rx), six(flip * s * rx), six(-s * ry), six(c * ry), round3(middleAt[0]), round3(middleAt[1])] };
+    return round([six(flip * c * rx), six(flip * s * rx), six(-s * ry), six(c * ry), round3(middleAt[0]), round3(middleAt[1])]);
   }
   if (style?.fillAngleDeg === undefined || !frame) {
     const run = style?.fillRun ?? 'down';
     const [x1, y1, x2, y2] = run === 'down' ? [b.x0, b.y0, b.x0, b.y1] : run === 'up' ? [b.x0, b.y1, b.x0, b.y0] : run === 'right' ? [b.x0, b.y0, b.x1, b.y0] : [b.x1, b.y0, b.x0, b.y0];
-    return { type: 'linear', x1: round3(x1), y1: round3(y1), x2: round3(x2), y2: round3(y2), stops };
+    return straight(x1, y1, x2, y2);
   }
-  // from the corner of the shape's box that lies farthest back along the direction to the one farthest ahead
+  // from the corner of the part's box that lies farthest back along the direction to the one farthest ahead
   const { place, box } = frame;
   const angle = (style.fillAngleDeg * Math.PI) / 180;
   const [ux, uy] = [Math.cos(angle), Math.sin(angle)];
   const [mx, my] = [(box.x0 + box.x1) / 2, (box.y0 + box.y1) / 2];
   const reach = (Math.abs(ux) * (box.x1 - box.x0)) / 2 + (Math.abs(uy) * (box.y1 - box.y0)) / 2;
   const [from, end] = [partToPage(place, [mx - ux * reach, my - uy * reach]), partToPage(place, [mx + ux * reach, my + uy * reach])];
-  return { type: 'linear', x1: round3(from[0]), y1: round3(from[1]), x2: round3(end[0]), y2: round3(end[1]), stops };
+  return straight(from[0], from[1], end[0], end[1]);
+}
+/**
+ * The fill of a shape that runs from its color to a second one, perhaps by way of a third, or that fades out.
+ * Null when the style asks for one color only.
+ */
+function runningFill(style: PartStyle | undefined, fill: string, commands: PathCommand[], frame?: FillFrame): VectorPaint | null {
+  const run = fillRunOf(style);
+  if (!run || fill === 'none') return null;
+  if (run.end >= 1 && !run.via && run.to!.toLowerCase() === fill.toLowerCase()) return null;
+  return fillGeometry(style, commands, frame).paint(runStops(run, fill, run.to, run.via));
 }
 /** The inside of an outline with a paint that is more than one color, as a small drawing of one path. */
 function fillNode(commands: PathCommand[], paint: VectorPaint, opacity?: number): SceneNode {
@@ -903,9 +964,93 @@ function partEffects(part: DrawnPart, place: PartPlace, ctx: DrawPartContext, ar
   return outline.length ? effectsBehind(movedCommands(outline, place.xMm, place.yMm), part.style, true, 0) : [];
 }
 
+/** The kinds of part that have a color of their own, which a fill can run from. */
+export function hasOwnColor(part: Pick<DrawnPart, 'type'>): boolean {
+  return part.type === 'protein' || part.type === 'organelle' || part.type === 'strand' || part.type === 'ptm' || part.type === 'ion' || part.type === 'marker' || part.type === 'membrane';
+}
+/** A part in another color of its own. Null for a kind that has none. */
+function recolored(part: DrawnPart, color: string): DrawnPart | null {
+  return hasOwnColor(part) ? ({ ...part, params: { ...part.params, color } } as DrawnPart) : null;
+}
+/** Several outlines with paints of more than one color, as one small drawing. */
+function runningNode(items: VectorPathItem[]): SceneNode {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  let pad = 0.2;
+  for (const item of items) {
+    const c = commandBox(item.commands);
+    [b.x0, b.y0, b.x1, b.y1] = [Math.min(b.x0, c.x0), Math.min(b.y0, c.y0), Math.max(b.x1, c.x1), Math.max(b.y1, c.y1)];
+    pad = Math.max(pad, 0.2 + (item.stroke?.width ?? 0));
+  }
+  const drawing: VectorDrawing = { viewBox: { x: b.x0 - pad, y: b.y0 - pad, width: b.x1 - b.x0 + 2 * pad, height: b.y1 - b.y0 + 2 * pad }, warnings: [], items };
+  return { kind: 'vector', x: round3(b.x0 - pad), y: round3(b.y0 - pad), width: round3(b.x1 - b.x0 + 2 * pad), height: round3(b.y1 - b.y0 + 2 * pad), drawing };
+}
+/**
+ * A part with a color of its own whose fill runs to a second color or fades out. The part is drawn in each
+ * color; where the pictures differ, piece by piece, the one runs into the other across the whole part, so
+ * that every tone of the part takes part in the run. A small piece (a lipid, one ion of many) gets the one
+ * color of its place instead of a run of its own. Null when the style asks for one color, or the kind has none.
+ */
+function runningPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes | null {
+  if (ctx.look === 'line' || !hasOwnColor(part)) return null;
+  const run = fillRunOf(part.style);
+  if (!run) return null;
+  const first = drawPartAlone(part, place, ctx);
+  const second = run.to ? drawPartAlone(recolored(part, run.to)!, place, ctx).art : first.art;
+  const third = run.via ? drawPartAlone(recolored(part, run.via)!, place, ctx).art : null;
+  if (second.length !== first.art.length || (third && third.length !== first.art.length)) return null;
+  const box = partBox(part);
+  const corners = [partToPage(place, [box.x0, box.y0]), partToPage(place, [box.x1, box.y0]), partToPage(place, [box.x1, box.y1]), partToPage(place, [box.x0, box.y1])];
+  const where = fillGeometry(part.style, corners.map(([x, y], i): PathCommand => ({ op: i ? 'L' : 'M', x, y })), { place, box });
+  const small = 0.12 * Math.max(box.x1 - box.x0, box.y1 - box.y0);
+  const on = (color: string | undefined): color is string => color !== undefined && color !== 'none';
+  const art: SceneNode[] = [];
+  let items: VectorPathItem[] = [];
+  const flush = (): void => {
+    if (items.length) art.push(runningNode(items));
+    items = [];
+  };
+  first.art.forEach((n, i) => {
+    const [m, v] = [second[i], third?.[i]];
+    const outline = n.kind === 'path' ? (n.commands as PathCommand[]) : n.kind === 'circle' ? circleCommands(n.cx, n.cy, n.r) : null;
+    if (!outline || (n.kind !== 'path' && n.kind !== 'circle') || m.kind !== n.kind || (v && v.kind !== n.kind)) {
+      flush();
+      return void art.push(n);
+    }
+    const [m2, v2] = [m as typeof n, v as typeof n | undefined];
+    const stroked = on(n.stroke) && (n.strokeWidth ?? 0) > 0;
+    const differs = (a: string | undefined, b: string | undefined, c: string | undefined): boolean => a !== b || (c !== undefined && c !== a);
+    const changes = run.end < 1 || (on(n.fill) && differs(n.fill, m2.fill, v2?.fill)) || (stroked && differs(n.stroke, m2.stroke, v2?.stroke));
+    if (!changes) {
+      flush();
+      return void art.push(n);
+    }
+    const stops = (a: string, b: string | undefined, c: string | undefined): VectorGradientStop[] => runStops(run, a, on(b) ? b : a, on(c) ? c : undefined);
+    const fill = on(n.fill) ? stops(n.fill, m2.fill, v2?.fill) : null;
+    const stroke = stroked ? stops(n.stroke!, m2.stroke, v2?.stroke) : null;
+    const c = commandBox(outline);
+    if (Math.max(c.x1 - c.x0, c.y1 - c.y0) <= small) {
+      // one color for the whole piece: that of the place where its middle lies
+      const t = where.at((c.x0 + c.x1) / 2, (c.y0 + c.y1) / 2);
+      const [f, s] = [fill ? stopAt(fill, t) : null, stroke ? stopAt(stroke, t) : null];
+      const opacity = (n.opacity ?? 1) * (f ?? s)!.opacity;
+      flush();
+      return void art.push({ ...n, ...(f ? { fill: f.color } : {}), ...(s ? { stroke: s.color } : {}), ...(opacity < 1 ? { opacity: round3(opacity) } : {}) });
+    }
+    items.push({
+      type: 'path',
+      commands: outline,
+      fill: fill ? where.paint(fill) : null,
+      stroke: stroke ? { paint: where.paint(stroke), width: n.strokeWidth!, lineJoin: n.strokeLinejoin ?? 'round', lineCap: n.strokeLinecap ?? 'round', ...(n.strokeDasharray ? { dash: [...n.strokeDasharray] } : {}) } : null,
+      ...(n.opacity !== undefined && n.opacity < 1 ? { opacity: n.opacity } : {}),
+    });
+  });
+  flush();
+  return { art, top: first.top };
+}
+
 /** One part as scene nodes on the page of its illustration (mm), at `place`, with its shadow and its glow behind it. */
 export function drawPart(part: DrawnPart, place: PartPlace, ctx: DrawPartContext): DrawnPartNodes {
-  const drawn = drawPartAlone(part, place, ctx);
+  const drawn = runningPart(part, place, ctx) ?? drawPartAlone(part, place, ctx);
   if (part.type === 'shape' || part.type === 'label' || !(part.style?.shadow || part.style?.glow) || drawn.art.length === 0) return drawn;
   const behind = partEffects(part, place, ctx, drawn.art);
   return behind.length ? { art: [...behind, ...drawn.art], top: drawn.top } : drawn;

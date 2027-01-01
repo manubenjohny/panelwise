@@ -1,8 +1,13 @@
 /**
- * The kinds of the two tools that have many: ready protein shapes, and modifications of a protein. Each kind
- * is a button with a small picture, drawn by the same code that draws it on the page. One click adds it.
+ * The kinds of the tools that have many: ready shapes, ready protein shapes, and modifications of a protein.
+ * Each kind is a button with a small picture, drawn by the same code that draws it on the page.
  */
+import { Fragment } from 'react';
 import {
+  PROTEIN_GROUPS,
+  READY_SHAPES,
+  READY_SHAPE_GROUPS,
+  readyShapePart,
   layoutProtein,
   layoutPtm,
   PROTEIN_DEFAULTS,
@@ -105,25 +110,111 @@ export function PtmPicture({ choice }: { choice: PtmChoice }) {
   );
 }
 
-/** The ready protein shapes. A click adds one to the page; the one added last is what a click on the page adds. */
+/** A ready shape, small, with the fill it comes with. */
+export function ShapePicture({ id }: { id: string }) {
+  const shape = READY_SHAPES.find((s) => s.id === id);
+  const part = readyShapePart(id, [0, 0]);
+  if (!shape || part.type !== 'shape') return null;
+  const p = part.params;
+  const half = Math.max(shape.widthMm, shape.heightMm) / 2 + 0.9;
+  const style = shape.style;
+  // the gradient it comes with, as near as a small picture needs it
+  const fades = style?.fillEndOpacity !== undefined && style.fillEndOpacity < 1;
+  const graded = style?.fill && (style.fillTo || fades);
+  const gid = `ilp-ready-${id}`;
+  const stops = (
+    <>
+      <stop offset="0" stopColor={style?.fill} />
+      <stop offset="1" stopColor={style?.fillTo ?? style?.fill} stopOpacity={fades ? (style?.fillEndOpacity ?? 0) : 1} />
+    </>
+  );
+  const fill = shape.open ? 'none' : graded ? `url(#${gid})` : (style?.fill ?? '#dfe6ee');
+  const look = { fill, stroke: style?.stroke === 'none' ? 'none' : '#111114', strokeWidth: 0.32, strokeLinejoin: 'round' as const, strokeLinecap: 'round' as const };
+  return (
+    <svg viewBox={`${n(-half)} ${n(-half)} ${n(2 * half)} ${n(2 * half)}`} aria-hidden="true">
+      {graded && (
+        <defs>
+          {style?.fillKind === 'radial' ? (
+            <radialGradient id={gid} cx={style.fillFrom?.[0] ?? 0.5} cy={style.fillFrom?.[1] ?? 0.5} r={style.fillFrom ? 1 : 0.5}>
+              {stops}
+            </radialGradient>
+          ) : (
+            <linearGradient id={gid} x1="0" y1="0" x2="1" y2="0">
+              {stops}
+            </linearGradient>
+          )}
+        </defs>
+      )}
+      {p.shape === 'rect' ? (
+        <rect x={n(-p.widthMm / 2)} y={n(-p.heightMm / 2)} width={p.widthMm} height={p.heightMm} rx={p.cornerMm ?? 0} {...look} />
+      ) : p.shape === 'ellipse' ? (
+        <ellipse cx={0} cy={0} rx={p.widthMm / 2} ry={p.heightMm / 2} {...look} />
+      ) : p.shape === 'path' ? (
+        <path d={pathText(p.commands)} fillRule={p.evenOdd ? 'evenodd' : 'nonzero'} {...look} />
+      ) : p.closed ? (
+        <polygon points={p.points.map((q) => `${n(q[0])},${n(q[1])}`).join(' ')} {...look} />
+      ) : (
+        <polyline points={p.points.map((q) => `${n(q[0])},${n(q[1])}`).join(' ')} {...look} />
+      )}
+    </svg>
+  );
+}
+
+/** The ready shapes, in their groups. A click chooses one; a click or a drag on the page then draws it. */
+export function ShapePicker({ armed, onPick, onClose }: { armed: string; onPick: (id: string) => void; onClose: () => void }) {
+  const name = READY_SHAPES.find((s) => s.id === armed)?.name ?? '';
+  return (
+    <div className="ilp-picker ilp-picker-wide" role="group" aria-label="Shapes" data-testid="drawing-shape-picker">
+      <div className="ilp-picker-head">
+        <span>Shapes</span>
+        <button type="button" className="ilp-picker-close" aria-label="Close" title="Close" onClick={onClose}>
+          ×
+        </button>
+      </div>
+      <div className="ilp-picker-note ilp-picker-note-top" data-testid="drawing-shape-picker-note">
+        Choose a shape, then click on the page, or drag to draw it at a size (Shift keeps its proportions). Chosen: <b>{name}</b>
+      </div>
+      {READY_SHAPE_GROUPS.map((g) => (
+        <Fragment key={g.id}>
+          <div className="ilp-picker-group">{g.name}</div>
+          <div className="ilp-picker-grid ilp-picker-grid-small">
+            {READY_SHAPES.filter((s) => s.group === g.id).map((s) => (
+              <button key={s.id} type="button" className={`ilp-pick ilp-pick-small${armed === s.id ? ' on' : ''}`} aria-label={s.name} aria-pressed={armed === s.id} title={s.name} data-testid={`drawing-pick-shape-${s.id}`} onClick={() => onPick(s.id)}>
+                <ShapePicture id={s.id} />
+              </button>
+            ))}
+          </div>
+        </Fragment>
+      ))}
+      <div className="ilp-picker-note">Every shape takes a fill, a gradient, a line, a shadow and a glow, is resized by its handles, and can be combined with another by the shape math in the bar above the page.</div>
+    </div>
+  );
+}
+
+/** The ready protein shapes, in their groups. A click adds one to the page; the one added last is what a click on the page adds. */
 export function ProteinPicker({ armed, onAdd, onClose }: { armed: ProteinKind; onAdd: (kind: ProteinKind) => void; onClose: () => void }) {
   return (
-    <div className="ilp-picker" role="group" aria-label="Protein shapes" data-testid="drawing-protein-picker">
+    <div className="ilp-picker ilp-picker-wide" role="group" aria-label="Protein shapes" data-testid="drawing-protein-picker">
       <div className="ilp-picker-head">
         <span>Protein shapes</span>
         <button type="button" className="ilp-picker-close" aria-label="Close" title="Close" onClick={onClose}>
           ×
         </button>
       </div>
-      <div className="ilp-picker-grid">
-        {PROTEIN_KINDS.map((k) => (
-          <button key={k.id} type="button" className={`ilp-pick${armed === k.id ? ' on' : ''}`} title={`Add: ${k.name}`} data-testid={`drawing-pick-protein-${k.id}`} onClick={() => onAdd(k.id)}>
-            <ProteinPicture kind={k.id} />
-            <span>{k.name}</span>
-          </button>
-        ))}
-      </div>
-      <div className="ilp-picker-note">Click one to add it. Drop a receptor, channel, transporter or pump on a membrane and it stands in it.</div>
+      {PROTEIN_GROUPS.map((g) => (
+        <Fragment key={g.id}>
+          <div className="ilp-picker-group">{g.name}</div>
+          <div className="ilp-picker-grid ilp-picker-grid-4">
+            {PROTEIN_KINDS.filter((k) => k.group === g.id).map((k) => (
+              <button key={k.id} type="button" className={`ilp-pick${armed === k.id ? ' on' : ''}`} title={`Add: ${k.name}`} data-testid={`drawing-pick-protein-${k.id}`} onClick={() => onAdd(k.id)}>
+                <ProteinPicture kind={k.id} />
+                <span>{k.name}</span>
+              </button>
+            ))}
+          </div>
+        </Fragment>
+      ))}
+      <div className="ilp-picker-note">Click one to add it. Drop a receptor, channel, transporter or pump on a membrane and it stands in it. The color of a pore, cavity or pocket is set in the panel on the right.</div>
     </div>
   );
 }

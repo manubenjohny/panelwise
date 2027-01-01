@@ -564,6 +564,28 @@ describe('parts that ride on other parts', () => {
     expect(kinds).toEqual([`group ${sheet.partId}`, 'vector part-1']);
   });
 
+  it('draws a membrane whole over a part that sits in it but was sent behind it', () => {
+    let ws = empty();
+    const sheet = addDrawnPart(ws, 'ill', { ...defaultPart('membrane', [50, 40]), params: { form: 'sheet', points: [[-45, 0], [0, 0], [45, 0]], thicknessMm: 5, draw: 'lipids' } });
+    const box = addDrawnPart(sheet.workspace, 'ill', { ...defaultPart('rect', [50, 40]), params: { shape: 'rect', widthMm: 20, heightMm: 12 } });
+    const lipids = (w: typeof ws): number => {
+      const doc = buildIllustrationPanelScene(w, 'p', { kind: 'illustration', illustrationId: 'ill' }, 100, 80);
+      return starts(flat(doc.layers.flatMap((l) => l.nodes).filter((n) => n.dataAttr?.partId === sheet.partId)).slice(-1));
+    };
+    const free = lipids(box.workspace);
+    // the shape sits in the membrane and lies in front of it: the lipids under it are left out
+    ws = sitInMembrane(box.workspace, 'ill', box.partId, sheet.partId);
+    expect(part(ws, box.partId).attach?.to).toBe(sheet.partId);
+    expect(lipids(ws)).toBeLessThan(free - 20);
+    // sent to the back it is behind the membrane, which is drawn whole; it still rides the membrane
+    const behind = orderPart(ws, 'ill', box.partId, 'back');
+    expect(ill(behind).parts.map((p) => p.id)).toEqual([box.partId, sheet.partId]);
+    expect(part(behind, box.partId).attach?.to).toBe(sheet.partId);
+    expect(lipids(behind)).toBe(free);
+    // and brought to the front again it opens the membrane as before
+    expect(lipids(orderPart(behind, 'ill', box.partId, 'front'))).toBe(lipids(ws));
+  });
+
   it('makes an arrow with both ends attached follow both parts', () => {
     let ws = empty();
     ws = addDrawnPart(ws, 'ill', defaultPart('rect', [20, 20])).workspace;

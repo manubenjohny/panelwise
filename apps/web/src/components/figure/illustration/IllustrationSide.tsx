@@ -14,8 +14,9 @@ import {
   recordingsWithProtocol,
   addMoleculeSite,
   canCombine,
-  combineShapes,
-  COMBINE_NAMES,
+  proteinHole,
+  POCKET_BY_CHOICE,
+  hasOwnColor,
   ORGANELLE_DEFAULTS,
   ORGANELLE_KINDS,
   STRAND_DEFAULTS,
@@ -28,6 +29,7 @@ import {
   canCarryPtm,
   MOST_IN_CHAIN,
   PROTEIN_DEFAULTS,
+  PROTEIN_GROUPS,
   PROTEIN_KINDS,
   proteinBand,
   PTM_DEFAULTS,
@@ -37,7 +39,6 @@ import {
   removePart,
   withProteinKind,
   withPtmKind,
-  type CombineHow,
   ARROW_LINE_PT,
   attachPart,
   changeDrawnPart,
@@ -182,16 +183,6 @@ const ENDS: ReadonlyArray<{ id: ArrowEnd; label: string }> = [
 export function IllustrationSide(props: IllustrationSideProps) {
   const { illustration, selection, onSelect, apply, onDuplicate, onDelete } = props;
   const chosen = illustration.parts.filter((p) => selection.includes(p.id));
-  // two closed shapes can be made into one: the one that lies behind is the first
-  const pair = chosen.length === 2 && chosen.every(canCombine);
-  const combine = (how: CombineHow) => {
-    const made = `part-${illustration.nextPart}`;
-    try {
-      if (apply((ws) => combineShapes(ws, illustration.id, chosen[0].id, chosen[1].id, how).workspace, COMBINE_NAMES[how].step)) onSelect([made]);
-    } catch (e) {
-      props.onTell?.(e instanceof Error ? e.message : 'These two shapes could not be combined.');
-    }
-  };
   return (
     <aside className="ilp-side" data-testid="drawing-side" aria-label="Settings of the selected part">
       {chosen.length === 1 && <OnePart key={chosen[0].id} {...props} part={chosen[0]} />}
@@ -226,22 +217,7 @@ export function IllustrationSide(props: IllustrationSideProps) {
               Delete
             </button>
           </div>
-          {pair && (
-            <>
-              <div className="ilp-note">Combine into one shape</div>
-              <div className="ilp-buttons ilp-buttons-3" data-testid="drawing-combine">
-                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-join" title="One outline around both shapes" onClick={() => combine('join')}>
-                  {COMBINE_NAMES.join.button}
-                </button>
-                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-cut" title="The shape in front is cut out of the shape behind it" onClick={() => combine('cut')}>
-                  {COMBINE_NAMES.cut.button}
-                </button>
-                <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-combine-overlap" title="Only where the two shapes overlap" onClick={() => combine('overlap')}>
-                  {COMBINE_NAMES.overlap.button}
-                </button>
-              </div>
-            </>
-          )}
+          {chosen.length > 1 && chosen.every(canCombine) && <div className="ilp-note" data-testid="drawing-combine-where">Shape math for these shapes (Union, Subtract, Intersect, Exclude, Divide, Outline) is in the bar above the page.</div>}
         </Section>
       )}
       <PartsList illustration={illustration} selection={selection} onSelect={onSelect} apply={apply} inState={props.inState === true} />
@@ -303,6 +279,12 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
       </Section>
       <KindFields {...props} change={change} />
       {canCarryPtm(part) && part.type !== 'ion' && part.type !== 'strand' && part.type !== 'membrane' && <Modifications {...props} />}
+      {part.type !== 'shape' && part.type !== 'molecule' && hasOwnColor(part) && (
+        <Section title="Gradient" testId="drawing-gradient">
+          <GradientRows style={part.style} change={change} first="color" />
+          <div className="ilp-note">The color above is where the gradient begins. It is not shown in the Line look.</div>
+        </Section>
+      )}
       {part.type !== 'shape' && part.type !== 'label' && (
         <Section title="Shadow and glow" testId="drawing-effects">
           <EffectRows style={part.style} change={change} />
@@ -315,6 +297,85 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
 }
 
 type KindProps = IllustrationSideProps & { part: IllustrationPart; change: (c: Patch, summary?: string) => boolean };
+
+/** The ways a fill can run, as they are offered. */
+const FILL_WAYS = [
+  { id: 'down', label: 'Down' },
+  { id: 'up', label: 'Up' },
+  { id: 'right', label: 'To the right' },
+  { id: 'left', label: 'To the left' },
+  { id: 'angle', label: 'At an angle' },
+  { id: 'round', label: 'Round, from the middle' },
+  { id: 'from-left', label: 'Round, from the left edge' },
+  { id: 'from-right', label: 'Round, from the right edge' },
+  { id: 'from-top', label: 'Round, from the top edge' },
+  { id: 'from-bottom', label: 'Round, from the bottom edge' },
+] as const;
+type FillWay = (typeof FILL_WAYS)[number]['id'];
+/** Where a round fill begins when it is not the middle: across the box of the part, from its left and its top. */
+const FILL_FROM: Partial<Record<FillWay, [number, number]>> = { 'from-left': [0, 0.5], 'from-right': [1, 0.5], 'from-top': [0.5, 0], 'from-bottom': [0.5, 1] };
+
+/**
+ * A gradient: the color of a part runs into a second color, perhaps by way of a third, or fades out to
+ * nothing. For a shape `first` is its fill color; for a part with a color of its own, that color.
+ */
+function GradientRows({ style, change, first }: { style: IllustrationPart['style']; change: KindProps['change']; first: string }) {
+  // the way a straight fill runs: one of the four plain ways, or an angle of its own
+  const angle = style?.fillAngleDeg ?? { down: 90, up: 270, right: 0, left: 180 }[style?.fillRun ?? 'down'];
+  const from = style?.fillFrom;
+  const point = from ? (Object.keys(FILL_FROM) as FillWay[]).find((k) => FILL_FROM[k]![0] === from[0] && FILL_FROM[k]![1] === from[1]) : undefined;
+  const way: FillWay = style?.fillKind === 'radial' ? (point ?? 'round') : angle === 90 ? 'down' : angle === 270 ? 'up' : angle === 0 ? 'right' : angle === 180 ? 'left' : 'angle';
+  const setWay = (v: FillWay) =>
+    change(
+      {
+        style:
+          v === 'round' || FILL_FROM[v]
+            ? { fillKind: 'radial', fillAngleDeg: undefined, fillRun: undefined, fillFrom: FILL_FROM[v] }
+            : { fillKind: undefined, fillFrom: undefined, fillRun: undefined, fillAngleDeg: v === 'angle' ? (way === 'angle' ? angle : 45) : { down: 90, up: 270, right: 0, left: 180 }[v as 'down' | 'up' | 'right' | 'left'] },
+      },
+      'Direction of the fill changed',
+    );
+  const fades = (style?.fillEndOpacity ?? 1) < 1;
+  return (
+    <>
+      <Row label="Gradient to" title={`A second color: the ${first} runs into this one as a gradient. None: one color`}>
+        <ColorField value={style?.fillTo} none ariaLabel="Second color of the fill" testId="drawing-fill-to" onCommit={(v) => change({ style: { fillTo: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of two colors' : 'Fill of one color')} />
+      </Row>
+      <Check
+        checked={fades}
+        label="Fades out"
+        title="The color fades to nothing where the gradient ends, and what lies behind shows through: something flowing out, a glow, a plume"
+        testId="drawing-fill-fade"
+        onChange={(v) => change({ style: { fillEndOpacity: v ? 0 : undefined } }, v ? 'Fill fades out' : 'Fill no longer fades')}
+      />
+      {(style?.fillTo || fades) && (
+        <>
+          <Row label="Direction" title="The way the gradient runs. It turns with the part. Round: from the middle of the part, or from one of its edges, outward">
+            <SelectField value={way} ariaLabel="Direction of the fill" testId="drawing-fill-run" options={FILL_WAYS} onChange={setWay} />
+          </Row>
+          {way === 'angle' && (
+            <Row label="Angle" title="Clockwise from to the right: 45 runs down to the right, 135 down to the left">
+              <NumField value={angle} decimals={0} tidy min={0} max={359} unit="°" ariaLabel="Angle of the fill, degrees" testId="drawing-fill-angle" onCommit={(v) => change({ style: { fillAngleDeg: Math.round(v) % 360, fillRun: undefined } }, 'Angle of the fill changed')} />
+            </Row>
+          )}
+          {style?.fillTo && (
+            <Row label="By way of" title="A third color between the two. None: the two colors only">
+              <ColorField value={style.fillVia} none ariaLabel="Third color of the fill, between the two" testId="drawing-fill-via" onCommit={(v) => change({ style: { fillVia: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of three colors' : 'Fill of two colors')} />
+            </Row>
+          )}
+          <Row label="Middle at" title="Where the middle of the gradient lies: below 50 the first color gives way early, above 50 late">
+            <NumField value={Math.round((style?.fillMiddle ?? 0.5) * 100)} decimals={0} tidy min={5} max={95} unit="%" ariaLabel="Place of the middle of the fill, percent" testId="drawing-fill-middle" onCommit={(v) => change({ style: { fillMiddle: Math.round(v) === 50 ? undefined : round3(v / 100) } }, 'Middle of the fill moved')} />
+          </Row>
+          {fades && (
+            <Row label="Left at the end" title="How much of the color is left where the gradient ends. 0: nothing">
+              <NumField value={Math.round((style?.fillEndOpacity ?? 0) * 100)} decimals={0} tidy min={0} max={99} unit="%" ariaLabel="How much of the color is left at the end of the fill, percent" testId="drawing-fill-end" onCommit={(v) => change({ style: { fillEndOpacity: round3(Math.max(0, Math.min(99, Math.round(v))) / 100) } }, 'End of the fill changed')} />
+            </Row>
+          )}
+        </>
+      )}
+    </>
+  );
+}
 
 /** The shadow and the glow of a part: each a switch, and its settings while it is on. For every kind of part that draws something. */
 function EffectRows({ style, change }: { style: IllustrationPart['style']; change: KindProps['change'] }) {
@@ -380,14 +441,6 @@ function KindFields(props: KindProps) {
   if (part.type === 'shape') {
     const p = part.params;
     const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.shape === 'path' || p.closed === true;
-    // the way a straight fill runs: one of the four plain ways, or an angle of its own
-    const angle = style?.fillAngleDeg ?? { down: 90, up: 270, right: 0, left: 180 }[style?.fillRun ?? 'down'];
-    const way = style?.fillKind === 'radial' ? 'round' : angle === 90 ? 'down' : angle === 270 ? 'up' : angle === 0 ? 'right' : angle === 180 ? 'left' : 'angle';
-    const setWay = (v: typeof way) =>
-      change(
-        { style: v === 'round' ? { fillKind: 'radial', fillAngleDeg: undefined, fillRun: undefined } : { fillKind: undefined, fillRun: undefined, fillAngleDeg: v === 'angle' ? (way === 'angle' ? angle : 45) : { down: 90, up: 270, right: 0, left: 180 }[v] } },
-        'Direction of the fill changed',
-      );
     return (
       <>
       <Section title="Shape" testId="drawing-kind-shape">
@@ -416,40 +469,7 @@ function KindFields(props: KindProps) {
             <Row label="Fill color">
               <ColorField value={style?.fill} none fallback={SHAPE_FILL} ariaLabel="Fill color" testId="drawing-fill" onCommit={(v) => change({ style: { fill: v } })} />
             </Row>
-            <Row label="Runs to" title="A second color: the fill runs from the fill color to this one. None: one color">
-              <ColorField value={style?.fillTo} none ariaLabel="Second color of the fill" testId="drawing-fill-to" onCommit={(v) => change({ style: { fillTo: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of two colors' : 'Fill of one color')} />
-            </Row>
-            {style?.fillTo && (
-              <>
-                <Row label="Direction" title="The way the fill runs from the first color to the second. It turns with the shape. Round: from the middle of the shape out to its edge">
-                  <SelectField
-                    value={way}
-                    ariaLabel="Direction of the fill"
-                    testId="drawing-fill-run"
-                    options={[
-                      { id: 'down', label: 'Down' },
-                      { id: 'up', label: 'Up' },
-                      { id: 'right', label: 'To the right' },
-                      { id: 'left', label: 'To the left' },
-                      { id: 'angle', label: 'At an angle' },
-                      { id: 'round', label: 'Round, from the middle' },
-                    ]}
-                    onChange={setWay}
-                  />
-                </Row>
-                {way === 'angle' && (
-                  <Row label="Angle" title="Clockwise from to the right: 45 runs down to the right, 135 down to the left">
-                    <NumField value={angle} decimals={0} tidy min={0} max={359} unit="°" ariaLabel="Angle of the fill, degrees" testId="drawing-fill-angle" onCommit={(v) => change({ style: { fillAngleDeg: Math.round(v) % 360, fillRun: undefined } }, 'Angle of the fill changed')} />
-                  </Row>
-                )}
-                <Row label="By way of" title="A third color between the two. None: the two colors only">
-                  <ColorField value={style.fillVia} none ariaLabel="Third color of the fill, between the two" testId="drawing-fill-via" onCommit={(v) => change({ style: { fillVia: v === 'none' ? undefined : v } }, v && v !== 'none' ? 'Fill of three colors' : 'Fill of two colors')} />
-                </Row>
-                <Row label="Middle at" title="Where the middle of the run lies: below 50 the first color gives way early, above 50 late">
-                  <NumField value={Math.round((style.fillMiddle ?? 0.5) * 100)} decimals={0} tidy min={5} max={95} unit="%" ariaLabel="Place of the middle of the fill, percent" testId="drawing-fill-middle" onCommit={(v) => change({ style: { fillMiddle: Math.round(v) === 50 ? undefined : round3(v / 100) } }, 'Middle of the fill moved')} />
-                </Row>
-              </>
-            )}
+            <GradientRows style={style} change={change} first="fill color" />
           </>
         )}
         <Row label="Line color">
@@ -729,6 +749,7 @@ function KindFields(props: KindProps) {
   if (part.type === 'protein') {
     const p = part.params;
     const kind = PROTEIN_KINDS.find((k) => k.id === p.kind)!;
+    const hole = proteinHole(p);
     return (
       <Section title={kind.name} testId="drawing-kind-protein">
         <Row label="Kind">
@@ -736,12 +757,12 @@ function KindFields(props: KindProps) {
             value={p.kind}
             ariaLabel="Which protein shape"
             testId="drawing-protein-kind"
-            options={PROTEIN_KINDS.map((k) => ({ id: k.id, label: k.name }))}
+            options={PROTEIN_GROUPS.flatMap((g) => PROTEIN_KINDS.filter((k) => k.group === g.id)).map((k) => ({ id: k.id, label: k.name }))}
             onChange={(v) =>
               change((now) => {
                 if (now.type !== 'protein') return null;
                 const next = withProteinKind(now, v);
-                return { name: next.name, params: { ...next.params, form: undefined, color: undefined } };
+                return { name: next.name, params: { ...next.params, form: undefined, color: undefined, holeColor: undefined, pocket: next.params.pocket } };
               }, `${part.name} as ${PROTEIN_KINDS.find((k) => k.id === v)!.name}`)
             }
           />
@@ -760,6 +781,20 @@ function KindFields(props: KindProps) {
         <Row label="Color">
           <ColorField value={p.color} fallback={PROTEIN_DEFAULTS[p.kind].color} ariaLabel="Color of the protein shape" testId="drawing-protein-color" onCommit={(v) => v !== 'none' && change({ params: { color: v } })} />
         </Row>
+        {POCKET_BY_CHOICE.includes(p.kind) && (
+          <Check
+            checked={p.pocket === true}
+            label="Pocket for the ligand"
+            title="A pocket where the ligand binds. It is empty unless it is given a color"
+            testId="drawing-protein-pocket"
+            onChange={(v) => change({ params: { pocket: v ? true : undefined, ...(v ? {} : { holeColor: undefined }) } }, v ? `${part.name} with a pocket` : `${part.name} without a pocket`)}
+          />
+        )}
+        {hole && (
+          <Row label={hole === 'pore' ? 'Pore color' : hole === 'cavity' ? 'Cavity color' : 'Pocket color'} title={`The color of its ${hole}. None: empty, so that the paper shows`}>
+            <ColorField value={p.holeColor} none ariaLabel={`Color of the ${hole}`} testId="drawing-protein-hole" onCommit={(v) => change({ params: { holeColor: v === 'none' ? undefined : v } }, v === 'none' ? `${part.name}: ${hole} emptied` : `${part.name}: color of the ${hole}`)} />
+          </Row>
+        )}
         {p.kind === 'barrel' && (
           <div className="ilp-buttons ilp-buttons-6" role="group" aria-label="Color of the fluorescent protein">
             {BARREL_COLORS.map((c) => (

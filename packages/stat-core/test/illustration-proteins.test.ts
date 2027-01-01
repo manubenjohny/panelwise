@@ -19,9 +19,12 @@ import {
   lineLoop,
   partBox,
   partLine,
+  POCKET_BY_CHOICE,
   PROTEIN_DEFAULTS,
+  PROTEIN_GROUPS,
   PROTEIN_KINDS,
   proteinBand,
+  proteinHole,
   proteinOutline,
   resizePart,
   sitInMembrane,
@@ -63,22 +66,72 @@ const put = (ws: SigCurveWorkspace, kind: ProteinKind, at: [number, number]): { 
 const partIn = (ws: SigCurveWorkspace, id: string) => findIllustration(ws, 'scheme')!.parts.find((p) => p.id === id)!;
 
 describe('the ready protein shapes', () => {
-  it('are ten kinds, each with a name and a usual size', () => {
-    expect(PROTEIN_KINDS.map((k) => k.id)).toEqual(['gpcr', 'g-protein', 'receptor', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'barrel']);
+  it('are twenty-six kinds in four groups, each with a name and a usual size', () => {
+    expect(PROTEIN_KINDS.map((k) => k.id)).toEqual([
+      'gpcr', 'g-protein', 'receptor', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'barrel',
+      'ion-channel', 'voltage-channel', 'rtk', 'kinase', 'kinase-complex', 'phosphatase', 'enzyme', 'gtpase', 'transcription-factor', 'scaffold',
+      'e2', 'e3-ring', 'e3-hect', 'crl', 'proteasome', 'protease',
+    ]);
     for (const k of PROTEIN_KINDS) {
       expect(k.name.length).toBeGreaterThan(2);
       expect(PROTEIN_DEFAULTS[k.id].widthMm).toBeGreaterThan(1);
       expect(PROTEIN_DEFAULTS[k.id].color).toMatch(/^#[0-9a-f]{6}$/);
+      expect(PROTEIN_GROUPS.map((g) => g.id)).toContain(k.group);
     }
+    expect(PROTEIN_GROUPS.map((g) => PROTEIN_KINDS.filter((k) => k.group === g.id).length)).toEqual([8, 8, 6, 4]);
+    // the channels, in the membrane, shut or open
+    for (const id of ['ion-channel', 'voltage-channel'] as const) {
+      expect(PROTEIN_KINDS.find((k) => k.id === id)!.forms!.map((f) => f.id)).toEqual(['closed', 'open']);
+      expect(proteinBand(usual(id))).toBe(0);
+    }
+    expect(proteinBand(usual('rtk'))).toBe(2.5);
+    expect(proteinBand(usual('kinase'))).toBeNull();
     expect(PROTEIN_KINDS.find((k) => k.id === 'transporter')!.forms!.map((f) => f.id)).toEqual(['outward', 'inward']);
     expect(PROTEIN_KINDS.find((k) => k.id === 'ligand-channel')!.forms!.map((f) => f.id)).toEqual(['closed', 'open']);
   });
 
-  it('stay inside their box, in every form and in both looks', () => {
+  it('have a hole that is empty, or of a color of its own: a pore, a cavity, a pocket', () => {
+    const fills = (params: ProteinPart['params'], paint: BioPaint = FLAT): string[] => layoutProtein(params, paint).map((p) => p.fill ?? '');
+    expect(PROTEIN_KINDS.filter((k) => k.hole).map((k) => `${k.id}: ${k.hole}`)).toEqual([
+      'gpcr: pocket', 'receptor: pocket', 'ligand-channel: pore', 'transporter: cavity', 'ion-channel: pore', 'voltage-channel: pore', 'rtk: pocket', 'kinase: pocket', 'kinase-complex: pocket', 'phosphatase: pocket', 'enzyme: pocket', 'gtpase: pocket',
+    ]);
+    for (const k of PROTEIN_KINDS.filter((s) => s.hole)) {
+      const params = usual(k.id, POCKET_BY_CHOICE.includes(k.id) ? { pocket: true } : {});
+      expect(proteinHole(params), k.id).toBe(k.hole);
+      // empty: the paper; with a color: that color, and the protein itself as it was
+      expect(fills(params), k.id).toContain('#ffffff');
+      const colored = fills({ ...params, holeColor: '#f2c14e' });
+      expect(colored, k.id).toContain('#f2c14e');
+      expect(colored.filter((f) => f !== '#f2c14e'), k.id).toEqual(fills(params).filter((f) => f !== '#ffffff'));
+      // outlines only: the hole is the paper like everything else
+      expect(fills({ ...params, holeColor: '#f2c14e' }, { ...FLAT, look: 'line' }), k.id).not.toContain('#f2c14e');
+    }
+    // a kind without a hole takes no color for one
+    expect(proteinHole(usual('pump'))).toBeNull();
+    expect(fills(usual('pump', { holeColor: '#f2c14e' }))).not.toContain('#f2c14e');
+    // the two receptors were drawn without a pocket before there was one, and still are when none is asked for
+    expect(POCKET_BY_CHOICE).toEqual(['gpcr', 'receptor']);
+    for (const id of POCKET_BY_CHOICE) {
+      expect(proteinHole(usual(id))).toBeNull();
+      expect(layoutProtein(usual(id, { holeColor: '#f2c14e' }), FLAT)).toEqual(layoutProtein(usual(id), FLAT));
+      expect(layoutProtein(usual(id, { pocket: true }), FLAT)).not.toEqual(layoutProtein(usual(id), FLAT));
+    }
+    // a new one has the pocket; its settings are stored and read back
+    expect((defaultPart('protein', [0, 0]) as ProteinPart).params.pocket).toBe(true);
+    const first = defaultPart('protein', [0, 0]) as ProteinPart;
+    expect(withProteinKind({ ...first, name: 'x' }, 'receptor').params.pocket).toBe(true);
+    expect(withProteinKind({ ...first, name: 'x', params: { ...first.params, holeColor: '#f2c14e' } }, 'ion-channel').params).toEqual({ kind: 'ion-channel', widthMm: 10, heightMm: 11.6 });
+    const made = put(page().ws, 'ion-channel', [50, 35]);
+    const colored = changeDrawnPart(made.workspace, 'scheme', made.partId, { params: { holeColor: '#cfe8f7', form: 'open' } as never });
+    expect(IllustrationSchema.parse(JSON.parse(JSON.stringify(findIllustration(colored, 'scheme')))).parts.find((p) => p.id === made.partId)).toMatchObject({ params: { kind: 'ion-channel', holeColor: '#cfe8f7', form: 'open' } });
+  });
+
+  it('stay inside their box, in every form, with a pocket too, and in both looks', () => {
     for (const k of PROTEIN_KINDS) {
-      for (const form of [undefined, ...(k.forms ?? []).map((f) => f.id)]) {
+      for (const form of [undefined, ...(k.forms ?? []).map((f) => f.id), 'pocket' as const]) {
+        if (form === 'pocket' && !POCKET_BY_CHOICE.includes(k.id)) continue;
         for (const look of ['flat', 'line'] as const) {
-          const pieces = layoutProtein(usual(k.id, form ? { form } : {}), { ...FLAT, look });
+          const pieces = layoutProtein(usual(k.id, form === 'pocket' ? { pocket: true } : form ? { form } : {}), { ...FLAT, look });
           expect(pieces.length, `${k.id} has pieces`).toBeGreaterThan(0);
           const b = reach(pieces);
           const [w, h] = [PROTEIN_DEFAULTS[k.id].widthMm / 2, PROTEIN_DEFAULTS[k.id].heightMm / 2];

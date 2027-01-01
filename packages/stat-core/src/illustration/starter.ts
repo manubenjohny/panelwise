@@ -164,7 +164,8 @@ const SET: StarterDef[] = [
       add('membrane', 'membrane', [-20, 0], { to: [20, 0] });
       add('many', 'ions', [0, -8.5], { name: 'Ions, many', params: { count: 40, spreadMm: [38, 9], color: ION } });
       add('few', 'ions', [0, 8.5], { name: 'Ions, few', params: { count: 7, spreadMm: [38, 9], color: ION, seed: 3 } });
-      add('wedge', 'wedge', [24.5, 0], { params: { points: [[-12, -1.6], [12, 1.6], [-12, 1.6]] }, turnDeg: 90 });
+      // high where there is more and down to a point where there is less, dark to pale the same way
+      add('wedge', 'shape', [24.5, 0], { name: 'Gradient wedge', params: { shape: 'line', points: [[-12, -1.6], [12, 1.6], [-12, 1.6]], closed: true }, style: { fill: '#475569', fillTo: '#e2e8f0', fillAngleDeg: 0 }, turnDeg: 90 });
     },
   },
   {

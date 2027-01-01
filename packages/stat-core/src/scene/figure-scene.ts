@@ -629,10 +629,11 @@ export function buildIllustrationPanelScene(
   }
   const paper = typo.backgroundColor && /^#[0-9a-f]{6}$/i.test(typo.backgroundColor) ? typo.backgroundColor : '#ffffff';
   const labels: SceneNode[] = [];
-  for (const { part, place, drawing: stored } of shown) {
+  for (const [index, { part, place, drawing: stored }] of shown.entries()) {
     if (part.type !== 'molecule') {
-      // what rides a membrane hides the lipids under it
-      const riders = part.type === 'membrane' ? shown.filter((s) => s.part.attach?.to === part.id) : [];
+      // What rides a membrane and lies in front of it hides the lipids under it. A part that was sent behind
+      // the membrane does not: the membrane is drawn whole, over it.
+      const riders = part.type === 'membrane' ? shown.filter((s, i) => i > index && s.part.attach?.to === part.id) : [];
       const covers = riders.flatMap((r): ((x: number, y: number, reach: number) => boolean)[] => {
         const picture = pictures.get(r.part.id);
         if (picture) {

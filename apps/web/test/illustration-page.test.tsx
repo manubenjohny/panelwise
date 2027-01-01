@@ -54,6 +54,8 @@ import {
   type IonPart,
   type OrganellePart,
   type ProteinPart,
+  type ShapePart,
+  READY_SHAPES,
   type PtmPart,
   PROTEIN_DEFAULTS,
   BARREL_COLORS,
@@ -476,10 +478,13 @@ describe('the drawing page: tools', () => {
     const tools = page.findAll('drawing-tool-').map((n) => [n.getAttribute('data-testid')!.slice('drawing-tool-'.length), n.getAttribute('title')]);
     expect(tools).toEqual([
       ['select', 'Select and move'],
-      ['rect', 'Rectangle'],
-      ['ellipse', 'Ellipse'],
+      ['rect', 'Rectangle: click for the usual size, or drag it out to a size (with Shift: a square)'],
+      ['ellipse', 'Ellipse: click for the usual size, or drag it out to a size (with Shift: a circle)'],
+      ['shape', 'More shapes: triangles, polygons, parts of a circle, block arrows, stars, callouts, flow-chart shapes, signs, brackets, and shapes that come with a gradient'],
       ['line', 'Line'],
-      ['curve', 'Curve'],
+      ['curve', 'Curve: click point after point, and the curve runs smooth through them. Double-click or Enter ends it; a click on the first point closes it'],
+      ['freeform', 'Freeform shape: click corner after corner. A click on the first corner closes the shape; double-click or Enter ends it as a line'],
+      ['scribble', 'Freehand: hold the mouse down and draw. End where you began to close the shape'],
       ['arrow', 'Arrow'],
       ['inhibit', 'Blocking line'],
       ['connector', 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both'],
@@ -492,11 +497,10 @@ describe('the drawing page: tools', () => {
       ['vesicle', 'Vesicle'],
       ['strand', 'DNA, RNA or a filament along a line: drag from its start to its end'],
       ['organelle', 'Organelle: a nucleus, a mitochondrion, ER or a Golgi'],
-      ['wedge', 'Gradient wedge: high where there is more, down to a point where there is less'],
       ['topology', 'Topology of a membrane protein: helices, loops and tails, no structure needed'],
       ['domains', 'Domain map: a protein as a bar with its domains, no structure needed'],
       ['timeline', 'Timeline: the course of an experiment or a protocol, in rows over an axis of time'],
-      ['protein', 'Protein shape: a receptor, a channel, a transporter, a pump, an antibody, a nanobody or a fluorescent protein'],
+      ['protein', 'Protein shape: receptors, ion channels, a transporter, a pump, kinases, a phosphatase, ubiquitin ligases, a proteasome, an antibody, a nanobody, a fluorescent protein and more'],
       ['ptm', 'Modification: click the protein, shape or molecule that carries it. A phosphate, ubiquitin, a lipid anchor, a glycan'],
       ['molecule', 'Molecule from a structure file…'],
       ['artwork', 'Art from an SVG file…'],
@@ -524,7 +528,6 @@ describe('the drawing page: tools', () => {
       ['rect', 'Rectangle', { type: 'shape', params: { shape: 'rect', widthMm: 16, heightMm: 10 } }],
       ['ellipse', 'Ellipse', { type: 'shape', params: { shape: 'ellipse' } }],
       ['line', 'Line', { type: 'shape', params: { shape: 'line' } }],
-      ['curve', 'Curve', { type: 'shape', params: { shape: 'curve' } }],
       ['arrow', 'Arrow', { type: 'arrow', params: { head: 'arrow' } }],
       ['inhibit', 'Blocking line', { type: 'arrow', params: { head: 'bar' } }],
       ['connector', 'Connector', { type: 'arrow', params: { head: 'arrow', route: 'elbow' } }],
@@ -539,7 +542,8 @@ describe('the drawing page: tools', () => {
       ['domains', 'Domain map', { type: 'domains', params: { first: 1, last: 600 } }],
       ['strand', 'DNA', { type: 'strand', params: { kind: 'dna', widthMm: 3 } }],
       ['organelle', 'Nucleus', { type: 'organelle', params: { kind: 'nucleus' } }],
-      ['wedge', 'Gradient wedge', { type: 'shape', params: { shape: 'line', closed: true } }],
+      // the shape that is chosen in the gallery to begin with
+      ['shape', 'Triangle', { type: 'shape', params: { shape: 'line', closed: true } }],
     ];
     for (const [i, [tool, name, like]] of kinds.entries()) {
       const id = `part-${i + 1}`;
@@ -550,18 +554,18 @@ describe('the drawing page: tools', () => {
       expect(page.part(id)).toMatchObject({ id, name, place: { xMm: 40, yMm: 30 }, ...like });
       await page.selected(id);
       await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
-      // the wedge is a closed line with a fill
-      expect(page.text('drawing-part-fields')).toContain(name === 'Gradient wedge' ? 'Line' : name);
+      // a triangle is a closed line with a fill
+      expect(page.text('drawing-part-fields')).toContain(name === 'Triangle' ? 'Line' : name);
     }
     expect(page.commits).toHaveLength(kinds.length);
-    expect(page.commits.slice(0, 2).concat(page.commits.slice(4, 7), page.commits.slice(8, 10))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added a connector', 'Added an ion', 'Added ions']);
+    expect(page.commits.slice(0, 2).concat(page.commits.slice(3, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added a connector', 'Added an ion', 'Added ions']);
     expect(page.find('drawing-empty-hint')).toBeUndefined();
     // the list has them from front to back
     const listed = page.findAll('drawing-part-part-').map((n) => n.textContent);
-    expect(listed.slice(0, 3).map((t, i) => t.startsWith(['Gradient wedge', 'Nucleus', 'DNA'][i]))).toEqual([true, true, true]);
+    expect(listed.slice(0, 3).map((t, i) => t.startsWith(['Triangle', 'Nucleus', 'DNA'][i]))).toEqual([true, true, true]);
     expect(listed.slice(1, 3)).toEqual(['Nucleus', 'DNA']);
     expect(listed.slice(3, 6)).toEqual(['Domain map', 'Topology', 'Vesicle']);
-    expect(page.commits.slice(-4)).toEqual(['Added a domain map', 'Added DNA', 'Added a nucleus', 'Added a gradient wedge']);
+    expect(page.commits.slice(-4)).toEqual(['Added a domain map', 'Added DNA', 'Added a nucleus', 'Added a triangle']);
   });
 
   it('puts the cursor into the text of a new label, with the text selected', async () => {
@@ -593,12 +597,12 @@ describe('the drawing page: tools', () => {
     await page.selected('part-1');
     // both ends have a handle
     expect(page.findAll('drawing-point-')).toHaveLength(2);
-    // a rectangle is not drawn by dragging: it has its usual size where the mouse went down
+    // a rectangle is drawn out too: from the corner where the mouse went down to the one where it was let go
     await page.tool('rect');
     page.down(50, 40);
     page.move(60, 50);
-    page.up(60, 50);
-    expect(page.part('part-2')).toMatchObject({ place: { xMm: 50, yMm: 40 }, params: { widthMm: 16, heightMm: 10 } });
+    page.up(64, 52);
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 57, yMm: 46 }, params: { shape: 'rect', widthMm: 14, heightMm: 12 } });
     // Esc leaves a tool without adding anything
     await page.tool('ellipse');
     expect(page.key('Escape').prevented).toBe(true);
@@ -1873,7 +1877,15 @@ describe('the drawing page: ready protein shapes', () => {
     const page = await open(project());
     await page.tool('protein');
     await page.until(() => page.find('drawing-protein-picker'), 'the protein shapes');
-    expect(page.findAll('drawing-pick-protein-').map((n) => n.getAttribute('data-testid')!.slice('drawing-pick-protein-'.length))).toEqual(['gpcr', 'g-protein', 'receptor', 'ligand-channel', 'transporter', 'pump', 'igg', 'fab', 'nanobody', 'barrel']);
+    expect(page.findAll('drawing-pick-protein-').map((n) => n.getAttribute('data-testid')!.slice('drawing-pick-protein-'.length))).toEqual([
+      'gpcr', 'receptor', 'ligand-channel', 'transporter', 'pump', 'ion-channel', 'voltage-channel', 'rtk',
+      'g-protein', 'kinase', 'kinase-complex', 'phosphatase', 'enzyme', 'gtpase', 'transcription-factor', 'scaffold',
+      'e2', 'e3-ring', 'e3-hect', 'crl', 'proteasome', 'protease',
+      'igg', 'fab', 'nanobody', 'barrel',
+    ]);
+    // in their groups, each with its name
+    for (const group of ['In a membrane', 'Signaling and enzymes', 'Ubiquitin and breakdown', 'Antibodies and tags']) expect(page.text('drawing-protein-picker')).toContain(group);
+    expect(page.find('drawing-pick-protein-e3-ring')!.getAttribute('title')).toBe('Add: RING E3 ligase');
     page.fire('drawing-pick-protein-igg', 'onClick');
     await page.until(() => page.ill().parts.length === 1);
     expect(page.part('part-1')).toMatchObject({ type: 'protein', name: 'Antibody (IgG)', params: { kind: 'igg', widthMm: PROTEIN_DEFAULTS.igg.widthMm } });
@@ -1935,7 +1947,12 @@ describe('the drawing page: ready protein shapes', () => {
     const shape = (): ProteinPart => page.part('part-1') as ProteinPart;
     page.click(40, 30);
     await page.until(() => page.find('drawing-protein-kind'), 'the section of the protein shape');
-    expect(optionsOf(page, 'drawing-protein-kind')).toEqual(['Seven-helix receptor', 'G protein', 'Single-pass receptor', 'Ligand-gated channel', 'Transporter', 'Pump', 'Antibody (IgG)', 'Fab', 'Nanobody', 'Fluorescent protein']);
+    expect(optionsOf(page, 'drawing-protein-kind')).toEqual([
+      'Seven-helix receptor', 'Single-pass receptor', 'Ligand-gated channel', 'Transporter', 'Pump', 'Ion channel', 'Voltage-gated channel', 'Receptor tyrosine kinase',
+      'G protein', 'Kinase', 'Kinase with a regulatory subunit', 'Phosphatase', 'Enzyme', 'Small GTPase', 'Transcription factor', 'Scaffold protein',
+      'E2 enzyme', 'RING E3 ligase', 'HECT E3 ligase', 'Cullin-RING ligase', 'Proteasome', 'Protease',
+      'Antibody (IgG)', 'Fab', 'Nanobody', 'Fluorescent protein',
+    ]);
     expect(page.find('drawing-protein-form')).toBeUndefined();
     page.fire('drawing-protein-kind', 'onChange', { target: { value: 'transporter' } });
     await page.until(() => shape().params.kind === 'transporter');
@@ -2197,25 +2214,36 @@ describe('the drawing page: modifications of a protein', () => {
   });
 });
 
-describe('the drawing page: two shapes combined', () => {
+describe('the drawing page: shape math', () => {
   const oval = (ws: SigCurveWorkspace, at: Point2): SigCurveWorkspace => addDrawnPart(ws, ID, { ...defaultPart('ellipse', at), params: { shape: 'ellipse', widthMm: 14, heightMm: 8 } } as never).workspace;
+  const off = (page: Opened, ...ids: string[]): boolean[] => ids.map((id) => page.find(`drawing-${id}`)!.hasAttribute('disabled'));
+  const ALL = ['combine-join', 'combine-cut', 'combine-overlap', 'combine-exclude', 'divide', 'outline'];
 
-  it('offers Join, Cut out and Overlap for two closed shapes, and puts one shape in their place', async () => {
+  it('is in the bar above the page, each button with its name, and grayed until closed shapes are selected', async () => {
     const page = await open(put(oval(put(project(), 'rect', [30, 30]), [38, 30]), 'label', [70, 50]));
+    expect(page.text('drawing-combine')).toBe('Shape mathUnionSubtractIntersectExcludeDivideOutline');
+    expect(off(page, ...ALL)).toEqual([true, true, true, true, true, true]);
+    expect(page.find('drawing-combine-join')!.getAttribute('title')).toContain('Select two or more closed shapes');
+    // one shape: its outline can be drawn
     page.click(24, 30);
+    await page.selected('part-1');
+    expect(off(page, ...ALL)).toEqual([true, true, true, true, true, false]);
     page.click(44, 30, { shiftKey: true });
     await page.selected('part-1', 'part-2');
-    expect(page.text('drawing-combine')).toBe('JoinCut outOverlap');
-    expect(page.find('drawing-combine-cut')!.getAttribute('title')).toBe('The shape in front is cut out of the shape behind it');
+    expect(off(page, ...ALL)).toEqual([false, false, false, false, false, false]);
+    expect(page.find('drawing-combine-cut')!.getAttribute('title')).toBe(
+      'Subtract: the other selected shapes are cut out of the one that was selected first. Selected together by a box: out of the one that lies farthest back. The new shape has the look of the one that was selected first.',
+    );
     page.fire('drawing-combine-cut', 'onClick');
     await page.until(() => page.ill().parts.length === 2, 'one shape for the two');
     expect(page.ill().parts.map((p) => p.name)).toEqual(['Cut shape', 'Label']);
-    expect(page.commits).toEqual(['Cut one shape out of another']);
+    expect(page.commits).toEqual(['Cut shapes out of another']);
     await page.selected('part-4');
-    // a shape and a label: nothing to combine
+    // a shape and a label: nothing to combine, and the buttons say why
     page.fire('drawing-part-part-3', 'onClick', { shiftKey: true });
     await page.selected('part-4', 'part-3');
-    expect(page.find('drawing-combine')).toBeUndefined();
+    expect(off(page, ...ALL)).toEqual([true, true, true, true, true, true]);
+    expect(page.find('drawing-combine-join')!.getAttribute('title')).toContain('Only closed shapes can be combined');
   });
 
   it('says so when the two shapes do not overlap, and leaves them as they are', async () => {
@@ -2232,6 +2260,274 @@ describe('the drawing page: two shapes combined', () => {
     page.fire('drawing-combine-join', 'onClick');
     await page.until(() => page.ill().parts.length === 1);
     expect(page.ill().parts[0]).toMatchObject({ name: 'Joined shape', params: { shape: 'path' } });
+    expect(page.commits).toEqual(['Joined shapes']);
+  });
+
+  it('joins three shapes at once, leaves out what two cover, divides two into their pieces and draws an outline', async () => {
+    const three = (): SigCurveWorkspace => put(put(put(project(), 'rect', [20, 30]), 'rect', [32, 30]), 'rect', [44, 30]);
+    /** Selects the parts that lie at these places of the row, one after another. */
+    const pick = async (page: Opened, ...xs: number[]): Promise<void> => {
+      for (const [i, x] of xs.entries()) {
+        page.click(x, 30, i ? { shiftKey: true } : {});
+        await page.until(() => page.chosen().length === i + 1, `${i + 1} selected`);
+      }
+    };
+    // three rectangles of 16 by 10 in a row, each 12 on from the last: one of 40 by 10
+    const joined = await open(three());
+    await pick(joined, 14, 32, 50);
+    joined.fire('drawing-combine-join', 'onClick');
+    await joined.until(() => joined.ill().parts.length === 1, 'one shape for the three');
+    const box = partPageBox(joined.ill().parts[0]);
+    close([box.x0, box.y0, box.x1, box.y1], [12, 25, 52, 35]);
+    root!.unmount();
+    root = null;
+    // two of them without the strip they share
+    const excluded = await open(three());
+    await pick(excluded, 14, 32);
+    excluded.fire('drawing-combine-exclude', 'onClick');
+    await excluded.until(() => excluded.ill().parts.length === 2, 'one shape for the two');
+    expect(excluded.ill().parts.map((p) => p.name)).toEqual(['Excluded shape', 'Rectangle']);
+    expect(excluded.commits).toEqual(['Left out the overlap of shapes']);
+    // the strip both covered is empty now; what only one of them covered is still there
+    const made = excluded.ill().parts[0].id;
+    expect(partAt(excluded.ws(), excluded.ill(), [26, 30])).toBeNull();
+    expect([14, 32].map((x) => partAt(excluded.ws(), excluded.ill(), [x, 30]))).toEqual([made, made]);
+    expect(partAt(excluded.ws(), excluded.ill(), [50, 30])).toBe('part-3');
+    root!.unmount();
+    root = null;
+    // two into their three pieces, all selected
+    const divided = await open(three());
+    await pick(divided, 14, 32);
+    divided.fire('drawing-divide', 'onClick');
+    await divided.until(() => divided.ill().parts.length === 4, 'three pieces for the two');
+    expect(divided.ill().parts.map((p) => p.name)).toEqual(['Rectangle, piece', 'Overlap', 'Rectangle, piece', 'Rectangle']);
+    expect(divided.commits).toEqual(['Divided two shapes into their pieces']);
+    await divided.until(() => divided.chosen().length === 3, 'the three pieces selected');
+    // the outline around all of it: one line on top, and the shapes stay
+    await pick(divided, 14, 26, 32, 50);
+    divided.fire('drawing-outline', 'onClick');
+    await divided.until(() => divided.ill().parts.length === 5, 'the outline');
+    const outline = divided.ill().parts[4];
+    expect(outline).toMatchObject({ type: 'shape', name: 'Outline', style: { fill: 'none' }, params: { shape: 'path' } });
+    const around = partPageBox(outline);
+    close([around.x0, around.y0, around.x1, around.y1], [12, 25, 52, 35]);
+    expect(divided.commits.slice(-1)).toEqual(['Drew the outline of shapes']);
+    await divided.selected(outline.id);
+  });
+});
+
+describe('the drawing page: more shapes', () => {
+  it('has a gallery of ready shapes in groups: a shape is chosen there, and put on the page by a click or drawn out by a drag', async () => {
+    const page = await open(project());
+    await page.tool('shape');
+    await page.until(() => page.find('drawing-shape-picker'), 'the gallery of shapes');
+    expect(page.findAll('drawing-pick-shape-')).toHaveLength(READY_SHAPES.length);
+    for (const group of ['Basic shapes', 'Block arrows', 'Stars and banners', 'Callouts', 'Flow chart', 'Signs and brackets', 'Gradients and flow']) expect(page.text('drawing-shape-picker')).toContain(group);
+    expect(page.text('drawing-shape-picker-note')).toBe('Choose a shape, then click on the page, or drag to draw it at a size (Shift keeps its proportions). Chosen: Triangle');
+    expect(page.pressed('drawing-pick-shape-triangle')).toBe('true');
+    // choosing a shape adds nothing yet
+    page.fire('drawing-pick-shape-star-5', 'onClick');
+    await page.until(() => page.pressed('drawing-pick-shape-star-5') === 'true', 'the star chosen');
+    expect(page.ill().parts).toHaveLength(0);
+    const star = READY_SHAPES.find((s) => s.id === 'star-5')!;
+    expect(page.text('drawing-shape-picker-note')).toContain(`Chosen: ${star.name}`);
+    page.click(30, 20);
+    await page.until(() => page.ill().parts.length === 1, 'the star');
+    expect(page.part('part-1')).toMatchObject({ type: 'shape', name: star.name, place: { xMm: 30, yMm: 20 } });
+    const usual = partPageBox(page.part('part-1'));
+    close([usual.x1 - usual.x0, usual.y1 - usual.y0], [star.widthMm, star.heightMm], 1);
+    await page.selected('part-1');
+    await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
+    expect(page.find('drawing-shape-picker')).toBeUndefined();
+    // the shape chosen last is kept; a drag draws the next one out to a box
+    await page.tool('shape');
+    await page.until(() => page.find('drawing-shape-picker'), 'the gallery again');
+    expect(page.pressed('drawing-pick-shape-star-5')).toBe('true');
+    page.fire('drawing-pick-shape-arrow-right', 'onClick');
+    await page.until(() => page.pressed('drawing-pick-shape-arrow-right') === 'true', 'the arrow chosen');
+    page.down(40, 30);
+    page.move(50, 34);
+    await page.until(() => page.find('drawing-resize-box'), 'the box of the shape that is drawn out');
+    page.up(64, 40);
+    await page.until(() => page.ill().parts.length === 2, 'the arrow');
+    const arrow = partPageBox(page.part('part-2'));
+    close([arrow.x0, arrow.y0, arrow.x1, arrow.y1], [40, 30, 64, 40], 1);
+    // a shape that comes with a gradient: the fan that fades out
+    await page.tool('shape');
+    await page.until(() => page.find('drawing-shape-picker'), 'the gallery once more');
+    page.fire('drawing-pick-shape-fan', 'onClick');
+    await page.until(() => page.pressed('drawing-pick-shape-fan') === 'true', 'the fan chosen');
+    page.click(20, 45);
+    await page.until(() => page.ill().parts.length === 3, 'the fan');
+    expect(page.part('part-3').style).toMatchObject({ fillKind: 'radial', fillFrom: [0, 0.5], fillEndOpacity: 0 });
+    expect(page.commits).toEqual([`Added a ${star.name.toLowerCase()}`, `Added ${/^[aeiou]/i.test(READY_SHAPES.find((s) => s.id === 'arrow-right')!.name) ? 'an' : 'a'} ${READY_SHAPES.find((s) => s.id === 'arrow-right')!.name.toLowerCase()}`, 'Added a fan that fades out']);
+    // its side panel says what the gradient does, in plain words
+    await page.selected('part-3');
+    await page.until(() => page.find('drawing-fill-fade'), 'the rows of the gradient');
+    expect(chosenOf(page, 'drawing-fill-run')).toBe('Round, from the left edge');
+    expect(page.find('drawing-fill-end')!.value).toBe('0');
+  });
+
+  it('draws an ellipse out to a size, and with Shift a circle', async () => {
+    const page = await open(project());
+    await page.tool('ellipse');
+    page.down(10, 10);
+    page.move(20, 14);
+    page.up(30, 18);
+    expect(page.part('part-1')).toMatchObject({ place: { xMm: 20, yMm: 14 }, params: { shape: 'ellipse', widthMm: 20, heightMm: 8 } });
+    await page.tool('ellipse');
+    page.down(40, 20);
+    page.move(50, 24, { shiftKey: true });
+    page.up(60, 26, { shiftKey: true });
+    expect(page.part('part-2')).toMatchObject({ place: { xMm: 50, yMm: 30 }, params: { shape: 'ellipse', widthMm: 20, heightMm: 20 } });
+    expect(page.commits).toEqual(['Added an ellipse', 'Added an ellipse']);
+  });
+});
+
+describe('the drawing page: a line drawn point by point, or by hand', () => {
+  it('draws a freeform shape corner by corner; a click on the first corner closes it', async () => {
+    const page = await open(project());
+    await page.tool('freeform');
+    page.click(20, 20);
+    await page.until(() => page.find('drawing-trail'), 'the line so far');
+    page.click(40, 20);
+    page.click(40, 40);
+    await page.until(() => page.findAll('drawing-trail-point-').length === 3, 'three corners');
+    expect(page.ill().parts).toHaveLength(0);
+    // Backspace takes the last corner back
+    expect(page.key('Backspace').prevented).toBe(true);
+    await page.until(() => page.findAll('drawing-trail-point-').length === 2, 'two corners');
+    page.click(40, 40);
+    page.click(20, 40);
+    await page.until(() => page.findAll('drawing-trail-point-').length === 4, 'four corners');
+    page.click(20, 20);
+    await page.until(() => page.ill().parts.length === 1, 'the shape');
+    expect(page.part('part-1')).toMatchObject({ type: 'shape', name: 'Freeform shape', place: { xMm: 30, yMm: 30 }, params: { shape: 'line', closed: true, points: [[-10, -10], [10, -10], [10, 10], [-10, 10]] } });
+    expect(page.commits).toEqual(['Added a freeform shape']);
+    await page.selected('part-1');
+    await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
+    expect(page.find('drawing-trail')).toBeUndefined();
+    // it is a closed shape like any other: it has a fill and can be combined
+    expect(page.find('drawing-fill')).toBeDefined();
+    expect(page.find('drawing-outline')!.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('ends a freeform line by Enter, gives it up by Esc, and ends a curve by a second click on its last point', async () => {
+    const page = await open(project());
+    await page.tool('freeform');
+    page.click(10, 10);
+    page.click(30, 10);
+    page.click(30, 30);
+    await page.until(() => page.findAll('drawing-trail-point-').length === 3, 'three corners');
+    expect(page.key('Enter').prevented).toBe(true);
+    await page.until(() => page.ill().parts.length === 1, 'the line');
+    expect(page.part('part-1')).toMatchObject({ name: 'Freeform line', params: { shape: 'line', points: [[-10, -10], [10, -10], [10, 10]] } });
+    expect((page.part('part-1').params as { closed?: boolean }).closed).toBeUndefined();
+    // Esc gives up the line that is being drawn, and nothing is added
+    await page.tool('freeform');
+    page.click(50, 10);
+    page.click(60, 20);
+    await page.until(() => page.findAll('drawing-trail-point-').length === 2, 'two corners');
+    page.key('Escape');
+    await page.until(() => !page.find('drawing-trail'), 'the line given up');
+    expect(page.ill().parts).toHaveLength(1);
+    // a curve through three points, ended by a second click on the last
+    await page.tool('curve');
+    page.click(10, 40);
+    page.click(20, 50);
+    page.click(30, 40);
+    page.click(30, 40);
+    await page.until(() => page.ill().parts.length === 2, 'the curve');
+    expect(page.part('part-2')).toMatchObject({ type: 'shape', name: 'Curve', place: { xMm: 20, yMm: 45 }, params: { shape: 'curve', points: [[-10, -5], [0, 5], [10, -5]] } });
+    expect(page.commits).toEqual(['Added a freeform line', 'Added a curve']);
+  });
+
+  it('draws by hand: the way of the pointer becomes a smooth line of few points, closed when it ends where it began', async () => {
+    const page = await open(project());
+    await page.tool('scribble');
+    page.down(10, 30);
+    for (let i = 1; i <= 60; i++) page.move(10 + i * 0.5, 30 + 6 * Math.sin(i / 8));
+    await page.until(() => page.find('drawing-trail'), 'the line so far');
+    expect(page.ill().parts).toHaveLength(0);
+    page.up(40, 30 + 6 * Math.sin(60 / 8));
+    await page.until(() => page.ill().parts.length === 1, 'the line');
+    const line = page.part('part-1') as ShapePart;
+    expect(line).toMatchObject({ type: 'shape', name: 'Curve', params: { shape: 'curve' } });
+    const points = (line.params as { points: Point2[]; closed?: boolean }).points;
+    expect(points.length).toBeGreaterThanOrEqual(4);
+    expect(points.length).toBeLessThan(30);
+    const ends = pointsOnPage(line)!;
+    close(ends[0], [10, 30], 0);
+    close(ends[ends.length - 1], [40, 30 + 6 * Math.sin(60 / 8)], 0);
+    await page.selected('part-1');
+    // a round that comes back to where it began is a closed shape
+    await page.tool('scribble');
+    page.down(60, 20);
+    for (let i = 1; i < 48; i++) page.move(50 + 10 * Math.cos((i * Math.PI) / 24), 20 + 10 * Math.sin((i * Math.PI) / 24));
+    page.up(60, 20);
+    await page.until(() => page.ill().parts.length === 2, 'the round');
+    expect(page.part('part-2')).toMatchObject({ type: 'shape', name: 'Curved shape', params: { shape: 'curve', closed: true } });
+    const round = partPageBox(page.part('part-2'));
+    close([round.x0, round.y0, round.x1, round.y1], [40, 10, 60, 30], 0);
+    expect(page.commits).toEqual(['Added a curve', 'Added a curved shape']);
+  });
+});
+
+describe('the drawing page: a gradient and a hole of its own color for a protein shape', () => {
+  it('colors the pore of a channel, gives the protein a gradient that fades from one edge, and a receptor its pocket', async () => {
+    const page = await open(project());
+    const shape = (): ProteinPart => page.part('part-1') as ProteinPart;
+    await page.tool('protein');
+    await page.until(() => page.find('drawing-protein-picker'), 'the protein shapes');
+    page.fire('drawing-pick-protein-ion-channel', 'onClick');
+    await page.until(() => page.ill().parts.length === 1, 'the channel');
+    await page.selected('part-1');
+    await page.until(() => page.find('drawing-protein-hole'), 'the color of the pore');
+    expect(page.text('drawing-kind-protein')).toContain('Pore color');
+    expect(page.find('drawing-protein-pocket')).toBeUndefined();
+    page.type('drawing-protein-hole-hex', '#cfe8f7');
+    await page.until(() => shape().params.holeColor === '#cfe8f7', 'the pore in its color');
+    await page.until(() => page.find('drawing-protein-hole-hex')!.value === '#cfe8f7', 'the color shown in its field');
+    page.type('drawing-protein-hole-hex', 'none');
+    await page.until(() => shape().params.holeColor === undefined, 'the pore empty again');
+    await page.until(() => page.find('drawing-protein-hole-hex')!.value === '', 'the field empty again');
+    page.type('drawing-protein-hole-hex', '#cfe8f7');
+    await page.until(() => shape().params.holeColor === '#cfe8f7', 'the pore in its color');
+    // a gradient like that of a shape: into a second color, round from an edge, fading out
+    expect(page.text('drawing-gradient')).toContain('Gradient to');
+    expect(page.find('drawing-fill-run')).toBeUndefined();
+    page.type('drawing-fill-to-hex', '#3f3f8f');
+    await page.until(() => page.find('drawing-fill-run'), 'the direction of the gradient');
+    expect(shape().style).toEqual({ fillTo: '#3f3f8f' });
+    page.fire('drawing-fill-run', 'onChange', { target: { value: 'from-left' } });
+    await page.until(() => shape().style?.fillKind === 'radial', 'a round gradient');
+    expect(shape().style).toMatchObject({ fillTo: '#3f3f8f', fillKind: 'radial', fillFrom: [0, 0.5] });
+    page.fire('drawing-fill-fade', 'onChange', { target: { checked: true } });
+    await page.until(() => shape().style?.fillEndOpacity === 0, 'a gradient that fades out');
+    await page.until(() => page.find('drawing-fill-end'), 'how much is left at the end');
+    page.type('drawing-fill-end', '20');
+    await page.until(() => shape().style?.fillEndOpacity === 0.2, 'a fifth left');
+    page.fire('drawing-fill-fade', 'onChange', { target: { checked: false } });
+    await page.until(() => shape().style?.fillEndOpacity === undefined, 'no fade');
+    // as a receptor: the pore color does not carry over, and the pocket for its ligand is a switch
+    page.fire('drawing-protein-kind', 'onChange', { target: { value: 'receptor' } });
+    await page.until(() => shape().params.kind === 'receptor', 'a receptor');
+    expect(shape().params).toMatchObject({ pocket: true });
+    expect(shape().params.holeColor).toBeUndefined();
+    await page.until(() => page.find('drawing-protein-pocket'), 'the switch of the pocket');
+    expect(page.text('drawing-kind-protein')).toContain('Pocket color');
+    page.type('drawing-protein-hole-hex', '#f2c14e');
+    await page.until(() => shape().params.holeColor === '#f2c14e', 'the pocket in its color');
+    await page.until(() => page.find('drawing-protein-hole-hex')!.value === '#f2c14e', 'the color shown in its field');
+    page.fire('drawing-protein-pocket', 'onChange', { target: { checked: false } });
+    await page.until(() => shape().params.pocket === undefined, 'no pocket');
+    expect(shape().params.holeColor).toBeUndefined();
+    await page.until(() => !page.find('drawing-protein-hole'), 'no color for a pocket that is not there');
+    // a kind without a hole has no such row
+    page.fire('drawing-protein-kind', 'onChange', { target: { value: 'pump' } });
+    await page.until(() => shape().params.kind === 'pump', 'a pump');
+    await page.until(() => !page.find('drawing-protein-pocket'), 'no pocket for a pump');
+    expect(page.find('drawing-protein-hole')).toBeUndefined();
   });
 });
 
