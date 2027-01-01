@@ -15,12 +15,15 @@ import {
   renderSceneToSvg,
   type figureTypography,
   type Illustration,
+  type OutlineRef,
   type PartPlace,
   type SceneNode,
   type SceneVectorNode,
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Drawing } from '../../Drawing';
+import type { ShownOutline } from '../../../store/drawingOutline';
+import { OutlineHandles, type OutlineGrab } from './PointEditor';
 import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
@@ -67,6 +70,8 @@ export interface IllustrationSheetProps {
   linkKnob?: Point2 | null;
   /** Rulers in millimeters along all four sides of the page. */
   rulers?: boolean;
+  /** The points of the selected part, while they are edited: they stand in place of its other handles. */
+  outline?: { shown: ShownOutline; chosen: OutlineRef | null; onGrab: (grab: OutlineGrab, event: ReactPointerEvent) => void } | null;
   sheetRef: Ref<HTMLDivElement>;
   onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
 }
@@ -173,7 +178,7 @@ function Trail({ trail, px }: { trail: NonNullable<SheetExtras['trail']>; px: (p
   );
 }
 
-export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, rulers = false, sheetRef, onGrab }: IllustrationSheetProps) {
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, rulers = false, outline = null, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
     () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
@@ -190,7 +195,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
   // while the pieces of a molecule are moved, the handles are those of the piece
   // a locked part is shown as chosen, with nothing to take hold of
   const free = chosen.filter((p) => !p.locked);
-  const single = chosen.length === 1 && free.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
+  const single = !outline && chosen.length === 1 && free.length === 1 && !turning && !extras.box && !piece?.moving ? chosen[0] : null;
   const points = single ? pointsOnPage(single) : null;
   // several parts: one box around them, with a handle at each corner that resizes them as one
   const group = free.length > 1 && !turning && !extras.box && !piece?.moving ? partsPageBox(free) : null;
@@ -224,7 +229,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
         </div>
       )}
       <svg className="ilp-overlay" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">
-        {chosen.map((part) => {
+        {!outline && chosen.map((part) => {
           const corners = partCorners(part, turning && turning.partId === part.id ? turning.place : part.place).map(px);
           return <polygon key={part.id} className={`ilp-chosen${part.locked ? ' ilp-locked' : ''}`} data-testid={`drawing-selected-${part.id}`} points={corners.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ')} />;
         })}
@@ -300,6 +305,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
             <title>Drag onto a part to point at it</title>
           </circle>
         )}
+        {outline && <OutlineHandles outline={outline.shown} chosen={outline.chosen} px={px} pxPerMm={pxPerMm} onGrab={outline.onGrab} />}
         {extras.snap && <circle className="ilp-snap-ring" data-testid="drawing-snap-ring" cx={px(extras.snap.point)[0]} cy={px(extras.snap.point)[1]} r={7} />}
       </svg>
       {extras.snap && (

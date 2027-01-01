@@ -20,6 +20,8 @@ import {
   changeIllustration,
   copyState,
   defaultPart,
+  copiedFrom,
+  copyParts,
   duplicateParts,
   groupMembers,
   groupParts,
@@ -67,6 +69,12 @@ import {
   type TopologyPart,
   addArtwork,
   licenseWarning,
+  outlineOf,
+  pasteParts,
+  setOutlineAngle,
+  setOutlineKind,
+  setOutlineRound,
+  type OutlineRef,
   placeLibraryItem,
   type AddArtworkOptions,
   startFromStarterScene,
@@ -92,6 +100,9 @@ import { PTM_CHOICES, ProteinPicker, PtmPicker, ShapePicker, type PtmChoice } fr
 import { ShapeMathBar } from './illustration/ShapeMathBar';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
 import { ArrangeBar } from './illustration/ArrangeBar';
+import { EditBar, PartMenu } from './illustration/EditBar';
+import { PointFields, PointStrip, type OutlineGrab } from './illustration/PointEditor';
+import { countPaste, heldParts, holdParts, nextPasteStep, useHeldParts } from '../../store/drawingClipboard';
 
 /** The first tool of each group of the tool rail: shapes, arrows, text, small things, cell parts, proteins, art. */
 const TOOL_GROUP_STARTS: ReadonlySet<string> = new Set(['rect', 'arrow', 'label', 'ion', 'membrane', 'topology', 'artwork']);
@@ -144,9 +155,7 @@ import {
   withDrop,
   withLabelPointed,
   withPieceMoved,
-  withPointAdded,
   withPointMoved,
-  withPointRemoved,
   withResize,
   zoomStep,
   type HandleId,
@@ -160,6 +169,22 @@ import {
   connectorEnds,
   findsItsWay,
 } from '../../store/illustrationPage';
+import {
+  heldStraight,
+  nearestSide,
+  placeForPoint,
+  pointsEditable,
+  samePoint,
+  shownOutline,
+  shownPoint,
+  sidePlace,
+  withOutlineHandleMoved,
+  withOutlinePointAdded,
+  withOutlinePointMoved,
+  withOutlinePointRemoved,
+  withShape,
+  withSideBent,
+} from '../../store/drawingOutline';
 import '../../styles/illustration-page.css';
 
 export interface IllustrationPageProps {
@@ -203,6 +228,10 @@ type Drag =
   | { kind: 'turn'; partId: string }
   | { kind: 'bend'; partId: string }
   | { kind: 'point'; partId: string; index: number }
+  | { kind: 'outline-point'; partId: string; ref: OutlineRef; from: Point2 }
+  | { kind: 'outline-handle'; partId: string; ref: OutlineRef; side: 'in' | 'out'; at: Point2; from: Point2 }
+  | { kind: 'outline-side'; partId: string; ref: OutlineRef; t: number; from: Point2 }
+  | { kind: 'outline-new'; partId: string; from: Point2 }
   | { kind: 'leader'; partId: string }
   | { kind: 'draw'; tool: PartTool }
   | { kind: 'piece'; partId: string; ref: PieceRef }
@@ -231,6 +260,8 @@ interface Outcome {
   made?: string;
   /** The piece of a molecule that was moved, once the change was made: a chain becomes a piece when it is first moved. */
   piece?: () => string | undefined;
+  /** The point that is new afterward, while the points of a part are edited. */
+  madePoint?: () => OutlineRef | null;
 }
 
 const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string }> = [
@@ -239,7 +270,7 @@ const LOOKS: ReadonlyArray<{ id: IllustrationLook; label: string; title: string 
   { id: 'soft', label: 'Soft', title: 'Fills with a paler tone inside, for a little depth' },
 ];
 /** Tools that also draw from where the mouse went down to where it is let go. */
-const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'inhibit', 'connector', 'curve', 'membrane', 'strand'];
+const LINE_TOOLS: readonly PartTool[] = ['line', 'arrow', 'reaction', 'inhibit', 'connector', 'curve', 'membrane', 'strand'];
 /** Tools that also draw a box: from the corner where the mouse went down to the one where it is let go. */
 const BOX_TOOLS: readonly PartTool[] = ['rect', 'ellipse', 'shape'];
 /** Tools that draw point by point, a click each: a curve through the points, or straight sides. */
@@ -307,6 +338,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   /** The piece of the selected topology diagram that is chosen: a helix, a loop, a tail, a marker. */
   const [topologyPiece, setTopologyPiece] = useState<{ partId: string; piece: TopologyChoice } | null>(null);
   const [selection, setSelection] = useState<string[]>([]);
+  /** "Edit points": the part whose points are shown for editing, and the point that is chosen. */
+  const [pointsOf, setPointsOf] = useState<{ partId: string; chosen: OutlineRef | null } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [snapOn, setSnapOn] = useState(true);
   // rulers along the four sides of the page; the choice is remembered on this computer
@@ -340,6 +373,14 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const frame = useRef<number | null>(null);
   const focusCount = useRef(0);
   const scaleTyped = useRef('100');
+  /** The menu of a right click: where it opened in the window, and on the page. */
+  const [menu, setMenu] = useState<{ x: number; y: number; at: Point2 } | null>(null);
+  const menuRef = useRef(menu);
+  const setMenuNow = (next: { x: number; y: number; at: Point2 } | null) => {
+    menuRef.current = next;
+    setMenu(next);
+  };
+  const canPaste = useHeldParts() !== null;
   /** The drawing as the project has it, with all its states. */
   const stored = findIllustration(workspace, illustrationId);
   // The state that is shown: the one chosen while the drawing has it (an undo may take it away), or else the first.
@@ -354,8 +395,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   ownRef.current = own;
   /** Whether the table of states is open. */
   const [table, setTable] = useState(false);
-  const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library });
-  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library || table };
+  const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, points: pointsOf, dialog: dialog !== null || library });
+  live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, points: pointsOf, dialog: dialog !== null || library || table };
 
   const typography = useMemo(() => figureTypography(layout), [layout.journalPreset, layout.fontFamily, layout.fontSizePt]); // eslint-disable-line react-hooks/exhaustive-deps
   const committed = findIllustration(world, illustrationId);
@@ -382,6 +423,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     live.current.pieces = next;
     setPieces(next);
   }, []);
+  const setPointsNow = useCallback((next: { partId: string; chosen: OutlineRef | null } | null) => {
+    live.current.points = next;
+    setPointsOf(next);
+  }, []);
   const select = useCallback(
     (ids: string[]) => {
       live.current.selection = ids;
@@ -390,8 +435,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const of = live.current.pieces;
       if (of && !(ids.length === 1 && ids[0] === of.partId)) setPiecesNow(null);
       setTopologyPiece((t) => (t && !(ids.length === 1 && ids[0] === t.partId) ? null : t));
+      const edited = live.current.points;
+      if (edited && !(ids.length === 1 && ids[0] === edited.partId)) setPointsNow(null);
     },
-    [setPiecesNow],
+    [setPiecesNow, setPointsNow],
   );
 
   /**
@@ -626,6 +673,32 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         extras: target ? { snap: { point: target.point, pointer: d.last, text: `Attach to ${target.what}` } } : {},
       };
     }
+    if (g.kind === 'outline-point') {
+      const asked: Point2 = [g.from[0] + by[0], g.from[1] + by[1]];
+      const to = d.shift ? heldStraight(g.from, asked) : asked;
+      return { op: (w) => withOutlinePointMoved(w, illustrationId, part.id, g.ref, to), summary: `Moved a point of ${part.name}`, extras: {} };
+    }
+    if (g.kind === 'outline-handle') {
+      const asked: Point2 = [g.from[0] + by[0], g.from[1] + by[1]];
+      const to = d.shift ? heldStraight(g.at, asked, 15) : asked;
+      return { op: (w) => withOutlineHandleMoved(w, illustrationId, part.id, g.ref, g.side, to, d.alt), summary: `Bent ${part.name} at a point`, extras: {} };
+    }
+    if (g.kind === 'outline-side') {
+      const to: Point2 = [g.from[0] + by[0], g.from[1] + by[1]];
+      return { op: (w) => withSideBent(w, illustrationId, part.id, g.ref, to, g.t), summary: `Bent a side of ${part.name}`, extras: {} };
+    }
+    if (g.kind === 'outline-new') {
+      const to: Point2 = [g.from[0] + by[0], g.from[1] + by[1]];
+      return {
+        op: (w) => {
+          const made = withOutlinePointAdded(w, illustrationId, part.id, g.from);
+          return made ? withOutlinePointMoved(made.workspace, illustrationId, part.id, made.ref, to) : w;
+        },
+        summary: `Added a point to ${part.name}`,
+        extras: {},
+        madePoint: () => withOutlinePointAdded(ws, illustrationId, part.id, g.from)?.ref ?? null,
+      };
+    }
     // the end of a label's leader
     const target = snapping ? withLabelPointed(ws, illustrationId, part.id, d.last, true, reach).target : null;
     return {
@@ -710,6 +783,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     // a curve or a freeform shape is drawn point by point; a curve can also be dragged out as a simple bow
     if (g.kind === 'draw' && isPenTool(g.tool) && (penRef.current !== null || !d.moved || g.tool === 'freeform')) return penPoint(g.tool, d);
     if (!d.moved && g.kind !== 'draw') {
+      const edited = live.current.points;
+      if (edited && g.kind === 'move' && edited.chosen) setPointsNow({ ...edited, chosen: null });
       // a click on one of several selected parts leaves that one selected
       if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) {
         const whole = drawing();
@@ -730,7 +805,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       notify(told(err));
       return;
     }
+    const madePoint = out?.madePoint?.();
     if (!out || !apply(out.op, out.summary, { byHand: true })) return;
+    if (madePoint && 'partId' in g) setPointsNow({ partId: g.partId, chosen: madePoint });
     // a chain that was moved for the first time is a piece now
     const piece = out.piece?.();
     if (piece && (g.kind === 'piece' || g.kind === 'piece-turn')) setPiecesNow({ partId: g.partId, chosen: { pieceId: piece }, moving: live.current.pieces?.moving ?? true });
@@ -775,6 +852,143 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     setPiecesNow(ref || moving ? { partId, chosen: ref, moving } : null);
   };
 
+  // ---- the points of a part ------------------------------------------------------------------------------
+
+  /** The part whose points are edited, when it is there and may be changed. */
+  const editedPart = () => {
+    const of = live.current.points;
+    const part = of ? partIn(drawing(), of.partId) : undefined;
+    return of && part && pointsEditable(part).ok ? { part, chosen: of.chosen } : null;
+  };
+  const endPoints = () => {
+    if (live.current.points) setPointsNow(null);
+  };
+  /** Shows the points of one part for editing; or tells why it has none to edit. */
+  const beginPoints = (partId?: string, chosen: OutlineRef | null = null) => {
+    const L = live.current;
+    const id = partId ?? (L.selection.length === 1 ? L.selection[0] : undefined);
+    const part = id ? partIn(drawing(), id) : undefined;
+    const can = pointsEditable(part);
+    if (!part || !can.ok) return notify(can.why ?? 'This part has no points to edit');
+    if (dragRef.current) onCanvasCancel();
+    L.pointing = null;
+    setPointing(null);
+    setPenNow(null);
+    L.tool = 'select';
+    setTool('select');
+    if (!(L.selection.length === 1 && L.selection[0] === part.id)) select([part.id]);
+    setPointsNow({ partId: part.id, chosen });
+  };
+  const addPointHere = (at?: Point2) => {
+    const now = editedPart();
+    const outline = now && shownOutline(now.part);
+    const where = at ?? (outline && placeForPoint(outline, now.chosen));
+    if (!now || !where) return;
+    let made: OutlineRef | null = null;
+    const done = apply((w) => {
+      const added = withOutlinePointAdded(w, illustrationId, now.part.id, where);
+      made = added?.ref ?? null;
+      return added?.workspace ?? w;
+    }, `Added a point to ${now.part.name}`);
+    if (done) setPointsNow({ partId: now.part.id, chosen: made });
+  };
+  const removePointHere = (ref?: OutlineRef) => {
+    const now = editedPart();
+    if (!now) return;
+    const gone = ref ?? now.chosen;
+    if (!gone) return notify('Click the point to delete first. To delete the whole shape, press Esc, then Delete');
+    if (!apply((w) => withOutlinePointRemoved(w, illustrationId, now.part.id, gone), `Took a point out of ${now.part.name}`)) return;
+    // the one before it is chosen then, so that several can be taken away one after another
+    const left = partIn(drawing(), now.part.id);
+    const outline = left && shownOutline(left);
+    const before = outline && (shownPoint(outline, { run: gone.run, node: gone.node - 1 }) ?? shownPoint(outline, { run: gone.run, node: 0 }));
+    setPointsNow({ partId: now.part.id, chosen: before ? before.ref : null });
+  };
+  const pointKind = (kind: 'corner' | 'smooth', all = false, at?: OutlineRef) => {
+    const now = editedPart();
+    const ref = all ? null : (at ?? now?.chosen ?? null);
+    if (!now || (!all && !ref)) return;
+    apply((w) => withShape(w, illustrationId, now.part.id, (runs) => setOutlineKind(runs, ref, kind)), all ? `Made every point of ${now.part.name} ${kind === 'smooth' ? 'smooth' : 'a corner'}` : `Made a point of ${now.part.name} ${kind === 'smooth' ? 'smooth' : 'a corner'}`);
+  };
+  const placePoint = (to: Point2) => {
+    const now = editedPart();
+    const ref = now?.chosen;
+    if (now && ref) apply((w) => withOutlinePointMoved(w, illustrationId, now.part.id, ref, to), `Moved a point of ${now.part.name}`);
+  };
+  const chosenPlace = (): Point2 | undefined => {
+    const now = editedPart();
+    return now ? shownPoint(shownOutline(now.part), now.chosen)?.at : undefined;
+  };
+  const placeAlong = (axis: 0 | 1, mm: number) => {
+    const at = chosenPlace();
+    if (at) placePoint(axis === 0 ? [mm, at[1]] : [at[0], mm]);
+  };
+  const nudgePoint = (dx: number, dy: number) => {
+    const at = chosenPlace();
+    if (at) placePoint([at[0] + dx, at[1] + dy]);
+    else nudge(dx, dy);
+  };
+  const roundPoints = (mm: number, all: boolean) => {
+    const now = editedPart();
+    const ref = all ? null : (now?.chosen ?? null);
+    if (now && (all || ref)) apply((w) => withShape(w, illustrationId, now.part.id, (runs) => setOutlineRound(runs, ref, mm)), all ? `Rounded the corners of ${now.part.name}` : `Rounded a corner of ${now.part.name}`);
+  };
+  const anglePoint = (degrees: number) => {
+    const now = editedPart();
+    const ref = now?.chosen;
+    if (now && ref) apply((w) => withShape(w, illustrationId, now.part.id, (runs) => setOutlineAngle(runs, ref, degrees)), `Changed an angle of ${now.part.name}`);
+  };
+  const onOutlineGrab = (grab: OutlineGrab, e: ReactPointerEvent) => {
+    e.stopPropagation();
+    if (e.button !== undefined && e.button !== 0) return;
+    const now = editedPart();
+    const outline = now && shownOutline(now.part);
+    if (!now || !outline) return;
+    const partId = now.part.id;
+    if (grab.kind === 'outline-side') {
+      const side = outline.sides.find((s) => samePoint(s.ref, grab.ref));
+      if (side) begin(outline.shape ? { kind: 'outline-side', partId, ref: grab.ref, t: 0.5, from: side.middle } : { kind: 'outline-new', partId, from: side.middle }, e, pageAt(e));
+      return;
+    }
+    const point = shownPoint(outline, grab.ref);
+    if (!point) return;
+    if (grab.kind === 'outline-handle') {
+      const from = point[grab.side];
+      if (from) begin({ kind: 'outline-handle', partId, ref: grab.ref, side: grab.side, at: point.at, from }, e, pageAt(e));
+      return;
+    }
+    if (e.altKey) return removePointHere(grab.ref);
+    setPointsNow({ partId, chosen: grab.ref });
+    // the end of an arrow attaches to what it is let go on, as always
+    if (now.part.type === 'arrow') begin({ kind: 'point', partId, index: grab.ref.node }, e, pageAt(e));
+    else begin({ kind: 'outline-point', partId, ref: grab.ref, from: point.at }, e, pageAt(e));
+  };
+  /** A press on the page while points are edited. True when it was for the points. */
+  const pressedOnPoints = (e: ReactPointerEvent, at: Point2): boolean => {
+    const now = editedPart();
+    if (!now || e.shiftKey || e.ctrlKey || e.metaKey) {
+      if (live.current.points) endPoints();
+      return false;
+    }
+    const partId = now.part.id;
+    const side = nearestSide(now.part, at);
+    if (side && side.distance <= Math.max(0.3, 6 / (live.current.zoom * MM_TO_PX))) {
+      // a side is bent where it is taken hold of, but not right beside one of its ends
+      const t = Math.min(0.8, Math.max(0.2, side.t));
+      begin({ kind: 'outline-side', partId, ref: side.ref, t, from: sidePlace(now.part, side.ref, t) ?? at }, e, at);
+      return true;
+    }
+    const ill = drawing();
+    const hit = ill ? partAt(live.current.ws, ill, at, reachMm(), false) : null;
+    if (hit === partId) {
+      begin({ kind: 'move', ids: [partId], hit: partId, wasChosen: true }, e, at);
+      return true;
+    }
+    endPoints();
+    // beside everything: the points are done with, and the part stays selected
+    return !hit;
+  };
+
   const onCanvasDown = (e: ReactPointerEvent) => {
     if (e.button !== undefined && e.button !== 0) return;
     const L = live.current;
@@ -800,6 +1014,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       if (ref) begin({ kind: 'piece', partId: host.id, ref }, e, at);
       return;
     }
+    if (L.points && pressedOnPoints(e, at)) return;
     // a click goes through a locked part; a part of a group stands for its whole group, with Ctrl for itself
     const hit = partAt(L.ws, ill, at, reachMm(), false);
     const alone = e.ctrlKey || e.metaKey;
@@ -867,7 +1082,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       return;
     }
     if (grab.kind === 'point' && e.altKey) {
-      apply((w) => withPointRemoved(w, illustrationId, partId, grab.index), `Took a point out of ${part.name}`);
+      apply((w) => withOutlinePointRemoved(w, illustrationId, partId, { run: 0, node: grab.index }), `Took a point out of ${part.name}`);
       return;
     }
     const drag: Drag = grab.kind === 'resize' ? { kind: 'resize', partId, handle: grab.handle } : grab.kind === 'bend' ? { kind: 'bend', partId } : grab.kind === 'turn' ? { kind: 'turn', partId } : grab.kind === 'point' ? { kind: 'point', partId, index: grab.index } : { kind: 'leader', partId };
@@ -878,6 +1093,18 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const ill = drawing();
     if (!ill || L.tool !== 'select' || L.pointing) return;
     const at = pageAt(e);
+    const px = (p: Readonly<Point2>): number => Math.hypot(p[0] - at[0], p[1] - at[1]) * L.zoom * MM_TO_PX;
+    const now = editedPart();
+    if (now) {
+      // while points are edited: on a point, corner or smooth; on the outline, a new point
+      const outline = shownOutline(now.part);
+      const on = outline?.points.find((p) => px(p.at) < 6);
+      if (on) return outline?.shape ? pointKind(on.smooth ? 'corner' : 'smooth', false, on.ref) : undefined;
+      const side = nearestSide(now.part, at);
+      const beside = side ? side.distance : outline ? 0 : Infinity;
+      if (beside * L.zoom * MM_TO_PX <= 6 && (side || partAt(L.ws, ill, at, reachMm(), false) === now.part.id)) addPointHere(at);
+      return;
+    }
     const hit = partAt(L.ws, ill, at, reachMm(), false);
     const part = hit ? partIn(ill, hit) : undefined;
     if (!part) return;
@@ -889,12 +1116,35 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     select([part.id]);
     if (part.type === 'label') return setFocusText({ partId: part.id, n: ++focusCount.current });
     const points = pointsOnPage(part);
+    // a rectangle, an ellipse, a ready or a combined shape shows its points
+    if (part.type === 'shape' && !points) return beginPoints(part.id);
     // the points of an arrow that finds its own way are worked out, not set by hand
     if (!points || findsItsWay(part)) return;
     // on a point that is there already, a second one would lie under it
     const k = L.zoom * MM_TO_PX;
-    if (points.some((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) * k < 6)) return;
-    apply((w) => withPointAdded(w, illustrationId, part.id, at)?.workspace ?? w, `Added a point to ${part.name}`);
+    if (points.some((p) => Math.hypot(p[0] - at[0], p[1] - at[1]) * k < 6)) return part.type === 'shape' ? beginPoints(part.id) : undefined;
+    let made: OutlineRef | null = null;
+    const done = apply((w) => {
+      const added = withOutlinePointAdded(w, illustrationId, part.id, at);
+      made = added?.ref ?? null;
+      return added?.workspace ?? w;
+    }, `Added a point to ${part.name}`);
+    // the points of a shape stay open for editing, with the new one chosen
+    if (done && part.type === 'shape') beginPoints(part.id, made);
+  };
+
+  /** A right click chooses the part under it, unless it is chosen already, and opens the menu. */
+  const onCanvasMenu = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    const L = live.current;
+    const ill = drawing();
+    if (!ill || penRef.current || dragRef.current || L.pointing || L.pieces?.moving) return;
+    const at = pageAt(e);
+    const hit = partAt(L.ws, ill, at, reachMm(), false);
+    if (!hit) select([]);
+    else if (!L.selection.includes(hit)) select(freeParts(ill, groupMembers(ill, hit)));
+    // beside the page, what is pasted comes to the edge of it
+    setMenuNow({ x: e.clientX, y: e.clientY, at: [Math.min(Math.max(at[0], 0), ill.widthMm), Math.min(Math.max(at[1], 0), ill.heightMm)] });
   };
 
   // ---- what the selection can do -------------------------------------------------------------------------
@@ -931,11 +1181,58 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!drawing()?.parts.some((p) => p.locked)) return;
     apply((w) => unlockAllParts(w, illustrationId), 'Unlocked every part');
   };
+  const removeIds = (ids: readonly string[], summary: string): boolean => {
+    const done = apply((w) => ids.reduce((next, id) => (partIn(findIllustration(next, illustrationId), id) ? removePart(next, illustrationId, id) : next), w), summary);
+    if (done) select([]);
+    return done;
+  };
   const removeChosen = () => {
     const ids = freeIds();
+    if (ids.length) removeIds(ids, `Deleted ${called(ids)}`);
+  };
+  const copyChosen = () => {
+    const ids = chosenIds();
     if (!ids.length) return;
-    const done = apply((w) => ids.reduce((next, id) => (partIn(findIllustration(next, illustrationId), id) ? removePart(next, illustrationId, id) : next), w), `Deleted ${called(ids)}`);
-    if (done) select([]);
+    holdParts(copyParts(live.current.ws, illustrationId, ids));
+    notify(`Copied ${called(ids)}. Paste here or in another drawing with Ctrl+V`);
+  };
+  const cutChosen = () => {
+    const ids = freeIds();
+    if (!ids.length) return;
+    const copied = copyParts(live.current.ws, illustrationId, ids);
+    if (removeIds(ids, `Cut ${called(ids)}`)) holdParts(copied, true);
+  };
+  /** What was copied, a step from where it was; from the menu of a right click, with its middle where the click was. */
+  const pasteHere = (at?: Point2) => {
+    const held = heldParts();
+    const ill = drawing();
+    if (!ill) return;
+    if (!held) return notify('Nothing to paste yet. Select a part of a drawing and choose Copy (Ctrl+C) first');
+    const { copied } = held;
+    const where = at ? { at } : { by: nextPasteStep(held, live.current.ws, ill) };
+    // On another page it is made to fit when it is larger than that page, as everything new is. A part that
+    // reached over the edge of a page no larger than this one may do so here too.
+    const roomy = copiedFrom(copied, live.current.ws, illustrationId) || (copied.pageMm[0] <= ill.widthMm + 1e-6 && copied.pageMm[1] <= ill.heightMm + 1e-6);
+    let made: string[] = [];
+    let fitted = false;
+    const what = copied.asked.length === 1 ? (copied.parts.find((p) => p.id === copied.asked[0])?.name ?? 'a part') : `${copied.asked.length} parts`;
+    const done = apply((w) => {
+      const pasted = pasteParts(w, illustrationId, copied, where);
+      made = pasted.partIds;
+      if (roomy) return pasted.workspace;
+      const onPage = placedOnPage(pasted.workspace, illustrationId, pasted.all);
+      const width = (x: SigCurveWorkspace): number => {
+        const b = partsPageBox((findIllustration(x, illustrationId)?.parts ?? []).filter((p) => pasted.all.includes(p.id)));
+        return b ? b.x1 - b.x0 : 0;
+      };
+      fitted = onPage !== pasted.workspace && width(onPage) < width(pasted.workspace) - 1e-3;
+      return onPage;
+    }, `Pasted ${what}`);
+    if (!done) return;
+    countPaste(live.current.ws, illustrationId);
+    select(made);
+    setTool('select');
+    if (fitted) notify(`${what} did not fit on this page at its size, so it was made smaller. The page is as it was`);
   };
   const duplicateChosen = () => {
     const ids = chosenIds();
@@ -992,6 +1289,13 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const onKey = (e: KeyboardEvent) => {
     const L = live.current;
     if (L.dialog) return;
+    if (menuRef.current && e.key === 'Escape') {
+      setMenuNow(null);
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation?.();
+      return;
+    }
     const target = e.target as { tagName?: string; isContentEditable?: boolean } | null;
     const tag = target?.tagName?.toUpperCase();
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) return;
@@ -1000,12 +1304,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const step = e.shiftKey ? 1 : 0.1;
     // while the pieces of a molecule are moved, the arrows move the chosen piece, and nothing is deleted
     const moving = L.pieces?.moving === true && L.tool === 'select';
-    const push = moving ? nudgePiece : nudge;
+    const points = L.points !== null && L.tool === 'select' && editedPart() !== null;
+    const push = moving ? nudgePiece : points ? nudgePoint : nudge;
     const far = moving ? (e.shiftKey ? PIECE_STEP.large : PIECE_STEP.small) : step;
     let mine = true;
     if (mod && key === 'z') (e.shiftKey ? onRedo : onUndo)();
     else if (mod && key === 'y') onRedo();
     else if (mod && key === 'd') duplicateChosen();
+    else if (mod && !e.altKey && !e.shiftKey && key === 'c') copyChosen();
+    else if (mod && !e.altKey && !e.shiftKey && key === 'x') {
+      if (!moving) cutChosen();
+    } else if (mod && !e.altKey && !e.shiftKey && key === 'v') pasteHere();
     else if (mod && key === ']') orderChosen(e.shiftKey ? 'front' : 'forward');
     else if (mod && key === '[') orderChosen(e.shiftKey ? 'back' : 'backward');
     else if (mod && key === 'g') (e.shiftKey ? ungroupChosen : groupChosen)();
@@ -1018,8 +1327,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (penRef.current && key === 'Enter') penDone(penRef.current.tool, penRef.current.points, false);
     else if (penRef.current && (key === 'Delete' || key === 'Backspace')) setPenNow(penRef.current.points.length > 1 ? { ...penRef.current, points: penRef.current.points.slice(0, -1) } : null);
     else if (key === 'Delete' || key === 'Backspace') {
-      if (!moving) removeChosen();
-    } else if (key === 'ArrowLeft') push(-far, 0);
+      if (points) removePointHere();
+      else if (!moving) removeChosen();
+    } else if (points && key === 'Enter') endPoints();
+    else if (key === 'ArrowLeft') push(-far, 0);
     else if (key === 'ArrowRight') push(far, 0);
     else if (key === 'ArrowUp') push(0, -far);
     else if (key === 'ArrowDown') push(0, far);
@@ -1029,6 +1340,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       else if (penRef.current) setPenNow(null);
       else if (L.pointing) setPointing(null);
       else if (moving && L.pieces) movePieces(L.pieces.partId, false);
+      else if (points) endPoints();
       else if (L.tool !== 'select') setTool('select');
       else if (L.selection.length) select([]);
       else mine = false;
@@ -1201,6 +1513,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     // another tool ends moving the pieces of a molecule
     const of = live.current.pieces;
     if (of?.moving && id !== 'select') setPiecesNow(of.chosen ? { ...of, moving: false } : null);
+    endPoints();
     if (id === 'molecule') return setDialog({ mode: 'add' });
     if (id === 'artwork') return artRef.current?.click();
     if (id === 'library') return setLibrary(true);
@@ -1321,7 +1634,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const look = committed.look ?? 'flat';
   const boxHint = 'Click on the page, or drag to draw it at a size; Shift keeps it as wide as it is high. Esc leaves the tool.';
   const toolHints: Partial<Record<PageTool, string>> = {
-    select: 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Arrow keys move by 0.1 mm, with Shift by 1 mm.',
+    select: 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Right-click for copy, paste and more. Arrow keys move by 0.1 mm, with Shift by 1 mm.',
     rect: boxHint,
     ellipse: boxHint,
     shape: `Click on the page, or drag to draw the chosen shape (${READY_SHAPES.find((s) => s.id === picked.shape)?.name ?? 'shape'}) at a size; Shift keeps its proportions. Esc leaves the tool.`,
@@ -1331,11 +1644,21 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     ptm: 'Click the protein, shape or molecule that carries the modification, at the place where it goes. Esc leaves the tool.',
     protein: 'Click a picture to add that shape, or click on the page to put it there. Esc leaves the tool.',
   };
+  // the points that are edited: of the part as a drag in progress shows it
+  const pointsPart = pointsOf && tool === 'select' && chosen.length === 1 && chosen[0] === pointsOf.partId ? partIn(illustration, pointsOf.partId) : undefined;
+  const outline = pointsPart && pointsEditable(pointsPart).ok ? shownOutline(pointsPart) : null;
+  const pointChosen = shownPoint(outline, pointsOf?.chosen)?.ref ?? null;
+  const editable = pointsEditable(chosen.length === 1 ? partIn(illustration, chosen[0]) : undefined);
+  const pointActions = { onAdd: () => addPointHere(), onRemove: () => removePointHere(), onKind: (kind: 'corner' | 'smooth', all?: boolean) => pointKind(kind, all), onDone: endPoints };
   const hint = pointing
     ? 'Click on the part the label names. Esc leaves it as it is.'
     : movingPieces && piecesHost
       ? `Click a piece of ${piecesHost.name} to choose it. Drag to move it. Esc when done.`
-      : (toolHints[tool] ?? (LINE_TOOLS.includes(tool as PartTool) ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.' : 'Click on the page. Esc leaves the tool.'));
+      : outline
+        ? outline.shape
+          ? 'Drag a point to move it, or a side to bend it. Double-click the outline to add a point, a point to make it smooth or a corner. Esc when done.'
+          : 'Drag a point to move it, or the dot in the middle of a side to add one. Esc when done.'
+        : (toolHints[tool] ?? (LINE_TOOLS.includes(tool as PartTool) ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.' : 'Click on the page. Esc leaves the tool.'));
   const editing = dialog?.mode === 'edit' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
   const conforming = dialog?.mode === 'conformation' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
 
@@ -1357,6 +1680,15 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             <Icon name="redo" size={14} />
           </button>
         </span>
+        <EditBar
+          count={chosen.length}
+          canPaste={canPaste}
+          onCut={cutChosen}
+          onCopy={copyChosen}
+          onPaste={() => pasteHere()}
+          onDuplicate={duplicateChosen}
+          points={{ on: outline !== null, can: editable.ok, why: editable.why, onToggle: () => (outline ? endPoints() : beginPoints()) }}
+        />
         <span className="ilp-group" role="group" aria-label="Look of the drawn parts">
           <span className="ilp-bar-label">Look</span>
           <span className="ilp-choice">
@@ -1496,6 +1828,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             onPointerUp={onCanvasUp}
             onPointerCancel={onCanvasCancel}
             onDoubleClick={onCanvasDouble}
+            onContextMenu={onCanvasMenu}
           >
             <div className="ilp-board">
               <IllustrationSheet
@@ -1510,9 +1843,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
                 rulers={rulersOn}
                 sheetRef={sheetRef}
                 onGrab={onGrab}
+                outline={outline ? { shown: outline, chosen: pointChosen, onGrab: onOutlineGrab } : null}
               />
             </div>
           </div>
+          {outline && pointsPart && <PointStrip name={pointsPart.name} outline={outline} chosen={pointChosen} {...pointActions} />}
           <div className="ilp-status" data-testid="drawing-status">
             <span>{hint}</span>
             <span className="ilp-status-size">
@@ -1543,8 +1878,41 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           pointing={pointing}
           onPointAt={setPointing}
           focusText={focusText}
+          onEditPoints={editable.ok && !outline ? () => beginPoints() : undefined}
+          points={
+            outline && pointsPart ? (
+              <PointFields
+                outline={outline}
+                runs={outlineOf(pointsPart)}
+                chosen={pointChosen}
+                onChoose={(ref) => setPointsNow({ partId: pointsPart.id, chosen: ref })}
+                onPlace={placeAlong}
+                onRound={roundPoints}
+                onAngle={anglePoint}
+                {...pointActions}
+              />
+            ) : null
+          }
         />
       </div>
+      {menu && (
+        <PartMenu
+          x={menu.x}
+          y={menu.y}
+          title={chosen.length === 1 ? (partIn(illustration, chosen[0])?.name ?? 'Part') : chosen.length ? `${chosen.length} parts` : 'Page'}
+          onClose={() => setMenuNow(null)}
+          items={[
+            { id: 'cut', name: 'Cut', keys: 'Ctrl+X', disabled: !chosen.length, onPick: cutChosen },
+            { id: 'copy', name: 'Copy', keys: 'Ctrl+C', disabled: !chosen.length, onPick: copyChosen },
+            { id: 'paste', name: 'Paste here', disabled: !canPaste, onPick: () => pasteHere(menu.at) },
+            { id: 'duplicate', name: 'Duplicate', keys: 'Ctrl+D', disabled: !chosen.length, onPick: duplicateChosen },
+            { id: 'points', name: 'Edit points', disabled: !editable.ok, onPick: () => beginPoints() },
+            { id: 'delete', name: 'Delete', keys: 'Del', disabled: !chosen.length, onPick: removeChosen },
+            { id: 'front', name: 'To front', keys: 'Ctrl+Shift+]', apart: true, disabled: !chosen.length, onPick: () => orderChosen('front') },
+            { id: 'back', name: 'To back', keys: 'Ctrl+Shift+[', disabled: !chosen.length, onPick: () => orderChosen('back') },
+          ]}
+        />
+      )}
       {dialog?.mode === 'add' && <MoleculeFileDialog addLabel="Add to drawing" onCancel={() => setDialog(null)} onCreate={addMoleculeHere} onApply={() => setDialog(null)} />}
       {editing && <MoleculeFileDialog editing={{ workspace: world, illustrationId, partId: editing }} onCancel={() => setDialog(null)} onCreate={() => setDialog(null)} onApply={changeMoleculeHere} />}
       {table && <StatesTableDialog illustration={stored} stateId={stateId} onClose={() => setTable(false)} onShown={shownIn} onClear={clearOwn} />}

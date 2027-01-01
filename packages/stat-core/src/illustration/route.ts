@@ -11,7 +11,7 @@
  */
 import type { ArrowPart, Illustration, IllustrationPart } from '../schema/illustration-types.js';
 import { round3 } from '../structure/draw-paths.js';
-import { partPageBox, partToPage, withPartPoints } from './part-geometry.js';
+import { arrowEndMm, partPageBox, partToPage, withPartPoints } from './part-geometry.js';
 
 type P = [number, number];
 export interface RouteBox {
@@ -340,10 +340,10 @@ export function routedArrow(illustration: Illustration, arrow: ArrowPart, hidden
   const [hostA, hostB] = [boxOf(arrow.attach?.to), boxOf(arrow.attachEnd?.to)];
   // with right angles, the stretch at an end is long enough for what is drawn there and the rounded corner after it
   const weight = arrow.style?.strokeWidthPt ?? 0.75;
-  const room = (end: string | undefined): number => (end && end !== 'none' ? (4.5 + 3 * weight) * 0.3528 + 1.2 : 0);
+  const room = (end: string | undefined): number => (end && end !== 'none' ? arrowEndMm(weight, arrow.params.endScale) + 1.2 : 0);
   const options: RouteOptions = {
     within: { x0: 0, y0: 0, x1: illustration.widthMm, y1: illustration.heightMm },
-    ...(how === 'elbow' ? { leaveMm: room(arrow.params.tail), arriveMm: room(arrow.params.head) } : {}),
+    ...(how === 'elbow' ? { leaveMm: room(arrow.params.pair ? arrow.params.head : arrow.params.tail), arriveMm: room(arrow.params.head) } : {}),
     ...(hostA && sideOfBox(hostA, a) ? { leave: sideOfBox(hostA, a)! } : {}),
     ...(hostB && sideOfBox(hostB, b) ? { arrive: sideOfBox(hostB, b)! } : {}),
   };

@@ -126,7 +126,7 @@ export function kindName(part: IllustrationPart): string {
     case 'label':
       return 'Label';
     case 'arrow':
-      return part.params.route ? 'Connector' : part.params.head === 'bar' ? 'Blocking line' : 'Arrow';
+      return part.params.route ? 'Connector' : part.params.head === 'bar' ? 'Blocking line' : part.params.pair ? 'Reaction arrow' : 'Arrow';
     case 'ion':
       return isCloud(part) ? 'Ions' : 'Ion';
     case 'marker':

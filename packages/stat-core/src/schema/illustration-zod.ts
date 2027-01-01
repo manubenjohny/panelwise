@@ -210,7 +210,7 @@ const MoleculePartSchema = z.object({
 const Point = z.tuple([Num, Num]);
 /** A line needs two points; more than a few thousand is a damaged file. */
 const Points = z.array(Point).min(2).max(5000);
-const ArrowEndSchema = z.enum(['none', 'arrow', 'bar', 'dot']);
+const ArrowEndSchema = z.enum(['none', 'arrow', 'bar', 'dot', 'half-left', 'half-right']);
 
 const ShapePartSchema = z.object({
   type: z.literal('shape'),
@@ -218,22 +218,29 @@ const ShapePartSchema = z.object({
   params: z.discriminatedUnion('shape', [
     z.object({ shape: z.literal('rect'), widthMm: Positive, heightMm: Positive, cornerMm: Num.min(0).optional() }),
     z.object({ shape: z.literal('ellipse'), widthMm: Positive, heightMm: Positive }),
-    z.object({ shape: z.literal('line'), points: Points, closed: z.boolean().optional() }),
+    z.object({
+      shape: z.literal('line'),
+      points: Points,
+      closed: z.boolean().optional(),
+      handles: z.array(z.object({ in: Point.optional(), out: Point.optional() }).nullable()).max(5000).optional(),
+      roundMm: z.array(Num.min(0)).max(5000).optional(),
+    }),
     z.object({ shape: z.literal('curve'), points: Points, closed: z.boolean().optional() }),
     z.object({
       shape: z.literal('path'),
       commands: z
         .array(
           z.discriminatedUnion('op', [
-            z.object({ op: z.literal('M'), x: Num, y: Num }),
-            z.object({ op: z.literal('L'), x: Num, y: Num }),
-            z.object({ op: z.literal('C'), x1: Num, y1: Num, x2: Num, y2: Num, x: Num, y: Num }),
-            z.object({ op: z.literal('Q'), x1: Num, y1: Num, x: Num, y: Num }),
+            z.object({ op: z.literal('M'), x: Num, y: Num, r: Num.min(0).optional() }),
+            z.object({ op: z.literal('L'), x: Num, y: Num, r: Num.min(0).optional() }),
+            z.object({ op: z.literal('C'), x1: Num, y1: Num, x2: Num, y2: Num, x: Num, y: Num, r: Num.min(0).optional() }),
+            z.object({ op: z.literal('Q'), x1: Num, y1: Num, x: Num, y: Num, r: Num.min(0).optional() }),
             z.object({ op: z.literal('Z') }),
           ]),
         )
         .min(2),
       evenOdd: z.boolean().optional(),
+      byHand: z.boolean().optional(),
     }),
   ]),
 }) satisfies z.ZodType<ShapePart>;
@@ -257,7 +264,7 @@ const LabelPartSchema = z.object({
 const ArrowPartSchema = z.object({
   type: z.literal('arrow'),
   ...base,
-  params: z.object({ points: Points, curved: z.boolean().optional(), head: ArrowEndSchema, tail: ArrowEndSchema.optional(), route: z.enum(['elbow', 'around']).optional() }),
+  params: z.object({ points: Points, curved: z.boolean().optional(), head: ArrowEndSchema, tail: ArrowEndSchema.optional(), endScale: Num.min(0.1).max(20).optional(), pair: z.boolean().optional(), gapMm: Num.min(0).max(200).optional(), backShare: Num.min(0.05).max(1).optional(), route: z.enum(['elbow', 'around']).optional() }),
   attachEnd: Attach,
 }) satisfies z.ZodType<ArrowPart>;
 

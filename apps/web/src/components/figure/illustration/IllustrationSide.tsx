@@ -10,7 +10,7 @@ import { DomainMapSection } from './DomainMapSection';
 import { TimelineSection } from './TimelineSection';
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
 import { ArtworkFields, OriginNote } from './ArtworkSection';
-import { useRef, useState } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import {
   recordingsWithProtocol,
   addMoleculeSite,
@@ -68,6 +68,14 @@ import {
   SHAPE_LINE_PT,
   sitInMembrane,
   suggestedMembraneBand,
+  ARROW_KINDS,
+  arrowKindOf,
+  pairGapMm,
+  MOST_OUTLINE_POINTS,
+  outlineOf,
+  outlinePointCount,
+  outlineRound,
+  setOutlineRound,
   type AlignHow,
   type ArrowEnd,
   type DrawnPartChange,
@@ -107,6 +115,9 @@ import {
   unitCount,
 } from '../../../store/illustrationPage';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
+import { RoundCorners } from './PointEditor';
+import { withShape } from '../../../store/drawingOutline';
+import { ArrowKindIcon } from './icons';
 import { StepIcon } from './icons';
 import { MoleculeSections } from './MoleculeSections';
 
@@ -153,6 +164,10 @@ export interface IllustrationSideProps {
   onPointAt: (labelId: string | null) => void;
   /** A label whose text field gets the cursor. */
   focusText: { partId: string; n: number } | null;
+  /** Shows the points of the selected part for editing; absent when it has none, or they are shown. */
+  onEditPoints?: () => void;
+  /** The settings of its points, while they are edited. */
+  points?: ReactNode;
 }
 
 const ORDER: ReadonlyArray<{ to: 'front' | 'forward' | 'backward' | 'back'; label: string; title: string }> = [
@@ -179,7 +194,15 @@ const ENDS: ReadonlyArray<{ id: ArrowEnd; label: string }> = [
   { id: 'arrow', label: 'Arrow' },
   { id: 'bar', label: 'Bar' },
   { id: 'dot', label: 'Dot' },
+  { id: 'half-left', label: 'Half arrow, left side' },
+  { id: 'half-right', label: 'Half arrow, right side' },
 ];
+
+/** The size of the ends of an arrow one step smaller or larger: by 25% of the usual size. */
+const stepEnds = (scale: number | undefined, by: 1 | -1): number | undefined => {
+  const next = Math.min(20, Math.max(0.25, (Math.round((scale ?? 1) * 4) + by) / 4));
+  return next === 1 ? undefined : next;
+};
 
 export function IllustrationSide(props: IllustrationSideProps) {
   const { illustration, selection, onSelect, apply, onDuplicate, onDelete } = props;
@@ -278,6 +301,7 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
           </button>
         </div>
       </Section>
+      {props.points}
       <KindFields {...props} change={change} />
       {canCarryPtm(part) && part.type !== 'ion' && part.type !== 'strand' && part.type !== 'membrane' && <Modifications {...props} />}
       {part.type !== 'shape' && part.type !== 'molecule' && hasOwnColor(part) && (
@@ -442,6 +466,8 @@ function KindFields(props: KindProps) {
   if (part.type === 'shape') {
     const p = part.params;
     const closed = p.shape === 'rect' || p.shape === 'ellipse' || p.shape === 'path' || p.closed === true;
+    const runs = p.shape === 'line' || p.shape === 'path' ? outlineOf(part) : null;
+    const round = runs ? outlineRound(runs) : undefined;
     return (
       <>
       <Section title="Shape" testId="drawing-kind-shape">
@@ -461,8 +487,16 @@ function KindFields(props: KindProps) {
           </Row>
         )}
         {(p.shape === 'line' || p.shape === 'curve') && <Check checked={p.closed === true} label="Closed" title="The last point is joined to the first" testId="drawing-closed" onChange={(v) => change({ params: { closed: v || undefined } })} />}
-        {(p.shape === 'line' || p.shape === 'curve') && <div className="ilp-note">Double-click the line to add a point. With Alt, a click on a point takes it away.</div>}
-        {p.shape === 'path' && <div className="ilp-note">A free outline. Its colors, line and size are set here; its outline is as it was drawn.</div>}
+        {(p.shape === 'line' || p.shape === 'path') && !props.points && runs && round !== undefined && outlinePointCount(runs) <= MOST_OUTLINE_POINTS && (
+          <RoundCorners value={round} onRound={(mm) => apply((w) => withShape(w, id, part.id, (now) => setOutlineRound(now, null, mm)), `Rounded the corners of ${part.name}`)} />
+        )}
+        {props.onEditPoints && (
+          <div className="ilp-buttons ilp-buttons-1">
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-shape-points" title="Move, add and delete its points, bend its sides, round its corners. A double-click on the shape does the same" onClick={props.onEditPoints}>
+              Edit points
+            </button>
+          </div>
+        )}
       </Section>
       <Section title="Colors and effects" testId="drawing-shape-look">
         {closed && (
@@ -562,12 +596,42 @@ function KindFields(props: KindProps) {
     const p = part.params;
     return (
       <Section title="Arrow" testId="drawing-kind-arrow">
-        <Row label="End">
+        <div className="ilp-buttons ilp-buttons-6" role="group" aria-label="Kind of arrow">
+          {ARROW_KINDS.map((k) => (
+            <button key={k.id} type="button" className={`sc-btn sc-btn-sm${arrowKindOf(p) === k.id ? ' sc-btn-active' : ''}`} aria-pressed={arrowKindOf(p) === k.id} aria-label={k.name} title={k.name} data-testid={`drawing-arrow-kind-${k.id}`} onClick={() => change({ params: { tail: undefined, pair: undefined, ...k.params } }, `Made ${part.name} ${k.id === 'both' ? 'an arrow at both ends' : k.id === 'blocks' ? 'a blocking line' : k.id === 'half' ? 'a half arrow' : k.id === 'equilibrium' ? 'an equilibrium' : k.id === 'reversible' ? 'a reversible arrow' : 'an arrow'}`)}>
+              <ArrowKindIcon kind={k.id} />
+            </button>
+          ))}
+        </div>
+        <Row label={p.pair ? 'Both ends' : 'End'}>
           <SelectField value={p.head} options={ENDS} ariaLabel="What is at the end of the line" testId="drawing-arrow-head" onChange={(v) => change({ params: { head: v } })} />
         </Row>
-        <Row label="Start">
-          <SelectField value={p.tail ?? 'none'} options={ENDS} ariaLabel="What is at the start of the line" testId="drawing-arrow-tail" onChange={(v) => change({ params: { tail: v === 'none' ? undefined : v } })} />
-        </Row>
+        {!p.pair && (
+          <Row label="Start">
+            <SelectField value={p.tail ?? 'none'} options={ENDS} ariaLabel="What is at the start of the line" testId="drawing-arrow-tail" onChange={(v) => change({ params: { tail: v === 'none' ? undefined : v } })} />
+          </Row>
+        )}
+        {(p.head !== 'none' || (p.tail ?? 'none') !== 'none') && (
+          <Row label={/^(arrow|half)/.test(`${p.head}`) || /^(arrow|half)/.test(`${p.tail}`) ? 'Arrowhead size' : 'Size of the ends'} title="100% is the size that goes with the line weight. The line itself stays as it is">
+            <NumField value={100 * (p.endScale ?? 1)} tidy decimals={1} min={10} max={2000} unit="%" ariaLabel="Size of what is at the ends of the line, percent" testId="drawing-arrow-size" onCommit={(v) => change({ params: { endScale: v === 100 ? undefined : v / 100 } })} />
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-arrow-smaller" aria-label="Smaller" title="Smaller" onClick={() => change({ params: { endScale: stepEnds(p.endScale, -1) } })}>
+              −
+            </button>
+            <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-arrow-larger" aria-label="Larger" title="Larger" onClick={() => change({ params: { endScale: stepEnds(p.endScale, 1) } })}>
+              +
+            </button>
+          </Row>
+        )}
+        {p.pair && (
+          <>
+            <Row label="Gap" title="How far apart the two lines are. Emptied, as far as their heads need">
+              <NumField value={pairGapMm(p, style?.strokeWidthPt ?? ARROW_LINE_PT)} min={0} max={200} unit="mm" ariaLabel="Between the two lines, mm" testId="drawing-arrow-gap" onClear={() => change({ params: { gapMm: undefined } })} onCommit={(v) => change({ params: { gapMm: round3(v) } })} />
+            </Row>
+            <Row label="Line back" title="The length of the line back against the line there. Shorter for an equilibrium that lies to one side">
+              <NumField value={100 * (p.backShare ?? 1)} tidy decimals={1} min={5} max={100} unit="%" ariaLabel="Length of the line back, percent" testId="drawing-arrow-back" onCommit={(v) => change({ params: { backShare: v === 100 ? undefined : v / 100 } })} />
+            </Row>
+          </>
+        )}
         <Row label="Way" title="As drawn: through the points you set. Around parts: the arrow finds its own way between its two ends, around what lies between them, and again whenever a part moves">
           <SelectField
             value={p.route ?? 'drawn'}

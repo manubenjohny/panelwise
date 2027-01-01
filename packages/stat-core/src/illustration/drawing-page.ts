@@ -26,7 +26,7 @@ import { anchorPlace, settleAttachments, suggestedMembraneBand, wouldCircle, typ
 import { drawnFrom, storeMoleculeDrawing, type MoleculeDrawing } from './molecule.js';
 import { nearestOnLine, pageToPart, partLine, partPageBox, partPoints, partToPage, withPartPoints, type Point } from './part-geometry.js';
 import { partTextProblem, unsavableDrawing } from './checks.js';
-import { freeGroupId } from './groups.js';
+import { copyParts, pasteParts } from './clipboard.js';
 import { readyShapePart, shapeThrough } from './ready-shapes.js';
 import { changeIllustration, changeMolecule, conformationModels, illustrationOf, isMolecule, moleculeStructure, partOf, withChangedPart, withIllustration } from './project.js';
 
@@ -35,13 +35,14 @@ type OmitEach<T, K extends PropertyKey> = T extends unknown ? Omit<T, K> : never
 export type NewDrawnPart = OmitEach<DrawnPart, 'id' | 'name'> & { name?: string };
 
 /** What can be put on the page from the tool bar. */
-export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'timeline' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'shape' | 'freeform' | 'scribble';
+export type PartTool = 'rect' | 'ellipse' | 'line' | 'curve' | 'arrow' | 'reaction' | 'inhibit' | 'connector' | 'label' | 'ion' | 'ions' | 'membrane' | 'cell' | 'vesicle' | 'marker' | 'topology' | 'domains' | 'timeline' | 'strand' | 'organelle' | 'protein' | 'ptm' | 'shape' | 'freeform' | 'scribble';
 const TOOL_NAMES: Record<PartTool, string> = {
   rect: 'Rectangle',
   ellipse: 'Ellipse',
   line: 'Line',
   curve: 'Curve',
   arrow: 'Arrow',
+  reaction: 'Reaction arrow',
   inhibit: 'Blocking line',
   connector: 'Connector',
   label: 'Label',
@@ -62,6 +63,20 @@ const TOOL_NAMES: Record<PartTool, string> = {
   freeform: 'Freeform shape',
   scribble: 'Freehand line',
 };
+
+/** The arrows that are drawn most often, by what is at their ends and whether they are two. */
+export type ArrowKind = 'arrow' | 'both' | 'half' | 'equilibrium' | 'reversible' | 'blocks';
+export const ARROW_KINDS: ReadonlyArray<{ id: ArrowKind; name: string; params: Pick<ArrowPart['params'], 'head' | 'tail' | 'pair'> }> = [
+  { id: 'arrow', name: 'Arrow', params: { head: 'arrow' } },
+  { id: 'both', name: 'Arrow at both ends', params: { head: 'arrow', tail: 'arrow' } },
+  { id: 'half', name: 'Half arrow', params: { head: 'half-left' } },
+  { id: 'equilibrium', name: 'Equilibrium: two half arrows', params: { head: 'half-left', pair: true } },
+  { id: 'reversible', name: 'Reversible: two arrows', params: { head: 'arrow', pair: true } },
+  { id: 'blocks', name: 'Blocking line', params: { head: 'bar' } },
+];
+/** Which of them an arrow is, or null for another combination of ends. */
+export const arrowKindOf = (p: ArrowPart['params']): ArrowKind | null =>
+  ARROW_KINDS.find((k) => k.params.head === p.head && (k.params.pair === true) === (p.pair === true) && (p.pair === true || (k.params.tail ?? 'none') === (p.tail ?? 'none')))?.id ?? null;
 
 /**
  * A new part of a usual size with its middle at a point of the page. `to` is the far end of a line, an arrow,
@@ -93,6 +108,8 @@ export function defaultPart(tool: PartTool, at: Readonly<Point>, to?: Readonly<P
     }
     case 'arrow':
       return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'arrow' } };
+    case 'reaction':
+      return { type: 'arrow', name, place: middle, params: { points: span(8), ...ARROW_KINDS.find((k) => k.id === 'equilibrium')!.params } };
     case 'inhibit':
       return { type: 'arrow', name, place: middle, params: { points: span(8), head: 'bar' } };
     case 'connector':
@@ -205,7 +222,18 @@ export function changeDrawnPart(ws: SigCurveWorkspace, illustrationId: string, p
       if (change.pagePoints.length < 2) throw new Error('A line needs two points');
       // the points are laid out afresh about their middle, upright
       const { turnDeg: _turn, flipped: _flip, ...flat } = next.place;
+      // the handles of its points turn with the line
+      const was = next.place;
+      const turned = (v: PartPoint | undefined): PartPoint | undefined => {
+        if (!v) return undefined;
+        const [a, b] = [partToPage({ ...was, xMm: 0, yMm: 0 }, [0, 0]), partToPage({ ...was, xMm: 0, yMm: 0 }, v)];
+        return [round3(b[0] - a[0]), round3(b[1] - a[1])];
+      };
+      if (next.type === 'shape' && next.params.shape === 'line' && next.params.handles) {
+        next = { ...next, params: { ...next.params, handles: next.params.handles.map((h) => h && without({ in: turned(h.in), out: turned(h.out) })) } };
+      }
       next = withPartPoints({ ...(next as DrawnPart), place: { ...flat, xMm: 0, yMm: 0 } }, change.pagePoints);
+      next = { ...next, params: without(next.params as object) } as IllustrationPart;
     }
     // a text that a saved project cannot hold is not taken: it would be lost when the project is opened again
     const long = partTextProblem(next);
@@ -236,39 +264,8 @@ export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId:
  * `partIds`: the copies of the parts that were asked for, in the order of the drawing.
  */
 export function duplicateParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], by: Readonly<Point> = [3, 3]): { workspace: SigCurveWorkspace; partIds: string[] } {
-  const d = illustrationOf(ws, illustrationId);
-  for (const id of partIds) partOf(ws, illustrationId, id);
-  const asked = new Set(partIds);
-  const chosen = d.parts.filter((p) => asked.has(p.id));
-  // a modification whose part is copied comes with that part
-  const withItsPart = (p: IllustrationPart): boolean => p.type === 'ptm' && p.attach !== undefined && asked.has(p.attach.to);
-  const originals = chosen
-    .filter((p) => !withItsPart(p))
-    .flatMap((p) => (p.type === 'ptm' ? [p] : [p, ...d.parts.filter((m) => m.type === 'ptm' && m.attach?.to === p.id)]));
-  let next = d.nextPart;
-  const copyOf = new Map(originals.map((p) => [p.id, `part-${next++}`]));
-  const kept = (a: PartAttachment | undefined): PartAttachment | undefined => (a && copyOf.has(a.to) ? { ...a, to: copyOf.get(a.to)! } : undefined);
-  const groupOfCopies = new Map<string, string>();
-  for (const p of originals) {
-    if (!p.group || groupOfCopies.has(p.group) || originals.filter((o) => o.group === p.group).length < 2) continue;
-    groupOfCopies.set(p.group, freeGroupId(d.parts, new Set(groupOfCopies.values())));
-  }
-  const copies = originals.map((p): IllustrationPart => {
-    const { attach: _attach, attachEnd: _attachEnd, group: _group, locked: _locked, ...copy } = JSON.parse(JSON.stringify(p)) as IllustrationPart & { attachEnd?: PartAttachment };
-    const [attach, attachEnd] = [kept(p.attach), kept((p as { attachEnd?: PartAttachment }).attachEnd)];
-    // a modification that came with its part keeps its name, as the part's other settings do
-    const name = p.type === 'ptm' && attach ? p.name : `${p.name} copy`;
-    return {
-      ...copy,
-      id: copyOf.get(p.id)!,
-      name,
-      place: { ...copy.place, xMm: round3(p.place.xMm + by[0]), yMm: round3(p.place.yMm + by[1]) },
-      ...(attach ? { attach } : {}),
-      ...(attachEnd ? { attachEnd } : {}),
-      ...(p.group && groupOfCopies.has(p.group) ? { group: groupOfCopies.get(p.group)! } : {}),
-    } as IllustrationPart;
-  });
-  return { workspace: withIllustration(ws, { ...d, nextPart: next, parts: [...d.parts, ...copies] }), partIds: chosen.map((p) => copyOf.get(p.id)!) };
+  const made = pasteParts(ws, illustrationId, copyParts(ws, illustrationId, partIds), { by });
+  return { workspace: made.workspace, partIds: made.partIds };
 }
 
 /** A second part like this one, a little to the right and down, on top, with its modifications. It is not attached to anything. */
@@ -405,6 +402,8 @@ export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness:
       const p = part.params;
       if (p.shape === 'rect') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)), ...(p.cornerMm ? { cornerMm: round3(p.cornerMm * Math.min(Math.abs(sx), Math.abs(sy))) } : {}) };
       if (p.shape === 'ellipse') return { ...p, widthMm: round3(p.widthMm * Math.abs(sx)), heightMm: round3(p.heightMm * Math.abs(sy)) };
+      // rounded corners stay round: they go by the smaller of the two factors, as those of a rectangle do
+      const narrower = Math.min(Math.abs(sx), Math.abs(sy));
       if (p.shape === 'path') {
         const at = (x: number, y: number): [number, number] => [round3(x * sx), round3(y * sy)];
         return {
@@ -412,13 +411,22 @@ export function scaledParams(part: DrawnPart, sx: number, sy: number, thickness:
           commands: p.commands.map((c): PartPathCommand => {
             if (c.op === 'Z') return c;
             const [x, y] = at(c.x, c.y);
-            if (c.op === 'C') return { op: 'C', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x2: at(c.x2, c.y2)[0], y2: at(c.x2, c.y2)[1], x, y };
-            if (c.op === 'Q') return { op: 'Q', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x, y };
-            return { op: c.op, x, y };
+            const r = c.r ? { r: round3(c.r * narrower) } : {};
+            if (c.op === 'C') return { op: 'C', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x2: at(c.x2, c.y2)[0], y2: at(c.x2, c.y2)[1], x, y, ...r };
+            if (c.op === 'Q') return { op: 'Q', x1: at(c.x1, c.y1)[0], y1: at(c.x1, c.y1)[1], x, y, ...r };
+            return { op: c.op, x, y, ...r };
           }),
         };
       }
-      return { ...p, points: scaledPoints(p.points, sx, sy) };
+      const points = scaledPoints(p.points, sx, sy);
+      if (p.shape === 'curve') return { ...p, points };
+      const scaledHandle = (h: PartPoint | undefined): PartPoint | undefined => h && scaledPoints([h], sx, sy)[0];
+      return {
+        ...p,
+        points,
+        ...(p.handles ? { handles: p.handles.map((h) => h && without({ in: scaledHandle(h.in), out: scaledHandle(h.out) })) } : {}),
+        ...(p.roundMm ? { roundMm: p.roundMm.map((r) => round3(r * narrower)) } : {}),
+      };
     }
     case 'arrow':
       return { ...part.params, points: scaledPoints(part.params.points, sx, sy) };

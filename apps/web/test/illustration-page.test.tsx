@@ -14,6 +14,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setBrowserOnline } from '../src/store/onlineFetch';
 import {
   type ArrowPart,
+  outlineOf,
+  isSmoothPoint,
   type TimelinePart,
   createTraceSet,
   designedProtocol,
@@ -117,6 +119,8 @@ import {
   unitCount,
   connectorEnds,
 } from '../src/store/illustrationPage';
+import { heldParts, holdParts } from '../src/store/drawingClipboard';
+import { heldStraight, placeForPoint, pointsEditable, shownOutline } from '../src/store/drawingOutline';
 import { rulerSteps } from '../src/components/figure/illustration/IllustrationSheet';
 import { illustrationPanelSize } from '../src/store/moleculePanel';
 import { ProjectUiProvider } from '../src/store/projectUi';
@@ -488,6 +492,7 @@ describe('the drawing page: tools', () => {
       ['freeform', 'Freeform shape: click corner after corner. A click on the first corner closes the shape; double-click or Enter ends it as a line'],
       ['scribble', 'Freehand: hold the mouse down and draw. End where you began to close the shape'],
       ['arrow', 'Arrow'],
+      ['reaction', 'Reaction arrow: an equilibrium of two half arrows. Its settings turn it into a reversible, a half or a double-headed arrow'],
       ['inhibit', 'Blocking line'],
       ['connector', 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both'],
       ['label', 'Label'],
@@ -844,7 +849,10 @@ describe('the drawing page: selecting and moving', () => {
     expect(points).toHaveLength(3);
     close(points[1], [21, 25], 0);
     expect(page.commits[1]).toBe('Added a point to Line');
-    await page.until(() => page.findAll('drawing-point-').length === 3);
+    // its points stay open for editing, with the new one chosen; without that, they are where they were
+    await page.until(() => page.findAll('drawing-outline-point-').length === 3, 'the points shown for editing');
+    page.key('Escape');
+    await page.until(() => page.findAll('drawing-point-').length === 3, 'the handles of the line');
     // with Alt, a click on a point takes it away
     page.grab('drawing-point-1', points[1][0], points[1][1], { altKey: true });
     expect(pointsOnPage(page.part('part-1'))).toHaveLength(2);
@@ -3804,5 +3812,358 @@ describe('drawing page: a timeline', () => {
     page.fire('timeline-r1-time', 'onClick');
     await page.until(() => timeline(page).params.unit === 'ms' && timeline(page).params.to === 400, 'the time of the recording');
     await page.until(() => page.find('timeline-r1-no-time-unit') === undefined, 'no warning');
+  });
+});
+
+describe('drawing page: cut, copy, paste and duplicate', () => {
+  afterEach(() => holdParts(null));
+  const off = (page: Opened, id: string): boolean => page.find(id)!.hasAttribute('disabled');
+  const right = (page: Opened, x: number, y: number): void => page.fire('drawing-canvas', 'onContextMenu', { clientX: x * MM_TO_PX, clientY: y * MM_TO_PX, button: 2, preventDefault: () => {} });
+
+  it('copies and pastes with the buttons, each copy a step further, and the page stays', async () => {
+    const page = await open(put(project(), 'rect', [20, 20]));
+    expect(['cut', 'copy', 'paste', 'duplicate'].map((id) => [page.text(`drawing-edit-${id}`), off(page, `drawing-edit-${id}`)])).toEqual([['Cut', true], ['Copy', true], ['Paste', true], ['Duplicate', true]]);
+    page.click(20, 20);
+    await page.selected('part-1');
+    await page.until(() => !off(page, 'drawing-edit-copy'), 'Copy offered');
+    page.fire('drawing-edit-copy', 'onClick');
+    expect(page.notes).toEqual(['Copied Rectangle. Paste here or in another drawing with Ctrl+V']);
+    expect(page.steps()).toBe(0);
+    await page.until(() => !off(page, 'drawing-edit-paste'), 'Paste offered');
+    page.fire('drawing-edit-paste', 'onClick');
+    await page.selected('part-2');
+    page.fire('drawing-edit-paste', 'onClick');
+    await page.selected('part-3');
+    expect(places(page.ws())).toEqual([[20, 20], [23, 23], [26, 26]]);
+    expect(page.commits).toEqual(['Pasted Rectangle', 'Pasted Rectangle']);
+    page.fire('drawing-edit-duplicate', 'onClick');
+    await page.selected('part-4');
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([80, 60]);
+  });
+
+  it('does the same with the keys, cuts, and leaves the keys of a text field alone', async () => {
+    const page = await open(put(put(project(), 'rect', [70, 52]), 'ellipse', [20, 20]));
+    page.click(70, 52);
+    await page.selected('part-1');
+    expect(page.key('c', { ctrlKey: true, target: { tagName: 'INPUT' } }).prevented).toBe(false);
+    expect(heldParts()).toBeNull();
+    expect(page.key('x', { ctrlKey: true }).prevented).toBe(true);
+    await page.until(() => page.ill().parts.length === 1, 'the rectangle cut');
+    await page.selected();
+    // the first paste of what was cut brings it back to where it was
+    page.key('v', { ctrlKey: true });
+    await page.selected('part-3');
+    expect(places(page.ws())[1]).toEqual([70, 52]);
+    expect(page.part('part-3').name).toBe('Rectangle');
+    // near the corner of the page the next one goes where there is room
+    page.key('v', { ctrlKey: true });
+    await page.selected('part-4');
+    expect(places(page.ws())[2]).toEqual([67, 55]);
+    page.key('d', { ctrlKey: true });
+    await page.until(() => page.ill().parts.length === 4, 'a duplicate');
+    expect(page.commits).toEqual(['Cut Rectangle', 'Pasted Rectangle', 'Pasted Rectangle', 'Duplicated Rectangle copy']);
+  });
+
+  it('says that there is nothing to paste', async () => {
+    const page = await open(project());
+    page.key('v', { ctrlKey: true });
+    expect(page.notes[0]).toContain('Nothing to paste yet');
+    expect(page.steps()).toBe(0);
+  });
+
+  it('opens a menu on a right click: it chooses the part, pastes where the click was, and Esc closes it', async () => {
+    const page = await open(put(put(project(), 'rect', [20, 20]), 'ellipse', [50, 20]));
+    right(page, 20, 20);
+    await page.selected('part-1');
+    await page.until(() => page.find('drawing-menu'), 'the menu');
+    expect(off(page, 'drawing-menu-paste')).toBe(true);
+    page.fire('drawing-menu-copy', 'onClick');
+    await page.until(() => !page.find('drawing-menu'), 'the menu closed');
+    right(page, 40, 45);
+    await page.selected();
+    await page.until(() => page.find('drawing-menu') && !off(page, 'drawing-menu-paste'), 'the menu of the page');
+    page.fire('drawing-menu-paste', 'onClick');
+    await page.selected('part-3');
+    expect(places(page.ws())[2]).toEqual([40, 45]);
+    right(page, 50, 20);
+    await page.until(() => page.find('drawing-menu'), 'the menu');
+    expect(page.key('Escape').prevented).toBe(true);
+    await page.until(() => !page.find('drawing-menu'), 'the menu closed by Esc');
+    await page.selected('part-2');
+    right(page, 50, 20);
+    await page.until(() => page.find('drawing-menu'), 'the menu');
+    page.fire('drawing-menu-delete', 'onClick');
+    await page.until(() => page.ill().parts.length === 2, 'the ellipse deleted');
+  });
+
+  it('pastes into a smaller drawing made to fit, tells so, and changes no page', async () => {
+    const first = await open(put(put(project(), 'rect', [10, 20]), 'rect', [70, 20]));
+    first.key('a', { ctrlKey: true });
+    await first.selected('part-1', 'part-2');
+    first.key('c', { ctrlKey: true });
+    flushSync(() => root!.unmount());
+    root = null;
+    vi.unstubAllGlobals();
+    const small = project({ widthMm: 40, heightMm: 30 });
+    const page = await open({ ...small, id: 'another' });
+    page.key('v', { ctrlKey: true });
+    await page.until(() => page.ill().parts.length === 2, 'both pasted');
+    const box = partsPageBox(page.ill().parts)!;
+    expect(box.x0).toBeGreaterThanOrEqual(0);
+    expect(box.x1).toBeLessThanOrEqual(40);
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([40, 30]);
+    expect(page.notes.join()).toContain('made smaller. The page is as it was');
+    expect(page.ws().layouts[0]!.panels[0]).toEqual(small.layouts[0]!.panels[0]);
+  });
+});
+
+describe('drawing page: Edit points', () => {
+  const dots = (page: Opened): string[] => page.findAll('drawing-outline-point-').map((n) => n.getAttribute('data-testid')!.slice('drawing-outline-point-'.length));
+  const shapeOf = (page: Opened, id = 'part-1') => shownOutline(page.part(id))!;
+  const ats = (page: Opened, id = 'part-1'): number[][] => shapeOf(page, id).points.map((p) => p.at.map((v) => Math.round(v * 100) / 100));
+  const drag = (page: Opened, testId: string, from: Point2, to: Point2, more?: Record<string, unknown>): void => {
+    page.grab(testId, from[0], from[1], more);
+    page.move((from[0] + to[0]) / 2, (from[1] + to[1]) / 2, more);
+    page.up(to[0], to[1], more);
+  };
+  /** The page with one rectangle from (12, 15) to (28, 25), its points shown. */
+  const rectangle = async (): Promise<Opened> => {
+    const page = await open(put(project(), 'rect', [20, 20]));
+    page.click(20, 20);
+    await page.selected('part-1');
+    await page.until(() => !page.find('drawing-edit-points')!.hasAttribute('disabled'), 'Edit points offered');
+    page.fire('drawing-edit-points', 'onClick');
+    await page.until(() => dots(page).length === 4, 'four points');
+    return page;
+  };
+
+  it('shows the points of a shape from the bar, the side panel, the menu and by a double-click; nothing is changed by that', async () => {
+    const page = await rectangle();
+    expect(page.pressed('drawing-edit-points')).toBe('true');
+    // the points stand in place of the other handles
+    expect([page.findAll('drawing-handle-').length, page.chosen().length, page.find('drawing-shape-points')]).toEqual([0, 0, undefined]);
+    expect(page.text('drawing-status')).toContain('Double-click the outline to add a point');
+    expect(['drawing-points-strip', 'drawing-points'].map((id) => page.find(id) !== undefined)).toEqual([true, true]);
+    page.fire('drawing-points-done', 'onClick');
+    await page.selected('part-1');
+    page.fire('drawing-shape-points', 'onClick');
+    await page.until(() => dots(page).length === 4, 'from the side panel');
+    page.key('Escape');
+    await page.selected('part-1');
+    page.double(20, 20);
+    await page.until(() => dots(page).length === 4, 'by a double-click');
+    page.key('Enter');
+    await page.selected('part-1');
+    page.fire('drawing-canvas', 'onContextMenu', { clientX: 20 * MM_TO_PX, clientY: 20 * MM_TO_PX, button: 2, preventDefault: () => {} });
+    await page.until(() => page.find('drawing-menu-points'), 'the menu');
+    page.fire('drawing-menu-points', 'onClick');
+    await page.until(() => dots(page).length === 4, 'from the menu');
+    expect(page.steps()).toBe(0);
+    expect((page.part('part-1') as ShapePart).params.shape).toBe('rect');
+  });
+
+  it('moves a point; the others stay, and the page keeps its size; with Shift it goes straight', async () => {
+    const page = await rectangle();
+    expect(ats(page)).toEqual([[12, 15], [28, 15], [28, 25], [12, 25]]);
+    drag(page, 'drawing-outline-point-1', [28, 15], [36, 9]);
+    expect(ats(page)).toEqual([[12, 15], [36, 9], [28, 25], [12, 25]]);
+    expect(page.commits).toEqual(['Moved a point of Rectangle']);
+    await page.until(() => page.find('drawing-point-x')?.value === '36.000', 'its place in the side panel');
+    drag(page, 'drawing-outline-point-1', [36, 9], [42, 11], { shiftKey: true });
+    expect(ats(page)[1]).toEqual([42, 9]);
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([80, 60]);
+    page.key('ArrowRight', { shiftKey: true });
+    expect(ats(page)[1]).toEqual([43, 9]);
+    await page.until(() => page.find('drawing-point-y')?.value === '9.000');
+    page.type('drawing-point-y', '12');
+    expect(ats(page)[1]).toEqual([43, 12]);
+    // one step back at a time, to the rectangle it was
+    for (let i = 0; i < 4; i++) page.key('z', { ctrlKey: true });
+    await page.until(() => page.steps() === 0);
+    expect((page.part('part-1') as ShapePart).params).toEqual({ shape: 'rect', widthMm: 16, heightMm: 10 });
+  });
+
+  it('adds and deletes points: buttons, double-click, Delete, Alt and a click', async () => {
+    const page = await rectangle();
+    expect([page.text('drawing-points-add'), page.text('drawing-points-remove'), page.find('drawing-points-remove')!.hasAttribute('disabled')]).toEqual(['Add point', 'Delete point', true]);
+    page.fire('drawing-points-add', 'onClick');
+    await page.until(() => dots(page).length === 5, 'a fifth point');
+    expect(ats(page)[1]).toEqual([20, 15]);
+    // the new point is the chosen one: it can be dragged or deleted at once
+    await page.until(() => !page.find('drawing-points-remove')!.hasAttribute('disabled'), 'Delete point offered');
+    page.fire('drawing-points-remove', 'onClick');
+    await page.until(() => dots(page).length === 4, 'four again');
+    page.double(28, 21);
+    await page.until(() => dots(page).length === 5, 'by a double-click on the outline');
+    close(ats(page)[2]!, [28, 21], 0);
+    page.key('Delete');
+    await page.until(() => dots(page).length === 4, 'by the key');
+    page.grab('drawing-outline-point-0', 12, 15, { altKey: true });
+    await page.until(() => dots(page).length === 3, 'by Alt and a click');
+    page.key('Delete');
+    expect(page.notes).toEqual(['A closed shape needs at least three points']);
+    expect(page.ill().parts).toHaveLength(1);
+    // with no point chosen, Delete does not take the whole shape away
+    page.click(25, 20);
+    await page.until(() => page.find('drawing-points-remove')!.hasAttribute('disabled'), 'no point chosen');
+    page.key('Delete');
+    expect(page.ill().parts).toHaveLength(1);
+    expect(page.notes[1]).toContain('Click the point to delete first');
+  });
+
+  it('bends a side by its dot or where it is taken, and turns the handles of a smooth point', async () => {
+    const page = await rectangle();
+    drag(page, 'drawing-outline-side-0', [20, 15], [20, 10]);
+    expect(page.commits).toEqual(['Bent a side of Rectangle']);
+    expect(partPageBox(page.part('part-1')).y0).toBeCloseTo(10, 1);
+    await page.until(() => shapeOf(page).points[0]!.out, 'a handle');
+    // beside the dot, the side itself
+    page.down(20, 25);
+    page.move(20, 28);
+    page.up(20, 30);
+    expect(partPageBox(page.part('part-1')).y1).toBeCloseTo(30, 1);
+    await page.until(() => page.steps() === 2);
+    page.grab('drawing-outline-point-1', 28, 15);
+    page.up(28, 15);
+    await page.until(() => page.find('drawing-outline-handle-in'), 'the handle of the chosen point');
+    expect(page.pressed('drawing-points-corner')).toBe('true');
+    page.fire('drawing-points-smooth', 'onClick');
+    await page.until(() => page.find('drawing-outline-handle-out'), 'both handles');
+    const was = shapeOf(page).points[1]!;
+    drag(page, 'drawing-outline-handle-out', was.out!, [was.out![0] + 4, was.out![1]]);
+    const now = shapeOf(page).points[1]!;
+    expect(now.smooth).toBe(true);
+    close(now.at, was.at);
+    close(now.out!, [was.out![0] + 4, was.out![1]]);
+    // its other handle turned with it; with Alt it stays, which makes a corner
+    expect(now.in![0]).toBeLessThan(was.in![0] - 0.5);
+    await page.until(() => page.steps() === 4);
+    drag(page, 'drawing-outline-handle-in', now.in!, [now.in![0] + 3, now.in![1] - 3], { altKey: true });
+    expect(shapeOf(page).points[1]!.smooth).toBe(false);
+    close(shapeOf(page).points[1]!.out!, now.out!);
+  });
+
+  it('rounds one corner or all, and sets an angle', async () => {
+    const page = await rectangle();
+    page.grab('drawing-outline-point-1', 28, 15);
+    page.up(28, 15);
+    await page.until(() => page.find('drawing-point-angle')?.value === '90', 'the angle of the corner');
+    page.type('drawing-point-angle', '60');
+    expect(ats(page).filter((_, i) => i !== 1)).toEqual([[12, 15], [28, 25], [12, 25]]);
+    await page.until(() => page.find('drawing-point-angle')?.value === '60', 'sixty degrees');
+    page.type('drawing-point-round', '2');
+    const line = (): Extract<ShapePart['params'], { shape: 'line' }> => (page.part('part-1') as ShapePart).params as never;
+    expect(line().roundMm).toEqual([0, 2, 0, 0]);
+    // the two sides at the rounded corner are shown on to the point itself
+    await page.until(() => page.findAll('drawing-outline-sharp-').length === 2, 'the sharp corner shown');
+    await page.until(() => page.find('drawing-round')?.value === '', 'corners that differ');
+    page.type('drawing-round', '1.5');
+    expect(line().roundMm).toEqual([1.5, 1.5, 1.5, 1.5]);
+    page.fire('drawing-point-all-smooth', 'onClick');
+    expect(outlineOf(page.part('part-1'))![0]!.nodes.every(isSmoothPoint)).toBe(true);
+    page.fire('drawing-point-all-corner', 'onClick');
+    expect(line().handles).toBeUndefined();
+    page.key('Escape');
+    await page.selected('part-1');
+    // the same rounding outside the points
+    page.type('drawing-round', '3');
+    expect(line().roundMm).toEqual([3, 3, 3, 3]);
+    await page.until(() => page.find('drawing-round')?.value === '3.000', 'the new radius in its field');
+    page.type('drawing-round', '0');
+    expect(line().roundMm).toBeUndefined();
+  });
+
+  it('goes for ready shapes, curves, freeform shapes and arrows; an arrow has points only', async () => {
+    let ws = addDrawnPart(project(), ID, { type: 'shape', name: 'Star', place: { xMm: 15, yMm: 15 }, params: { shape: 'path', commands: [{ op: 'M', x: -6, y: -6 }, { op: 'L', x: 6, y: -6 }, { op: 'C', x1: 8, y1: 0, x2: 8, y2: 2, x: 6, y: 6 }, { op: 'L', x: -6, y: 6 }, { op: 'Z' }] } }).workspace;
+    ws = put(put(ws, 'curve', [50, 15]), 'arrow', [20, 45], [60, 45]);
+    const page = await open(ws);
+    page.double(15, 15);
+    await page.until(() => dots(page).length === 4, 'the points of the free outline');
+    drag(page, 'drawing-outline-point-0', [9, 9], [6, 7]);
+    expect((page.part('part-1') as ShapePart).params.shape).toBe('path');
+    expect(ats(page)[0]).toEqual([6, 7]);
+    // a press on another part ends it and chooses that part
+    page.click(20, 45);
+    await page.selected('part-3');
+    page.fire('drawing-edit-points', 'onClick');
+    await page.until(() => dots(page).length === 2, 'the two ends of the arrow');
+    expect([page.find('drawing-points-smooth'), page.find('drawing-points-corner')]).toEqual([undefined, undefined]);
+    // the dot in the middle adds a point where it is dragged to
+    drag(page, 'drawing-outline-side-0', [40, 45], [40, 52]);
+    await page.until(() => dots(page).length === 3, 'a third point');
+    expect(ats(page, 'part-3')).toEqual([[20, 45], [40, 52], [60, 45]]);
+    page.key('Delete');
+    await page.until(() => dots(page).length === 2, 'and away again');
+    // a curve stays a curve while its points are moved, and keeps its bends once a handle was turned
+    page.key('Escape');
+    page.click(5, 55);
+    await page.selected();
+    const first = pointsOnPage(page.part('part-2'))![0]!;
+    page.click(first[0], first[1]);
+    await page.selected('part-2');
+    page.fire('drawing-edit-points', 'onClick');
+    await page.until(() => dots(page).length === 4, 'the points of the curve');
+    drag(page, 'drawing-outline-point-0', first, [first[0], first[1] + 3]);
+    expect((page.part('part-2') as ShapePart).params.shape).toBe('curve');
+    await page.until(() => page.find('drawing-outline-handle-out'), 'its handle');
+    const out = shapeOf(page, 'part-2').points[0]!.out!;
+    drag(page, 'drawing-outline-handle-out', out, [out[0], out[1] - 4]);
+    expect((page.part('part-2') as ShapePart).params).toMatchObject({ shape: 'line', handles: [{}, {}, {}, {}] });
+  });
+
+  it('a click beside the shape ends it and leaves the shape selected; another tool ends it too; a locked part has none', async () => {
+    const page = await rectangle();
+    page.click(60, 50);
+    await page.selected('part-1');
+    page.fire('drawing-edit-points', 'onClick');
+    await page.until(() => dots(page).length === 4);
+    await page.tool('ellipse');
+    expect(dots(page)).toEqual([]);
+    const locked = lockParts(page.ws(), ID, ['part-1'], true);
+    expect(pointsEditable(part(locked, 'part-1'))).toEqual({ ok: false, why: 'Rectangle is locked' });
+    expect(pointsEditable(part(put(page.ws(), 'ion', [40, 40]), 'part-2')).ok).toBe(false);
+  });
+
+  it('keeps straight on with Shift, and adds in the middle of the side after the chosen point', () => {
+    close(heldStraight([10, 10], [20, 12]), [20, 10]);
+    close(heldStraight([10, 10], [20, 21], 15), [20.5, 20.5]);
+    const rect = shownOutline(part(put(project(), 'rect', [20, 20]), 'part-1'))!;
+    expect(placeForPoint(rect, { run: 0, node: 1 })).toEqual([28, 20]);
+    expect(placeForPoint(rect, null)).toEqual([20, 15]);
+  });
+});
+
+describe('drawing page: the size of arrowheads, half arrows and reaction arrows', () => {
+  it('draws a reaction arrow, changes its kind, the size of its heads, its distance and the line back', async () => {
+    const page = await open(project());
+    await page.tool('reaction');
+    page.down(20, 30);
+    page.move(30, 30);
+    page.up(60, 30);
+    await page.until(() => page.ill().parts.length === 1, 'the arrow');
+    const params = (): ArrowPart['params'] => (page.part('part-1') as ArrowPart).params;
+    expect(params()).toMatchObject({ head: 'half-left', pair: true });
+    await page.selected('part-1');
+    await page.until(() => page.pressed('drawing-arrow-kind-equilibrium') === 'true', 'its kind');
+    expect([page.find('drawing-arrow-tail'), page.find('drawing-arrow-gap') !== undefined, page.find('drawing-arrow-size')!.value]).toEqual([undefined, true, '100']);
+    page.type('drawing-arrow-size', '150');
+    expect(params().endScale).toBe(1.5);
+    await page.until(() => page.find('drawing-arrow-size')!.value === '150');
+    page.fire('drawing-arrow-larger', 'onClick');
+    expect(params().endScale).toBe(1.75);
+    page.type('drawing-arrow-gap', '2.5');
+    page.type('drawing-arrow-back', '60');
+    expect(params()).toMatchObject({ gapMm: 2.5, backShare: 0.6 });
+    await page.until(() => page.find('drawing-arrow-gap')!.value === '2.500');
+    page.type('drawing-arrow-gap', '');
+    expect(params().gapMm).toBeUndefined();
+    page.fire('drawing-arrow-kind-half', 'onClick');
+    expect([params().head, params().pair, params().endScale]).toEqual(['half-left', undefined, 1.75]);
+    await page.until(() => page.find('drawing-arrow-tail'), 'its start again');
+    page.fire('drawing-arrow-kind-both', 'onClick');
+    expect([params().head, params().tail]).toEqual(['arrow', 'arrow']);
+    await page.until(() => page.pressed('drawing-arrow-kind-both') === 'true');
+    page.type('drawing-arrow-size', '100');
+    expect('endScale' in params()).toBe(false);
   });
 });

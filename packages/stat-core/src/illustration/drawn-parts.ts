@@ -21,7 +21,7 @@ import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '
 import { darker, lighter, mixColors } from '../structure/draw-colors.js';
 import { movedCommands, silhouetteOfNodes } from './silhouette.js';
 import { round3 } from '../structure/draw-paths.js';
-import { ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, ptmSiteText, roundedLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
+import { arrowEndMm, drawnCommands, lineBack, lineBeside, pairGapMm, ionPlaces, LABEL_SIZE_PT, labelSize, lineLength, linePath, lineThrough, membraneLine, ovalLine, partBox, partLine, partToPage, pointOnLine, ptmSiteText, roundedLine, trimLine, walkLine, type Line, type Point } from './part-geometry.js';
 
 /** What is the same for every part of one drawing. */
 export interface DrawPartContext {
@@ -264,7 +264,7 @@ function drawPathShape(part: ShapePart & { params: { shape: 'path' } }, place: P
   const paint = paintOf(part.style, ctx.look, { fill: filled ? SHAPE_FILL : 'none', stroke: 'none', weight: SHAPE_LINE_PT }, ctx.paper);
   const stroked = paint.stroke !== 'none' && paint.weight > 0;
   const to = (x: number, y: number): Point => partToPage(place, [x, y]);
-  const commands = p.commands.map((c): PathCommand => {
+  const commands = drawnCommands(p.commands).map((c): PathCommand => {
     if (c.op === 'Z') return c;
     const [x, y] = to(c.x, c.y);
     if (c.op === 'C') return { op: 'C', x1: to(c.x1, c.y1)[0], y1: to(c.x1, c.y1)[1], x2: to(c.x2, c.y2)[0], y2: to(c.x2, c.y2)[1], x, y };
@@ -322,14 +322,10 @@ function drawShape(part: ShapePart, place: PartPlace, ctx: DrawPartContext): Sce
   return out;
 }
 
-/** The size of the end of an arrow for a line weight, mm: its length along the line. */
-const endLength = (weight: number): number => (4.5 + 3 * weight) * PT_TO_MM;
-
-function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: string, weight: number): SceneNode[] {
+function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: string, weight: number, size: number): SceneNode[] {
   if (!kind || kind === 'none') return [];
   const [ax, ay] = along;
   const [nx, ny] = [-ay, ax];
-  const size = endLength(weight);
   if (kind === 'arrow') {
     const half = size * 0.42;
     const back: Point = [tip[0] - ax * size, tip[1] - ay * size];
@@ -340,6 +336,13 @@ function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: st
       { op: 'Z' },
     ];
     return pathNode(commands, { fill: color });
+  }
+  if (kind === 'half-left' || kind === 'half-right') {
+    // one barb; on its other side the edge of the line runs on to the tip
+    const [side, half, edge] = [kind === 'half-left' ? -1 : 1, size * 0.42, mm(weight) / 2];
+    const back: Point = [tip[0] - ax * size, tip[1] - ay * size];
+    const beside = (p: Readonly<Point>, by: number): { x: number; y: number } => ({ x: round3(p[0] + nx * side * by), y: round3(p[1] + ny * side * by) });
+    return pathNode([{ op: 'M', ...beside(tip, -edge) }, { op: 'L', ...beside(back, half) }, { op: 'L', ...beside(back, -edge) }, { op: 'Z' }], { fill: color });
   }
   if (kind === 'bar') {
     const half = size * 0.6;
@@ -357,16 +360,28 @@ function drawEnd(kind: ArrowEnd | undefined, tip: Point, along: Point, color: st
 /** How far the corners of a right-angled arrow are rounded off, mm. */
 export const ELBOW_CORNER_MM = 0.9;
 function drawArrow(part: ArrowPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
-  const { points, curved, head, tail } = part.params;
+  const { points, curved } = part.params;
   const onPage = points.map((p) => partToPage(place, p));
   // an arrow that finds its way with right angles has its corners rounded off a little
   const whole = part.params.route === 'elbow' && curved !== true ? roundedLine(onPage, ELBOW_CORNER_MM) : lineThrough(onPage, curved === true);
   if (!whole.pieces.length) return [];
   const color = part.style?.stroke ?? ctx.ink;
   const weight = part.style?.strokeWidthPt ?? ARROW_LINE_PT;
+  const size = arrowEndMm(weight, part.params.endScale);
+  const one = (line: Line, head: ArrowEnd, tail?: ArrowEnd): SceneNode[] => drawArrowLine(line, head, tail, { color, weight, size, dashed: part.style?.dashed, opacity: part.style?.opacity });
+  if (!part.params.pair) return one(whole, part.params.head, part.params.tail);
+  // there on the left of the way, back on its other side, as an equilibrium is written
+  const half = pairGapMm(part.params, weight) / 2;
+  const back = lineBack(lineBeside(whole, half));
+  const less = ((1 - (part.params.backShare ?? 1)) * lineLength(back)) / 2;
+  return [...one(lineBeside(whole, -half), part.params.head), ...one(less > 1e-6 ? trimLine(back, less, less) : back, part.params.head)];
+}
+function drawArrowLine(whole: Line, head: ArrowEnd, tail: ArrowEnd | undefined, look: { color: string; weight: number; size: number; dashed?: boolean; opacity?: number }): SceneNode[] {
+  if (!whole.pieces.length) return [];
+  const { color, weight, size } = look;
   const length = lineLength(whole);
   // the line ends inside an arrow head, so that its tip is sharp
-  const under = (kind: ArrowEnd | undefined): number => (kind === 'arrow' ? Math.min(endLength(weight) * 0.7, length * 0.45) : 0);
+  const under = (kind: ArrowEnd | undefined): number => (kind === 'arrow' || kind === 'half-left' || kind === 'half-right' ? Math.min(size * 0.7, length * 0.45) : 0);
   const shaft: Line = under(tail) || under(head) ? trimLine(whole, under(tail), under(head)) : whole;
   const start = pointOnLine(whole, 0)!;
   const end = pointOnLine(whole, 1)!;
@@ -380,9 +395,9 @@ function drawArrow(part: ArrowPart, place: PartPlace, ctx: DrawPartContext): Sce
   const headWay = way(last[2], last[3], end.along);
   const tailWay = way(first[1], first[0], [-start.along[0], -start.along[1]]);
   return [
-    ...pathNode(linePath(shaft), { stroke: color, weight, dashed: part.style?.dashed }, part.style?.opacity).map((n) => ({ ...n, strokeLinecap: 'butt' as const })),
-    ...drawEnd(tail, first[0], tailWay, color, weight),
-    ...drawEnd(head, last[3], headWay, color, weight),
+    ...pathNode(linePath(shaft), { stroke: color, weight, dashed: look.dashed }, look.opacity).map((n) => ({ ...n, strokeLinecap: 'butt' as const })),
+    ...drawEnd(tail, first[0], tailWay, color, weight, size),
+    ...drawEnd(head, last[3], headWay, color, weight, size),
   ];
 }
 

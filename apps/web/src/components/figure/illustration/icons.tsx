@@ -1,5 +1,5 @@
 /** The small pictures on the buttons of the drawing page. Drawn here, in the line style of the app's other icons. */
-import type { PartTool } from '@sigcurve/stat-core';
+import type { ArrowKind, PartTool } from '@sigcurve/stat-core';
 
 export type PageTool = 'select' | PartTool | 'molecule' | 'artwork' | 'library';
 
@@ -13,6 +13,7 @@ export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'freeform', title: 'Freeform shape: click corner after corner. A click on the first corner closes the shape; double-click or Enter ends it as a line' },
   { id: 'scribble', title: 'Freehand: hold the mouse down and draw. End where you began to close the shape' },
   { id: 'arrow', title: 'Arrow' },
+  { id: 'reaction', title: 'Reaction arrow: an equilibrium of two half arrows. Its settings turn it into a reversible, a half or a double-headed arrow' },
   { id: 'inhibit', title: 'Blocking line' },
   { id: 'connector', title: 'Connector: an arrow from one part to another that finds its way around what lies between, and stays on both' },
   { id: 'label', title: 'Label' },
@@ -85,6 +86,13 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
         <svg {...frame}>
           <path d="M3 13l9.5-9.5" />
           <path d="M7.8 3.2h5v5" />
+        </svg>
+      );
+    case 'reaction':
+      return (
+        <svg {...frame}>
+          <path d="M2 6.4h12l-4-3.2" />
+          <path d="M14 9.6H2l4 3.2" />
         </svg>
       );
     case 'connector':
@@ -277,6 +285,23 @@ export function BackIcon() {
   return (
     <svg {...frame} width={14} height={14}>
       <path d="M9.6 3.4L5 8l4.6 4.6" />
+    </svg>
+  );
+}
+
+/** The kinds of arrow as they look, lying across. */
+export function ArrowKindIcon({ kind }: { kind: ArrowKind }) {
+  const line = {
+    arrow: 'M2 8h12M10.5 5l3.5 3-3.5 3',
+    both: 'M2 8h12M10.5 5l3.5 3-3.5 3M5.5 5L2 8l3.5 3',
+    half: 'M2 8h12l-3.8-3.4',
+    equilibrium: 'M2 6.4h12l-3.6-3M14 9.6H2l3.6 3',
+    reversible: 'M2 5h12M11.2 2.6L14 5l-2.8 2.4M14 11H2M4.8 8.6L2 11l2.8 2.4',
+    blocks: 'M2 8h11.5M13.5 4v8',
+  }[kind];
+  return (
+    <svg {...frame}>
+      <path d={line} />
     </svg>
   );
 }

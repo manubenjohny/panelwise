@@ -460,16 +460,29 @@ export interface ShapePart extends PartBase {
   params:
     | { shape: 'rect'; widthMm: number; heightMm: number; /** Rounded corners. Absent: square. */ cornerMm?: number }
     | { shape: 'ellipse'; widthMm: number; heightMm: number }
-    | /** Straight pieces through its points, two or more. */ { shape: 'line'; points: PartPoint[]; closed?: boolean }
+    | /** Pieces through its points, two or more: straight ones, and curves where a point has handles. */ {
+        shape: 'line';
+        points: PartPoint[];
+        closed?: boolean;
+        /** One for each point, or null for a point without: what bends the line beside it. Absent: every piece is straight. */
+        handles?: (PointHandles | null)[];
+        /** One for each point: the radius its corner is rounded by, mm. Absent: sharp corners. */
+        roundMm?: number[];
+      }
     | /** A smooth line through its points, two or more. */ { shape: 'curve'; points: PartPoint[]; closed?: boolean }
-    | /** A free outline, as art converted to shapes gives it: its commands in mm from the middle of its box. */ { shape: 'path'; commands: PartPathCommand[]; evenOdd?: boolean };
+    | /** A free outline, as art converted to shapes gives it: its commands in mm from the middle of its box. */ { shape: 'path'; commands: PartPathCommand[]; evenOdd?: boolean; /** Its points were changed by hand: they are offered again just as they are. */ byHand?: boolean };
 }
-/** One step of a free outline: move, line, curve (one or two control points) or close. */
+/** The handles of a point of a line, mm from the point: toward the point before it, and toward the next. */
+export interface PointHandles {
+  in?: PartPoint;
+  out?: PartPoint;
+}
+/** One step of a free outline: move, line, curve (one or two control points) or close. `r`: the radius the corner it ends at is rounded by, mm. */
 export type PartPathCommand =
-  | { op: 'M'; x: number; y: number }
-  | { op: 'L'; x: number; y: number }
-  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number }
-  | { op: 'Q'; x1: number; y1: number; x: number; y: number }
+  | { op: 'M'; x: number; y: number; r?: number }
+  | { op: 'L'; x: number; y: number; r?: number }
+  | { op: 'C'; x1: number; y1: number; x2: number; y2: number; x: number; y: number; r?: number }
+  | { op: 'Q'; x1: number; y1: number; x: number; y: number; r?: number }
   | { op: 'Z' };
 
 /** Text on top of the drawing, in the figure's font. It stays the size it is given when the drawing is resized. */
@@ -494,7 +507,8 @@ export interface LabelPart extends PartBase {
   };
 }
 
-export type ArrowEnd = 'none' | 'arrow' | 'bar' | 'dot';
+/** `half-left`, `half-right`: an arrowhead with one barb, on that side as seen along the line toward this end. */
+export type ArrowEnd = 'none' | 'arrow' | 'bar' | 'dot' | 'half-left' | 'half-right';
 /** A line with ends that mean something: an arrow for "leads to" or "moves", a bar for "blocks". */
 export interface ArrowPart extends PartBase {
   type: 'arrow';
@@ -506,6 +520,14 @@ export interface ArrowPart extends PartBase {
     head: ArrowEnd;
     /** At its first point. Absent: none. */
     tail?: ArrowEnd;
+    /** How large what is at its ends is: 1 is the size that goes with the line weight, 2 twice that. Absent: 1. */
+    endScale?: number;
+    /** Two lines side by side, one each way, as for a reaction that runs both ways: each has `head` at its end, and there is no `tail`. */
+    pair?: boolean;
+    /** Between the two lines of a pair, mm. Absent: as far as their heads need. */
+    gapMm?: number;
+    /** The length of the line back in a pair, as a share of the line there: below 1 for an equilibrium that lies to one side. Absent: 1. */
+    backShare?: number;
     /**
      * The arrow finds its own way between its two ends, around the parts that lie between them, and again whenever
      * something on the page moves: with right angles ('elbow') or by the shortest way at any angle ('around').

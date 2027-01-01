@@ -25,6 +25,8 @@ export * from './silhouette.js';
 export * from './cover.js';
 export * from './attach.js';
 export * from './drawing-page.js';
+export * from './clipboard.js';
+export * from './outline.js';
 export * from './molecule-edit.js';
 export * from './states.js';
 export * from './place-on.js';

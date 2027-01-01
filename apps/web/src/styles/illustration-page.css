@@ -1481,3 +1481,80 @@
 .ilp-lock:focus-visible {
   opacity: 1;
 }
+
+/* The menu of a right click on the page. */
+.ilp-menu-back {
+  position: fixed;
+  inset: 0;
+  z-index: 79;
+}
+.ilp-menu-back .sc-context-item:disabled {
+  color: color-mix(in srgb, var(--text) 38%, transparent);
+  background: none;
+  cursor: default;
+}
+.ilp-menu-keys {
+  color: var(--muted);
+  font-size: 11px;
+}
+
+/* ---- Edit points: the points, handles and sides of one part, and the strip of buttons under the sheet. ---- */
+.ilp-point-on {
+  fill: #1d4ed8;
+  stroke: #ffffff;
+}
+.ilp-point-handle {
+  fill: #dbeafe;
+  cursor: move;
+}
+.ilp-sharp {
+  fill: none;
+  stroke: #60a5fa;
+  stroke-width: 1;
+  stroke-dasharray: 3 3;
+  pointer-events: none;
+}
+.ilp-side-knob {
+  fill: #ffffff;
+  fill-opacity: 0.85;
+  stroke: #60a5fa;
+  cursor: grab;
+}
+.ilp-side-knob:hover {
+  fill: #60a5fa;
+}
+.ilp-middle {
+  position: relative;
+}
+.ilp-points-strip {
+  position: absolute;
+  left: 50%;
+  bottom: 34px;
+  transform: translateX(-50%);
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  max-width: calc(100% - 24px);
+  padding: 5px 6px 5px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--bg);
+  box-shadow: 0 4px 18px rgb(15 23 42 / 16%);
+  white-space: nowrap;
+}
+.ilp-points-strip .ilp-bar-label {
+  overflow: hidden;
+  max-width: 180px;
+  text-overflow: ellipsis;
+}
+.ilp-points-pair {
+  display: inline-flex;
+  gap: 2px;
+}
+
+/* a button of the bar that stays on, such as Edit points */
+.ilp-arrange-btn.on {
+  background: var(--active);
+  color: var(--accent);
+}

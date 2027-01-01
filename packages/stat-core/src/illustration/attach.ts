@@ -20,7 +20,7 @@ import { membraneLevel } from '../structure/membrane.js';
 import { inRange } from '../structure/ranges.js';
 import { depthShare, projectStructure, residueOnScreen, screenBounds, toPage, type ScreenAtoms, type ScreenBounds } from '../structure/view.js';
 import { maskCovers, pictureMask } from './cover.js';
-import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, partBox, partLine, pathCovers, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
+import { insideLoop, ionPlaces, lineLoop, nearestOnLine, pageToPart, pairGapMm, partBox, partLine, pathCovers, partToPage, pointOnLine, withPartPoints, type Point } from './part-geometry.js';
 import { withRoutes } from './route.js';
 import { shownMolecule } from './molecule.js';
 import { conformationModels, moleculeStructure } from './structure-of.js';
@@ -519,7 +519,7 @@ export function partAt(ws: Assets, illustration: Illustration, point: Readonly<P
     const line = partLine(part);
     if (!line) continue;
     const on = nearestOnLine(line, local);
-    const width = part.type === 'membrane' && part.params.draw !== 'line' ? part.params.thicknessMm / 2 : part.type === 'strand' ? part.params.widthMm / 2 : 0;
+    const width = part.type === 'membrane' && part.params.draw !== 'line' ? part.params.thicknessMm / 2 : part.type === 'strand' ? part.params.widthMm / 2 : part.type === 'arrow' && part.params.pair ? pairGapMm(part.params, part.style?.strokeWidthPt ?? 0.75) / 2 : 0;
     if (on && on.distance <= reachMm + width) return part.id;
     const filled = part.type === 'shape' && line.closed && (part.style?.fill ?? '') !== 'none';
     if (filled && insideLoop(lineLoop(line), local[0], local[1])) return part.id;
