@@ -1862,7 +1862,7 @@ mod tests {
         let conf: serde_json::Value = serde_json::from_str(raw).unwrap();
 
         assert_eq!(conf["productName"].as_str(), Some("Panelwise"));
-        assert_eq!(conf["version"].as_str(), Some("1.3.1"));
+        assert_eq!(conf["version"].as_str(), Some("2.0.0"));
         assert_eq!(conf["identifier"].as_str(), Some("org.panelwise.desktop"));
 
         assert_eq!(

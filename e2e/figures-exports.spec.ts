@@ -1153,7 +1153,7 @@ test.describe('Method & validation pill, algorithm registry and SHA-256 validati
     expect(certFile.name).toBe('sigcurve-validation-certificate.json');
     const cert = JSON.parse(certFile.bytes.toString('utf8')) as Record<string, unknown>;
     expect(cert.schema).toBe('sigcurve-validation-certificate-v1');
-    expect(cert.engineVersion).toBe('1.3.1');
+    expect(cert.engineVersion).toBe('2.0.0');
     expect(cert.status).toBe('PASS');
     const summary = cert.summary as {
       passed: number;

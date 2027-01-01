@@ -2,7 +2,7 @@
   <img src="assets/panelwise-icon.svg" alt="Panelwise" width="96" height="96" />
   <h1>Panelwise</h1>
   <p><strong>A studio for publication figures, built panel by panel.</strong><br/>
-  Lay out a multi-panel figure, then fill each panel with a graph, a recording, a blot or a diagram. The data, statistics and fits behind every panel stay in the same project file. Built from Sigcurve</p>
+  Lay out a multi-panel figure, then fill each panel with a graph, a recording, a blot or a schematic you draw right there. The data, statistics and fits behind every panel stay in the same project file. Built from Sigcurve</p>
 </div>
 
 ---
@@ -25,6 +25,15 @@ Click a picture to see it full size.
 
 The figure page, with every panel at its printed size; a graph and its style settings; and the statistics, kept with the graph they belong to.
 
+**Drawing schematics** ([download these five drawings](https://github.com/manubenjohny/panelwise/raw/main/examples/panelwise-example-schematics.panelwise) as a project; needs Panelwise 2.0.0 or later)
+
+<p>
+  <img src="assets/panelwise-schematics.png" alt="Five example drawings: a signal from a receptor to a gene, ubiquitin and the proteasome, channel gating, variants on a topology diagram, and an experiment timeline" width="415" />
+  <img src="assets/panelwise-drawing-page.png" alt="The drawing page with its tools on the left, the drawing in the middle and the settings of the selected part on the right" width="415" />
+</p>
+
+Everything in the left picture was drawn in Panelwise with its own shapes; the proteins and variants in it are made up. The drawing page, on the right, opens in a window of its own beside the figure.
+
 **Fitting an I–V curve** (simulated data; [download this example](https://github.com/manubenjohny/panelwise/raw/main/examples/panelwise-example-iv-fit.panelwise) to try it)
 
 <p>
@@ -43,7 +52,9 @@ The figure page, with every panel at its printed size; a graph and its style set
   - Continuous recordings (electrophysiology sweeps, ΔF/F and other imaging traces) drawn with scale bars instead of axes.
   - Images such as blots, gels and micrographs (PNG, JPEG, TIFF), with crop and scale bar.
   - Vector diagrams from Illustrator, Inkscape or BioRender (SVG, PDF, EPS), which come in without the empty page around them and can keep their text, line and symbol sizes while the panel is resized.
+  - Schematics drawn in Panelwise: ready shapes and protein shapes, membranes, organelles, DNA, arrows, freeform drawing with editable points, gradients, and several states of one drawing (see below).
   - Text, arrows, lines, boxes and brackets.
+- **Schematics with their sources.** Topology diagrams and domain maps start from a protein's UniProt entry, and variants you type are marked at their residue. Molecules are drawn from PDB or mmCIF files as clean outlines. Timelines show treatments or voltage protocols. Art from NIH BioArt Source, Bioicons and SciDraw keeps its maker, license and credit line.
 - **Analysis next to the figure.**
   - t tests, one- and two-way ANOVA with the usual multiple-comparison methods, mixed-effects models, nonparametric tests, survival, ROC and contingency analyses.
   - Nonlinear regression with dose-response, binding and kinetics models, plus electrophysiology models: Boltzmann activation and inactivation, GHK, exponential decays and time courses.
@@ -51,7 +62,7 @@ The figure page, with every panel at its printed size; a graph and its style set
 - **Recordings in.** Imports ABF, CSV/TSV and MATLAB `.fig` files. Recordings stay linked to the measurements taken from them (peaks, τ, area).
 - **Figures out.** Vector SVG, PDF and EPS, or 300/600 DPI PNG and TIFF. Each analysis also exports as a standalone R (`ggplot2`) or Python (`matplotlib`/`scipy`) script.
 - **One file per project.** A project saves as `.panelwise.json`, or as a single `.panelwise` package when it holds images or diagrams. Projects saved by SigCurve (`.sigcurve.json`, `.sigcurve`) open as they are. Data tables can also be read from and written to Prism `.pzfx`/`.prism`, Excel and CSV.
-- **Local-first.** Everything runs on your computer, in the desktop app or in a browser. Nothing is uploaded.
+- **Local-first.** Everything runs on your computer, in the desktop app or in a browser, and works offline. Internet access is off until you turn it on; then Panelwise goes online only where you press a button for it, for example to get a protein's entry from UniProt.
 
 ## Running it
 
@@ -107,7 +118,7 @@ Panelwise began as a fork of [SigCurve](https://github.com/jameshyojaelee/SigCur
 
 ## Trademarks
 
-GraphPad Prism, Adobe Illustrator, Inkscape, BioRender, MATLAB, Microsoft Excel and other product names are trademarks of their owners. Panelwise is an independent open-source project and is not affiliated with or endorsed by any of them.
+GraphPad Prism, Adobe Illustrator, Inkscape, BioRender, MATLAB, Microsoft Excel, Microsoft PowerPoint and other product names are trademarks of their owners. Panelwise is an independent open-source project and is not affiliated with or endorsed by any of them.
 
 ## License
 
