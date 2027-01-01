@@ -318,7 +318,7 @@ function MarkersEditor({ a, c, set }: { a: ImageSizeMarkers; c: ImagePanelConten
   );
 }
 
-function TextEditor({ a, set }: { a: ImageTextAnnotation; set: (a: ImageAnnotation, s: string) => void }) {
+function TextEditor({ a, set, usualSizePt }: { a: ImageTextAnnotation; set: (a: ImageAnnotation, s: string) => void; usualSizePt: number }) {
   return (
     <>
       <TextInput value={a.text} ariaLabel="Text" onCommit={(text) => set({ ...a, text }, 'Edited picture text')} />
@@ -336,7 +336,7 @@ function TextEditor({ a, set }: { a: ImageTextAnnotation; set: (a: ImageAnnotati
         </Row>
       )}
       <Row label="Size (pt)">
-        <NumberInput value={a.fontSizePt ?? 8} min={4} max={36} step={0.5} ariaLabel="Text size in points" onCommit={(v) => set({ ...a, fontSizePt: v === undefined || v === 8 ? undefined : v }, 'Changed text size')} />
+        <NumberInput value={a.fontSizePt ?? usualSizePt} min={4} max={36} step={0.5} ariaLabel="Text size in points" onCommit={(v) => set({ ...a, fontSizePt: v === undefined || v === usualSizePt ? undefined : v }, 'Changed text size')} />
       </Row>
       <Row label="Colour">
         <ColorSelect value={a.color} label="Text colour" onChange={(color) => set({ ...a, color }, 'Changed text colour')} />
@@ -426,9 +426,11 @@ export interface ImageAnnotationsEditorProps {
   /** Annotation shown open (e.g. the one just clicked on the figure). */
   activeId?: string | null;
   onActiveChange?: (id: string | null) => void;
+  /** The text size of the figure: what a text with no size of its own is written at. Absent: 8. */
+  usualSizePt?: number;
 }
 
-export function ImageAnnotationsEditor({ content, onChange, activeId, onActiveChange }: ImageAnnotationsEditorProps) {
+export function ImageAnnotationsEditor({ content, onChange, activeId, onActiveChange, usualSizePt = 8 }: ImageAnnotationsEditorProps) {
   const list = content.annotations ?? [];
   const [openId, setOpenId] = useState<string | null>(activeId ?? null);
   useEffect(() => {
@@ -505,7 +507,7 @@ export function ImageAnnotationsEditor({ content, onChange, activeId, onActiveCh
               <div style={{ display: 'flex', flexDirection: 'column', gap: 5, paddingBottom: 4 }}>
                 {a.kind === 'lanes' && <LanesEditor a={a} c={content} set={replace} />}
                 {a.kind === 'markers' && <MarkersEditor a={a} c={content} set={replace} />}
-                {a.kind === 'text' && <TextEditor a={a} set={replace} />}
+                {a.kind === 'text' && <TextEditor usualSizePt={usualSizePt} a={a} set={replace} />}
                 {a.kind === 'arrow' && <ArrowEditor a={a} set={replace} />}
                 {a.kind === 'box' && <BoxEditor a={a} set={replace} />}
                 {a.kind === 'line' && <LineEditor a={a} set={replace} />}

@@ -13,6 +13,7 @@ import { IllustrationFields } from './IllustrationFields';
 import { ZoomInsetsEditor, usePictureLayoutForZoom } from './ZoomBoxTool';
 import { FrameStripFields, FrameStripFromStackButton } from './FrameStripFields';
 import { PanelTitleFields } from './PanelTitleFields';
+import { FontField } from './FigureTextMenu';
 import { PanelSourceSection, type PanelSourceSectionProps } from './PanelSourceSection';
 import {
   isChannelPicture,
@@ -282,6 +283,7 @@ export function PictureFields({ content: c, assets, onContent, onCrop, labels, o
         <>
           <div className="sc-popover-sep" />
           <ImageAnnotationsEditor
+            usualSizePt={editing ? figureTypography(editing.layout).tickLabelSizePt : undefined}
             content={c}
             activeId={labels.activeId}
             onActiveChange={labels.onActiveChange}
@@ -657,8 +659,24 @@ export function PanelPropertiesCard({
           setTextDraft(null);
         }}
       />
+      <Row label="Font">
+        <FontField
+          value={c.fontFamily}
+          figureFont={figureTypography(layout).fontFamily}
+          ariaLabel="Font of the text"
+          testId="panel-text-font"
+          onChange={(fontFamily) => {
+            const { fontFamily: _was, ...rest } = c;
+            onContent(fontFamily ? { ...rest, fontFamily } : rest, 'Changed the font of the text');
+          }}
+        />
+      </Row>
       <Row label="Size (pt)">
-        <NumberInput value={c.fontSizePt ?? 8} min={4} max={36} step={0.5} ariaLabel="Text size in points" onCommit={(v) => onContent({ ...c, fontSizePt: v }, 'Changed text size')} />
+        <NumberInput value={c.fontSizePt ?? figureTypography(layout).annotationSizePt} min={4} max={36} step={0.5} ariaLabel="Text size in points" onCommit={(v) => {
+            const { fontSizePt: _was, ...rest } = c;
+            onContent(v === undefined || v === figureTypography(layout).annotationSizePt ? rest : { ...rest, fontSizePt: v }, 'Changed text size');
+          }}
+        />
       </Row>
       <Row label="Align">
         <Segmented

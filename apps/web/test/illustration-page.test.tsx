@@ -56,6 +56,8 @@ import {
   type ProteinPart,
   type ShapePart,
   READY_SHAPES,
+  FIGURE_FONTS,
+  type LabelPart,
   type PtmPart,
   PROTEIN_DEFAULTS,
   BARREL_COLORS,
@@ -555,7 +557,7 @@ describe('the drawing page: tools', () => {
       await page.selected(id);
       await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
       // a triangle is a closed line with a fill
-      expect(page.text('drawing-part-fields')).toContain(name === 'Triangle' ? 'Line' : name);
+      expect(page.text('drawing-part-fields')).toContain(name === 'Triangle' ? 'Shape' : name);
     }
     expect(page.commits).toHaveLength(kinds.length);
     expect(page.commits.slice(0, 2).concat(page.commits.slice(3, 6), page.commits.slice(7, 9))).toEqual(['Added a rectangle', 'Added an ellipse', 'Added an arrow', 'Added a blocking line', 'Added a connector', 'Added an ion', 'Added ions']);
@@ -578,6 +580,24 @@ describe('the drawing page: tools', () => {
     // a double-click on a label does the same
     page.double(30, 20);
     await page.until(() => (page.find('drawing-label-text')?.focused as number | undefined) === 2, 'the cursor again');
+  });
+
+  it('writes a label in a font of its own, or in that of the figure again', async () => {
+    const page = await open(project());
+    await page.tool('label');
+    page.click(30, 20);
+    await page.until(() => page.find('drawing-label-font'), 'the font of the label');
+    const label = () => page.ill().parts.find((p) => p.type === 'label') as LabelPart;
+    expect(label().params.fontFamily).toBeUndefined();
+    expect(optionsOf(page, 'drawing-label-font')).toEqual(['As the figure', 'Arial', 'Times New Roman', 'Courier New']);
+    const courier = FIGURE_FONTS[2].id;
+    page.fire('drawing-label-font', 'onChange', { target: { value: courier } });
+    await page.until(() => label().params.fontFamily === courier, 'the label in Courier');
+    expect(page.commits.at(-1)).toBe('Font of Label changed');
+    page.fire('drawing-label-font', 'onChange', { target: { value: '' } });
+    await page.until(() => label().params.fontFamily === undefined, 'the label in the font of the figure');
+    expect('fontFamily' in label().params).toBe(false);
+    expect(page.commits.at(-1)).toBe('Label in the font of the figure');
   });
 
   it('draws an arrow from where the mouse went down to where it was let go', async () => {
@@ -1284,6 +1304,15 @@ describe('the drawing page: labels, ions, membranes', () => {
     page.click(40, 30);
     await page.until(() => page.find('drawing-membrane-draw'));
     expect(page.findAll('drawing-point-')).toHaveLength(3);
+    // a color between the lipids hides what was sent behind the membrane; none opens it again
+    page.type('drawing-membrane-between-hex', '#ffffff');
+    await page.until(() => (page.part('part-1') as MembranePart).params.between === '#ffffff');
+    expect(page.commits.at(-1)).toBe('Membrane filled between its lipids');
+    page.fire('drawing-membrane-between', 'onClick');
+    await page.until(() => page.find('drawing-membrane-between-none'));
+    page.fire('drawing-membrane-between-none', 'onClick');
+    await page.until(() => (page.part('part-1') as MembranePart).params.between === undefined);
+    expect('between' in page.part('part-1').params).toBe(false);
     page.fire('drawing-membrane-draw', 'onChange', { target: { value: 'band' } });
     page.type('drawing-membrane-thickness', '3');
     page.type('drawing-membrane-color-hex', '#a08c78');

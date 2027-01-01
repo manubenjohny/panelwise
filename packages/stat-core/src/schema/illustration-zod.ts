@@ -244,6 +244,7 @@ const LabelPartSchema = z.object({
   params: z.object({
     text: z.string().max(ILLUSTRATION_TEXT_LIMITS.labelText),
     sizePt: Positive.optional(),
+    fontFamily: z.string().max(200).optional(),
     color: Color.optional(),
     bold: z.boolean().optional(),
     italic: z.boolean().optional(),
@@ -286,6 +287,7 @@ const MembranePartSchema = z.object({
     thicknessMm: Positive,
     draw: z.enum(['lipids', 'band', 'line']),
     color: Color.optional(),
+    between: Color.optional(),
   }),
 }) satisfies z.ZodType<MembranePart>;
 

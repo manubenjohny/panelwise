@@ -479,6 +479,8 @@ export interface LabelPart extends PartBase {
     text: string;
     /** Points. Absent: 8. */
     sizePt?: number;
+    /** Absent: the font of the figure. */
+    fontFamily?: string;
     /** Absent: the figure's ink. */
     color?: string;
     bold?: boolean;
@@ -557,6 +559,8 @@ export interface MembranePart extends PartBase {
     draw: 'lipids' | 'band' | 'line';
     /** `#rrggbb`. Absent: the usual warm gray. */
     color?: string;
+    /** For `lipids`, `#rrggbb`: what fills the membrane from head to head, so that nothing behind it shows. Absent: open between the lipids. */
+    between?: string;
   };
 }
 

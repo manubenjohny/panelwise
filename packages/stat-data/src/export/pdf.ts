@@ -706,7 +706,9 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
         const isItalic = node.fontStyle === 'italic';
         const weight = isBold ? 'bold' : 'normal';
         const runs = fontRuns(node.text, '−');
-        const textWidth: TextWidth = (t, pt, _italic, bold) => standardTextWidth(t, pt, isBold || bold ? 'Helvetica-Bold' : 'Helvetica');
+        // in the standard font of its family (Helvetica, Times or Courier), measured with the widths of that font
+        const family = node.fontFamily;
+        const textWidth: TextWidth = (t, pt, italic, bold) => standardTextWidth(t, pt, standardFontName(isBold || bold ? 'bold' : 'normal', isItalic || italic ? 'italic' : 'normal', family));
         const sizePt = Math.max(2, node.fontSizePt);
         const textW = fontRunsWidth(runs, sizePt, textWidth);
 
@@ -741,10 +743,10 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
           pdfTextObject(runs, {
             size: sizePt,
             matrix: [cos, sin, -sin, cos, tx, ty],
-            font: sink.font(weight, isItalic ? 'italic' : 'normal'),
-            italicFont: () => sink.font(weight, 'italic'),
-            boldFont: () => sink.font('bold', isItalic ? 'italic' : 'normal'),
-            boldItalicFont: () => sink.font('bold', 'italic'),
+            font: sink.font(weight, isItalic ? 'italic' : 'normal', family),
+            italicFont: () => sink.font(weight, 'italic', family),
+            boldFont: () => sink.font('bold', isItalic ? 'italic' : 'normal', family),
+            boldItalicFont: () => sink.font('bold', 'italic', family),
             textWidth,
             symbolFont: () => sink.symbolFont(),
             encode: encodePdfWinAnsi,

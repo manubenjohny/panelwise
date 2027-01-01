@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import {
+  FIGURE_FONTS,
   applyLayoutTemplate,
   createDefaultLayoutSpec,
+  setPanelTitle,
   createEmptyWorkspace,
   findLayoutTemplate,
   type LayoutSpec,
@@ -14,6 +16,7 @@ import { projectSavePayload } from '../src/store/projectFile';
 import { fillAssetData } from '../src/store/assetStore';
 import { LayoutGallery } from '../src/components/figure/LayoutGallery';
 import { FigureSpacingMenu } from '../src/components/figure/FigureSpacingMenu';
+import { FigureTextMenu, FigureTextPanel, FontField } from '../src/components/figure/FigureTextMenu';
 import { PanelPropertiesCard } from '../src/components/figure/PanelPropertiesCard';
 
 const PNG_B64 = 'iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAAEElEQVR4nGP4z8DwnwEIAA/2Af9Ii+gzAAAAAElFTkSuQmCC';
@@ -100,5 +103,56 @@ describe('figure studio: composer pieces render', () => {
     expect(props).toContain('Picture b');
     expect(props).toContain('µm per pixel');
     expect(props).toContain('Crop');
+  });
+
+  it('the Text button says the font and the text size of the figure, and its menu sets them', () => {
+    const [arial, times, courier] = FIGURE_FONTS.map((f) => f.id);
+    const nothing = { onFont: () => {}, onSize: () => {}, onAll: () => {} };
+    const button = (l: LayoutSpec) => renderToStaticMarkup(<FigureTextMenu layout={l} own={0} {...nothing} />);
+    expect(button(figure())).toContain('data-testid="composer-text-btn"');
+    expect(button(figure())).toMatch(/>Text: Arial, 8 pt</);
+    expect(button({ ...figure(), fontFamily: times, fontSizePt: 9.5 })).toMatch(/>Text: Times New Roman, 9\.5 pt</);
+    expect(button({ ...figure(), fontFamily: courier })).toMatch(/>Text: Courier New, 8 pt</);
+    // closed until it is clicked
+    expect(button(figure())).not.toContain('figure-text-menu');
+
+    const menu = (l: LayoutSpec, own = 0) => renderToStaticMarkup(<FigureTextPanel layout={l} own={own} {...nothing} />);
+    const plain = menu(figure());
+    expect(plain).toContain('data-testid="figure-text-menu"');
+    // the three fonts, the one of the figure chosen
+    for (const f of FIGURE_FONTS) expect(plain).toContain(`>${f.name}</option>`);
+    expect(plain).toMatch(new RegExp(`<option value="${arial!.replace(/"/g, '&quot;')}"[^>]*selected=""`));
+    expect(plain).toMatch(/data-testid="figure-font-size"[^>]*value="8"/);
+    expect(plain).not.toContain('figure-text-all');
+    expect(plain).not.toContain('figure-font-size-note');
+    const set = menu({ ...figure(), fontFamily: times, fontSizePt: 4.5 }, 3);
+    expect(set).toMatch(new RegExp(`<option value="${times!.replace(/"/g, '&quot;')}"[^>]*selected=""`));
+    expect(set).toMatch(/data-testid="figure-font-size"[^>]*value="4\.5"/);
+    expect(set).toContain('Journals ask for at least 5 pt');
+    // what is written otherwise is counted, with one command for all of it
+    expect(set).toContain('3 graphs, titles or texts of this figure are in another font or size.');
+    expect(set).toContain('data-testid="figure-text-all"');
+    expect(menu(figure(), 1)).toContain('1 graph, title or text of this figure is in another font or size.');
+  });
+
+  it('a text panel and a panel title have a font of their own, or that of the figure', () => {
+    const [, times, courier] = FIGURE_FONTS.map((f) => f.id);
+    const field = renderToStaticMarkup(<FontField value={undefined} figureFont={times} ariaLabel="Font" onChange={() => {}} />);
+    expect(field).toMatch(/<option value="" selected="">As the figure \(Times New Roman\)<\/option>/);
+    expect(renderToStaticMarkup(<FontField value={undefined} ariaLabel="Font" onChange={() => {}} />)).toContain('>As the figure</option>');
+    expect(renderToStaticMarkup(<FontField value={courier} ariaLabel="Font" onChange={() => {}} />)).toMatch(/<option value="[^"]*Courier[^"]*"[^>]*selected=""/);
+
+    const l = setPanelTitle({ ...figure(), fontFamily: times, fontSizePt: 10 }, 'img', { text: 'Cells', fontFamily: courier });
+    const cardOf = (i: number) =>
+      renderToStaticMarkup(<PanelPropertiesCard layout={l} panel={l.panels[i]!} letter="" assets={project(true).assets!} onContent={() => {}} onPanel={() => {}} onLayout={() => {}} onClose={() => {}} />);
+    // the text has no font or size of its own: the choice says whose it is, and the size shown is that of the figure
+    const text = cardOf(1);
+    expect(text).toMatch(/data-testid="panel-text-font"[^>]*>\s*<option value="" selected="">As the figure \(Times New Roman\)/);
+    expect(text).toMatch(/aria-label="Text size in points"[^>]*value="10"/);
+    // the title of the picture has its own font, and no size of its own
+    const picture = cardOf(2);
+    const font = picture.slice(picture.indexOf('data-testid="panel-title-font"'));
+    expect(font.slice(0, font.indexOf('</select>'))).toMatch(/<option value="[^"]*Courier[^"]*"[^>]*selected=""/);
+    expect(picture).toMatch(/data-testid="panel-title-size"[^>]*value="10"/);
   });
 });

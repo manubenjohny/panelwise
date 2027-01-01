@@ -437,10 +437,11 @@ export function exportSceneToEps(docIn: SceneDocument): string {
           node.fontWeight === 'bold' ||
           (typeof node.fontWeight === 'number' && node.fontWeight >= 600);
         const weight = isBold ? 'bold' : 'normal';
-        const fontName = standardFontName(weight, node.fontStyle);
-        const italicName = standardFontName(weight, 'italic');
-        const boldName = standardFontName('bold', node.fontStyle);
-        const boldItalicName = standardFontName('bold', 'italic');
+        // in the standard font of its family: Helvetica, Times or Courier
+        const fontName = standardFontName(weight, node.fontStyle, node.fontFamily);
+        const italicName = standardFontName(weight, 'italic', node.fontFamily);
+        const boldName = standardFontName('bold', node.fontStyle, node.fontFamily);
+        const boldItalicName = standardFontName('bold', 'italic', node.fontFamily);
         const runs = fontRuns(node.text, '−');
         const align = node.textAnchor === 'middle' ? 0.5 : node.textAnchor === 'end' ? 1.0 : 0.0;
         let dy = 0;

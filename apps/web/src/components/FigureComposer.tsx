@@ -35,6 +35,11 @@ import {
   findPanelLegend,
   figurePanelContentRect,
   figureTypography,
+  plotInFigure,
+  figureFontName,
+  figureTextForAll,
+  figureTextOwn,
+  FIGURE_TEXT_SIZE_PT,
   panelInsetBoxes,
   suggestPanelInsetPlace,
   gridLayoutTemplate,
@@ -92,6 +97,7 @@ import { cropAlike, importFigureFile, isFigureFileName, PICTURE_ACCEPT, PICTURE_
 import { figurePasteFiles, pasteBelongsElsewhere, readFigurePaste } from '../store/figurePaste';
 import { applySentValues, findPlotUnder, findSamePicturePanels, findSentPanel, hasUnlinkedPlots, replaceSentPanels } from '../store/sentFigures';
 import { FigureSpacingMenu } from './figure/FigureSpacingMenu';
+import { FigureTextMenu } from './figure/FigureTextMenu';
 import { FigureCheckPanel } from './figure/FigureCheckPanel';
 import { FigureLegendCard } from './figure/FigureLegendCard';
 import { LayoutGallery } from './figure/LayoutGallery';
@@ -474,7 +480,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
             ? s.cvdPreview
             : plotSpec.cvdSimulation
           : ('none' as const);
-        const key = `${plotSpec.id}|${widthMm}|${heightMm}|${cvdSimulation ?? ''}`;
+        // the font and the size are part of the key: the same graph in two figures can be written differently
+        const key = `${plotSpec.id}|${widthMm}|${heightMm}|${cvdSimulation ?? ''}|${plotSpec.fontFamily ?? ''}|${plotSpec.fontSizePt ?? ''}`;
         let scene = graphScenes.get(key);
         if (!scene) {
           if (graphScenes.size >= 96) graphScenes.clear(); // a long resize leaves one size per frame
@@ -489,8 +496,10 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       };
       const preRendered = new Map<string, SceneDocument>();
       for (const panel of targetLayout.panels) {
-        const plotSpec = s.workspace.plots.find((p) => p.id === panel.plotId);
-        if (!plotSpec) continue;
+        const own = s.workspace.plots.find((p) => p.id === panel.plotId);
+        if (!own) continue;
+        // in the font and the text size of the figure, where the graph has none of its own
+        const plotSpec = plotInFigure(targetLayout, own);
         const tbl =
           s.resolvedTables[plotSpec.sourceId] ??
           s.workspace.tables.find((t) => t.id === plotSpec.sourceId);
@@ -2097,6 +2106,15 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               />
             )}
           </div>
+
+          {/* Font and text size of the figure */}
+          <FigureTextMenu
+            layout={layout}
+            own={figureTextOwn(layout, s.workspace)}
+            onFont={(fontFamily) => s.updateLayout(layout.id, (l) => ({ ...l, fontFamily }), fontFamily ? `Set the font of the figure to ${figureFontName(fontFamily)}` : 'Set the font of the figure to that of its style')}
+            onSize={(fontSizePt) => s.updateLayout(layout.id, (l) => ({ ...l, fontSizePt }), `Set the text size of the figure to ${fontSizePt ?? FIGURE_TEXT_SIZE_PT} pt`)}
+            onAll={() => s.commitWorkspace((ws) => figureTextForAll(ws, layout.id), { action: 'edit_layout', targetId: layout.id, summary: 'Used the font and the text size of the figure for all of it' })}
+          />
 
           <button
             type="button"

@@ -1,5 +1,6 @@
 /** Title above a panel: its own text, on a shaded bar of any colour. */
 import {
+  figureTypography,
   readableTextColor,
   setPanelTitle,
   type LayoutPanel,
@@ -7,6 +8,7 @@ import {
   type PanelTitle,
 } from '@sigcurve/stat-core';
 import { Check, NumberInput, Row, Segmented, TextInput } from './panelFields';
+import { FontField } from './FigureTextMenu';
 
 /** Changes without a summary are joined into one undo step (dragging in a colour picker). */
 type OnLayout = (fn: (l: LayoutSpec) => LayoutSpec, summary?: string) => void;
@@ -76,15 +78,24 @@ export function PanelTitleFields({ layout, panel, onLayout }: { layout: LayoutSp
               />
             </div>
           </Row>
+          <Row label="Font">
+            <FontField
+              value={t.fontFamily}
+              figureFont={figureTypography(layout).fontFamily}
+              ariaLabel="Title font"
+              testId="panel-title-font"
+              onChange={(fontFamily) => patch({ fontFamily }, 'Changed title font')}
+            />
+          </Row>
           <Row label="Size (pt)">
             <NumberInput
-              value={t.fontSizePt ?? 8}
+              value={t.fontSizePt ?? figureTypography(layout).annotationSizePt}
               min={4}
               max={36}
               step={0.5}
               ariaLabel="Title size in points"
               testId="panel-title-size"
-              onCommit={(v) => patch({ fontSizePt: v }, 'Changed title size')}
+              onCommit={(v) => patch({ fontSizePt: v === figureTypography(layout).annotationSizePt ? undefined : v }, 'Changed title size')}
             />
           </Row>
           <Row label="Align">

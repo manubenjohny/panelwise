@@ -1,3 +1,4 @@
+import { FontField } from './figure/FigureTextMenu';
 import { exportReady } from '../store/exportReady';
 import { NumberInput, upTo3 } from './figure/panelFields';
 import { useEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
@@ -9,6 +10,16 @@ import {
   columnErrorMode,
   columnRepresentationForError,
   compileCustomEquation,
+  FIGURE_TEXT_SIZE_PT,
+  figureFontName,
+  figureOfPlot,
+  figureTypography,
+  plotInItsFigure,
+  plotOwnFont,
+  plotOwnFontSize,
+  withPlotFont,
+  withPlotFontSize,
+  withPlotFontSizeOwn,
   getEquation,
   graphSeries,
   graphSettings,
@@ -812,6 +823,8 @@ function PlotInspector({
   scrollRef: React.RefObject<HTMLDivElement | null>;
 }) {
   const s = useStudio();
+  // the figure that shows this graph: its font is named where the graph has none of its own
+  const graphFigure = figureOfPlot(s.workspace.layouts, plot.id);
   const [activeTab, setActiveTab] = useState<PlotInspectorTab>('style');
   const prevFocusedRef = useRef<InspectorSectionId | null>(s.focusedInspectorSection);
   const prevSelectedRef = useRef<SelectedCanvasElement | null>(s.selectedElement);
@@ -890,10 +903,12 @@ function PlotInspector({
     if (!sourceTable) return null;
     const results = plotResults(plot, s.workspace.analyses, s.snapshot.results);
     // Never leak CVD preview colors into exported figures
+    // as the figure that shows it writes it: the same as on the page of the graph
+    const shown = plotInItsFigure(s.workspace, plot);
     const exportSpec: PlotSpec =
-      plot.cvdSimulation && plot.cvdSimulation !== 'none'
-        ? { ...plot, cvdSimulation: 'none' }
-        : plot;
+      shown.cvdSimulation && shown.cvdSimulation !== 'none'
+        ? { ...shown, cvdSimulation: 'none' }
+        : shown;
     return buildPlotScene(exportSpec, sourceTable, results);
   };
 
@@ -2075,6 +2090,85 @@ function PlotInspector({
             </CollapsibleSection>
             )}
 
+            {/* The text of the graph: its font and its sizes, its own or those of its figure */}
+            <CollapsibleSection
+              id="text"
+              title="Text"
+              badge={`${figureFontName(plotInItsFigure(s.workspace, plot).fontFamily)}, ${plotInItsFigure(s.workspace, plot).fontSizePt ?? FIGURE_TEXT_SIZE_PT} pt`}
+              open={isOpen('text')}
+              onToggle={() => toggle('text')}
+            >
+              <div className="sc-field-row-2" title="The font of this graph. As the figure: the font that is set for the whole figure, under Text on the figure page (Arial when the graph is on its own)">
+                <span className="sc-field-label">Font</span>
+                <FontField
+                  value={plotOwnFont(plot)}
+                  figureFont={graphFigure ? figureTypography(graphFigure).fontFamily : undefined}
+                  ariaLabel="Font of the graph"
+                  testId="plot-font"
+                  onChange={(fontFamily) => s.updatePlot(plot.id, (p) => withPlotFont(p, fontFamily), fontFamily ? 'Changed the font of the graph' : 'Graph in the font of its figure')}
+                />
+              </div>
+              <div className="sc-field-row" title="The text size of this graph. A size typed here is the graph's own, in a figure too">
+                <span className="sc-field-label">Size</span>
+                <NumberInput
+                  value={plotInItsFigure(s.workspace, plot).fontSizePt}
+                  min={4}
+                  max={36}
+                  step={0.5}
+                  placeholder="8"
+                  ariaLabel="Plot base font size pt"
+                  testId="plot-size"
+                  onCommit={(v) => s.updatePlot(plot.id, (p) => withPlotFontSize(p, v), 'Changed the text size of the graph')}
+                />
+                <span className="sc-field-unit">pt</span>
+              </div>
+              <label className="sc-row" style={{ gap: 5, fontSize: 12, cursor: 'pointer' }} title="On: in a figure that has a text size set (Text, on the figure page), this graph is written at the size of the figure. Off: at its own size everywhere">
+                <input
+                  type="checkbox"
+                  data-testid="plot-size-as-figure"
+                  checked={!plotOwnFontSize(plot)}
+                  onChange={(e) => s.updatePlot(plot.id, (p) => (e.target.checked ? withPlotFontSizeOwn(p, false) : withPlotFontSize(p, plotInItsFigure(s.workspace, p).fontSizePt ?? FIGURE_TEXT_SIZE_PT)), e.target.checked ? 'Graph at the text size of its figure' : 'Graph at its own text size')}
+                />
+                <span>Size as the figure it is in</span>
+              </label>
+              {(
+                [
+                  ['tickLabelSizePt', 'Axis numbers', 'Plot axis numbers font size pt', 'plot-size-numbers'],
+                  ['axisTitleSizePt', 'Axis titles', 'Plot axis titles font size pt', 'plot-size-axis-titles'],
+                  ['titleSizePt', 'Graph title', 'Plot title font size pt', 'plot-size-title'],
+                ] as const
+              ).map(([key, label, aria, testId]) => (
+                <div className="sc-field-row" key={key} title="A size of its own for this kind of text. Empty: the base size of the graph (its title 1 pt larger)">
+                  <span className="sc-field-label">{label}</span>
+                  <NumberInput
+                    value={plot[key]}
+                    min={4}
+                    max={36}
+                    step={0.5}
+                    placeholder="base"
+                    ariaLabel={aria}
+                    testId={testId}
+                    onCommit={(v) =>
+                      s.updatePlot(
+                        plot.id,
+                        (p) => {
+                          const { [key]: _was, ...rest } = p;
+                          return (v !== undefined ? { ...rest, [key]: v } : rest) as typeof p;
+                        },
+                        `Changed the text size: ${label.toLowerCase()}`,
+                      )
+                    }
+                  />
+                  <span className="sc-field-unit">pt</span>
+                </div>
+              ))}
+              <div className="sc-section-muted" style={{ fontSize: 11 }}>
+                {graphFigure
+                  ? `In "${graphFigure.name}" the font and the text size are set for the whole figure (Text, on the figure page). What is set here is this graph's own.`
+                  : 'A figure can set a font and a text size for all of its graphs (Text, on the figure page). What is set here is this graph\'s own.'}
+              </div>
+            </CollapsibleSection>
+
             {/* 6. Title & Annotations */}
             <CollapsibleSection
               id="title"
@@ -2684,29 +2778,8 @@ function PlotInspector({
               </label>
             </div>
 
-            {/* Power-user Typography & Stroke overrides */}
-            <SubAccordion title="Typography & Stroke" testId="export-typography-advanced">
-              <div className="sc-field-row">
-                <span className="sc-field-label">Base Font</span>
-                <input
-                  type="number"
-                  step="0.5"
-                  min="5"
-                  max="14"
-                  className="sc-input"
-                  aria-label="Plot base font size pt"
-                  placeholder="7"
-                  value={plot.fontSizePt ?? ''}
-                  onChange={(e) =>
-                    s.updatePlot(plot.id, (p) => ({
-                      ...p,
-                      fontSizePt: e.target.value === '' ? undefined : Number(e.target.value),
-                    }))
-                  }
-                />
-                <span className="sc-field-unit">pt</span>
-              </div>
-
+            {/* Stroke and symbol size; the font and the text sizes are in the Text section of the Style tab */}
+            <SubAccordion title="Stroke & Symbols" testId="export-typography-advanced">
               {settings.series.line && (
               <div className="sc-field-row">
                 <span className="sc-field-label">Stroke Width</span>

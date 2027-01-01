@@ -329,6 +329,8 @@ export function extractPlotStyle(plot: PlotSpec, table?: DataTable, results?: re
     journalPreset: plot.journalPreset,
     fontFamily: plot.fontFamily,
     fontSizePt: plot.fontSizePt,
+    fontOwn: plot.fontOwn === true,
+    fontSizeOwn: plot.fontSizeOwn === true,
     showExcludedPoints: plot.showExcludedPoints,
     showConfidenceBands: plot.showConfidenceBands,
     autoBrackets: plot.autoBrackets,
@@ -418,6 +420,9 @@ export function applyPlotStylePatch(
     journalPreset: style.journalPreset ?? plot.journalPreset,
     fontFamily: style.fontFamily ?? plot.fontFamily,
     fontSizePt: style.fontSizePt ?? plot.fontSizePt,
+    // whether the font and the size are the graph's own goes with them
+    ...((style.fontOwn ?? plot.fontOwn) ? { fontOwn: true } : { fontOwn: undefined }),
+    ...((style.fontSizeOwn ?? plot.fontSizeOwn) ? { fontSizeOwn: true } : { fontSizeOwn: undefined }),
     showExcludedPoints: style.showExcludedPoints ?? plot.showExcludedPoints,
     showConfidenceBands: style.showConfidenceBands ?? plot.showConfidenceBands,
     autoBrackets: style.autoBrackets ?? plot.autoBrackets,

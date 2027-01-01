@@ -204,10 +204,10 @@ export function buildTableHeatmapScene(input: TableHeatmapRenderInput): SceneDoc
   const typo: TypographySpec = {
     ...DEFAULT_TYPOGRAPHY,
     fontFamily: spec?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
-    tickLabelSizePt: spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt,
-    axisTitleSizePt: spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt,
+    tickLabelSizePt: spec?.tickLabelSizePt ?? spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt,
+    axisTitleSizePt: spec?.axisTitleSizePt ?? spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt,
     annotationSizePt: spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt,
-    titleSizePt: (spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt) + 1,
+    titleSizePt: spec?.titleSizePt ?? (spec?.fontSizePt ?? DEFAULT_TYPOGRAPHY.tickLabelSizePt) + 1,
     ...input.typography,
   };
   const widthMm = spec?.widthMm ?? 89;

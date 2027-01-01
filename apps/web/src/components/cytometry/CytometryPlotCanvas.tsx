@@ -3,6 +3,7 @@
  * tools to draw gates on it (rectangle, polygon, quadrants, interval). Gates are stored in
  * data units; the inspector edits them numerically.
  */
+import { usePlotAsShown } from '../../store/plotAsShown';
 import '../../styles/traces.css';
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react';
 import {
@@ -91,8 +92,10 @@ export function CytometryPlotCanvas({ plot }: { plot: PlotSpec }) {
     0.25,
     Math.min(6, (box.width - 64) / (plot.widthMm * PX_PER_MM), (box.height - 110) / (plot.heightMm * PX_PER_MM)),
   );
-  const doc = useMemo(() => (set ? buildCytometryPlotScene({ set, spec: plot }) : null), [set, plot]);
-  const geom = useMemo(() => (set ? cytometryPlotGeometry({ set, spec: plot }) : null), [set, plot]);
+  // in the font and the text size of the figure that shows it
+  const shown = usePlotAsShown(plot);
+  const doc = useMemo(() => (set ? buildCytometryPlotScene({ set, spec: shown }) : null), [set, shown]);
+  const geom = useMemo(() => (set ? cytometryPlotGeometry({ set, spec: shown }) : null), [set, shown]);
 
   const addGate = (kind: CytometryGateKind, pts: Array<[number, number]>) => {
     const gates = plot.cytometry?.gates ?? [];

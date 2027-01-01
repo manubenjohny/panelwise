@@ -5,6 +5,7 @@
  *
  * Pure TypeScript, no DOM.
  */
+import { plotInFigure } from './fonts.js';
 import type { DiagramPanelContent, DrawingPieceEdit, LayoutPanel, LayoutSpec, PanelTitle, PlotSpec, SigCurveWorkspace } from '../schema/types.js';
 import { clearLayoutTemplate, isArrangeablePanel } from './figure-layouts.js';
 import { diagramBeforeEdits, figurePanelContentRect, figureTypography, panelTopStripMm, resolveDiagramDrawing } from './figure-scene.js';
@@ -189,7 +190,8 @@ type FigureText = Assets & { plots?: ReadonlyArray<Pick<PlotSpec, 'id' | 'fontSi
  * is left out (the panel being matched to the others). 8 pt when there is nothing to go by.
  */
 export function figureTextSizePt(layout: LayoutSpec, ws: FigureText, exceptPanelId?: string): number {
-  const usual = DEFAULT_TYPOGRAPHY.tickLabelSizePt;
+  // a panel with no size of its own is written in that of the figure
+  const usual = layout.fontSizePt && layout.fontSizePt > 0 ? layout.fontSizePt : DEFAULT_TYPOGRAPHY.tickLabelSizePt;
   const votes = new Map<number, number>();
   const vote = (pt: number | null | undefined) => {
     if (!pt || !(pt > 0) || !Number.isFinite(pt)) return;
@@ -201,7 +203,7 @@ export function figureTextSizePt(layout: LayoutSpec, ws: FigureText, exceptPanel
     const c = p.content;
     if (!c) {
       const plot = ws.plots?.find((x) => x.id === p.plotId);
-      if (plot) vote(plot.fontSizePt ?? usual);
+      if (plot) vote(plotInFigure(layout, plot).fontSizePt ?? usual);
     } else if (c.kind === 'diagram') vote(panelDrawingTextPt(layout, p, ws));
     else if (c.kind === 'text') vote(c.fontSizePt ?? usual);
   }

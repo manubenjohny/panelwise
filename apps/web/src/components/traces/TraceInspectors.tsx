@@ -1,4 +1,6 @@
 /** Inspector panels for trace graphs and for recordings (trace sets). */
+import { figureOfPlot, figureTypography, plotInItsFigure, plotOwnFont, plotOwnFontSize, withPlotFont, withPlotFontSize, withPlotFontSizeOwn } from '@sigcurve/stat-core';
+import { FontField } from '../figure/FigureTextMenu';
 import '../../styles/traces.css';
 import { useState, type ReactNode } from 'react';
 import {
@@ -125,7 +127,7 @@ export function TracePlotInspector({ plot }: { plot: PlotSpec }) {
   const exportAs = (format: SceneExportFormat) => {
     if (!set) return;
     try {
-      downloadSceneExport(buildTracePlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
+      downloadSceneExport(buildTracePlotScene({ set, spec: { ...plotInItsFigure(s.workspace, plot), cvdSimulation: 'none' } }), plot.name, format);
     } catch (err) {
       s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
       return;
@@ -647,7 +649,25 @@ export function TracePlotInspector({ plot }: { plot: PlotSpec }) {
           <NumField ariaLabel="Height in mm" width={52} value={plot.heightMm} min={10} max={300} onCommit={(v) => update({ heightMm: v ?? plot.heightMm }, 'Resized trace graph')} />
         </Field>
         <Field label="Text" unit="pt">
-          <NumField ariaLabel="Text size" value={plot.fontSizePt ?? 8} min={5} max={14} onCommit={(v) => update({ fontSizePt: v ?? 8 }, 'Changed text size')} />
+          <NumField ariaLabel="Text size" value={plotInItsFigure(s.workspace, plot).fontSizePt ?? 8} min={5} max={14} onCommit={(v) => s.updatePlot(plot.id, (p) => withPlotFontSize(p, v ?? 8), 'Changed text size')} />
+        </Field>
+        <label className="tr-check" title="On: in a figure that has a text size set (Text, on the figure page), this graph is written at the size of the figure. Off: at its own size everywhere">
+          <input
+            type="checkbox"
+            data-testid="plot-size-as-figure"
+            checked={!plotOwnFontSize(plot)}
+            onChange={(e) => s.updatePlot(plot.id, (p) => (e.target.checked ? withPlotFontSizeOwn(p, false) : withPlotFontSize(p, plotInItsFigure(s.workspace, p).fontSizePt ?? 8)), e.target.checked ? 'Graph at the text size of its figure' : 'Graph at its own text size')}
+          />{' '}
+          Size as the figure it is in
+        </label>
+        <Field label="Font">
+          <FontField
+            value={plotOwnFont(plot)}
+            figureFont={figureOfPlot(s.workspace.layouts, plot.id) ? figureTypography(figureOfPlot(s.workspace.layouts, plot.id)!).fontFamily : undefined}
+            ariaLabel="Font of the graph"
+            testId="plot-font"
+            onChange={(fontFamily) => s.updatePlot(plot.id, (p) => withPlotFont(p, fontFamily), fontFamily ? 'Changed the font of the graph' : 'Graph in the font of its figure')}
+          />
         </Field>
         <label className="tr-check">
           <input type="checkbox" checked={Boolean(plot.showTitle)} onChange={(e) => update({ showTitle: e.target.checked }, 'Changed title')} /> Title

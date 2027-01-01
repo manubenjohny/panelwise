@@ -66,11 +66,11 @@ export function buildTraceHeatmapScene(input: TracePlotRenderInput): SceneDocume
   const typo: TypographySpec = {
     ...DEFAULT_TYPOGRAPHY,
     fontFamily: spec?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
-    tickLabelSizePt: fontSizePt,
-    axisTitleSizePt: fontSizePt,
+    tickLabelSizePt: spec?.tickLabelSizePt ?? fontSizePt,
+    axisTitleSizePt: spec?.axisTitleSizePt ?? fontSizePt,
     legendSizePt: fontSizePt,
     annotationSizePt: fontSizePt,
-    titleSizePt: fontSizePt + 1,
+    titleSizePt: spec?.titleSizePt ?? fontSizePt + 1,
     ...input.typography,
   };
   const axisStyle = spec?.axisStyle ?? 'scale_bars';

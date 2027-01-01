@@ -24,11 +24,11 @@ export function figureTypography(spec?: Partial<PlotSpec>, override?: Partial<Ty
   return {
     ...DEFAULT_TYPOGRAPHY,
     fontFamily: spec?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
-    tickLabelSizePt: pt,
-    axisTitleSizePt: pt,
+    tickLabelSizePt: spec?.tickLabelSizePt ?? pt,
+    axisTitleSizePt: spec?.axisTitleSizePt ?? pt,
     legendSizePt: spec?.legend?.fontSizePt ?? pt,
     annotationSizePt: pt,
-    titleSizePt: pt + 1,
+    titleSizePt: spec?.titleSizePt ?? pt + 1,
     ...override,
   };
 }

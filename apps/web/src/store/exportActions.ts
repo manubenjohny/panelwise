@@ -1,5 +1,5 @@
 import { exportReady } from './exportReady';
-import { buildLayoutScene, buildPlotScene, buildTracePlotScene, plotResults, type LayoutSpec, type PlotSpec, type SceneDocument } from '@sigcurve/stat-core';
+import { buildLayoutScene, buildPlotScene, buildTracePlotScene, plotInItsFigure, plotResults, type LayoutSpec, type PlotSpec, type SceneDocument } from '@sigcurve/stat-core';
 import { buildCytometryPlotScene } from '@sigcurve/stat-core';
 import { copySceneWithNotice, type CopyForm } from './copyPicture';
 import { downloadSceneExport, downloadWorkspaceExport, sceneExportLabel, type SceneExportFormat } from './importers';
@@ -30,7 +30,9 @@ export function useExportActions() {
   };
 
   /** A graph as it leaves the app (never with a color-vision preview), or the reason it cannot be drawn. */
-  const sceneOfGraph = (plot: PlotSpec, to: 'export' | 'copy'): SceneDocument | string => {
+  const sceneOfGraph = (own: PlotSpec, to: 'export' | 'copy'): SceneDocument | string => {
+    // as the figure that shows it writes it: the same as on the page of the graph
+    const plot = plotInItsFigure(s.workspace, own);
     if (plot.kind === 'trace') {
       const traceSet = s.workspace.traceSets?.find((t) => t.id === plot.sourceId);
       return traceSet ? buildTracePlotScene({ set: traceSet, spec: { ...plot, cvdSimulation: 'none' } }) : `This graph has no recording to ${to}`;

@@ -446,6 +446,8 @@ function drawMarker(part: MarkerPart, place: PartPlace, ctx: DrawPartContext): S
 
 function drawLabel(part: LabelPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const { text, sizePt = LABEL_SIZE_PT, color, bold, italic, align = 'center', leader, leaderTo } = part.params;
+  // in its own font, else in that of the figure
+  const family = part.params.fontFamily ?? ctx.fontFamily;
   const out: SceneNode[] = [];
   // the leader ends where the label is attached, or at its own free end
   const offset = part.attach ? (part.attach.offsetMm ?? [0, 0]) : undefined;
@@ -478,7 +480,7 @@ function drawLabel(part: LabelPart, place: PartPlace, ctx: DrawPartContext): Sce
       y: round3(place.yMm),
       text,
       fontSizePt: sizePt,
-      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
+      ...(family ? { fontFamily: family } : {}),
       ...(bold ? { fontWeight: 'bold' as const } : {}),
       ...(italic ? { fontStyle: 'italic' as const } : {}),
       fill: color ?? ctx.ink,
@@ -544,15 +546,22 @@ function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext
   const heads: PathCommand[] = [];
   const tails: PathCommand[] = [];
   const bed: SceneNode[] = [];
-  if (ctx.look === 'soft') {
-    // a pale band under the tails, only where both rows of lipids stand
+  const between = part.params.between;
+  if (between || ctx.look === 'soft') {
+    // a pale band under the tails; with a color between the lipids, that color from head to head, which hides
+    // what lies behind the membrane. Only where both rows of lipids stand
+    const half = between ? at : at - r;
+    const fill = between ? (ctx.look === 'line' ? ctx.paper : between) : lighter(color, 0.6);
     const open = (w: Walked[number]): boolean => {
       if (!covered) return true;
       return [0, at, -at].every((d) => !covered(...to([w.point[0] - w.along[1] * d, w.point[1] + w.along[0] * d]), d ? r + 0.15 : 0.2));
     };
     for (const run of runs(middle, 0.3, open)) {
-      const side = (sign: number): Point[] => run.map((w) => to([w.point[0] - w.along[1] * (at - r) * sign, w.point[1] + w.along[0] * (at - r) * sign]));
-      bed.push(...pathNode([...polyline([...side(1), ...side(-1).reverse()]), { op: 'Z' }], { fill: lighter(color, 0.6) }, opacity));
+      const side = (sign: number): Point[] => run.map((w) => to([w.point[0] - w.along[1] * half * sign, w.point[1] + w.along[0] * half * sign]));
+      const [a, b] = [side(1), side(-1)];
+      // a closed membrane that is whole is a ring, without a slit where its line begins
+      const seam = between && !covered && middle.closed ? [a[0], b[0]] : [];
+      bed.push(...pathNode([...polyline([...a, ...seam, ...b.reverse()]), { op: 'Z' }], { fill }, opacity));
     }
   }
   for (const sign of [1, -1]) {

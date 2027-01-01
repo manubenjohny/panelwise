@@ -30,6 +30,7 @@ import {
   DEFAULT_TYPOGRAPHY,
   computeTitleLayout,
   estimateTextWidthMm,
+  measuringIn,
   registerPlotClip,
   renderPlotTitleToScene,
   type PlotBoxMm,
@@ -78,11 +79,11 @@ function typographyOf(spec: Partial<PlotSpec> | undefined, extra?: Partial<Typog
   return {
     ...DEFAULT_TYPOGRAPHY,
     fontFamily: spec?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
-    tickLabelSizePt: pt,
-    axisTitleSizePt: pt,
+    tickLabelSizePt: spec?.tickLabelSizePt ?? pt,
+    axisTitleSizePt: spec?.axisTitleSizePt ?? pt,
     annotationSizePt: pt,
     legendSizePt: pt,
-    titleSizePt: pt + 1,
+    titleSizePt: spec?.titleSizePt ?? pt + 1,
     ...extra,
   };
 }
@@ -507,6 +508,11 @@ function renderAxes(doc: SceneDocument, g: CytometryPlotGeometry): void {
 }
 
 export function buildCytometryPlotScene(input: CytometryPlotRenderInput): SceneDocument {
+  // its text is measured in its own font
+  return measuringIn(input.spec?.fontFamily, () => buildCytometryPlotSceneIn(input));
+}
+
+function buildCytometryPlotSceneIn(input: CytometryPlotRenderInput): SceneDocument {
   const { set } = input;
   const spec = input.spec;
   const opts: CytometryPlotOptions = spec?.cytometry ?? {};

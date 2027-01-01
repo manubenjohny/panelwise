@@ -3,6 +3,9 @@
  * histogram; channels; linear, log or arcsinh axes), the gates with exact coordinates and the
  * share of events inside each, size and export.
  */
+import { figureOfPlot, figureTypography, plotInItsFigure, plotOwnFont, plotOwnFontSize, withPlotFont, withPlotFontSize, withPlotFontSizeOwn } from '@sigcurve/stat-core';
+import { FontField } from '../figure/FigureTextMenu';
+import { usePlotAsShown } from '../../store/plotAsShown';
 import '../../styles/traces.css';
 import { useMemo, useState, type ReactNode } from 'react';
 import {
@@ -113,7 +116,8 @@ export function CytometryPlotInspector({ plot }: { plot: PlotSpec }) {
     setGates(gates.map((g) => (g.id === id ? { ...g, ...patch } : g)), summary);
 
   const stats = useMemo(() => (set ? cytometryGateStats(set, opts) : []), [set, opts]);
-  const geom = useMemo(() => (set ? cytometryPlotGeometry({ set, spec: plot }) : null), [set, plot]);
+  const shown = usePlotAsShown(plot);
+  const geom = useMemo(() => (set ? cytometryPlotGeometry({ set, spec: shown }) : null), [set, shown]);
   const channelOptions = (set?.channels ?? []).map((c) => ({ value: c.name, label: cytometryChannelTitle(c) }));
   const usedSetIds = new Set(s.workspace.plots.filter((p) => p.kind === 'cytometry').map((p) => p.sourceId));
   const unused = sets.filter((c) => !usedSetIds.has(c.id));
@@ -141,7 +145,7 @@ export function CytometryPlotInspector({ plot }: { plot: PlotSpec }) {
   const exportAs = (format: SceneExportFormat) => {
     if (!set) return;
     try {
-      downloadSceneExport(buildCytometryPlotScene({ set, spec: { ...plot, cvdSimulation: 'none' } }), plot.name, format);
+      downloadSceneExport(buildCytometryPlotScene({ set, spec: { ...shown, cvdSimulation: 'none' } }), plot.name, format);
     } catch (err) {
       s.notify(`Could not export: ${err instanceof Error ? err.message : String(err)}`);
       return;
@@ -477,7 +481,25 @@ export function CytometryPlotInspector({ plot }: { plot: PlotSpec }) {
           <NumField ariaLabel="Height in mm" width={52} value={plot.heightMm} min={15} max={300} onCommit={(v) => update({ heightMm: v ?? plot.heightMm }, 'Resized graph')} />
         </Field>
         <Field label="Text" unit="pt">
-          <NumField ariaLabel="Text size" value={plot.fontSizePt ?? 7} min={5} max={14} onCommit={(v) => update({ fontSizePt: v ?? 7 }, 'Changed text size')} />
+          <NumField ariaLabel="Text size" value={plotInItsFigure(s.workspace, plot).fontSizePt ?? 7} min={5} max={14} onCommit={(v) => s.updatePlot(plot.id, (p) => withPlotFontSize(p, v ?? 7), 'Changed text size')} />
+        </Field>
+        <label className="tr-check" title="On: in a figure that has a text size set (Text, on the figure page), this graph is written at the size of the figure. Off: at its own size everywhere">
+          <input
+            type="checkbox"
+            data-testid="plot-size-as-figure"
+            checked={!plotOwnFontSize(plot)}
+            onChange={(e) => s.updatePlot(plot.id, (p) => (e.target.checked ? withPlotFontSizeOwn(p, false) : withPlotFontSize(p, plotInItsFigure(s.workspace, p).fontSizePt ?? 7)), e.target.checked ? 'Graph at the text size of its figure' : 'Graph at its own text size')}
+          />{' '}
+          Size as the figure it is in
+        </label>
+        <Field label="Font">
+          <FontField
+            value={plotOwnFont(plot)}
+            figureFont={figureOfPlot(s.workspace.layouts, plot.id) ? figureTypography(figureOfPlot(s.workspace.layouts, plot.id)!).fontFamily : undefined}
+            ariaLabel="Font of the graph"
+            testId="plot-font"
+            onChange={(fontFamily) => s.updatePlot(plot.id, (p) => withPlotFont(p, fontFamily), fontFamily ? 'Changed the font of the graph' : 'Graph in the font of its figure')}
+          />
         </Field>
         <label className="tr-check">
           <input type="checkbox" checked={Boolean(plot.showTitle)} onChange={(e) => update({ showTitle: e.target.checked }, 'Changed title')} /> Title

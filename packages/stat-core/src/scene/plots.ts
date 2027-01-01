@@ -67,6 +67,7 @@ import {
   estimateBracketTierCount,
   estimateLegendMetricsMm,
   estimateTextWidthMm,
+  measuringIn,
   formatExactPValue,
   formatPValueLabel,
   isInsidePlotBox,
@@ -665,12 +666,12 @@ function typographyFromPlotSpec(spec?: Partial<PlotSpec>): TypographySpec {
   return {
     ...DEFAULT_TYPOGRAPHY,
     fontFamily: spec?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
-    tickLabelSizePt: fontSizePt,
+    tickLabelSizePt: spec?.tickLabelSizePt ?? fontSizePt,
     legendSizePt: spec?.legend?.fontSizePt ?? fontSizePt,
     annotationSizePt: fontSizePt,
-    // One standard text size: axis titles match the tick labels; the graph title is 1 pt larger.
-    axisTitleSizePt: fontSizePt,
-    titleSizePt: fontSizePt + 1,
+    // One standard text size: axis titles match the tick labels; the graph title is 1 pt larger. Each can have its own.
+    axisTitleSizePt: spec?.axisTitleSizePt ?? fontSizePt,
+    titleSizePt: spec?.titleSizePt ?? fontSizePt + 1,
     // Graph-wide symbol size (diameter in pt), used by every graph type that draws symbols.
     markerRadiusMm:
       spec?.symbolSizePt && spec.symbolSizePt > 0
@@ -4166,6 +4167,11 @@ export function buildPlotScene(
   analyses: readonly AnalysisResult[] = [],
   options: BuildPlotSceneOptions = {},
 ): SceneDocument {
+  // its text is measured in its own font
+  return measuringIn(plot.fontFamily, () => buildPlotSceneIn(plot, sourceTable, analyses, options));
+}
+
+function buildPlotSceneIn(plot: PlotSpec, sourceTable: DataTable, analyses: readonly AnalysisResult[], options: BuildPlotSceneOptions): SceneDocument {
   const { spec, table } = withShownSeries(plot, sourceTable);
   // An axis moved to the top / right edge (or its numbers or title moved): lay the graph out
   // again with the room for it on that side.

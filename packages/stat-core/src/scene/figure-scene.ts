@@ -28,7 +28,8 @@ import type {
   TextPanelContent,
   WorkspaceAsset,
 } from '../schema/types.js';
-import { DEFAULT_TYPOGRAPHY, estimateTextWidthMm, wrapTextToWidthMm, type TypographySpec } from './layout.js';
+import { DEFAULT_TYPOGRAPHY, estimateTextWidthMm, measuringIn, wrapTextToWidthMm, type TypographySpec } from './layout.js';
+import { plotInFigure } from './fonts.js';
 import {
   BUILTIN_JOURNAL_ARTBOARDS,
   composeMultiPanelFigure,
@@ -476,20 +477,23 @@ export function buildTextPanelScene(
   typo: TypographySpec = DEFAULT_TYPOGRAPHY,
 ): SceneDocument {
   const doc = createEmptySceneDocument(widthMm, heightMm, { defaultFontFamily: typo.fontFamily, backgroundColor: typo.backgroundColor });
-  const sizePt = content.fontSizePt ?? 8;
+  const sizePt = content.fontSizePt ?? typo.annotationSizePt;
+  const family = content.fontFamily ?? typo.fontFamily;
   const lineH = sizePt * PT_TO_MM * 1.2;
   const bold = content.bold === true;
   const align = content.align ?? 'left';
   const pad = 0.5;
   const maxW = Math.max(4, widthMm - 2 * pad);
   const lines: string[] = [];
-  for (const para of (content.text ?? '').split(/\r?\n/)) {
-    if (!para.trim()) {
-      lines.push('');
-      continue;
+  measuringIn(family, () => {
+    for (const para of (content.text ?? '').split(/\r?\n/)) {
+      if (!para.trim()) {
+        lines.push('');
+        continue;
+      }
+      pushAll(lines, wrapTextToWidthMm(para, sizePt, maxW, { bold, maxLines: 200, ellipsis: false }));
     }
-    pushAll(lines, wrapTextToWidthMm(para, sizePt, maxW, { bold, maxLines: 200, ellipsis: false }));
-  }
+  });
   const layer = getOrCreateLayer(doc, 'annotations');
   const x = align === 'center' ? widthMm / 2 : align === 'right' ? widthMm - pad : pad;
   let y = pad + sizePt * PT_TO_MM * 0.8;
@@ -502,7 +506,7 @@ export function buildTextPanelScene(
         x,
         y,
         text: line,
-        fontFamily: typo.fontFamily,
+        fontFamily: family,
         fontSizePt: sizePt,
         fontWeight: bold ? 'bold' : 'normal',
         fontStyle: content.italic ? 'italic' : 'normal',
@@ -906,10 +910,18 @@ export function computeAlignedInsets(
 // Figure assembly
 // ---------------------------------------------------------------------------
 
-/** Typography of a figure (font family of its journal style, 8 pt text). */
-export function figureTypography(layout: Pick<LayoutSpec, 'journalPreset'>): TypographySpec {
+/**
+ * Typography of a figure: its own font and text size where it has them, else the font of its journal style
+ * and 8 pt text. A title is 1 pt larger than the other text.
+ */
+export function figureTypography(layout: Pick<LayoutSpec, 'journalPreset'> & Partial<Pick<LayoutSpec, 'fontFamily' | 'fontSizePt'>>): TypographySpec {
   const preset = BUILTIN_JOURNAL_ARTBOARDS[layout.journalPreset];
-  return { ...DEFAULT_TYPOGRAPHY, fontFamily: preset?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily };
+  const size = layout.fontSizePt;
+  return {
+    ...DEFAULT_TYPOGRAPHY,
+    fontFamily: layout.fontFamily ?? preset?.fontFamily ?? DEFAULT_TYPOGRAPHY.fontFamily,
+    ...(size && size > 0 ? { titleSizePt: size + 1, axisTitleSizePt: size, tickLabelSizePt: size, legendSizePt: size, annotationSizePt: size } : {}),
+  };
 }
 
 /** Extra space (mm) the figure keeps under panel letters and titles (`labelPaddingMm`, 0 to 20). */
@@ -958,8 +970,9 @@ export function panelTitleBox(
   const letter = letters.get(panel.id) ?? '';
   const left = letter ? 2 + estimateTextWidthMm(letter, layout.panelLabelFontSizePt, true) : 0;
   const w = Math.max(5, panel.widthMm - left);
-  const size = t.fontSizePt ?? 8;
-  const lines = wrapTextToWidthMm(t.text.trim(), size, w - (t.fill ? 2 : 0), { bold: t.bold !== false, maxLines: 6, ellipsis: true });
+  const typo = figureTypography(layout);
+  const size = t.fontSizePt ?? typo.annotationSizePt;
+  const lines = measuringIn(t.fontFamily ?? typo.fontFamily, () => wrapTextToWidthMm(t.text.trim(), size, w - (t.fill ? 2 : 0), { bold: t.bold !== false, maxLines: 6, ellipsis: true }));
   const h = lines.length * size * PT_TO_MM * 1.2 + (t.fill ? 1.2 : 0.4);
   const pad = panelLabelPaddingMm(layout);
   const letterStrip = letter ? panelLabelStripMm({ panelLabelFontSizePt: layout.panelLabelFontSizePt, reserveLabelSpace: true, labelPaddingMm: pad }) : 0;
@@ -968,7 +981,7 @@ export function panelTitleBox(
 
 function panelTitleNodes(panel: LayoutPanel, box: PanelTitleBox, typo: TypographySpec): SceneNode[] {
   const t = panel.title!;
-  const size = t.fontSizePt ?? 8;
+  const size = t.fontSizePt ?? typo.annotationSizePt;
   const lineH = size * PT_TO_MM * 1.2;
   const align = t.align ?? 'center';
   const pad = t.fill ? 1 : 0;
@@ -984,7 +997,7 @@ function panelTitleNodes(panel: LayoutPanel, box: PanelTitleBox, typo: Typograph
       x: align === 'center' ? box.x + box.w / 2 : align === 'right' ? box.x + box.w - pad : box.x + pad,
       y: top + (i + 0.5) * lineH + 0.36 * size * PT_TO_MM,
       text: line,
-      fontFamily: typo.fontFamily,
+      fontFamily: t.fontFamily ?? typo.fontFamily,
       fontSizePt: size,
       fontWeight: t.bold === false ? 'normal' : 'bold',
       fontStyle: t.italic ? 'italic' : 'normal',
@@ -1026,6 +1039,10 @@ export function buildFigureScene(
   workspace: Pick<SigCurveWorkspace, 'plots' | 'assets' | 'illustrations'>,
   options: FigureSceneOptions,
 ): SceneDocument {
+  return measuringIn(figureTypography(layout).fontFamily, () => buildFigureSceneIn(layout, workspace, options));
+}
+
+function buildFigureSceneIn(layout: LayoutSpec, workspace: Pick<SigCurveWorkspace, 'plots' | 'assets' | 'illustrations'>, options: FigureSceneOptions): SceneDocument {
   const letters = layoutPanelLetters(layout);
   const typo = figureTypography(layout);
   const align = options.alignAxes ?? layout.alignAxes === true;
@@ -1049,8 +1066,10 @@ export function buildFigureScene(
       scenes.set(panel.id, { scene, dx: 0, dy: 0 });
       continue;
     }
-    const plot = workspace.plots.find((p) => p.id === panel.plotId);
-    if (!plot) continue;
+    const own = workspace.plots.find((p) => p.id === panel.plotId);
+    if (!own) continue;
+    // in the font and the text size of the figure, where the graph has none of its own
+    const plot = plotInFigure(layout, own);
     const pre = options.preRendered?.get(panel.id);
     const natural =
       pre && Math.abs(pre.widthMm - rect.w) < 0.01 && Math.abs(pre.heightMm - rect.h) < 0.01
@@ -1114,6 +1133,8 @@ export function buildFigureScene(
     heightMm: layout.heightMm ?? preset?.heightMm ?? 120,
     panelLabelStyle: layout.panelLabelStyle,
     panelLabelSizePt: layout.panelLabelFontSizePt,
+    // the panel letters are in the font of the figure
+    typography: { fontFamily: typo.fontFamily },
     backgroundColor: layout.backgroundColor,
     panels: placements,
   });

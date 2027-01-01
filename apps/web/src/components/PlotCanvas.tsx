@@ -1,3 +1,4 @@
+import { usePlotAsShown } from '../store/plotAsShown';
 import { Drawing } from './Drawing';
 import { screenPicture } from '../store/screenPictures';
 import { exportReady } from '../store/exportReady';
@@ -867,9 +868,11 @@ export function PlotCanvas({
   const effectiveCvd: CvdSimulationMode =
     s.cvdPreview !== 'none' ? s.cvdPreview : (plot.cvdSimulation ?? 'none');
 
+  // in the font and the text size of the figure that shows it
+  const shown = usePlotAsShown(plot);
   const effectiveSpec = useMemo<PlotSpec>(
-    () => (effectiveCvd !== plot.cvdSimulation ? { ...plot, cvdSimulation: effectiveCvd } : plot),
-    [plot, effectiveCvd],
+    () => (effectiveCvd !== shown.cvdSimulation ? { ...shown, cvdSimulation: effectiveCvd } : shown),
+    [shown, effectiveCvd],
   );
 
   const scene = useMemo<SceneDocument | null>(() => {
@@ -1830,9 +1833,9 @@ export function PlotCanvas({
     if (!sourceTable) return;
     // ALWAYS export with true publication palette (cvdSimulation: 'none') so CVD preview never leaks
     const exportSpec: PlotSpec =
-      plot.cvdSimulation && plot.cvdSimulation !== 'none'
-        ? { ...plot, cvdSimulation: 'none' }
-        : plot;
+      shown.cvdSimulation && shown.cvdSimulation !== 'none'
+        ? { ...shown, cvdSimulation: 'none' }
+        : shown;
     const exportDoc = buildPlotScene(exportSpec, sourceTable, linkedResults);
     setExportMenuOpen(false);
     try {

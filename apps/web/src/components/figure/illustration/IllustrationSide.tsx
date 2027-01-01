@@ -5,6 +5,7 @@
  * Every change is one step that can be undone. Numbers and text are stored on Enter or when their field is
  * left, not at every key.
  */
+import { FontField } from '../FigureTextMenu';
 import { DomainMapSection } from './DomainMapSection';
 import { TimelineSection } from './TimelineSection';
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
@@ -510,6 +511,9 @@ function KindFields(props: KindProps) {
             onCommit={setText}
           />
         </Row>
+        <Row label="Font" title="The font of this label. As the figure: the font that is set for the whole figure, under Text on the figure page">
+          <FontField value={p.fontFamily} ariaLabel="Font of the label" testId="drawing-label-font" onChange={(fontFamily) => change({ params: { fontFamily } }, fontFamily ? `Font of ${part.name} changed` : `${part.name} in the font of the figure`)} />
+        </Row>
         <Row label="Size">
           <NumField value={size} tidy decimals={2} min={1} max={200} unit="pt" ariaLabel="Text size, points" testId="drawing-label-size" onCommit={(v) => change({ params: { sizePt: v === LABEL_SIZE_PT ? undefined : v } })} />
         </Row>
@@ -975,6 +979,11 @@ function KindFields(props: KindProps) {
         <Row label="Color">
           <ColorField value={p.color} fallback={MEMBRANE_COLOR} ariaLabel="Color of the membrane" testId="drawing-membrane-color" onCommit={(v) => change({ params: { color: v === 'none' ? undefined : v } })} />
         </Row>
+        {p.draw === 'lipids' && (
+          <Row label="Between" title="The color between the lipids, from head to head. None: what lies behind the membrane shows between them. With a color, white too, nothing behind it shows">
+            <ColorField value={p.between} none ariaLabel="Color between the lipids" testId="drawing-membrane-between" onCommit={(v) => change({ params: { between: v === 'none' ? undefined : v } }, v === 'none' ? `${part.name} open between its lipids` : `${part.name} filled between its lipids`)} />
+          </Row>
+        )}
         {sheet && (
           <Check
             checked={p.closed === true}
@@ -990,6 +999,7 @@ function KindFields(props: KindProps) {
             <ColorField value={style?.fill === 'none' ? undefined : style?.fill} none hasDefault={false} ariaLabel="Color of the inside" testId="drawing-membrane-inside" onCommit={(v) => change({ style: { fill: v === 'none' ? undefined : v } })} />
           </Row>
         )}
+        {p.draw === 'lipids' && <div className="ilp-note">What was sent to the back shows between the lipids. A color under Between, white for example, hides it.</div>}
         {sheet && <div className="ilp-note">Drag the round handle at its middle to bend it. Its points can be dragged too: double-click the membrane to add one; with Alt, a click on a point takes it away.</div>}
       </Section>
     );

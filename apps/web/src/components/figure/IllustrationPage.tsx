@@ -357,7 +357,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const live = useRef({ ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library });
   live.current = { ws: world, base: workspace, stateId, selection, tool, zoom, snapOn, pointing, pieces, dialog: dialog !== null || library || table };
 
-  const typography = useMemo(() => figureTypography(layout), [layout.journalPreset]); // eslint-disable-line react-hooks/exhaustive-deps
+  const typography = useMemo(() => figureTypography(layout), [layout.journalPreset, layout.fontFamily, layout.fontSizePt]); // eslint-disable-line react-hooks/exhaustive-deps
   const committed = findIllustration(world, illustrationId);
   const illustration = findIllustration(preview ?? world, illustrationId) ?? committed;
   const pxPerMm = zoom * MM_TO_PX;

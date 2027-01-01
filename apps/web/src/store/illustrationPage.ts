@@ -120,6 +120,8 @@ export function kindName(part: IllustrationPart): string {
     case 'molecule':
       return 'Molecule';
     case 'shape':
+      // a closed line or curve has a fill: a triangle, a freeform shape
+      if ('closed' in part.params && part.params.closed) return 'Shape';
       return { rect: 'Rectangle', ellipse: 'Ellipse', line: 'Line', curve: 'Curve', path: 'Shape' }[part.params.shape];
     case 'label':
       return 'Label';

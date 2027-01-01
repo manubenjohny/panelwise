@@ -334,9 +334,19 @@ export function combineParts(ws: SigCurveWorkspace, illustrationId: string, ids:
   if (!loops.length) throw new Error(nothing);
   const { place, commands } = outlineOf(loops);
   if (!commands.length) throw new Error(nothing);
-  const shape = parts[0] as ShapePart;
-  const out = replaced(ws, illustrationId, parts, [{ type: 'shape', name: COMBINE_NAMES[how].part, place, params: { shape: 'path', commands, evenOdd: true }, ...(shape.style ? { style: shape.style } : {}) }]);
+  const style = lookOf(parts[0] as ShapePart);
+  const out = replaced(ws, illustrationId, parts, [{ type: 'shape', name: COMBINE_NAMES[how].part, place, params: { shape: 'path', commands, evenOdd: true }, ...(style ? { style } : {}) }]);
   return { workspace: out.workspace, partId: out.partIds[0] };
+}
+
+/** The line of a shape that has none set, in the color of the text of a figure. */
+const USUAL_LINE = '#111114';
+/**
+ * The look of a shape for the outline made from it. A rectangle or an oval is drawn with a line unless told
+ * otherwise, a free outline without one: what the first shows by itself is written down for the second.
+ */
+function lookOf(shape: ShapePart): ShapePart['style'] {
+  return shape.params.shape === 'path' || shape.style?.stroke !== undefined ? shape.style : { ...shape.style, stroke: USUAL_LINE };
 }
 
 /** Two closed shapes combined: see `combineParts`. */
@@ -356,9 +366,9 @@ export function divideShapes(ws: SigCurveWorkspace, illustrationId: string, firs
   if (!overlap.length) throw new Error('The two shapes do not overlap');
   const [first, second] = parts as ShapePart[];
   const pieces: { loops: Point[][]; name: string; style: ShapePart['style'] }[] = [
-    { loops: combineRegions(a, b, 'cut'), name: `${first.name}, piece`, style: first.style },
-    { loops: overlap, name: 'Overlap', style: first.style },
-    { loops: combineRegions(b, a, 'cut'), name: `${second.name}, piece`, style: second.style },
+    { loops: combineRegions(a, b, 'cut'), name: `${first.name}, piece`, style: lookOf(first) },
+    { loops: overlap, name: 'Overlap', style: lookOf(first) },
+    { loops: combineRegions(b, a, 'cut'), name: `${second.name}, piece`, style: lookOf(second) },
   ];
   const made = pieces
     .map((piece) => ({ ...piece, ...outlineOf(piece.loops) }))
@@ -381,7 +391,7 @@ export function outlineShapes(ws: SigCurveWorkspace, illustrationId: string, ids
   const { place, commands } = outlineOf(outer);
   if (!commands.length) throw new Error('These shapes have no outline');
   const like = (parts[0] as ShapePart).style;
-  const stroke = like?.stroke && like.stroke !== 'none' ? like.stroke : '#111114';
+  const stroke = like?.stroke && like.stroke !== 'none' ? like.stroke : USUAL_LINE;
   const added = addDrawnPart(ws, illustrationId, { type: 'shape', name: 'Outline', place, params: { shape: 'path', commands, evenOdd: true }, style: { fill: 'none', stroke, ...(like?.strokeWidthPt ? { strokeWidthPt: like.strokeWidthPt } : {}) } });
   return { workspace: added.workspace, partId: added.partId };
 }

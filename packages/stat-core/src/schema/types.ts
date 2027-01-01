@@ -2506,8 +2506,21 @@ export interface PlotSpec {
   widthMm: number;
   heightMm: number;
   journalPreset?: JournalPresetId;
+  /** The font of the graph. Absent: Arial. In a figure that has a font of its own, that of the figure unless `fontOwn`. */
   fontFamily?: string;
+  /** The text size of the graph in points. Absent: 8. In a figure that has a text size of its own, that of the figure unless `fontSizeOwn`. */
   fontSizePt?: number;
+  /**
+   * True: the font is this graph's own. Every graph is made with a font and a size set (Arial, 8 pt), so those
+   * alone do not say that they were chosen; see `plotInFigure`.
+   */
+  fontOwn?: boolean;
+  /** True: the text size is this graph's own. */
+  fontSizeOwn?: boolean;
+  /** Sizes of their own for the numbers along the axes, the axis titles and the title of the graph, in points. Absent: `fontSizePt` (the title 1 pt larger). */
+  tickLabelSizePt?: number;
+  axisTitleSizePt?: number;
+  titleSizePt?: number;
   /** Symbol (marker) diameter in pt for every data set; a data set's own size overrides it. Default 4. */
   symbolSizePt?: number;
   /** Width of bars, boxes and violins in % of the room each group has (100: they touch). Absent: automatic. */
@@ -2973,8 +2986,10 @@ export interface ImagePanelContent {
 export interface TextPanelContent {
   kind: 'text';
   text: string;
-  /** Default 8 pt. */
+  /** Absent: the text size of the figure (8 pt). */
   fontSizePt?: number;
+  /** Absent: the font of the figure. */
+  fontFamily?: string;
   align?: 'left' | 'center' | 'right';
   bold?: boolean;
   italic?: boolean;
@@ -3045,8 +3060,10 @@ export interface PanelTitle {
   fill?: string;
   /** Text colour. Absent: black or white, whichever reads better on the bar. */
   color?: string;
-  /** Default 8 pt. */
+  /** Absent: the text size of the figure (8 pt). */
   fontSizePt?: number;
+  /** Absent: the font of the figure. */
+  fontFamily?: string;
   /** On unless false. */
   bold?: boolean;
   italic?: boolean;
@@ -3230,6 +3247,13 @@ export interface LayoutSpec {
   };
   panelLabelStyle: PanelLabelStyle;
   panelLabelFontSizePt: number;
+  /**
+   * The font of the figure's text: titles of panels, labels on pictures and in drawings, text panels, and
+   * graphs that have no font of their own. One of `FIGURE_FONTS`. Absent: that of the journal style (Arial).
+   */
+  fontFamily?: string;
+  /** The text size of the figure in points, for the same texts where they have no size of their own. Absent: 8. */
+  fontSizePt?: number;
   backgroundColor?: string;
   panels: LayoutPanel[];
   sharedAnnotations?: PlotAnnotation[];

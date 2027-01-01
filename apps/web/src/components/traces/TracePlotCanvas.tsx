@@ -3,6 +3,7 @@ import '../../styles/traces.css';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { buildTracePlotScene, type PlotSpec } from '@sigcurve/stat-core';
 import { useStudio } from '../../store/workspaceStore';
+import { usePlotAsShown } from '../../store/plotAsShown';
 import { SceneSvg } from './traceControls';
 
 const PX_PER_MM = 96 / 25.4;
@@ -27,7 +28,9 @@ export function TracePlotCanvas({ plot }: { plot: PlotSpec }) {
     Math.min(5, (box.width - 64) / (plot.widthMm * PX_PER_MM), (box.height - 64) / (plot.heightMm * PX_PER_MM)),
   );
   const binsPerMm = Math.min(20, Math.max(4, Math.round(2 * PX_PER_MM * scale)));
-  const doc = useMemo(() => (set ? buildTracePlotScene({ set, spec: plot, binsPerMm }) : null), [set, plot, binsPerMm]);
+  // in the font and the text size of the figure that shows it
+  const shown = usePlotAsShown(plot);
+  const doc = useMemo(() => (set ? buildTracePlotScene({ set, spec: shown, binsPerMm }) : null), [set, shown, binsPerMm]);
 
   return (
     <div className="tr-canvas" ref={wrapRef} data-testid="trace-plot-canvas">

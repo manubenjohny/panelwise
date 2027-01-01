@@ -6,6 +6,7 @@
  */
 
 import type { AxisDisplayStyle, AxisScaleBarSpec, AxisTextStyle } from '../schema/types.js';
+import { fontKind, type FontKind } from './fonts.js';
 import { renderScaleBars } from './scale-bars.js';
 import { SCRIPT_RISE_EM, SCRIPT_SCALE, isFormattedText, sliceText, textRuns, visibleTextLength } from './rich-text.js';
 import {
@@ -162,7 +163,25 @@ export const DEFAULT_TYPOGRAPHY: TypographySpec = {
   backgroundColor: '#FFFFFF',
 };
 
-/** Estimate physical text width in mm for Arial/Helvetica at fontSizePt (small characters included). */
+/** The kind of font text is measured in at present: see `measuringIn`. */
+let measuring: FontKind = 'sans';
+
+/**
+ * Runs `fn` with text measured as in this font. Text is measured as Arial unless told: in Times it is a
+ * little narrower, in Courier every character is as wide as the next. A scene is built in one go, so the font
+ * holds for all of it; what is built inside in another font (a graph in a figure) says so the same way.
+ */
+export function measuringIn<T>(family: string | undefined, fn: () => T): T {
+  const before = measuring;
+  measuring = fontKind(family);
+  try {
+    return fn();
+  } finally {
+    measuring = before;
+  }
+}
+
+/** Estimate physical text width in mm at fontSizePt (small characters included): in Arial/Helvetica, or in the font of `measuringIn`. */
 export function estimateTextWidthMm(text: string, fontSizePt: number, bold = false): number {
   if (isFormattedText(text)) {
     return textRuns(text).reduce((w, r) => w + estimateTextWidthMm(r.text, fontSizePt * (r.script ? SCRIPT_SCALE : 1), bold || r.bold === true), 0);
@@ -182,8 +201,11 @@ export function estimateTextWidthMm(text: string, fontSizePt: number, bold = fal
       units += 0.55;
     }
   }
+  // every character of Courier is six tenths of its size wide, bold or not
+  if (measuring === 'mono') return [...text].length * 0.6 * fontSizePt * PT_TO_MM;
   const boldFactor = bold ? 1.06 : 1.0;
-  return units * fontSizePt * PT_TO_MM * boldFactor;
+  // Times runs about a tenth narrower than Arial; a little less is taken off, so that nothing is cut short
+  return units * (measuring === 'serif' ? 0.95 : 1) * fontSizePt * PT_TO_MM * boldFactor;
 }
 
 /** Width of an axis number. `estimateTextWidthMm` takes a 1 for a narrow letter; in numbers it is as wide as the other digits. */

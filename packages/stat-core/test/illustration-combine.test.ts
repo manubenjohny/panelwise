@@ -14,6 +14,7 @@ import {
   shapeRegion,
   createEmptyWorkspace,
   defaultPart,
+  drawPart,
   loopsArea,
   parseWorkspace,
   partAt,
@@ -154,6 +155,33 @@ describe('two shapes of a drawing combined', () => {
     expect(parts(again.workspace).find((p) => p.id === again.partId)!.name).toBe('Cut shape');
   });
 
+  it('keeps the line its first shape is drawn with, also when that is only the usual one', () => {
+    const paint = (w: SigCurveWorkspace, id: string): { stroke: string | undefined; width: number } => {
+      const made = parts(w).find((p) => p.id === id)!;
+      const node = drawPart(made, made.place, { look: 'flat', ink: '#111114', paper: '#ffffff' }).art.at(-1)!;
+      const stroke = node.kind === 'vector' ? node.drawing.items[0]!.stroke : null;
+      const color = stroke?.paint.type === 'solid' ? stroke.paint.color : undefined;
+      return node.kind === 'path' ? { stroke: node.stroke, width: node.strokeWidth ?? 0 } : { stroke: color, width: stroke?.width ?? 0 };
+    };
+    // nothing set: a rectangle has a thin dark line, and so has what is made of it
+    const plain = project(rect(20, 20, 20, 20), oval(30, 20, 20, 20));
+    const usual = paint(plain, 'part-1');
+    expect(usual.stroke).toBe('#111114');
+    for (const how of ['join', 'cut', 'overlap', 'exclude'] as const) {
+      const made = combineShapes(plain, 'ill', 'part-1', 'part-2', how);
+      expect(paint(made.workspace, made.partId)).toEqual(usual);
+      // and again, when that is combined once more
+      const more = addDrawnPart(made.workspace, 'ill', rect(24, 24, 20, 20));
+      const again = combineShapes(more.workspace, 'ill', made.partId, more.partId, 'join');
+      expect(paint(again.workspace, again.partId)).toEqual(usual);
+    }
+    // a line that was taken away stays away, and a line of its own stays as it is
+    const bare = combineShapes(project(rect(20, 20, 20, 20, { style: { stroke: 'none' } }), oval(30, 20, 20, 20)), 'ill', 'part-1', 'part-2', 'join');
+    expect(paint(bare.workspace, bare.partId).stroke).toBeUndefined();
+    const own = combineShapes(project(rect(20, 20, 20, 20, { style: { stroke: '#224466', strokeWidthPt: 2 } }), oval(30, 20, 20, 20)), 'ill', 'part-1', 'part-2', 'join');
+    expect(paint(own.workspace, own.partId).stroke).toBe('#224466');
+  });
+
   it('combines more than two shapes, and shapes that have holes or are in pieces', () => {
     const ws = project(rect(20, 20, 20, 20, { style: { fill: '#aabbcc' } }), rect(30, 20, 20, 20), rect(40, 20, 20, 20), defaultPart('label', [5, 5]));
     const ill = (w: SigCurveWorkspace) => w.illustrations![0]!;
@@ -251,7 +279,8 @@ describe('two shapes of a drawing combined', () => {
     expect(parts(workspace).map((p) => p.id)).toEqual(['part-1', ...partIds, 'part-4']);
     const [rest, both, other] = partIds.map((id) => parts(workspace).find((p) => p.id === id)! as ShapePart);
     expect([rest.name, both.name, other.name]).toEqual(['Box, piece', 'Overlap', 'Ellipse, piece']);
-    expect([rest.style, both.style, other.style]).toEqual([{ fill: '#aabbcc' }, { fill: '#aabbcc' }, undefined]);
+    // a rectangle and an oval are drawn with a line unless told otherwise; their pieces keep it
+    expect([rest.style, both.style, other.style]).toEqual([{ fill: '#aabbcc', stroke: '#111114' }, { fill: '#aabbcc', stroke: '#111114' }, { stroke: '#111114' }]);
     const area = (p: ShapePart): number => loopsArea(shapeRegion(p)!);
     // together they are what the two covered, and no more
     expect(area(rest) + area(both)).toBeCloseTo(400, 1);

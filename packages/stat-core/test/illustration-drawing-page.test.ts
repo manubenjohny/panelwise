@@ -586,6 +586,44 @@ describe('parts that ride on other parts', () => {
     expect(lipids(orderPart(behind, 'ill', box.partId, 'front'))).toBe(lipids(ws));
   });
 
+  it('fills a membrane between its lipids, which hides what lies behind it', () => {
+    const at = (params: Partial<MembranePart['params']>, look: 'flat' | 'line' | 'soft' = 'flat', covered?: DrawPartContext['covered']) => {
+      const sheet = { ...defaultPart('membrane', [50, 40]), id: 'm', name: 'Membrane', params: { form: 'sheet', points: [[-40, 0], [40, 0]], thicknessMm: 5, draw: 'lipids', ...params } } as MembranePart;
+      return drawPart(sheet, sheet.place, { ...CTX, look, ...(covered ? { covered } : {}) }).art as Extract<SceneNode, { kind: 'path' }>[];
+    };
+    const box = (n: Extract<SceneNode, { kind: 'path' }>) => {
+      const pts = (n.commands as { op: string; x: number; y: number }[]).filter((c) => c.op !== 'Z');
+      return { x0: Math.min(...pts.map((p) => p.x)), x1: Math.max(...pts.map((p) => p.x)), y0: Math.min(...pts.map((p) => p.y)), y1: Math.max(...pts.map((p) => p.y)) };
+    };
+    // open as before without a color: only tails and heads
+    const open = at({});
+    expect(open).toHaveLength(2);
+    // with one: a fill under both, from the middle of the heads on one side to those on the other, over the whole length
+    const filled = at({ between: '#ffffff' });
+    expect(filled.slice(1)).toEqual(open);
+    expect(filled[0]).toMatchObject({ fill: '#ffffff', stroke: 'none' });
+    const b = box(filled[0]!);
+    expect([b.x0, b.x1]).toEqual([10, 90]);
+    expect(b.y1 - b.y0).toBeGreaterThan(5 * 0.8);
+    expect(b.y1 - b.y0).toBeLessThan(5);
+    // in the line look it is the paper; in the soft look it takes the place of the pale band
+    expect(at({ between: '#ffcc00' }, 'line')[0]!.fill).toBe('#ffffff');
+    expect(at({ between: '#ffcc00' }, 'soft').map((n) => n.fill)[0]).toBe('#ffcc00');
+    expect(at({ between: '#ffcc00' }, 'soft')).toHaveLength(at({}, 'soft').length);
+    // a part that sits in the membrane opens the fill as it opens the lipids
+    const halves = at({ between: '#ffffff' }, 'flat', (x) => x > 45 && x < 55);
+    expect(halves.filter((n) => n.fill === '#ffffff').map((n) => box(n)).map((h) => [Math.round(h.x0), Math.round(h.x1)])).toEqual([[10, 45], [55, 90]]);
+    // around a cell it is a ring without a slit: its outline comes back to where it began, on both sides
+    const ring = at({ form: 'vesicle', points: undefined, widthMm: 20, heightMm: 20, between: '#ffffff' })[0]!;
+    const pts = (ring.commands as { op: string; x: number; y: number }[]).filter((c) => c.op !== 'Z').map((c) => `${c.x} ${c.y}`);
+    const half = pts.length / 2;
+    expect(pts[half - 1]).toBe(pts[0]);
+    expect(pts[half]).toBe(pts.at(-1));
+    // kept in the project file
+    const ws = addDrawnPart(empty(), 'ill', { ...defaultPart('membrane', [50, 40]), params: { form: 'sheet', points: [[-40, 0], [40, 0]], thicknessMm: 5, draw: 'lipids', between: '#fff4d6' } });
+    expect(part<MembranePart>(parseWorkspace(JSON.parse(JSON.stringify(ws.workspace))), ws.partId).params.between).toBe('#fff4d6');
+  });
+
   it('makes an arrow with both ends attached follow both parts', () => {
     let ws = empty();
     ws = addDrawnPart(ws, 'ill', defaultPart('rect', [20, 20])).workspace;
