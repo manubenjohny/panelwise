@@ -240,9 +240,13 @@ const field = (part: IllustrationPart, key: StateOwnField): unknown => (part as 
 /** The whole page moved under its parts (grown or fitted), or scaled with them. */
 type PageMove = { shift: [number, number] } | { factor: number };
 
-/** How a change moved the whole page, read from the page and its parts before and after; nothing when it did not. */
-function pageMove(before: Illustration, after: Illustration): PageMove | undefined {
-  if (before.widthMm === after.widthMm && before.heightMm === after.heightMm) return undefined;
+/**
+ * How a change moved the whole page, read from the page and its parts before and after; nothing when it did not.
+ * On a page that kept its size this is only looked for when the change is said to be one of the whole drawing
+ * (`asked`): a drawing of one part would otherwise be moved as a whole whenever that part is.
+ */
+function pageMove(before: Illustration, after: Illustration, asked = false): PageMove | undefined {
+  if (!asked && before.widthMm === after.widthMm && before.heightMm === after.heightMm) return undefined;
   const then = new Map(before.parts.map((p) => [p.id, p]));
   // What rides on another part is where that part brings it, and a mark that keeps its own size stands a little
   // off the scaled place: the page is read from the parts that stand on their own.
@@ -376,21 +380,22 @@ export function stateDifferences(illustration: Illustration, stateId: string | u
  * A part's place, look and settings are the state's own where the state holds its own already, and where the
  * change is made with `own` ("only this state"): the drawing itself and the other states keep what they had.
  * A change of the whole page (grown, fitted, scaled) is not a change of a part: what the drawing and every
- * state hold goes along with it, also when it is made without a state.
+ * state hold goes along with it, also when it is made without a state. So does a change made with `wholePage`
+ * (the whole drawing moved on a page that keeps its size).
  */
 export function editInState(
   ws: SigCurveWorkspace,
   illustrationId: string,
   stateId: string | undefined,
   change: (world: SigCurveWorkspace) => SigCurveWorkspace,
-  options?: { own?: boolean },
+  options?: { own?: boolean; wholePage?: boolean },
 ): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
   const state = stateOf(d, stateId);
   if (!state) {
     const made = change(ws);
     const now = made === ws ? undefined : made.illustrations?.find((x) => x.id === illustrationId);
-    const moved = now && now !== d && now.states?.some((x) => x.overrides.some((o) => o.place || o.params)) ? pageMove(d, now) : undefined;
+    const moved = now && now !== d && now.states?.some((x) => x.overrides.some((o) => o.place || o.params)) ? pageMove(d, now, options?.wholePage) : undefined;
     return now && moved ? withIllustration(made, { ...now, states: statesAfterPageMove(now.states!, new Map(d.parts.map((p) => [p.id, p])), moved) }) : made;
   }
   const shown = illustrationInState(ws, d, state.id);
@@ -405,7 +410,7 @@ export function editInState(
 
   const base = new Map(d.parts.map((p) => [p.id, p]));
   const seen = new Map(shown.parts.map((p) => [p.id, p]));
-  const page = pageMove(shown, edited);
+  const page = pageMove(shown, edited, options?.wholePage);
   const carried = (part: IllustrationPart, key: StateOwnField): unknown => (page ? movedValue(part, key, field(part, key), page) : field(part, key));
   // places are rounded when the page moves, so they are compared to a hundredth of a millimeter then
   const coarse = (_key: string, v: unknown): unknown => (typeof v === 'number' ? Math.round(v * 100) / 100 : v);

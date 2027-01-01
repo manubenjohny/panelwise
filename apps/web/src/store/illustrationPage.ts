@@ -470,6 +470,47 @@ export function freeParts(d: Illustration | undefined, ids: readonly string[]): 
   return ids.filter((id) => d?.parts.find((p) => p.id === id)?.locked !== true);
 }
 
+/** The parts that "Select all" selects: everything that is seen and not locked. */
+export function selectableParts(d: Illustration | undefined): string[] {
+  return d ? d.parts.filter((p) => !p.locked && !partHidden(d, p)).map((p) => p.id) : [];
+}
+/**
+ * The parts that a box drawn on the page takes in: those that lie whole inside it, and a group when all of it
+ * does (with `alone`, each part for itself). A part that is hidden or locked is not taken in; the hidden parts
+ * of a group that is taken in come along with it, as they do with a click.
+ */
+export function partsInArea(d: Illustration | undefined, area: PageBox, alone = false): string[] {
+  if (!d) return [];
+  const slack = 1e-6;
+  const inside = (p: IllustrationPart): boolean => {
+    const b = partPageBox(p);
+    return b.x0 >= area.x0 - slack && b.y0 >= area.y0 - slack && b.x1 <= area.x1 + slack && b.y1 <= area.y1 + slack;
+  };
+  const units = alone ? d.parts.map((p) => [p.id]) : groupUnits(d, d.parts.map((p) => p.id));
+  return units.flatMap((ids) => {
+    const free = d.parts.filter((p) => ids.includes(p.id) && !p.locked);
+    const seen = free.filter((p) => !partHidden(d, p));
+    return seen.length && seen.every(inside) ? free.map((p) => p.id) : [];
+  });
+}
+/**
+ * Moves parts together so that the box around them is in the middle of the page: nothing moves against anything
+ * else. Without `partIds` the whole drawing, with its locked and its hidden parts. The page keeps its size. The
+ * same project when they are in the middle already.
+ */
+export function centeredOnPage(ws: SigCurveWorkspace, illustrationId: string, partIds?: readonly string[]): SigCurveWorkspace {
+  const d = findIllustration(ws, illustrationId);
+  if (!d) return ws;
+  const moved = partIds ? d.parts.filter((p) => partIds.includes(p.id)) : d.parts;
+  const seen = moved.filter((p) => !partHidden(d, p));
+  const box = partsPageBox(seen.length ? seen : moved);
+  if (!box) return ws;
+  const [dx, dy] = [round3((d.widthMm - box.x0 - box.x1) / 2), round3((d.heightMm - box.y0 - box.y1) / 2)];
+  // a middle that is off by the rounding of a place is the middle
+  if (Math.abs(dx) < 2e-3 && Math.abs(dy) < 2e-3) return ws;
+  return moveParts(ws, illustrationId, moved.map((p) => p.id), dx, dy);
+}
+
 const unitBoxes = (d: Illustration, units: readonly string[][]): PageBox[] => units.map((ids) => partsPageBox(d.parts.filter((p) => ids.includes(p.id)))!);
 /** Lines parts up as `alignParts` does, with the parts of a group kept together: a group is lined up as one. */
 export function alignUnits(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: AlignHow): SigCurveWorkspace {

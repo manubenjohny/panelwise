@@ -248,6 +248,17 @@
 }
 .ilp-group-box {
   stroke-dasharray: 4 3;
+  pointer-events: all;
+  cursor: move;
+}
+.ilp-canvas.adding .ilp-group-box {
+  pointer-events: none;
+}
+.ilp-area {
+  fill: rgba(29, 78, 216, 0.06);
+  stroke: #1d4ed8;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
 }
 .ilp-ghost,
 .ilp-rubber {

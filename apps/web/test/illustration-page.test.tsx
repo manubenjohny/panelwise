@@ -98,6 +98,9 @@ import {
   leaderEnd,
   MM_TO_PX,
   moveParts,
+  centeredOnPage,
+  partsInArea,
+  selectableParts,
   panelGrownForDrawing,
   pointsOnPage,
   residueListText,
@@ -484,6 +487,7 @@ describe('the drawing page: tools', () => {
     const tools = page.findAll('drawing-tool-').map((n) => [n.getAttribute('data-testid')!.slice('drawing-tool-'.length), n.getAttribute('title')]);
     expect(tools).toEqual([
       ['select', 'Select and move'],
+      ['area', 'Select an area: drag a box around several parts. It can begin on top of a part, such as a cell'],
       ['rect', 'Rectangle: click for the usual size, or drag it out to a size (with Shift: a square)'],
       ['ellipse', 'Ellipse: click for the usual size, or drag it out to a size (with Shift: a circle)'],
       ['shape', 'More shapes: triangles, polygons, parts of a circle, block arrows, stars, callouts, flow-chart shapes, signs, brackets, and shapes that come with a gradient'],
@@ -688,6 +692,172 @@ describe('the drawing page: drawing by a drag', () => {
     far.up(40, 58);
     expect(far.part('part-2').attach).toBeUndefined();
     expect(far.commits).toEqual(['Moved Rectangle']);
+  });
+});
+
+describe('the drawing page: several parts at once', () => {
+  // three rectangles of 16 by 10 mm
+  const off = (page: Opened, id: string): boolean => page.find(id)!.hasAttribute('disabled');
+  const three = (): SigCurveWorkspace => put(put(put(project(), 'rect', [20, 15]), 'rect', [50, 15]), 'rect', [20, 45]);
+
+  it('selects the parts that lie whole inside a box drawn on empty paper, and shows them while it is drawn', async () => {
+    const page = await open(three());
+    page.down(8, 5);
+    page.move(40, 30);
+    await page.until(() => page.find('drawing-area'), 'the box');
+    expect(page.find('drawing-inside-part-1')).toBeTruthy();
+    expect(page.find('drawing-inside-part-2')).toBeFalsy();
+    expect(page.chosen()).toEqual([]);
+    // the second one is reached by the box, but does not lie in it
+    page.move(50, 30);
+    page.up(50, 30);
+    await page.selected('part-1');
+    expect(page.find('drawing-area')).toBeFalsy();
+    // from any corner to the one across, beginning beside the page
+    page.down(70, 58);
+    page.move(30, 20);
+    page.up(-5, -5);
+    await page.selected('part-1', 'part-2', 'part-3');
+    expect(page.commits).toEqual([]);
+    // what was selected is moved together, as one step
+    page.down(20, 15);
+    page.move(22, 16);
+    page.up(25, 17);
+    expect(page.commits).toEqual(['Moved 3 parts']);
+    expect(places(page.ws())).toEqual([[25, 17], [55, 17], [25, 47]]);
+  });
+
+  it('adds to the selection with Shift, lets go with an empty box or a click, and Esc drops the box', async () => {
+    const page = await open(three());
+    page.click(20, 15);
+    await page.selected('part-1');
+    page.down(38, 5, { shiftKey: true });
+    page.move(60, 20, { shiftKey: true });
+    page.up(62, 30, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    // a Shift and a click on empty paper changes nothing
+    page.click(70, 50, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    page.down(65, 35);
+    page.move(70, 40);
+    page.up(75, 55);
+    await page.selected();
+    page.down(8, 5);
+    page.move(70, 55);
+    await page.until(() => page.find('drawing-area'));
+    page.key('Escape');
+    await page.until(() => !page.find('drawing-area'));
+    page.up(70, 55);
+    expect(page.chosen()).toEqual([]);
+  });
+
+  it('moves several selected parts when the box around them is dragged between them; a click there lets go', async () => {
+    const page = await open(three());
+    page.fire('drawing-edit-all', 'onClick');
+    await page.selected('part-1', 'part-2', 'part-3');
+    // (50, 40) is empty paper inside the box around the three
+    page.down(50, 40);
+    page.move(52, 41);
+    page.up(53, 42);
+    expect(page.commits).toEqual(['Moved 3 parts']);
+    expect(places(page.ws())).toEqual([[23, 17], [53, 17], [23, 47]]);
+    await page.selected('part-1', 'part-2', 'part-3');
+    page.click(50, 40);
+    await page.selected();
+    // with one part selected, beside it a box is drawn
+    page.click(23, 17);
+    await page.selected('part-1');
+    page.down(40, 5);
+    page.move(60, 20);
+    page.up(64, 30);
+    await page.selected('part-2');
+  });
+
+  it('takes a group as one, leaves out locked and hidden parts, and has a tool that begins on top of a part', async () => {
+    let ws = three();
+    ws = groupParts(ws, drawingOf(ws).id, ['part-1', 'part-2']).workspace;
+    // a large rectangle behind everything, as a cell would be
+    ws = put(ws, 'rect', [40, 30]);
+    const id = drawingOf(ws).id;
+    ws = changeDrawnPart(ws, id, 'part-4', { params: { widthMm: 78, heightMm: 58 } });
+    ws = { ...ws, illustrations: [{ ...drawingOf(ws), parts: [drawingOf(ws).parts[3]!, ...drawingOf(ws).parts.slice(0, 3)] }] };
+    const d = drawingOf(ws);
+    const left = { x0: 5, y0: 3, x1: 35, y1: 58 };
+    expect(partsInArea(d, left)).toEqual(['part-3']);
+    expect(partsInArea(d, left, true)).toEqual(['part-1', 'part-3']);
+    expect(partsInArea(d, { x0: 5, y0: 3, x1: 65, y1: 30 })).toEqual(['part-1', 'part-2']);
+    const locked = lockParts(ws, id, ['part-4'], true);
+    expect(partsInArea(drawingOf(locked), { x0: -9, y0: -9, x1: 99, y1: 99 })).toEqual(['part-1', 'part-2', 'part-3']);
+    expect(selectableParts(drawingOf(locked))).toEqual(['part-1', 'part-2', 'part-3']);
+
+    const page = await open(ws);
+    // the large one is under the mouse everywhere: the tool draws the box all the same, and nothing is moved
+    await page.tool('area');
+    page.down(5, 3);
+    page.move(50, 20);
+    page.up(65, 30);
+    await page.selected('part-1', 'part-2');
+    expect(page.commits).toEqual([]);
+    await page.until(() => page.pressed('drawing-tool-select') === 'true', 'the tool put back');
+    // a click with the tool is a click on the part
+    await page.tool('area');
+    page.click(20, 45);
+    await page.selected('part-3');
+  });
+
+  it('centers the whole drawing with nothing selected, or the selected parts together, and never the page', async () => {
+    const page = await open(three());
+    page.fire('drawing-center', 'onClick');
+    // the box around the three was 12 to 58 and 10 to 50; the page is 80 by 60
+    expect(places(page.ws())).toEqual([[25, 15], [55, 15], [25, 45]]);
+    expect(page.commits).toEqual(['Centered the drawing on the page']);
+    page.fire('drawing-center', 'onClick');
+    expect(page.commits).toHaveLength(1);
+    expect(page.notes.at(-1)).toBe('The drawing is in the middle of the page already');
+    await page.until(() => page.steps() === 1);
+    page.click(25, 15);
+    await page.selected('part-1');
+    page.click(55, 15, { shiftKey: true });
+    await page.selected('part-1', 'part-2');
+    page.fire('drawing-center', 'onClick');
+    expect(places(page.ws())).toEqual([[25, 30], [55, 30], [25, 45]]);
+    expect(page.commits.at(-1)).toBe('Centered 2 parts on the page');
+    expect([page.ill().widthMm, page.ill().heightMm]).toEqual([80, 60]);
+  });
+
+  it('centers the drawing with its locked parts, and with what its states hold of their own', () => {
+    let ws = three();
+    const id = drawingOf(ws).id;
+    ws = lockParts(ws, id, ['part-3'], true);
+    const made = addState(ws, id, 'Open');
+    // in this state the first part stands somewhere else
+    ws = editInState(made.workspace, id, made.stateId, (w) => moveParts(w, id, ['part-1'], 2, 0), { own: true });
+    const own = (w: SigCurveWorkspace) => drawingOf(w).states!.find((s) => s.id === made.stateId)!.overrides.find((o) => o.partId === 'part-1')!.place;
+    expect(own(ws)).toMatchObject({ xMm: 22, yMm: 15 });
+    const centered = editInState(ws, id, undefined, (w) => centeredOnPage(w, id), { wholePage: true });
+    expect(places(centered)).toEqual([[25, 15], [55, 15], [25, 45]]);
+    expect(own(centered)).toMatchObject({ xMm: 27, yMm: 15 });
+    // from the state itself: the drawing and the state move by the same
+    const fromState = editInState(ws, id, made.stateId, (w) => centeredOnPage(w, id), { own: true, wholePage: true });
+    expect(own(fromState)!.xMm - 22).toBeCloseTo(places(fromState)[1]![0]! - 50, 6);
+    expect(drawingOf(fromState).states!.find((s) => s.id === made.stateId)!.overrides).toHaveLength(1);
+    // in the middle already: the same project
+    expect(centeredOnPage(centered, id)).toBe(centered);
+    expect(centeredOnPage(project(), drawingOf(project()).id)).toMatchObject({ illustrations: [{ parts: [] }] });
+  });
+
+  it('has Select all, Group and Center in the menu of a right click', async () => {
+    const page = await open(three());
+    page.fire('drawing-canvas', 'onContextMenu', { clientX: 70 * MM_TO_PX, clientY: 55 * MM_TO_PX, button: 2, preventDefault: () => {} });
+    await page.until(() => page.find('drawing-menu-all'), 'the menu');
+    expect(off(page, 'drawing-menu-group')).toBe(true);
+    page.fire('drawing-menu-all', 'onClick');
+    await page.selected('part-1', 'part-2', 'part-3');
+    // on empty paper between them: they stay selected
+    page.fire('drawing-canvas', 'onContextMenu', { clientX: 50 * MM_TO_PX, clientY: 40 * MM_TO_PX, button: 2, preventDefault: () => {} });
+    await page.until(() => page.find('drawing-menu-group') && !off(page, 'drawing-menu-group'), 'the menu of the parts');
+    page.fire('drawing-menu-group', 'onClick');
+    expect(page.commits).toEqual(['Grouped 3 parts']);
   });
 });
 

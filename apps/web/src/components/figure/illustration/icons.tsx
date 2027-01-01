@@ -1,10 +1,11 @@
 /** The small pictures on the buttons of the drawing page. Drawn here, in the line style of the app's other icons. */
 import type { ArrowKind, PartTool } from '@sigcurve/stat-core';
 
-export type PageTool = 'select' | PartTool | 'molecule' | 'artwork' | 'library';
+export type PageTool = 'select' | 'area' | PartTool | 'molecule' | 'artwork' | 'library';
 
 export const TOOLS: ReadonlyArray<{ id: PageTool; title: string }> = [
   { id: 'select', title: 'Select and move' },
+  { id: 'area', title: 'Select an area: drag a box around several parts. It can begin on top of a part, such as a cell' },
   { id: 'rect', title: 'Rectangle: click for the usual size, or drag it out to a size (with Shift: a square)' },
   { id: 'ellipse', title: 'Ellipse: click for the usual size, or drag it out to a size (with Shift: a circle)' },
   { id: 'shape', title: 'More shapes: triangles, polygons, parts of a circle, block arrows, stars, callouts, flow-chart shapes, signs, brackets, and shapes that come with a gradient' },
@@ -53,6 +54,13 @@ export function ToolIcon({ tool }: { tool: PageTool }) {
       return (
         <svg {...frame}>
           <path d="M3.5 2.2l8.8 5.4-3.9 1-1.9 3.7z" />
+        </svg>
+      );
+    case 'area':
+      return (
+        <svg {...frame}>
+          <rect x="2.2" y="2.2" width="11.6" height="11.6" rx="1" strokeDasharray="2.1 1.9" />
+          <path d="M6.3 5.6l4.8 2.9-2.1.6-1 2z" fill="currentColor" />
         </svg>
       );
     case 'rect':

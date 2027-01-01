@@ -24,7 +24,7 @@ import {
 import { Drawing } from '../../Drawing';
 import type { ShownOutline } from '../../../store/drawingOutline';
 import { OutlineHandles, type OutlineGrab } from './PointEditor';
-import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type Point2 } from '../../../store/illustrationPage';
+import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type PageBox, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
 export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'group-resize'; handle: HandleId } | { kind: 'bend' } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
@@ -45,6 +45,8 @@ export interface SheetExtras {
   trail?: { points: Point2[]; smooth?: boolean; dots?: boolean; to?: Point2 | null } | null;
   /** A molecule that is being turned: its picture is turned on the screen until the mouse is let go. */
   turning?: { partId: string; byDeg: number; place: PartPlace } | null;
+  /** A box drawn around parts to select them, and the parts it takes in so far. */
+  area?: { box: PageBox; inside: readonly string[] } | null;
   /** The box of a piece of a molecule where a drag would put it. The picture is drawn again when the mouse is let go. */
   piece?: Corners | null;
 }
@@ -203,6 +205,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
   const end = single ? leaderEnd(single) : null;
   const bender = single ? bendKnob(single, 16 / pxPerMm) : null;
   const grab = (g: HandleGrab) => (e: ReactPointerEvent) => onGrab(g, e);
+  const area = extras.area ?? null;
   const pieceBox = extras.piece ?? piece?.corners ?? null;
   const knob = piece?.moving && piece.corners && !extras.piece ? pieceKnob(piece.corners, 16 / pxPerMm) : null;
 
@@ -234,6 +237,16 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
           return <polygon key={part.id} className={`ilp-chosen${part.locked ? ' ilp-locked' : ''}`} data-testid={`drawing-selected-${part.id}`} points={corners.map((c) => `${c[0].toFixed(1)},${c[1].toFixed(1)}`).join(' ')} />;
         })}
         {extras.box && <polygon className="ilp-chosen ilp-ghost" data-testid="drawing-resize-box" points={extras.box.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
+        {area && (
+          <>
+            {illustration.parts
+              .filter((p) => area.inside.includes(p.id) && !selection.includes(p.id) && !partHidden(illustration, p))
+              .map((p) => (
+                <polygon key={p.id} className="ilp-chosen" data-testid={`drawing-inside-${p.id}`} points={partCorners(p, p.place).map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />
+              ))}
+            <rect className="ilp-area" data-testid="drawing-area" x={px([area.box.x0, area.box.y0])[0]} y={px([area.box.x0, area.box.y0])[1]} width={(area.box.x1 - area.box.x0) * pxPerMm} height={(area.box.y1 - area.box.y0) * pxPerMm} />
+          </>
+        )}
         {extras.line && <line className="ilp-rubber" x1={px(extras.line[0])[0]} y1={px(extras.line[0])[1]} x2={px(extras.line[1])[0]} y2={px(extras.line[1])[1]} />}
         {extras.trail && extras.trail.points.length > 0 && <Trail trail={extras.trail} px={px} />}
         {pieceBox && <polygon className="ilp-chosen ilp-piece" data-testid="drawing-piecebox" points={pieceBox.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} />}
@@ -270,6 +283,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
           })}
         {group && (
           <>
+            {/* the box itself can be taken hold of: the page moves the parts when it is dragged between them */}
             <rect className="ilp-chosen ilp-group-box" data-testid="drawing-group-box" x={px([group.x0, group.y0])[0]} y={px([group.x0, group.y0])[1]} width={(group.x1 - group.x0) * pxPerMm} height={(group.y1 - group.y0) * pxPerMm} />
             {GROUP_HANDLES.map((h) => {
               const [x, y] = px(groupHandlePoint(group, h));

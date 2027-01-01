@@ -100,7 +100,7 @@ import { PTM_CHOICES, ProteinPicker, PtmPicker, ShapePicker, type PtmChoice } fr
 import { ShapeMathBar } from './illustration/ShapeMathBar';
 import type { LibraryItemFile } from '@sigcurve/stat-data';
 import { ArrangeBar } from './illustration/ArrangeBar';
-import { EditBar, PartMenu } from './illustration/EditBar';
+import { EditBar, PartMenu, PointsButton } from './illustration/EditBar';
 import { PointFields, PointStrip, type OutlineGrab } from './illustration/PointEditor';
 import { countPaste, heldParts, holdParts, nextPasteStep, useHeldParts } from '../../store/drawingClipboard';
 
@@ -127,7 +127,10 @@ import {
   fitPageToParts,
   fitZoom,
   MM_TO_PX,
+  centeredOnPage,
   moveParts,
+  partsInArea,
+  selectableParts,
   pieceCorners,
   pieceIsThere,
   pieceRefName,
@@ -161,6 +164,7 @@ import {
   type HandleId,
   type PieceRef,
   type Corners,
+  type PageBox,
   type Point2,
   alignUnits,
   distributeUnits,
@@ -224,7 +228,10 @@ const RULERS_KEY = 'panelwise.drawing.rulers';
 
 /** What the mouse is doing between going down and being let go. */
 type Drag =
-  | { kind: 'move'; ids: string[]; hit: string; wasChosen: boolean }
+  /** `hit`: the part under the mouse; null when several selected parts are taken hold of between them. */
+  | { kind: 'move'; ids: string[]; hit: string | null; wasChosen: boolean }
+  /** A box drawn around parts to select them. `base`: what stays selected with them; `alone`: the parts of a group each for itself. */
+  | { kind: 'area'; base: string[]; alone: boolean }
   | { kind: 'resize'; partId: string; handle: HandleId }
   | { kind: 'group-resize'; ids: string[]; handle: HandleId }
   | { kind: 'turn'; partId: string }
@@ -485,7 +492,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
    * conformation a molecule shows and what is hidden then go to that state, everything else to the drawing.
    */
   const apply = useCallback(
-    (op: Op, summary: string, how?: { byHand?: boolean }): boolean => {
+    (op: Op, summary: string, how?: { byHand?: boolean; wholePage?: boolean }): boolean => {
       const at = live.current.stateId;
       // The page never changes by itself. A part that a change made larger than the page is told, once, when it
       // first reaches over the edge; not after a drag on the page, where it is seen as it happens.
@@ -493,7 +500,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const seen = (w: SigCurveWorkspace): Illustration | undefined => findIllustration(worldOf(w, illustrationId, at), illustrationId);
       // also without a state: what the states hold of their own goes along when the whole page moves
       const done = applyStored((ws) => {
-        const next = editInState(ws, illustrationId, at, op, { own: ownRef.current });
+        const next = editInState(ws, illustrationId, at, op, { own: ownRef.current, wholePage: how?.wholePage });
         told.over = how?.byHand ? null : outgrewPage(seen(ws), seen(next));
         return next;
       }, summary);
@@ -522,6 +529,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
 
   // ---- what a drag gives ---------------------------------------------------------------------------------
 
+  /** The box that is drawn around parts, and the parts that lie in it. */
+  const areaOf = (d: Dragging, alone: boolean): { box: PageBox; inside: string[] } => {
+    const box = { x0: Math.min(d.start[0], d.last[0]), y0: Math.min(d.start[1], d.last[1]), x1: Math.max(d.start[0], d.last[0]), y1: Math.max(d.start[1], d.last[1]) };
+    return { box, inside: partsInArea(drawing(), box, alone) };
+  };
   /** Worked out from the project as it is stored, every time: nothing of an earlier picture of the drag is kept. */
   const outcome = (d: Dragging, final: boolean): Outcome | null => {
     const ws = live.current.ws;
@@ -531,6 +543,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const reach = reachMm();
     const by: Point2 = [d.last[0] - d.start[0], d.last[1] - d.start[1]];
     const g = d.drag;
+    if (g.kind === 'area') return null;
     if (g.kind === 'move') {
       const ids = g.ids.filter((id) => partIn(ill, id));
       if (!ids.length) return null;
@@ -722,6 +735,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       frame.current = null;
       const d = dragRef.current;
       if (!d || !d.moved) return;
+      if (d.drag.kind === 'area') return setExtras({ area: areaOf(d, d.drag.alone) });
       try {
         const out = outcome(d, false);
         if (!out) return;
@@ -782,18 +796,30 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const finish = (d: Dragging) => {
     endPreview();
     const g = d.drag;
+    if (g.kind === 'area') {
+      const ill = drawing();
+      // with the tool for it, a click is a click on the part under it
+      const hit = !d.moved && live.current.tool === 'area' && ill ? partAt(live.current.ws, ill, d.start, reachMm(), false) : null;
+      const inside = d.moved ? areaOf(d, g.alone).inside : hit && ill ? (g.alone ? [hit] : freeParts(ill, groupMembers(ill, hit))) : [];
+      if (!inside.length) return;
+      select([...g.base, ...inside.filter((id) => !g.base.includes(id))]);
+      // what was selected is moved with the tool for that
+      return setTool('select');
+    }
     // a curve or a freeform shape is drawn point by point; a curve can also be dragged out as a simple bow
     if (g.kind === 'draw' && isPenTool(g.tool) && (penRef.current !== null || !d.moved || g.tool === 'freeform')) return penPoint(g.tool, d);
     if (!d.moved && g.kind !== 'draw') {
+      // a click between selected parts lets go of them, as a click on empty paper does
+      if (g.kind === 'move' && g.hit === null) return select([]);
       const edited = live.current.points;
       if (edited && g.kind === 'move' && edited.chosen) setPointsNow({ ...edited, chosen: null });
       // a click on one of several selected parts leaves that one selected
-      if (g.kind === 'move' && g.wasChosen && !d.shift && live.current.selection.length > 1) {
+      if (g.kind === 'move' && g.hit !== null && g.wasChosen && !d.shift && live.current.selection.length > 1) {
         const whole = drawing();
         select(whole ? freeParts(whole, groupMembers(whole, g.hit)) : [g.hit]);
       }
       // a click on a topology diagram chooses the helix, loop or tail under it
-      const hit = g.kind === 'move' && !d.shift ? partIn(drawing(), g.hit) : undefined;
+      const hit = g.kind === 'move' && g.hit !== null && !d.shift ? partIn(drawing(), g.hit) : undefined;
       if (hit?.type === 'topology' && live.current.selection.length === 1) {
         const piece = topologyPieceAt(hit.params, pageToPart(hit.place, d.start), Math.max(0.6, reachMm()));
         setTopologyPiece(piece ? { partId: hit.id, piece } : null);
@@ -991,8 +1017,24 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     return !hit;
   };
 
+  /** A press on a scroll bar beside the page is not a press on the page. */
+  const onScrollBar = (e: ReactPointerEvent): boolean => {
+    const room = canvasRef.current;
+    const box = room && e.target === room ? room.getBoundingClientRect?.() : undefined;
+    if (!room || !box || !(room.clientWidth > 0)) return false;
+    return e.clientX >= box.left + room.clientLeft + room.clientWidth || e.clientY >= box.top + room.clientTop + room.clientHeight;
+  };
+  /** The selected parts that can be moved, when the place is inside the box around them: two or more. */
+  const betweenChosen = (ill: Illustration, at: Point2): string[] | null => {
+    const ids = freeParts(ill, live.current.selection);
+    const seen = ill.parts.filter((p) => ids.includes(p.id) && !partHidden(ill, p));
+    const box = seen.length > 1 ? partsPageBox(seen) : null;
+    return box && at[0] >= box.x0 && at[0] <= box.x1 && at[1] >= box.y0 && at[1] <= box.y1 ? ids : null;
+  };
+
   const onCanvasDown = (e: ReactPointerEvent) => {
     if (e.button !== undefined && e.button !== 0) return;
+    if (onScrollBar(e)) return;
     const L = live.current;
     const ill = drawing();
     if (!ill) return;
@@ -1005,6 +1047,14 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       apply((w) => withLabelPointed(w, illustrationId, labelId, at, true, reachMm()).workspace, `Pointed ${name} at a place`);
       return;
     }
+    const alone = e.ctrlKey || e.metaKey;
+    /** A box is drawn around parts from here; what was selected stays selected with Shift. */
+    const area = () => {
+      const base = e.shiftKey ? L.selection : [];
+      if (base.length !== L.selection.length) select([]);
+      begin({ kind: 'area', base: [...base], alone }, e, at);
+    };
+    if (L.tool === 'area') return area();
     if (L.tool !== 'select' && L.tool !== 'molecule' && L.tool !== 'artwork' && L.tool !== 'library') return begin({ kind: 'draw', tool: L.tool }, e, at);
     const of = L.pieces;
     const host = of?.moving ? moleculeIn(ill, of.partId) : undefined;
@@ -1019,13 +1069,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (L.points && pressedOnPoints(e, at)) return;
     // a click goes through a locked part; a part of a group stands for its whole group, with Ctrl for itself
     const hit = partAt(L.ws, ill, at, reachMm(), false);
-    const alone = e.ctrlKey || e.metaKey;
     const picked = hit ? (alone ? [hit] : freeParts(ill, groupMembers(ill, hit))) : [];
     if (e.shiftKey) {
       if (hit) select(picked.every((id) => L.selection.includes(id)) ? L.selection.filter((s) => !picked.includes(s)) : [...L.selection, ...picked.filter((id) => !L.selection.includes(id))]);
+      else area();
       return;
     }
-    if (!hit) return select([]);
+    if (!hit) {
+      // between several selected parts: they are moved together. Anywhere else a box is drawn around others
+      const between = alone ? null : betweenChosen(ill, at);
+      return between ? begin({ kind: 'move', ids: between, hit: null, wasChosen: true }, e, at) : area();
+    }
     const wasChosen = !alone && L.selection.includes(hit);
     if (!wasChosen) select(picked);
     begin({ kind: 'move', ids: wasChosen ? freeParts(ill, L.selection) : picked, hit, wasChosen }, e, at);
@@ -1143,8 +1197,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (!ill || penRef.current || dragRef.current || L.pointing || L.pieces?.moving) return;
     const at = pageAt(e);
     const hit = partAt(L.ws, ill, at, reachMm(), false);
-    if (!hit) select([]);
-    else if (!L.selection.includes(hit)) select(freeParts(ill, groupMembers(ill, hit)));
+    // between several selected parts the menu is about them
+    if (!hit) {
+      if (!betweenChosen(ill, at)) select([]);
+    } else if (!L.selection.includes(hit)) select(freeParts(ill, groupMembers(ill, hit)));
     // beside the page, what is pasted comes to the edge of it
     setMenuNow({ x: e.clientX, y: e.clientY, at: [Math.min(Math.max(at[0], 0), ill.widthMm), Math.min(Math.max(at[1], 0), ill.heightMm)] });
   };
@@ -1162,6 +1218,22 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     const free = freeParts(drawing(), ids);
     if (ids.length && !free.length) notify(`${ids.length === 1 ? `${called(ids)} is` : 'These parts are'} locked. Unlock with the lock beside the name in the list of parts.`);
     return free;
+  };
+  const selectAll = () => {
+    const all = selectableParts(drawing());
+    setPointing(null);
+    setPenNow(null);
+    select(all);
+    if (all.length) setTool('select');
+  };
+  /** The selected parts together in the middle of the page; with nothing selected the whole drawing. */
+  const centerOnPage = () => {
+    if (!drawing()?.parts.length) return;
+    const some = chosenIds().length > 0;
+    const ids = freeIds();
+    if (some && !ids.length) return;
+    const what = some ? called(ids) : 'the drawing';
+    if (!apply((w) => centeredOnPage(w, illustrationId, some ? ids : undefined), `Centered ${what} on the page`, { byHand: true, wholePage: !some })) notify(`${some ? (ids.length === 1 ? `${what} is` : 'These parts are') : 'The drawing is'} in the middle of the page already`);
   };
   const groupChosen = () => {
     const ids = chosenIds();
@@ -1321,10 +1393,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (mod && key === '[') orderChosen(e.shiftKey ? 'back' : 'backward');
     else if (mod && key === 'g') (e.shiftKey ? ungroupChosen : groupChosen)();
     else if (mod && key === '2') (e.altKey ? unlockAll : lockChosen)();
-    else if (mod && key === 'a') {
-      const all = drawing();
-      select(all?.parts.filter((p) => !partHidden(all, p) && !p.locked).map((p) => p.id) ?? []);
-    }
+    else if (mod && key === 'a') selectAll();
     else if (mod || e.altKey) mine = false;
     else if (penRef.current && key === 'Enter') penDone(penRef.current.tool, penRef.current.points, false);
     else if (penRef.current && (key === 'Delete' || key === 'Backspace')) setPenNow(penRef.current.points.length > 1 ? { ...penRef.current, points: penRef.current.points.slice(0, -1) } : null);
@@ -1636,7 +1705,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const look = committed.look ?? 'flat';
   const boxHint = 'Click on the page, or drag to draw it at a size; Shift keeps it as wide as it is high. Esc leaves the tool.';
   const toolHints: Partial<Record<PageTool, string>> = {
-    select: 'Click a part to select it, Shift adds. Drag to move; hold Alt to move without snapping. Right-click for copy, paste and more. Arrow keys move by 0.1 mm, with Shift by 1 mm.',
+    select: 'Click a part to select it, or drag a box around several; Shift adds. Drag what is selected to move it, with Alt without snapping. Right-click for more. Arrow keys move by 0.1 mm, with Shift by 1 mm.',
+    area: 'Drag a box around the parts to select: those that lie whole inside it. Shift adds to what is selected. Esc leaves the tool.',
     rect: boxHint,
     ellipse: boxHint,
     shape: `Click on the page, or drag to draw the chosen shape (${READY_SHAPES.find((s) => s.id === picked.shape)?.name ?? 'shape'}) at a size; Shift keeps its proportions. Esc leaves the tool.`,
@@ -1684,12 +1754,13 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         </span>
         <EditBar
           count={chosen.length}
+          canSelect={selectableParts(illustration).length}
           canPaste={canPaste}
+          onSelectAll={selectAll}
           onCut={cutChosen}
           onCopy={copyChosen}
           onPaste={() => pasteHere()}
           onDuplicate={duplicateChosen}
-          points={{ on: outline !== null, can: editable.ok, why: editable.why, onToggle: () => (outline ? endPoints() : beginPoints()) }}
         />
         <span className="ilp-group" role="group" aria-label="Look of the drawn parts">
           <span className="ilp-bar-label">Look</span>
@@ -1744,6 +1815,16 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-fit-page" title="The page gets the size of everything on it, with 1 mm around. Nothing moves against anything else" onClick={fitPage}>
             Fit page to parts
           </button>
+          <button
+            type="button"
+            className="sc-btn sc-btn-sm"
+            data-testid="drawing-center"
+            disabled={!illustration.parts.length}
+            title={chosen.length ? 'Moves the selected parts together to the middle of the page. Nothing moves against anything else. With nothing selected: the whole drawing' : 'Moves the whole drawing to the middle of the page. Nothing moves against anything else. With parts selected: only these, together'}
+            onClick={centerOnPage}
+          >
+            Center on page
+          </button>
         </span>
         <span className="ilp-group" role="group" aria-label="Scale the drawing" title="Makes the page and everything on it larger or smaller, markers, ions and modifications too. Labels and line weights keep their size">
           <span className="ilp-bar-label">Scale drawing</span>
@@ -1784,6 +1865,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
           onLock={lockChosen}
           onUnlockAll={unlockAll}
         />
+        <PointsButton on={outline !== null} can={editable.ok} why={editable.why} onToggle={() => (outline ? endPoints() : beginPoints())} />
         <ShapeMathBar
           count={chosen.length}
           shapes={(illustration?.parts ?? []).filter((p) => chosen.includes(p.id) && canCombine(p)).length}
@@ -1910,6 +1992,10 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             { id: 'duplicate', name: 'Duplicate', keys: 'Ctrl+D', disabled: !chosen.length, onPick: duplicateChosen },
             { id: 'points', name: 'Edit points', disabled: !editable.ok, onPick: () => beginPoints() },
             { id: 'delete', name: 'Delete', keys: 'Del', disabled: !chosen.length, onPick: removeChosen },
+            { id: 'all', name: 'Select all', keys: 'Ctrl+A', apart: true, disabled: !selectableParts(illustration).length, onPick: selectAll },
+            { id: 'group', name: 'Group', keys: 'Ctrl+G', disabled: chosen.length < 2, onPick: groupChosen },
+            { id: 'ungroup', name: 'Ungroup', keys: 'Ctrl+Shift+G', disabled: !chosen.some((id) => partIn(illustration, id)?.group), onPick: ungroupChosen },
+            { id: 'center', name: 'Center on page', disabled: !illustration.parts.length, onPick: centerOnPage },
             { id: 'front', name: 'To front', keys: 'Ctrl+Shift+]', apart: true, disabled: !chosen.length, onPick: () => orderChosen('front') },
             { id: 'back', name: 'To back', keys: 'Ctrl+Shift+[', disabled: !chosen.length, onPick: () => orderChosen('back') },
           ]}

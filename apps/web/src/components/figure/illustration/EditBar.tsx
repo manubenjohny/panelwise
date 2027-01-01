@@ -1,5 +1,5 @@
 /**
- * Cut, copy, paste and duplicate for the parts of a drawing: as buttons in the bar above the page, and as the
+ * Select all, cut, copy, paste and duplicate for the parts of a drawing: as buttons in the bar above the page, and as the
  * menu of a right click on the page.
  */
 import { useLayoutEffect, useRef, useState, type ReactNode } from 'react';
@@ -10,6 +10,7 @@ const Icon = ({ children }: { children: ReactNode }) => (
   </svg>
 );
 const ICONS = {
+  all: <><rect x="1.8" y="1.8" width="12.4" height="12.4" rx="1.2" strokeDasharray="2.2 1.9" /><rect x="4.3" y="4.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" stroke="none" /><rect x="8.3" y="8.3" width="3.4" height="3.4" rx="0.6" fill="currentColor" stroke="none" /></>,
   cut: <><circle cx="4" cy="12" r="1.9" /><circle cx="12" cy="12" r="1.9" /><path d="M5.1 10.5 11 2.2M10.9 10.5 5 2.2" /></>,
   copy: <><rect x="5.5" y="5.5" width="8" height="8.5" rx="1.2" /><path d="M10.5 5.5V3.2A1.2 1.2 0 0 0 9.3 2H3.7a1.2 1.2 0 0 0-1.2 1.2v6.1a1.2 1.2 0 0 0 1.2 1.2h1.8" /></>,
   paste: <><rect x="3" y="3" width="10" height="11" rx="1.2" /><path d="M6 3V2h4v1.9H6zM5.5 7.5h5M5.5 10.5h3.4" /></>,
@@ -24,7 +25,7 @@ export interface EditActions {
   onDuplicate: () => void;
 }
 
-export function EditBar({ count, canPaste, onCut, onCopy, onPaste, onDuplicate, points }: EditActions & { /** How many parts are selected. */ count: number; canPaste: boolean; /** "Edit points" of the one selected part: whether it is on, and whether the part has points. */ points: { on: boolean; can: boolean; why?: string; onToggle: () => void } }) {
+export function EditBar({ count, canSelect, canPaste, onSelectAll, onCut, onCopy, onPaste, onDuplicate }: EditActions & { /** How many parts are selected. */ count: number; /** How many parts can be selected. */ canSelect: number; canPaste: boolean; onSelectAll: () => void }) {
   const none = count ? '' : '. Select a part first';
   const button = (id: keyof typeof ICONS, name: string, title: string, disabled: boolean, onClick: () => void) => (
     <button type="button" className="ilp-arrange-btn ilp-math-btn" title={title} disabled={disabled} data-testid={`drawing-edit-${id}`} onClick={onClick}>
@@ -35,20 +36,31 @@ export function EditBar({ count, canPaste, onCut, onCopy, onPaste, onDuplicate, 
   return (
     <span className="ilp-group" role="group" aria-label="Cut, copy, paste and duplicate" data-testid="drawing-edit">
       <span className="ilp-arrange-set">
+        {button('all', 'Select all', canSelect ? 'Selects every part, to move, resize, copy or group them together (Ctrl+A). Parts that are locked or hidden are left out' : 'Select all (Ctrl+A). There is nothing to select yet', canSelect === 0, onSelectAll)}
+      </span>
+      <span className="ilp-arrange-set">
         {button('cut', 'Cut', `Cut the selected parts, to paste them elsewhere (Ctrl+X)${none}`, count === 0, onCut)}
         {button('copy', 'Copy', `Copy the selected parts (Ctrl+C)${none}`, count === 0, onCopy)}
         {button('paste', 'Paste', canPaste ? 'Paste what was copied, here or in another drawing (Ctrl+V)' : 'Paste (Ctrl+V). Nothing has been copied yet', !canPaste, onPaste)}
         {button('duplicate', 'Duplicate', `A second one of each selected part, a little to the right and down (Ctrl+D)${none}`, count === 0, onDuplicate)}
       </span>
+    </span>
+  );
+}
+
+/** "Edit points" of the one selected part: whether it is on, and whether the part has points. It stands with the shape math. */
+export function PointsButton({ on, can, why, onToggle }: { on: boolean; can: boolean; why?: string; onToggle: () => void }) {
+  return (
+    <span className="ilp-group">
       <span className="ilp-arrange-set">
         <button
           type="button"
-          className={`ilp-arrange-btn ilp-math-btn${points.on ? ' on' : ''}`}
-          aria-pressed={points.on}
-          title={points.on ? 'Ends editing points (Esc)' : points.can ? 'Shows the points of the selected shape or line: move, add and delete them, bend its sides, round its corners. A double-click on a shape does the same' : `Edit points. ${points.why ?? ''}`}
-          disabled={!points.on && !points.can}
+          className={`ilp-arrange-btn ilp-math-btn${on ? ' on' : ''}`}
+          aria-pressed={on}
+          title={on ? 'Ends editing points (Esc)' : can ? 'Shows the points of the selected shape or line: move, add and delete them, bend its sides, round its corners. A double-click on a shape does the same' : `Edit points. ${why ?? ''}`}
+          disabled={!on && !can}
           data-testid="drawing-edit-points"
-          onClick={points.onToggle}
+          onClick={onToggle}
         >
           <Icon>{ICONS.points}</Icon>
           Edit points
