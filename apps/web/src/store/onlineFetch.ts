@@ -72,6 +72,33 @@ function refusal(request: OnlineRequest, status: number): string {
   return `${site[0]!.toUpperCase()}${site.slice(1)} answered with an error (${status}). Try again later`;
 }
 
+const TOO_LARGE = 'The file is larger than Panelwise takes from the internet. Download it yourself and open it from the disk';
+
+/** The text of an answer, read piece by piece and given up as soon as it is larger than what is taken. */
+async function textWithin(answer: Response): Promise<string> {
+  if (Number(answer.headers?.get('content-length') ?? 0) > ONLINE_LIMIT_CHARS) {
+    void answer.body?.cancel().catch(() => undefined);
+    throw new Error(TOO_LARGE);
+  }
+  if (!answer.body?.getReader) return answer.text();
+  const reader = answer.body.getReader();
+  const decoder = new TextDecoder();
+  const pieces: string[] = [];
+  let bytes = 0;
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    bytes += value.byteLength;
+    if (bytes > ONLINE_LIMIT_CHARS) {
+      void reader.cancel().catch(() => undefined);
+      throw new Error(TOO_LARGE);
+    }
+    pieces.push(decoder.decode(value, { stream: true }));
+  }
+  pieces.push(decoder.decode());
+  return pieces.join('');
+}
+
 /**
  * Fetches one allowed file as text. `online`: whether the user has turned internet access on. Throws a plain
  * sentence when the address is not allowed, access is off, the site cannot be reached or it has no such file.
@@ -99,12 +126,18 @@ export async function fetchOnlineText(request: OnlineRequest, online: boolean, t
     } catch {
       throw new Error(`${site} could not be reached. Check the internet connection and try again`);
     }
-    // an answer that came from another site after a redirect is not taken
-    if (answer.url && new URL(answer.url).hostname !== ONLINE_HOSTS[source]) throw new Error(`${site} sent the request on to another site, which Panelwise does not follow`);
+    // An answer that came from another site after a redirect, or not over https, is not taken. A page cannot look at
+    // a redirect before it is followed; the desktop app does, and stops there.
+    if (answer.url && new URL(answer.url).origin !== `https://${ONLINE_HOSTS[source]}`) throw new Error(`${site} sent the request on to another site, which Panelwise does not follow`);
     if (!answer.ok) throw new Error(refusal(request, answer.status));
-    text = await answer.text();
+    try {
+      text = await textWithin(answer);
+    } catch (e) {
+      if (e instanceof Error && e.message === TOO_LARGE) throw e;
+      throw new Error(`${site} stopped before the whole file was there. Try again`);
+    }
   }
-  if (text.length > ONLINE_LIMIT_CHARS) throw new Error('The file is larger than Panelwise takes from the internet. Download it yourself and open it from the disk');
+  if (text.length > ONLINE_LIMIT_CHARS) throw new Error(TOO_LARGE);
   if (!text.trim()) throw new Error(`${site} sent an empty file`);
   return { request, text, fetchedOn: dayOf(today) };
 }

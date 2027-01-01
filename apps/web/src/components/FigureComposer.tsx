@@ -650,6 +650,8 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
             pretty: false,
             svgClassName: 'sc-scene-svg',
             resolveImageHref: screenPicture,
+            // beside the figure and the other thumbnails in one document
+            idPrefix: `menu-${plotSpec.id}-`,
           }),
         );
       } catch {

@@ -9,6 +9,7 @@
  */
 import { estimateTextWidthMm } from '../scene/layout.js';
 import type { DomainMapDomain, DomainMapMarker, DomainMapParams, MoleculeGroup, TopologySource } from '../schema/illustration-types.js';
+import { placeDiagramText, textGrowth, textLookOf, turnedTextBox, withoutTextsOf, type DiagramText } from './diagram-text.js';
 import { combinedLabel, spreadRow } from './mark-labels.js';
 import type { StructureModel } from '../structure/model.js';
 import type { UniProtEntry, UniProtFeature } from './uniprot.js';
@@ -51,14 +52,18 @@ export interface DomainMapLayout {
   chain: DomainMapBox;
   domains: { id: string; box: DomainMapBox; color: string; shape: 'box' | 'oval' }[];
   /** `on`: the domain a name is written on (it fits inside), for its color. */
-  /** `turn`: written upright, from its point upward (degrees, as a place is turned). */
-  texts: { text: string; at: P; anchor: 'start' | 'middle' | 'end'; role: 'domain' | 'number' | 'end' | 'marker' | 'key'; on?: string; turn?: number }[];
+  texts: DomainMapText[];
   markers: { id: string; at: P; mark: DomainMapMarker['mark']; color: string }[];
   /** The key of the classes of variants in use, under the map: the mark of each class (`id` is the class's); its name is among the texts. */
   key: { id: string; at: P; mark: DomainMapMarker['mark']; color: string }[];
   /** Thin lines through two or more points: the stem of a mark, and from a domain to a name that is written farther away. */
   leaders: P[][];
   box: DomainMapBox;
+}
+
+export interface DomainMapText extends DiagramText {
+  role: 'domain' | 'number' | 'end' | 'marker' | 'key';
+  on?: string;
 }
 
 /** The residues of a map, at least one. */
@@ -71,6 +76,11 @@ function shownDomains(p: DomainMapParams): DomainMapDomain[] {
     .sort((a, b) => a.from - b.from || a.to - b.to);
 }
 
+/** The box of a text: a little more than the estimate, for a letter drawn wider than that must not be cut off at the edge of the box. */
+function textBoxOf(t: DomainMapText): DomainMapBox {
+  const grown = textGrowth(t.look ?? {});
+  return turnedTextBox(t.at, t.anchor, widthOf(t.text) * 1.1 * grown.wide + 0.5, ROW * grown.high, t.turn ?? 0);
+}
 const spread = spreadRow;
 /** A label had to move this far sideways to be written level: from here on the labels of the marks are written upright. */
 const UPRIGHT_FROM_MM = 6;
@@ -84,6 +94,20 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
   const x = (residue: number): number => round3(-W / 2 + ((residue - params.first) / n) * W);
   const thin = Math.min(1.2, H * 0.3);
   const layout: DomainMapLayout = { chain: { x0: -W / 2, y0: -thin / 2, x1: W / 2, y1: thin / 2 }, domains: [], texts: [], markers: [], key: [], leaders: [], box: { x0: -W / 2, y0: -H / 2, x1: W / 2, y1: H / 2 } };
+  // each text is written as it is set for it, and stands where it was moved to
+  const growth = (key: string): { wide: number; high: number } => textGrowth(textLookOf(params, key));
+  const wide = (key: string, text: string): number => widthOf(text) * growth(key).wide;
+  const row = (key: string): number => ROW * growth(key).high;
+  /** The highest of the texts that a kind of text may have. */
+  const highest = (keys: readonly string[]): number => Math.max(ROW * growth('').high, ...keys.map(row));
+  const put = (t: Omit<DomainMapText, 'look' | 'moved'>): DomainMapText => {
+    const look = textLookOf(params, t.key);
+    const by = params.textAt?.[t.key];
+    const made: DomainMapText = { ...t, ...(by ? { at: [round3(t.at[0] + by[0]), round3(t.at[1] + by[1])] as P, moved: true } : {}), ...(look.turnDeg !== undefined ? { turn: look.turnDeg } : {}), ...(Object.keys(look).length ? { look } : {}) };
+    layout.texts.push(made);
+    return made;
+  };
+  const boxOf = (t: DomainMapText): DomainMapBox => textBoxOf(t);
   const domains = shownDomains(params);
   for (const d of domains) layout.domains.push({ id: d.id, box: { x0: x(d.from), y0: round3(-H / 2), x1: x(d.to + 1), y1: round3(H / 2) }, color: d.color, shape: d.shape === 'oval' ? 'oval' : 'box' });
 
@@ -93,58 +117,61 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
   // ---- residue numbers under the bar: the two ends first, then the borders of the domains where there is room
   const numbers = params.names?.numbers ?? true;
   if (numbers !== false) {
-    const y = round3(H / 2 + 0.4 + ROW / 2);
     const taken: [number, number][] = [];
-    const write = (residue: number, at: number, anchor: 'start' | 'middle' | 'end'): void => {
+    const write = (key: string, residue: number, at: number, anchor: 'start' | 'middle' | 'end'): void => {
       const text = String(residue);
-      const w = widthOf(text);
+      const y = round3(H / 2 + 0.4 + row(key) / 2);
+      const w = wide(key, text);
       const from = anchor === 'start' ? at : anchor === 'end' ? at - w : at - w / 2;
       if (!free(taken, from, from + w, 0.8)) return;
       taken.push([from, from + w]);
-      layout.texts.push({ text, at: [round3(at), y], anchor, role: 'number' });
+      put({ key, text, at: [round3(at), y], anchor, role: 'number' });
     };
-    write(params.first, -W / 2, 'start');
-    if (params.last > params.first) write(params.last, W / 2, 'end');
+    write('number:first', params.first, -W / 2, 'start');
+    if (params.last > params.first) write('number:last', params.last, W / 2, 'end');
     if (numbers !== 'ends') {
-      for (const d of domains) if (d.from > params.first) write(d.from, x(d.from), 'middle');
-      for (const d of domains) if (d.to < params.last) write(d.to, x(d.to + 1), 'middle');
+      for (const d of domains) if (d.from > params.first) write(`from:${d.id}`, d.from, x(d.from), 'middle');
+      for (const d of domains) if (d.to < params.last) write(`to:${d.id}`, d.to, x(d.to + 1), 'middle');
     }
   }
   if (params.names?.ends !== false) {
-    layout.texts.push({ text: 'N', at: [round3(-W / 2 - 0.8), 0], anchor: 'end', role: 'end' });
-    layout.texts.push({ text: 'C', at: [round3(W / 2 + 0.8), 0], anchor: 'start', role: 'end' });
+    put({ key: 'end:n', text: 'N', at: [round3(-W / 2 - 0.8), 0], anchor: 'end', role: 'end' });
+    put({ key: 'end:c', text: 'C', at: [round3(W / 2 + 0.8), 0], anchor: 'start', role: 'end' });
   }
 
   // ---- names: on the domain where they fit. The others in one row above the bar; on a map with marks, which
   // stand above, under the numbers instead. Names that would run into each other are spread out, with a thin
   // line from each to its domain
-  const under = H / 2 + (numbers !== false ? 0.4 + ROW : 0);
-  const outside: { text: string; cx: number; w: number }[] = [];
+  const under = H / 2 + (numbers !== false ? 0.4 + highest(layout.texts.filter((t) => t.role === 'number').map((t) => t.key)) : 0);
+  const outside: { key: string; text: string; cx: number; w: number }[] = [];
   if (params.names?.domains !== false) {
     for (const d of domains) {
       const name = d.name?.trim();
       if (!name) continue;
       const box = layout.domains.find((k) => k.id === d.id)!.box;
-      const [w, cx] = [widthOf(name), (box.x0 + box.x1) / 2];
+      const key = `domain:${d.id}`;
+      const [w, cx] = [wide(key, name), (box.x0 + box.x1) / 2];
       const room = (box.x1 - box.x0) * (d.shape === 'oval' ? 0.72 : 1) - 0.8;
-      if (w <= room && H >= ROW * 0.85) layout.texts.push({ text: name, at: [round3(cx), 0], anchor: 'middle', role: 'domain', on: d.id });
-      else outside.push({ text: name, cx, w: w + 1 });
+      // a name that was moved takes no place in the row of the others
+      if ((w <= room && H >= row(key) * 0.85) || params.textAt?.[key]) put({ key, text: name, at: [round3(cx), 0], anchor: 'middle', role: 'domain', on: d.id });
+      else outside.push({ key, text: name, cx, w: w + 1 });
     }
   }
   const places = spread(outside);
   const leanOf = (at: readonly number[], of: readonly { cx: number }[]): number => Math.max(0, ...at.map((v, i) => Math.abs(v - of[i]!.cx)));
   const riseFor = (lean: number): number => (lean > 0.05 ? Math.min(5, 1.2 + lean * 0.6) : 0);
   const nameRise = riseFor(leanOf(places, outside));
+  const nameRow = highest(outside.map((o) => o.key));
   outside.forEach((o, i) => {
     const at = places[i]!;
     const down = marks.length > 0;
     // from the bar outward: where the line begins, where it bends, where the name is
     const foot = down ? under + 0.2 : -H / 2;
     const side = down ? 1 : -1;
-    const y = down ? under + 0.3 + nameRise + ROW / 2 : -H / 2 - 0.5 - nameRise - ROW / 2;
-    layout.texts.push({ text: o.text, at: [round3(at), round3(y)], anchor: 'middle', role: 'domain' });
+    const y = down ? under + 0.3 + nameRise + nameRow / 2 : -H / 2 - 0.5 - nameRise - nameRow / 2;
+    put({ key: o.key, text: o.text, at: [round3(at), round3(y)], anchor: 'middle', role: 'domain' });
     if (nameRise > 0) {
-      const end = y - side * (ROW / 2 - 0.3);
+      const end = y - side * (row(o.key) / 2 - 0.3);
       layout.leaders.push(Math.abs(at - o.cx) <= 0.05 ? [[round3(o.cx), round3(foot)], [round3(at), round3(end)]] : [[round3(o.cx), round3(foot)], [round3(o.cx), round3(foot + side * 0.5)], [round3(at), round3(end)]]);
     }
   });
@@ -163,11 +190,13 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
   const level = stems.map((s) => {
     // the labels of the marks can be left out as a whole
     const label = params.names?.marks === false ? '' : combinedLabel(s.marks.map((m) => m.label));
-    return { s, label, cx: x(s.residue) + W / n / 2, w: Math.max(DOMAIN_MARK.sizeMm, label ? widthOf(label) : 0) + 0.8 };
+    const key = `marker:${(s.marks.find((m) => m.label?.trim()) ?? s.marks[0]!).id}`;
+    const away = params.textAt?.[key];
+    return { s, key, away, label, cx: x(s.residue) + W / n / 2, w: Math.max(DOMAIN_MARK.sizeMm, label && !away ? wide(key, label) : 0) + 0.8 };
   });
   const levelAt = spread(level);
   const upright = params.markLabels === 'upright' || (params.markLabels !== 'level' && level.some((h) => h.label) && leanOf(levelAt, level) > UPRIGHT_FROM_MM);
-  const heads = upright ? level.map((h) => ({ ...h, w: Math.max(DOMAIN_MARK.sizeMm, h.label ? ROW : 0) + 0.4 })) : level;
+  const heads = upright ? level.map((h) => ({ ...h, w: Math.max(DOMAIN_MARK.sizeMm, h.label && !h.away ? row(h.key) : 0) + 0.4 })) : level;
   const headAt = upright ? spread(heads) : levelAt;
   const rise = DOMAIN_MARK.stemMm + riseFor(leanOf(headAt, heads));
   const counts = new Map<string, number>();
@@ -187,8 +216,18 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
     });
     if (!h.label) return;
     const above = y - (h.s.marks.length - 1) * STEP - DOMAIN_MARK.sizeMm / 2;
-    if (upright) layout.texts.push({ text: h.label, at: [round3(at), round3(above - 0.4)], anchor: 'start', role: 'marker', turn: -90 });
-    else layout.texts.push({ text: h.label, at: [round3(at), round3(above - 0.3 - ROW / 2)], anchor: 'middle', role: 'marker' });
+    const labelled = (h.s.marks.find((m) => m.label?.trim()) ?? h.s.marks[0]!).id;
+    if (h.away) {
+      // one that was moved is as far from the middle of its marks as it was put, with a thin line where it is far
+      const mark: P = [at, y - ((h.s.marks.length - 1) * STEP) / 2];
+      const made = put({ key: h.key, text: h.label, at: [round3(mark[0]), round3(mark[1])], anchor: 'middle', role: 'marker', on: labelled });
+      const box = boxOf(made);
+      const foot = h.s.marks.map((_, k): P => [at, y - k * STEP]).reduce((p, q) => (Math.hypot(q[0] - made.at[0], q[1] - made.at[1]) < Math.hypot(p[0] - made.at[0], p[1] - made.at[1]) ? q : p));
+      const tip: P = [Math.max(box.x0, Math.min(box.x1, foot[0])), Math.max(box.y0, Math.min(box.y1, foot[1]))];
+      const far = Math.hypot(tip[0] - foot[0], tip[1] - foot[1]);
+      if (far > 2.2) layout.leaders.push([[round3(foot[0] + ((tip[0] - foot[0]) / far) * 1.1), round3(foot[1] + ((tip[1] - foot[1]) / far) * 1.1)], [round3(tip[0]), round3(tip[1])]]);
+    } else if (upright) put({ key: h.key, text: h.label, at: [round3(at), round3(above - 0.4)], anchor: 'start', role: 'marker', turn: -90, on: labelled });
+    else put({ key: h.key, text: h.label, at: [round3(at), round3(above - 0.3 - row(h.key) / 2)], anchor: 'middle', role: 'marker', on: labelled });
   });
 
   // ---- the box around all of it
@@ -199,12 +238,9 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
     b.x1 = Math.max(b.x1, x1);
     b.y1 = Math.max(b.y1, y1);
   };
-  const room = (t: DomainMapLayout['texts'][number]): void => {
-    // a little more than the estimate: a letter drawn wider than that must not be cut off at the edge of the box
-    const w = widthOf(t.text) * 1.1 + 0.5;
-    if (t.turn) return grow(t.at[0] - ROW / 2, t.at[1] - w, t.at[0] + ROW / 2, t.at[1]);
-    const a = t.anchor === 'start' ? t.at[0] : t.anchor === 'end' ? t.at[0] - w : t.at[0] - w / 2;
-    grow(a, t.at[1] - ROW / 2, a + w, t.at[1] + ROW / 2);
+  const room = (t: DomainMapText): void => {
+    const q = boxOf(t);
+    grow(q.x0, q.y0, q.x1, q.y1);
   };
   for (const t of layout.texts) room(t);
   for (const m of layout.markers) grow(m.at[0] - DOMAIN_MARK.sizeMm / 2, m.at[1] - DOMAIN_MARK.sizeMm / 2, m.at[0] + DOMAIN_MARK.sizeMm / 2, m.at[1] + DOMAIN_MARK.sizeMm / 2);
@@ -212,20 +248,43 @@ export function layoutDomainMap(params: DomainMapParams): DomainMapLayout {
   const inUse = params.variantKey === false ? [] : (params.variantClasses ?? []).filter((c) => (counts.get(c.id) ?? 0) > 0);
   if (inUse.length) {
     const left = b.x0;
-    let y = b.y1 + 1.2 + ROW / 2;
+    let y = b.y1 + 1.2;
     for (const c of inUse) {
+      const key = `key:${c.id}`;
+      const tall = Math.max(ROW, row(key));
+      y += tall / 2;
       const name = params.variantKey === 'counts' ? `${c.name} (${counts.get(c.id)})` : c.name;
       layout.key.push({ id: c.id, at: [round3(left + DOMAIN_MARK.sizeMm / 2), round3(y)], mark: c.mark, color: c.color });
-      const text: DomainMapLayout['texts'][number] = { text: name, at: [round3(left + DOMAIN_MARK.sizeMm + 0.8), round3(y)], anchor: 'start', role: 'key', on: c.id };
-      layout.texts.push(text);
-      grow(left, y - ROW / 2, left + DOMAIN_MARK.sizeMm, y + ROW / 2);
+      const text = put({ key, text: name, at: [round3(left + DOMAIN_MARK.sizeMm + 0.8), round3(y)], anchor: 'start', role: 'key', on: c.id });
+      grow(left, y - tall / 2, left + DOMAIN_MARK.sizeMm, y + tall / 2);
       room(text);
-      y += ROW + 0.2;
+      y += tall / 2 + 0.2;
     }
   }
   layout.box = { x0: round3(b.x0), y0: round3(b.y0), x1: round3(b.x1), y1: round3(b.y1) };
   return layout;
 }
+
+/** The boxes of the texts of a map in the frame of the part: what a page takes hold of to move one. */
+export function domainMapTextBoxes(params: DomainMapParams): { key: string; role: DomainMapText['role']; on?: string; text: string; box: DomainMapBox; moved: boolean }[] {
+  return layoutDomainMap(params).texts.map((t) => ({ key: t.key, role: t.role, ...(t.on !== undefined ? { on: t.on } : {}), text: t.text, box: textBoxOf(t), moved: t.moved === true }));
+}
+/** Moves a text by a way in the frame of the part, mm. It is kept as far from its usual place; the label of marks as far from them. */
+export function moveDomainMapText(params: DomainMapParams, key: string, by: Readonly<P>): DomainMapParams {
+  const t = domainMapTextBoxes(params).find((x) => x.key === key);
+  if (!t) return params;
+  const old = params.textAt?.[key];
+  if (old) return placeDiagramText(params, key, [old[0] + by[0], old[1] + by[1]]);
+  // where its middle is now, and where the place it is counted from will be once it is moved
+  const home = placeDiagramText(params, key, [0, 0]);
+  const from = layoutDomainMap(home).texts.find((x) => x.key === key)?.at;
+  const middle: P = [(t.box.x0 + t.box.x1) / 2, (t.box.y0 + t.box.y1) / 2];
+  const at = layoutDomainMap(params).texts.find((x) => x.key === key)!;
+  if (!from) return params;
+  const now: P = at.anchor === 'middle' && !at.turn ? at.at : t.role === 'marker' ? middle : at.at;
+  return placeDiagramText(params, key, [now[0] - from[0] + by[0], now[1] - from[1] + by[1]]);
+}
+const forgetTexts = (params: DomainMapParams, of: RegExp): DomainMapParams => withoutTextsOf(params, (key) => of.test(key));
 
 // ---- pointing at it ------------------------------------------------------------------------------------
 
@@ -292,7 +351,7 @@ export function changeDomain(params: DomainMapParams, id: string, change: Partia
   });
 }
 export function removeDomain(params: DomainMapParams, id: string): DomainMapParams {
-  return edited({ ...params, domains: params.domains.filter((d) => d.id !== id) });
+  return forgetTexts(edited({ ...params, domains: params.domains.filter((d) => d.id !== id) }), new RegExp(`^(domain|from|to):${id}$`));
 }
 /** A mark at a residue. */
 export function addDomainMarker(params: DomainMapParams, residue: number, marker: Partial<Omit<DomainMapMarker, 'id' | 'residue'>> = {}): { params: DomainMapParams; id: string } {
@@ -316,7 +375,7 @@ export function changeDomainMarker(params: DomainMapParams, id: string, change: 
 export function removeDomainMarker(params: DomainMapParams, id: string): DomainMapParams {
   const markers = (params.markers ?? []).filter((m) => m.id !== id);
   const { markers: _old, ...rest } = params;
-  return markers.length ? { ...rest, markers } : rest;
+  return forgetTexts(markers.length ? { ...rest, markers } : rest, new RegExp(`^marker:${id}$`));
 }
 /** Sets the two ends of the chain. Domains and marks keep their residue numbers; what falls off the chain is not drawn. */
 export function changeDomainMapEnds(params: DomainMapParams, first: number, last: number): DomainMapParams {
@@ -431,7 +490,7 @@ export function domainMapFromChain(model: StructureModel, chainId: string, group
 
 /** The settings as a change for `changeDrawnPart`, which keeps what a change does not name: what these settings do not have is taken away. */
 export function domainMapPatch(params: DomainMapParams): Record<string, unknown> {
-  return { markers: undefined, variantClasses: undefined, variantKey: undefined, markLabels: undefined, color: undefined, names: undefined, source: undefined, ...params };
+  return { markers: undefined, textAt: undefined, textLook: undefined, textLooks: undefined, variantClasses: undefined, variantKey: undefined, markLabels: undefined, color: undefined, names: undefined, source: undefined, ...params };
 }
 /** New residues and domains with the look of a map that is there: its size on the page, what is written, and its marks that still lie on the chain. */
 export function domainMapWithLook(fresh: DomainMapParams, look: DomainMapParams): DomainMapParams {

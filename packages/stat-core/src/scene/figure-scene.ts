@@ -610,6 +610,10 @@ export function buildIllustrationPanelScene(
   widthMm: number,
   heightMm: number,
   typo: TypographySpec = DEFAULT_TYPOGRAPHY,
+  options: {
+    /** One step of a drag on the drawing page: shadows and glows may be a little rougher. Never for a file or a print. */
+    draft?: boolean;
+  } = {},
 ): SceneDocument {
   const doc = createEmptySceneDocument(widthMm, heightMm, { defaultFontFamily: typo.fontFamily, backgroundColor: typo.backgroundColor });
   const box: Rect = { x: 0, y: 0, w: widthMm, h: heightMm };
@@ -650,6 +654,7 @@ export function buildIllustrationPanelScene(
         return [(x, y) => insideLoop(loop, x, y)];
       });
       const { art, top: above } = drawPart(part, place, {
+        ...(options.draft ? { draft: true } : {}),
         look: illustration.look ?? 'flat',
         ink: typo.inkColor,
         paper,

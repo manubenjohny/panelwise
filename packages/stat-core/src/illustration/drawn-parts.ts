@@ -15,7 +15,8 @@ import { layoutProtein } from './proteins.js';
 import { layoutPtm } from './ptm.js';
 import { estimateTextWidthMm } from '../scene/layout.js';
 import { DOMAIN_MAP_DEFAULTS, DOMAIN_MARK, layoutDomainMap, type DomainMapBox } from './domain-map.js';
-import { layoutTopology, type TopologyCurve } from './topology.js';
+import { chainCurves, layoutTopology, type TopologyCurve } from './topology.js';
+import type { DiagramText } from './diagram-text.js';
 import { layoutTimeline, type TimelineBox } from './timeline.js';
 import { PT_TO_MM, type PathCommand, type SceneNode, type ScenePathNode } from '../scene/types.js';
 import { darker, lighter, mixColors } from '../structure/draw-colors.js';
@@ -37,6 +38,8 @@ export interface DrawPartContext {
   covered?: (x: number, y: number, reach: number) => boolean;
   /** For art from a file: the stored drawing of an asset, or null when it is missing or damaged. */
   picture?: (assetId: string) => VectorDrawing | null;
+  /** The picture is one step of a drag: the edge of a shadow or a glow may be rougher, so that the drag runs smoothly. */
+  draft?: boolean;
 }
 
 export interface DrawnPartNodes {
@@ -53,6 +56,8 @@ export const LEADER_LINE_PT = 0.35;
 /** Fill of a shape that has none of its own, and the color of a membrane that has none. */
 export const SHAPE_FILL = '#dfe6ee';
 export const MEMBRANE_COLOR = '#d8ccb6';
+/** The color of the tails of lipids with heads of this color, when they have none of their own. */
+export const lipidTailColor = (heads: string): string => darker(heads, 0.25);
 
 const mm = (points: number): number => Math.round(points * PT_TO_MM * 1e5) / 1e5;
 const dashes = (points: number): number[] => [round3(Math.max(1.2, 3 * points) * PT_TO_MM), round3(Math.max(0.9, 2.2 * points) * PT_TO_MM)];
@@ -513,10 +518,21 @@ function drawMembrane(part: MembranePart, place: PartPlace, ctx: DrawPartContext
   const inside = part.style?.fill;
   const middle = membraneLine(part.params);
   const lumen = middle.closed && inside && inside !== 'none' && ctx.look !== 'line' ? pathNode(linePath(middle, (p) => partToPage(place, p)), { fill: inside }, part.style?.opacity) : [];
-  return [...lumen, ...membraneBody(part, place, ctx)];
+  // the lower side of a sheet is its inner one; of a closed membrane, the side its middle is on
+  let inner: 1 | -1 = 1;
+  if (middle.closed && part.params.lipids) {
+    const walk = walkLine(middle, 1);
+    const turn = walk.reduce((sum, w, i) => {
+      const next = walk[(i + 1) % walk.length]!;
+      return sum + w.point[0] * next.point[1] - next.point[0] * w.point[1];
+    }, 0);
+    inner = turn >= 0 ? 1 : -1;
+  }
+  return [...lumen, ...membraneBody(part, place, ctx, inner)];
 }
 
-function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
+/** `inner`: on which side of its line the inner leaflet is, 1 to the right of the way it runs (below a line from left to right). */
+function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext, inner: 1 | -1 = 1): SceneNode[] {
   const { thicknessMm: thickness, draw } = part.params;
   const color = part.params.color ?? MEMBRANE_COLOR;
   const middle = membraneLine(part.params);
@@ -553,13 +569,23 @@ function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext
   }
   // lipids: a row of heads on each side, each with two tails toward the middle
   // a head is about a third of its half of the membrane, so that a tail is longer than its head
-  const head = Math.max(0.5, Math.min(2.4, thickness * 0.17));
+  const looks = part.params.lipids ?? {};
+  const head = looks.headMm !== undefined ? Math.min(looks.headMm, thickness / 2) : Math.max(0.5, Math.min(2.4, thickness * 0.17));
+  /** From the middle of one lipid to the next. */
+  const step = looks.gapMm !== undefined ? Math.max(head * 0.5, head + looks.gapMm) : head * 1.12;
   const r = head / 2;
   const at = thickness / 2 - r;
   const tail = Math.max(0, at - r - thickness * 0.04);
   const walked = walkLine(middle, 0.1);
-  const heads: PathCommand[] = [];
-  const tails: PathCommand[] = [];
+  /** The lipids of each color: heads and tails. */
+  const kinds = new Map<string, { heads: PathCommand[]; tails: PathCommand[] }>();
+  const kindOf = (c: string): { heads: PathCommand[]; tails: PathCommand[] } => {
+    const known = kinds.get(c);
+    if (known) return known;
+    const made = { heads: [], tails: [] };
+    kinds.set(c, made);
+    return made;
+  };
   const bed: SceneNode[] = [];
   const between = part.params.between;
   if (between || ctx.look === 'soft') {
@@ -580,15 +606,22 @@ function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext
     }
   }
   for (const sign of [1, -1]) {
-    let since = head * 0.56;
+    const own = sign === inner && looks.innerColor ? looks.innerColor : color;
+    const second = looks.second && (!looks.second.side || (looks.second.side === 'inner') === (sign === inner)) ? looks.second : undefined;
+    let count = 0;
+    let since = step / 2;
     let before: Point | null = null;
     for (const w of walked) {
       const n: Point = [-w.along[1] * sign, w.along[0] * sign];
       const c: Point = [w.point[0] + n[0] * at, w.point[1] + n[1] * at];
       if (before) since += Math.hypot(c[0] - before[0], c[1] - before[1]);
       before = c;
-      if (since < head * 1.12) continue;
+      if (since < step) continue;
       since = 0;
+      // the second kind is spread evenly; on the other side it begins half a turn later
+      const phase = sign === 1 ? 0 : 50;
+      const share = second?.percent ?? 0;
+      const { heads, tails } = kindOf(second && Math.floor((++count * share + phase) / 100) > Math.floor(((count - 1) * share + phase) / 100) ? second.color : own);
       const inner: Point = [c[0] - n[0] * (r + tail), c[1] - n[1] * (r + tail)];
       const [pc, pi] = [to(c), to(inner)];
       if (covered && (covered(pc[0], pc[1], r + 0.15) || covered(pi[0], pi[1], 0.15))) continue;
@@ -602,8 +635,8 @@ function membraneBody(part: MembranePart, place: PartPlace, ctx: DrawPartContext
   }
   return [
     ...bed,
-    ...pathNode(tails, { stroke: darker(color, 0.25), weight: LEADER_LINE_PT }, opacity),
-    ...pathNode(heads, { fill: ctx.look === 'line' ? ctx.paper : color, stroke: dark, weight: LEADER_LINE_PT }, opacity),
+    ...[...kinds].flatMap(([c, k]) => pathNode(k.tails, { stroke: looks.tailColor ?? lipidTailColor(c), weight: LEADER_LINE_PT }, opacity)),
+    ...[...kinds].flatMap(([c, k]) => pathNode(k.heads, { fill: ctx.look === 'line' ? ctx.paper : c, stroke: part.style?.stroke ?? darker(c, 0.38), weight: LEADER_LINE_PT }, opacity)),
   ];
 }
 
@@ -633,6 +666,35 @@ const isDark = (hex: string): boolean => {
   const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16) / 255);
   return 0.299 * r! + 0.587 * g! + 0.114 * b! < 0.45;
 };
+/** Which end of a text is at its place. In a diagram that is mirrored the texts stay readable and run the other way. */
+const textEnd = (anchor: 'start' | 'middle' | 'end', place: PartPlace): 'start' | 'middle' | 'end' => (!place.flipped || anchor === 'middle' ? anchor : anchor === 'start' ? 'end' : 'start');
+/** A text of a diagram, as it is set for it. `fill` when it has no color of its own. */
+function diagramText(t: DiagramText, place: PartPlace, ctx: DrawPartContext, fill: string, opacity: number, keepsSide = false): SceneNode[] {
+  const [x, y] = partToPage(place, t.at);
+  const look = t.look ?? {};
+  const family = look.fontFamily ?? ctx.fontFamily;
+  const turn = (place.turnDeg ?? 0) + (t.turn ?? 0);
+  const lines = t.text.split('\n');
+  // a second line stands below the first, as the text is turned
+  const row = (look.sizePt ?? LABEL_SIZE_PT) * PT_TO_MM * 1.08;
+  const down = (turn * Math.PI) / 180;
+  return lines.map((text, i) => ({
+    kind: 'text',
+    x: round3(x - Math.sin(down) * row * (i - (lines.length - 1) / 2)),
+    y: round3(y + Math.cos(down) * row * (i - (lines.length - 1) / 2)),
+    text,
+    fontSizePt: look.sizePt ?? LABEL_SIZE_PT,
+    ...(family ? { fontFamily: family } : {}),
+    fill: look.color ?? fill,
+    ...(look.bold ? { fontWeight: 'bold' as const } : {}),
+    ...(look.italic ? { fontStyle: 'italic' as const } : {}),
+    ...(look.underline ? { underline: true } : {}),
+    textAnchor: keepsSide ? t.anchor : textEnd(t.anchor, place),
+    dominantBaseline: 'central',
+    ...(turn ? { rotateDeg: turn } : {}),
+    ...(opacity < 1 ? { opacity: round3(opacity) } : {}),
+  }));
+}
 function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext): SceneNode[] {
   const layout = layoutTopology(part.params);
   const to = (p: Readonly<Point>): Point => partToPage(place, p);
@@ -641,19 +703,31 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
   const out: SceneNode[] = [];
   if (layout.membrane) {
     const m = layout.membrane;
-    const sheet: MembranePart = { ...part, type: 'membrane', params: { form: 'sheet', points: [[m.x0, 0], [m.x1, 0]], thicknessMm: m.thicknessMm, draw: m.draw, ...(m.color ? { color: m.color } : {}) }, ...(opacity !== undefined ? { style: { opacity } } : { style: {} }) };
-    out.push(...membraneBody(sheet, place, { ...ctx, covered: undefined }));
+    const sheet: MembranePart = { ...part, type: 'membrane', params: { form: 'sheet', points: [[m.x0, 0], [m.x1, 0]], thicknessMm: m.thicknessMm, draw: m.draw, ...(m.color ? { color: m.color } : {}), ...(m.between ? { between: m.between } : {}), ...(m.lipids ? { lipids: m.lipids } : {}) }, ...(opacity !== undefined ? { style: { opacity } } : { style: {} }) };
+    out.push(...membraneBody(sheet, place, { ...ctx, covered: undefined }, part.params.outsideDown ? -1 : 1));
   }
   const curve = (c: TopologyCurve): PathCommand[] => {
     const [a, b, d, e] = c.map((p) => to(p).map(round3)) as [Point, Point, Point, Point];
     return [{ op: 'M', x: a[0], y: a[1] }, { op: 'C', x1: b[0], y1: b[1], x2: d[0], y2: d[1], x: e[0], y: e[1] }];
   };
-  for (const l of layout.links) out.push(...pathNode(curve(l.curve), { stroke: l.color, weight }, opacity));
+  for (const l of layout.links) out.push(...pathNode(chainCurves(l).flatMap(curve), { stroke: l.color, weight }, opacity));
+  // a domain that is a stretch of the chain: the chain itself, thick
+  for (const s of layout.stretches) out.push(...pathNode(s.curves.flatMap(curve), { stroke: s.color, weight: Math.max(weight * 3, 3) }, opacity));
   for (const p of layout.pores) out.push(...pathNode(curve(p.curve), { stroke: p.color, weight }, opacity));
-  for (const h of layout.helices) {
-    // a box with slightly rounded corners: never a tube with round caps
+  for (const h of [...layout.helices, ...layout.domains]) {
     const { x0, y0, x1, y1 } = h.box;
-    const r = Math.min(0.55, (x1 - x0) / 4);
+    if ('shape' in h && h.shape === 'oval') {
+      const [cx, cy, rx, ry] = [(x0 + x1) / 2, (y0 + y1) / 2, (x1 - x0) / 2, (y1 - y0) / 2];
+      const k = 0.5523;
+      const at = (u: number, v: number): Point => to([cx + u * rx, cy + v * ry]).map(round3) as Point;
+      const bend = (a: Point, b: Point, c: Point): PathCommand => ({ op: 'C', x1: a[0], y1: a[1], x2: b[0], y2: b[1], x: c[0], y: c[1] });
+      const begin = at(1, 0);
+      const oval: PathCommand[] = [{ op: 'M', x: begin[0], y: begin[1] }, bend(at(1, k), at(k, 1), at(0, 1)), bend(at(-k, 1), at(-1, k), at(-1, 0)), bend(at(-1, -k), at(-k, -1), at(0, -1)), bend(at(k, -1), at(1, -k), at(1, 0)), { op: 'Z' }];
+      out.push(...pathNode(oval, { fill: ctx.look === 'line' ? ctx.paper : h.color, stroke: darker(h.color, 0.42), weight: SHAPE_LINE_PT }, opacity));
+      continue;
+    }
+    // a box with slightly rounded corners: never a tube with round caps
+    const r = Math.min('shape' in h ? 0.9 : 0.55, (x1 - x0) / 4, (y1 - y0) / 4);
     const k = r * 0.448;
     const corner = (cx: number, cy: number, ex: number, ey: number, fromX: number, fromY: number): PathCommand => {
       const [c1, c2, e] = [to([fromX + (cx - fromX) * (1 - k / r), fromY + (cy - fromY) * (1 - k / r)]), to([ex + (cx - ex) * (1 - k / r), ey + (cy - ey) * (1 - k / r)]), to([ex, ey])];
@@ -676,7 +750,7 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
       { op: 'Z' },
     ];
     out.push(...pathNode(box, { fill: ctx.look === 'line' ? ctx.paper : h.color, stroke: darker(h.color, 0.42), weight: SHAPE_LINE_PT }, opacity));
-    if (h.marks) {
+    if ('marks' in h && h.marks) {
       const cx = (x0 + x1) / 2;
       const s = Math.min(0.55, (x1 - x0) / 4);
       const signs: PathCommand[] = [];
@@ -698,26 +772,10 @@ function drawTopology(part: TopologyPart, place: PartPlace, ctx: DrawPartContext
     const [x, y] = to(k.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: k.mark, sizeMm: 1.7, color: k.color } }, { ...place, xMm: x, yMm: y }, ctx));
   }
-  const helixWidth = part.params.helixWidthMm;
   for (const t of layout.texts) {
-    const [x, y] = to(t.at);
-    const helix = t.role === 'helix' ? layout.helices.find((h) => h.id === t.on) : undefined;
-    // a name wider than its helix is written along it
-    const along = helix !== undefined && t.text.length * 1.5 > helixWidth - 0.3;
-    const turn = (place.turnDeg ?? 0) + (along ? -90 : 0);
-    out.push({
-      kind: 'text',
-      x: round3(x),
-      y: round3(y),
-      text: t.text,
-      fontSizePt: LABEL_SIZE_PT,
-      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
-      fill: helix && ctx.look !== 'line' && isDark(helix.color) ? ctx.paper : ctx.ink,
-      textAnchor: t.anchor,
-      dominantBaseline: 'central',
-      ...(turn ? { rotateDeg: turn } : {}),
-      ...(t.role === 'side' ? { opacity: 0.6 * (opacity ?? 1) } : opacity !== undefined && opacity < 1 ? { opacity } : {}),
-    });
+    // what it is written on, for a color that can be read
+    const under = t.moved ? undefined : t.role === 'helix' ? layout.helices.find((h) => h.id === t.on) : t.role === 'domain' && t.anchor === 'middle' ? layout.domains.find((d) => d.id === t.on && t.at[1] > d.box.y0 && t.at[1] < d.box.y1) : undefined;
+    out.push(...diagramText(t, place, ctx, under && ctx.look !== 'line' && isDark(under.color) ? ctx.paper : ctx.ink, (opacity ?? 1) * (t.role === 'side' && !t.look?.color ? 0.6 : 1)));
   }
   return out;
 }
@@ -766,26 +824,10 @@ function drawDomainMap(part: DomainMapPart, place: PartPlace, ctx: DrawPartConte
     const [x, y] = to(k.at);
     out.push(...drawMarker({ ...part, type: 'marker', params: { mark: k.mark, sizeMm: DOMAIN_MARK.sizeMm, color: k.color } }, { ...place, xMm: x, yMm: y }, ctx));
   }
-  const turn = place.turnDeg ?? 0;
   for (const t of layout.texts) {
-    const [x, y] = to(t.at);
-    const on = t.on && t.role === 'domain' ? layout.domains.find((d) => d.id === t.on) : undefined;
-    const faint = t.role === 'number' ? 0.7 : 1;
+    const on = t.on && t.role === 'domain' && !t.moved ? layout.domains.find((d) => d.id === t.on) : undefined;
     // a label that is written upright keeps that way when the map is mirrored
-    const turned = turn + (t.turn ?? 0);
-    out.push({
-      kind: 'text',
-      x: round3(x),
-      y: round3(y),
-      text: t.text,
-      fontSizePt: LABEL_SIZE_PT,
-      ...(ctx.fontFamily ? { fontFamily: ctx.fontFamily } : {}),
-      fill: on && ctx.look !== 'line' && isDark(on.color) ? ctx.paper : ctx.ink,
-      textAnchor: t.anchor,
-      dominantBaseline: 'central',
-      ...(turned ? { rotateDeg: turned } : {}),
-      ...(faint * (opacity ?? 1) < 1 ? { opacity: round3(faint * (opacity ?? 1)) } : {}),
-    });
+    out.push(...diagramText(t, place, ctx, on && ctx.look !== 'line' && isDark(on.color) ? ctx.paper : ctx.ink, (t.role === 'number' && !t.look?.color ? 0.7 : 1) * (opacity ?? 1), t.turn === -90));
   }
   return out;
 }
@@ -969,21 +1011,40 @@ function piecesOnPage(pieces: readonly BioPiece[], place: PartPlace, opacity: nu
   return out;
 }
 
+/** A number for what a part draws, apart from where it is: two that look different have different ones. */
+function artMark(nodes: readonly SceneNode[], place: PartPlace): number {
+  let h = 17;
+  const take = (v: number): void => {
+    h = (Math.imul(h, 31) + Math.round(v * 200)) | 0;
+  };
+  for (const n of nodes) {
+    take(n.kind.length);
+    if (n.kind === 'vector') for (const v of [n.x - place.xMm, n.y - place.yMm, n.width, n.height, n.drawing.items?.length ?? 0]) take(v);
+    else if (n.kind === 'path') for (const c of n.commands) if (c.op !== 'Z') (take(c.x - place.xMm), take(c.y - place.yMm));
+  }
+  return h;
+}
+
 /** The outlines of whole parts that were asked for, each as it is with the part at (0, 0). A part that is only moved needs no new one. */
 const outlines = new Map<string, PathCommand[]>();
+/** The same for the steps of a drag, found on a coarser grid. */
+const drafts = new Map<string, PathCommand[]>();
 /**
  * The shadow and the glow of a part of many shapes (an organelle, art, a strand, a membrane, a diagram): they
  * are made from the outline of all the part draws. A shape has its own outline and is done where it is drawn;
- * a label has none.
+ * a label has none. A membrane leaves room for what rides it, and art from a file is there only once its file is
+ * read: for those the outline is kept under what is drawn, not under the settings alone.
  */
 function partEffects(part: DrawnPart, place: PartPlace, ctx: DrawPartContext, art: SceneNode[]): SceneNode[] {
   const { shadow: _shadow, glow: _glow, opacity: _opacity, ...look } = part.style ?? {};
-  const key = JSON.stringify([part.type, part.params, part.type === 'artwork' ? part.art : null, place.turnDeg ?? 0, place.flipped === true, ctx.look, look]);
-  let outline = outlines.get(key);
+  const key = JSON.stringify([part.type, part.params, part.type === 'artwork' ? part.art : null, place.turnDeg ?? 0, place.flipped === true, ctx.look, look, ctx.covered || part.type === 'artwork' ? artMark(art, place) : 0]);
+  let outline = outlines.get(key) ?? (ctx.draft ? drafts.get(key) : undefined);
   if (!outline) {
-    outline = movedCommands(silhouetteOfNodes(art), -place.xMm, -place.yMm);
-    if (outlines.size > 80) outlines.clear();
-    outlines.set(key, outline);
+    outline = movedCommands(silhouetteOfNodes(art, ctx.draft), -place.xMm, -place.yMm);
+    // the steps of a drag are kept apart: they must not push out the outlines of the parts at rest
+    const kept = ctx.draft ? drafts : outlines;
+    if (kept.size > 80) kept.clear();
+    kept.set(key, outline);
   }
   return outline.length ? effectsBehind(movedCommands(outline, place.xMm, place.yMm), part.style, true, 0) : [];
 }

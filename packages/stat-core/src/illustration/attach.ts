@@ -179,6 +179,25 @@ const turnsWithPath = (part: IllustrationPart): boolean => part.type === 'molecu
  */
 const mirroredTurn = (part: IllustrationPart, host: IllustrationPart | undefined): number => (part.type === 'ptm' && host?.place.flipped ? 180 : 0);
 
+const whole360 = (deg: number): number => round3(((deg % 360) + 360) % 360) % 360;
+/**
+ * A modification on a part without an outline (a molecule, a piece of art, a diagram): the way it points, seen
+ * from its host. It turns with the host and is mirrored with it. `turnDeg`: its turn on the page.
+ */
+const turnOnHost = (host: PartPlace, turnDeg: number): number => whole360(host.flipped ? (host.turnDeg ?? 0) - turnDeg : turnDeg - (host.turnDeg ?? 0));
+/** The other way: the turn on the page of a modification that points this way seen from its host. */
+const turnOnPage = (host: PartPlace, turnDeg: number): number => whole360((host.turnDeg ?? 0) + (host.flipped ? -turnDeg : turnDeg));
+const standsOnBox = (part: IllustrationPart): boolean => part.type === 'ptm' && part.attach !== undefined && part.attach.anchor.kind !== 'path';
+/**
+ * The marks on a part, each with the way it points seen from the part as it is now. A drawing that was made
+ * before marks turned with their host does not say it; asked for before the host is turned or mirrored.
+ */
+export function withMarkTurns(illustration: Illustration, host: IllustrationPart): Illustration {
+  const lacks = (p: IllustrationPart): boolean => p.attach?.to === host.id && standsOnBox(p) && p.attach.turnDeg === undefined;
+  if (!illustration.parts.some(lacks)) return illustration;
+  return { ...illustration, parts: illustration.parts.map((p) => (lacks(p) ? ({ ...p, attach: { ...p.attach!, turnDeg: turnOnHost(host.place, p.place.turnDeg ?? 0) } } as IllustrationPart) : p)) };
+}
+
 /** A part that sits on the path it is attached to: its distance is measured along and across the path. A label points at its place from where it is on the page. */
 const sitsOnPath = (part: IllustrationPart): boolean => part.type !== 'label';
 
@@ -254,6 +273,16 @@ export function heldAttachments<T extends IllustrationPart>(ws: Assets, illustra
     const turn = (part.place.turnDeg ?? 0) - (found.along ? degrees(found.along) : 0) - mirroredTurn(part, host);
     return { ...part, attach: { ...part.attach, offsetMm: [0, 0], turnDeg: round3(((turn % 360) + 360) % 360) } };
   }
+  if (part.type === 'ptm' && part.attach?.anchor.kind === 'box' && host) {
+    // it stands on a place of its host: that place is where its foot is now, in the box or beside it
+    const turnDeg = turnOnHost(host.place, part.place.turnDeg ?? 0);
+    const found = anchorPlace(ws, host, part.attach.anchor)!;
+    const [ox, oy] = part.attach.offsetMm ?? [0, 0];
+    if (Math.hypot(part.place.xMm - found.point[0] - ox, part.place.yMm - found.point[1] - oy) < 2e-3) return { ...part, attach: { ...part.attach, turnDeg } };
+    const b = partBox(host);
+    const [x, y] = pageToPart(host.place, [part.place.xMm, part.place.yMm]);
+    return { ...part, attach: { ...part.attach, anchor: { kind: 'box', x: fine((x - b.x0) / (b.x1 - b.x0 || 1)), y: fine((y - b.y0) / (b.y1 - b.y0 || 1)) }, offsetMm: [0, 0], turnDeg } };
+  }
   if (part.attach && host) {
     const at: Point = part.type === 'arrow' ? firstPoint(part) : [part.place.xMm, part.place.yMm];
     next = { ...next, attach: heldAt(ws, host, part.attach, at, turnsWithPath(part) ? (part.place.turnDeg ?? 0) : undefined, sitsOnPath(part)) };
@@ -316,7 +345,9 @@ function settled(ws: Assets, parts: ReadonlyMap<string, IllustrationPart>, part:
   const turn =
     at.attach.anchor.kind === 'path' && at.found.along && at.attach.turnDeg !== undefined && turnsWithPath(part)
       ? round3((((degrees(at.found.along) + at.attach.turnDeg + mirroredTurn(part, parts.get(at.attach.to))) % 360) + 360) % 360)
-      : part.place.turnDeg;
+      : standsOnBox(part) && at.attach.turnDeg !== undefined
+        ? turnOnPage(parts.get(at.attach.to)!.place, at.attach.turnDeg)
+        : part.place.turnDeg;
   const far = at.found.far === true;
   const sameTurn = near(turn ?? 0, part.place.turnDeg ?? 0);
   if (near(x, part.place.xMm) && near(y, part.place.yMm) && sameTurn && far === (part.attach!.far === true)) return part;

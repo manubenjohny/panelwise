@@ -154,9 +154,9 @@ export function addPtm(ws: SigCurveWorkspace, illustrationId: string, hostId: st
     let turn = 0;
     const [px, py] = options.near ? pageToPart(host.place, options.near) : [0, 0];
     if (options.near && px > b.x0 && px < b.x1 && py > b.y0 && py < b.y1) {
-      // it stands upright on the page there, whichever way the part is turned
+      // it stands upright on the page there, whichever way the part is turned now
       [x, y] = [px, py];
-      turn = -(host.place.turnDeg ?? 0);
+      turn = (host.place.flipped ? 1 : -1) * (host.place.turnDeg ?? 0);
     } else if (options.near) {
       const [cx, cy] = [Math.min(b.x1, Math.max(b.x0, px)), Math.min(b.y1, Math.max(b.y0, py))];
       // the side of the box that the point is nearest to
@@ -170,10 +170,10 @@ export function addPtm(ws: SigCurveWorkspace, illustrationId: string, hostId: st
       [x, y] = side[1];
       turn = side[2];
     }
-    attach = { to: hostId, anchor: { kind: 'box', x: fine((x - b.x0) / w), y: fine((y - b.y0) / h) }, offsetMm: [0, 0] };
+    attach = { to: hostId, anchor: { kind: 'box', x: fine((x - b.x0) / w), y: fine((y - b.y0) / h) }, offsetMm: [0, 0], turnDeg: round3(((turn % 360) + 360) % 360) };
+    // its turn on the page follows from that, as it does when the part is turned or mirrored later
     const at = partToPage(host.place, [x, y]);
-    const whole = (((turn + (host.place.turnDeg ?? 0)) % 360) + 360) % 360;
-    place = { xMm: round3(at[0]), yMm: round3(at[1]), ...(whole ? { turnDeg: round3(whole) } : {}) };
+    place = { xMm: round3(at[0]), yMm: round3(at[1]) };
   }
   const partId = `part-${d.nextPart}`;
   const made: PtmPart = { type: 'ptm', id: partId, name: ptmName(params), place, params, attach };

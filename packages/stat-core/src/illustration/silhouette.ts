@@ -14,6 +14,8 @@ const IDENTITY: Matrix2D = [1, 0, 0, 1, 0, 0];
 /** The finest cell, mm, and the most cells along the longer side of a part. */
 const FINEST = 0.08;
 const MOST_CELLS = 1100;
+/** The same for a picture that is shown for a moment only, while a part is dragged. */
+const DRAFT_CELLS = 180;
 
 /** One outline as it is drawn: its corners (x, y pairs), whether it closes, whether it is filled, and half the width of its line. */
 interface Run {
@@ -326,7 +328,7 @@ const area = (loop: readonly number[]): number => {
 const round3 = (v: number): number => Math.round(v * 1000) / 1000 + 0;
 
 /** The edge of what a list of outlines covers, as a path of closed loops. Empty when they cover nothing. */
-function silhouetteOfRuns(runs: readonly Run[]): PathCommand[] {
+function silhouetteOfRuns(runs: readonly Run[], mostCells = MOST_CELLS): PathCommand[] {
   let [x0, y0, x1, y1] = [Infinity, Infinity, -Infinity, -Infinity];
   for (const r of runs) {
     for (let i = 0; i < r.points.length; i += 2) {
@@ -336,7 +338,7 @@ function silhouetteOfRuns(runs: readonly Run[]): PathCommand[] {
     }
   }
   if (!(x1 > x0) || !(y1 > y0)) return [];
-  const cell = Math.max(FINEST, Math.max(x1 - x0, y1 - y0) / MOST_CELLS);
+  const cell = Math.max(FINEST, Math.max(x1 - x0, y1 - y0) / mostCells);
   const grid: Grid = { x: x0 - 2 * cell, y: y0 - 2 * cell, cell, cols: Math.ceil((x1 - x0) / cell) + 4, rows: Math.ceil((y1 - y0) / cell) + 4, cells: new Uint8Array(0) };
   grid.cells = new Uint8Array(grid.cols * grid.rows);
   // the outlines of one shape are filled together, so that its holes stay holes
@@ -359,12 +361,12 @@ function silhouetteOfRuns(runs: readonly Run[]): PathCommand[] {
 
 /**
  * The edge of everything a list of scene nodes draws, as a path of closed loops in the same millimetres.
- * Text is left out. Empty when nothing is drawn.
+ * Text is left out. Empty when nothing is drawn. `draft`: on a coarser grid, for a step of a drag.
  */
-export function silhouetteOfNodes(nodes: readonly SceneNode[]): PathCommand[] {
+export function silhouetteOfNodes(nodes: readonly SceneNode[], draft = false): PathCommand[] {
   const runs: Run[] = [];
   nodeRuns(nodes, 0, 0, runs);
-  return silhouetteOfRuns(runs);
+  return silhouetteOfRuns(runs, draft ? DRAFT_CELLS : MOST_CELLS);
 }
 
 const known = new WeakMap<VectorDrawing, PathCommand[]>();

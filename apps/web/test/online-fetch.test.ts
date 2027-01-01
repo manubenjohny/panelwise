@@ -41,6 +41,42 @@ describe('fetching a public file', () => {
     await expect(fetchOnlineText(uniProtRequest('X0MADE7'), true)).rejects.toThrow(/sent an empty file/);
   });
 
+  it('takes only an answer over https from the site itself', async () => {
+    for (const url of ['http://rest.uniprot.org/uniprotkb/X0MADE7.txt', 'https://rest.uniprot.org:8443/uniprotkb/X0MADE7.txt']) {
+      vi.stubGlobal('fetch', vi.fn(async () => answer('data', { url })));
+      await expect(fetchOnlineText(uniProtRequest('X0MADE7'), true)).rejects.toThrow(/sent the request on to another site/);
+    }
+  });
+
+  it('gives up a file that is too large before the whole of it is read', async () => {
+    const large = { headers: { get: (name: string) => (name === 'content-length' ? String(65 * 1024 * 1024) : null) } };
+    const read = vi.fn(async () => 'x');
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ...answer(''), ...large, text: read })));
+    await expect(fetchOnlineText(uniProtRequest('X0MADE7'), true)).rejects.toThrow(/larger than Panelwise takes/);
+    expect(read).not.toHaveBeenCalled();
+    // a site that does not say how large it is: reading stops at the limit
+    const piece = new Uint8Array(8 * 1024 * 1024).fill(65);
+    let given = 0;
+    let canceled = false;
+    const body = { getReader: () => ({ read: async () => ({ done: false, value: (given++, piece) }), cancel: async () => void (canceled = true) }) };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ...answer(''), body })));
+    await expect(fetchOnlineText(uniProtRequest('X0MADE7'), true)).rejects.toThrow(/larger than Panelwise takes/);
+    expect(given).toBe(9);
+    expect(canceled).toBe(true);
+  });
+
+  it('puts together a text that comes in pieces, also where a letter is cut in two', async () => {
+    const bytes = new TextEncoder().encode('ID   MADE_UP µ\n');
+    const cut = bytes.length - 2;
+    const pieces = [bytes.slice(0, cut), bytes.slice(cut)];
+    const body = { getReader: () => ({ read: async () => (pieces.length ? { done: false, value: pieces.shift()! } : { done: true, value: undefined }), cancel: async () => undefined }) };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ...answer(''), body })));
+    expect((await fetchOnlineText(uniProtRequest('X0MADE7'), true)).text).toBe('ID   MADE_UP µ\n');
+    const broken = { getReader: () => ({ read: async () => { throw new TypeError('network error'); }, cancel: async () => undefined }) };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ...answer(''), body: broken })));
+    await expect(fetchOnlineText(uniProtRequest('X0MADE7'), true)).rejects.toThrow(/UniProt stopped before the whole file was there/);
+  });
+
   it('does not try BioArt from a browser, which the site does not permit', async () => {
     const fetched = vi.fn();
     vi.stubGlobal('fetch', fetched);

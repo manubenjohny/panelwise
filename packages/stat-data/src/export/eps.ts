@@ -12,6 +12,8 @@
  * samples with `/RunLengthDecode` — the one lossless compression filter every Level 2
  * interpreter has (`FlateDecode` would need Level 3). PostScript has no alpha, so translucent
  * pixels and node opacity are composited over white (a translucent JPEG is decoded for that).
+ * In a schematic, a see-through mark (a shadow, a glow, a fill that fades out) that lies over something else
+ * is worked out beforehand by `eps-see-through.ts`, so that it does not paint over what shows through it.
  * `sourceRect` crops via a clip. Imported vector diagrams (`vector` nodes) are written by
  * `vectorNodeToPostScript`; when one needs smooth shading the header declares
  * `%%LanguageLevel: 3`.
@@ -27,6 +29,7 @@ import {
 import { hexToRgb } from '../catalogs/palettes.js';
 import { decodeImage, parseDataUri } from '../image/index.js';
 import { readJpegPassThroughInfo, sceneImagePlacement } from './pdf.js';
+import { flattened, seeThroughRuns, type PaintedMark } from './eps-see-through.js';
 import { bakeSceneImageLevels } from './raster.js';
 import { defineLatin1Font, fontRuns, latin1FontName, psTextShow } from './text-runs.js';
 import { standardFontName } from './vector-pdf.js';
@@ -302,7 +305,39 @@ export function exportSceneToEps(docIn: SceneDocument): string {
     lines.push('grestore');
   };
 
-  const emitNode = (node: SceneNode, ox: number, oy: number, parentOp: number): void => {
+  // What is on the page so far, for the see-through marks of a schematic; not kept when there is none.
+  const ofDrawing = (node: SceneNode): boolean => 'dataAttr' in node && (node.dataAttr?.role ?? '').startsWith('illustration-part');
+  const holdsDrawing = (nodes: readonly SceneNode[]): boolean => nodes.some((n) => ofDrawing(n) || (n.kind === 'group' && holdsDrawing(n.children)));
+  const painted: PaintedMark[] | null = doc.layers.some((l) => holdsDrawing(l.nodes)) ? [] : null;
+  const emitAll = (nodes: readonly SceneNode[], ox: number, oy: number, parentOp: number, clipId: string | undefined, drawing: boolean): void => {
+    if (!painted) {
+      for (const node of nodes) emitNode(node, ox, oy, parentOp);
+      return;
+    }
+    const marks: SceneNode[] = [];
+    const flush = (): void => {
+      for (const run of marks.length ? seeThroughRuns(marks, parentOp) : []) {
+        if (!run.clear) for (const node of run.nodes) emitNode(node, ox, oy, parentOp, clipId, true);
+        else {
+          // drawn in solid colors or as a picture, and kept as it was given for what comes over it
+          for (const node of flattened(doc, painted, run, ox, oy, parentOp, clipId)) emitNode(node, ox, oy, 1, clipId, true, false);
+          for (const node of run.nodes) painted.push({ node, ox, oy, opacity: parentOp, ...(clipId ? { clipId } : {}) });
+        }
+      }
+      marks.length = 0;
+    };
+    for (const node of nodes) {
+      if (node.kind !== 'group' && (drawing || ofDrawing(node))) marks.push(node);
+      else {
+        flush();
+        emitNode(node, ox, oy, parentOp, clipId, drawing || ofDrawing(node));
+      }
+    }
+    flush();
+  };
+
+  const emitNode = (node: SceneNode, ox: number, oy: number, parentOp: number, groupClip?: string, drawing = false, keep = true): void => {
+    if (painted && keep && node.kind !== 'group') painted.push({ node, ox, oy, opacity: parentOp, ...(groupClip ? { clipId: groupClip } : {}) });
     switch (node.kind) {
       case 'rect':
         paintShape(
@@ -496,9 +531,7 @@ export function exportSceneToEps(docIn: SceneDocument): string {
             `gsave ${fmtPs(toX(c.x + nextX))} ${fmtPs(toY(c.y + nextY + c.height))} ${fmtPs(c.width * MM_TO_PT)} ${fmtPs(c.height * MM_TO_PT)} scRect clip newpath`,
           );
         }
-        for (const ch of node.children) {
-          emitNode(ch, nextX, nextY, nextOp);
-        }
+        emitAll(node.children, nextX, nextY, nextOp, hasClip ? node.clipId : groupClip, drawing);
         if (hasClip) lines.push('grestore');
         break;
       }
@@ -545,9 +578,7 @@ export function exportSceneToEps(docIn: SceneDocument): string {
 
   for (const layer of doc.layers) {
     lines.push(`% Layer: ${layer.id.replace(/[\r\n\u2028\u2029]+/g, ' ')}`);
-    for (const node of layer.nodes) {
-      emitNode(node, 0, 0, 1);
-    }
+    emitAll(layer.nodes, 0, 0, 1, undefined, false);
   }
 
   lines.push('grestore', 'showpage', '%%Trailer', '%%EOF', '');

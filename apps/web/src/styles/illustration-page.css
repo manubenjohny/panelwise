@@ -1591,3 +1591,29 @@
   margin: 0 0 12px;
   line-height: 1.5;
 }
+
+/* ---- texts and domains of the selected diagram: taken hold of on the page ---- */
+.ilp-diagram-piece {
+  fill: transparent;
+  stroke: transparent;
+  pointer-events: all;
+  cursor: move;
+}
+.ilp-diagram-piece:hover {
+  stroke: #1d4ed8;
+  stroke-width: 1;
+  stroke-dasharray: 3 2;
+}
+.ilp-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  border-radius: 50%;
+}
+.ilp-subtitle {
+  margin: 8px 0 2px;
+  color: var(--mute);
+  font-size: 11px;
+  font-weight: 600;
+}

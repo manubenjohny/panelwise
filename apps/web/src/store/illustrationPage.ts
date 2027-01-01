@@ -16,8 +16,10 @@ import {
   MOST_BEND_DEG,
   sagOfBend,
   changeDrawnPart,
-  alignParts,
-  distributeParts,
+  alignMoves,
+  distributeMoves,
+  movePartsBy,
+  withoutOwnMarks,
   groupUnits,
   type AlignHow,
   type DistributeHow,
@@ -235,7 +237,8 @@ export function connectorEnds(ws: SigCurveWorkspace, illustration: Illustration,
 }
 
 export function resizeHandles(part: IllustrationPart): HandleId[] {
-  if (part.type === 'label' || part.type === 'ptm') return [];
+  if (part.type === 'label') return [];
+  if (part.type === 'ptm') return CORNER_HANDLES;
   // an arrow that finds its own way is changed by its two ends only
   if (findsItsWay(part)) return [];
   if (keepsShape(part)) return CORNER_HANDLES;
@@ -254,8 +257,15 @@ export function resizeHandles(part: IllustrationPart): HandleId[] {
 export const handlesStandOut = (part: IllustrationPart): boolean => partPoints(part) !== null;
 /** Whether a part has a turn handle. An ion and a marker look the same from every side. */
 export const canTurn = (part: IllustrationPart): boolean => part.type !== 'ion' && part.type !== 'marker' && !(part.type === 'arrow' && part.params.route !== undefined);
-/** Whether a part can be mirrored. */
-export const canFlip = (part: IllustrationPart): boolean => part.type === 'molecule' || part.type === 'shape';
+/**
+ * Whether a part can be mirrored. Not text, a mark or one ion (nothing would change), a modification (it is
+ * mirrored with the part that carries it), a timeline (time runs to the right), or an arrow that is held by
+ * what it is attached to.
+ */
+export const canFlip = (part: IllustrationPart): boolean => {
+  if (part.type === 'arrow') return !part.attach && !part.attachEnd && part.params.route === undefined;
+  return part.type !== 'label' && part.type !== 'marker' && part.type !== 'ptm' && part.type !== 'timeline' && !(part.type === 'ion' && !isCloud(part));
+};
 
 /** Where a resize handle is on the page; with `outMm`, that far outside the box. */
 export function handlePoint(part: IllustrationPart, handle: HandleId, place: PartPlace = part.place, outMm = 0): Point2 {
@@ -299,6 +309,7 @@ export interface Resize {
  * stays where it is. A part is not turned inside out: it stops at a smallest size.
  */
 export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: Readonly<Point2>, keep = false): Resize {
+  if (part.type === 'ptm') return markResize(part, handle, to);
   if (part.type !== 'molecule' && !plainBox(part)) return measuredResize(part, handle, to, keep);
   const b = partBox(part);
   const { coreW, coreH, padX, padY } = boxParts(part);
@@ -329,6 +340,18 @@ export function resizeFromHandle(part: IllustrationPart, handle: HandleId, to: R
     place: { ...part.place, xMm: round3(middle[0]), yMm: round3(middle[1]) },
     corners: [corner(x0, y0), corner(x0 + w, y0), corner(x0 + w, y0 + h), corner(x0, y0 + h)],
   };
+}
+
+/** A modification gets larger or smaller where it stands: its foot stays on the part that carries it. */
+function markResize(part: Extract<IllustrationPart, { type: 'ptm' }>, handle: HandleId, to: Readonly<Point2>): Resize {
+  const b = partBox(part);
+  const [hx, hy] = HANDLE_SIDES[handle];
+  const from: Point2 = [hx < 0 ? b.x0 : b.x1, hy < 0 ? b.y0 : b.y1];
+  const at = pageToPart(part.place, to);
+  const length2 = from[0] * from[0] + from[1] * from[1];
+  const s = Math.max(0.5 / part.params.sizeMm, length2 > 1e-9 ? (at[0] * from[0] + at[1] * from[1]) / length2 : 1);
+  const corner = (x: number, y: number): Point2 => partToPage(part.place, [x * s, y * s]);
+  return { sx: s, sy: s, place: part.place, corners: [corner(b.x0, b.y0), corner(b.x1, b.y0), corner(b.x1, b.y1), corner(b.x0, b.y1)] };
 }
 
 /** The smallest a part that is measured is made by its handles, mm. */
@@ -511,51 +534,33 @@ export function centeredOnPage(ws: SigCurveWorkspace, illustrationId: string, pa
   return moveParts(ws, illustrationId, moved.map((p) => p.id), dx, dy);
 }
 
-const unitBoxes = (d: Illustration, units: readonly string[][]): PageBox[] => units.map((ids) => partsPageBox(d.parts.filter((p) => ids.includes(p.id)))!);
+/**
+ * The chosen parts as the units that are lined up: the parts of a group are one. A modification goes with the
+ * part it stands on, and does not count for where that part ends.
+ */
+function unitsToPlace(d: Illustration, partIds: readonly string[]): { ids: string[]; box: PageBox }[] {
+  const chosen = withoutOwnMarks(d.parts.filter((p) => partIds.includes(p.id)));
+  return groupUnits(d, chosen.map((p) => p.id)).map((ids) => ({ ids, box: partsPageBox(chosen.filter((p) => ids.includes(p.id)))! }));
+}
+const movedUnits = (ws: SigCurveWorkspace, illustrationId: string, units: readonly { ids: string[] }[], by: readonly (readonly [number, number])[]): SigCurveWorkspace =>
+  movePartsBy(ws, illustrationId, new Map(units.flatMap((u, i) => u.ids.map((id) => [id, by[i]!] as const))));
 /** Lines parts up as `alignParts` does, with the parts of a group kept together: a group is lined up as one. */
 export function alignUnits(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: AlignHow): SigCurveWorkspace {
   const d = findIllustration(ws, illustrationId);
   if (!d) return ws;
-  const units = groupUnits(d, partIds);
-  if (units.every((u) => u.length === 1)) return alignParts(ws, illustrationId, partIds, how);
-  const boxes = unitBoxes(d, units);
-  const frame = units.length > 1 ? { x0: Math.min(...boxes.map((b) => b.x0)), y0: Math.min(...boxes.map((b) => b.y0)), x1: Math.max(...boxes.map((b) => b.x1)), y1: Math.max(...boxes.map((b) => b.y1)) } : { x0: 0, y0: 0, x1: d.widthMm, y1: d.heightMm };
-  let next = ws;
-  units.forEach((ids, i) => {
-    const b = boxes[i]!;
-    const dx = how === 'left' ? frame.x0 - b.x0 : how === 'right' ? frame.x1 - b.x1 : how === 'center' ? (frame.x0 + frame.x1 - b.x0 - b.x1) / 2 : 0;
-    const dy = how === 'top' ? frame.y0 - b.y0 : how === 'bottom' ? frame.y1 - b.y1 : how === 'middle' ? (frame.y0 + frame.y1 - b.y0 - b.y1) / 2 : 0;
-    if (Math.abs(dx) < 5e-4 && Math.abs(dy) < 5e-4) return;
-    next = moveParts(next, illustrationId, ids, round3(dx), round3(dy));
-  });
-  return next;
+  const units = unitsToPlace(d, partIds);
+  return units.length ? movedUnits(ws, illustrationId, units, alignMoves(units.map((u) => u.box), how, d)) : ws;
 }
 /** Spreads parts evenly as `distributeParts` does, with a group spread as one. Three or more parts or groups. */
 export function distributeUnits(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: DistributeHow): SigCurveWorkspace {
   const d = findIllustration(ws, illustrationId);
   if (!d) return ws;
-  const units = groupUnits(d, partIds);
-  if (units.every((u) => u.length === 1)) return distributeParts(ws, illustrationId, partIds, how);
-  if (units.length < 3) return ws;
-  const [lo, hi] = how === 'across' ? (['x0', 'x1'] as const) : (['y0', 'y1'] as const);
-  const boxes = unitBoxes(d, units);
-  const inOrder = units.map((ids, i) => ({ ids, box: boxes[i]! })).sort((a, b) => a.box[lo] + a.box[hi] - (b.box[lo] + b.box[hi]));
-  const [first, last] = [inOrder[0]!.box, inOrder[inOrder.length - 1]!.box];
-  const taken = inOrder.reduce((sum, u) => sum + (u.box[hi] - u.box[lo]), 0);
-  const gap = (Math.max(last[hi], first[hi]) - first[lo] - taken) / (inOrder.length - 1);
-  let at = first[lo];
-  let next = ws;
-  for (const u of inOrder) {
-    const move = round3(at - u.box[lo]);
-    at += u.box[hi] - u.box[lo] + gap;
-    if (Math.abs(move) < 5e-4) continue;
-    next = how === 'across' ? moveParts(next, illustrationId, u.ids, move, 0) : moveParts(next, illustrationId, u.ids, 0, move);
-  }
-  return next;
+  const units = unitsToPlace(d, partIds);
+  return units.length < 3 ? ws : movedUnits(ws, illustrationId, units, distributeMoves(units.map((u) => u.box), how));
 }
 /** How many parts or groups these are: a group counts once. */
 export function unitCount(d: Illustration | undefined, partIds: readonly string[]): number {
-  return d ? groupUnits(d, partIds).length : 0;
+  return d ? unitsToPlace(d, partIds).length : 0;
 }
 
 export const GROUP_HANDLES: readonly HandleId[] = CORNER_HANDLES;
@@ -635,32 +640,8 @@ export const pointsOnPage = pagePoints;
  * by it and not moved twice; a part that rides on something else stays attached to it, at its new distance.
  */
 export function moveParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], dx: number, dy: number): SigCurveWorkspace {
-  const d = findIllustration(ws, illustrationId);
-  if (!d || (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9)) return ws;
-  const byId = new Map(d.parts.map((p) => [p.id, p]));
-  const depth = (id: string, seen = 0): number => {
-    const p = byId.get(id);
-    if (!p || seen > d.parts.length) return 0;
-    return hostsOf(p).reduce((most, host) => Math.max(most, 1 + depth(host, seen + 1)), 0);
-  };
-  // hosts first, so that what rides on them is where they brought it when its own turn comes
-  const order = d.parts.filter((p) => partIds.includes(p.id)).sort((a, b) => depth(a.id) - depth(b.id));
-  let next = ws;
-  for (const was of order) {
-    const now = findIllustration(next, illustrationId)!.parts.find((p) => p.id === was.id)!;
-    const points = was.type === 'arrow' && (was.attach || was.attachEnd) ? pagePoints(was) : null;
-    if (points) {
-      const asked = points.map(([x, y]): Point2 => [round3(x + dx), round3(y + dy)]);
-      const have = pagePoints(now) ?? [];
-      if (have.length === asked.length && have.every((p, i) => near(p[0], asked[i][0]) && near(p[1], asked[i][1]))) continue;
-      next = changeDrawnPart(next, illustrationId, was.id, { pagePoints: asked });
-      continue;
-    }
-    const [x, y] = [round3(was.place.xMm + dx), round3(was.place.yMm + dy)];
-    if (near(now.place.xMm, x) && near(now.place.yMm, y)) continue;
-    next = changeDrawnPart(next, illustrationId, was.id, { place: { ...now.place, xMm: x, yMm: y } });
-  }
-  return next;
+  if (!findIllustration(ws, illustrationId) || (Math.abs(dx) < 1e-9 && Math.abs(dy) < 1e-9)) return ws;
+  return movePartsBy(ws, illustrationId, new Map(partIds.map((id) => [id, [dx, dy]])));
 }
 
 // ---- snapping ------------------------------------------------------------------------------------------

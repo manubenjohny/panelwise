@@ -27,7 +27,15 @@ import { OutlineHandles, type OutlineGrab } from './PointEditor';
 import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type PageBox, type Point2 } from '../../../store/illustrationPage';
 
 /** A handle of the selected part that the mouse went down on. `piece-turn`: the knob of the chosen piece of a molecule. */
-export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'group-resize'; handle: HandleId } | { kind: 'bend' } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' };
+export type HandleGrab = { kind: 'resize'; handle: HandleId } | { kind: 'group-resize'; handle: HandleId } | { kind: 'bend' } | { kind: 'turn' } | { kind: 'point'; index: number } | { kind: 'leader' } | { kind: 'piece-turn' } | { kind: 'topology-size' } | { kind: 'diagram-text'; key: string } | { kind: 'diagram-domain'; id: string } | { kind: 'diagram-domain-size' };
+
+/** What can be taken hold of inside the selected topology diagram or domain map, on the page. */
+export interface SheetDiagram {
+  texts: { key: string; text: string; corners: Corners }[];
+  domains: { id: string; name: string; corners: Corners }[];
+  /** A corner of the chosen domain: dragged, the domain gets larger or smaller. */
+  knob: Point2 | null;
+}
 
 /** What is shown only while the mouse is down. Points are mm on the page. */
 export interface SheetExtras {
@@ -70,10 +78,13 @@ export interface IllustrationSheetProps {
   piece?: SheetPiece | null;
   /** The handle of the chosen loop or tail of a topology diagram, on the page: dragged up or down, the loop gets longer or shorter. */
   linkKnob?: Point2 | null;
+  diagram?: SheetDiagram | null;
   /** Rulers in millimeters along all four sides of the page. */
   rulers?: boolean;
   /** The points of the selected part, while they are edited: they stand in place of its other handles. */
   outline?: { shown: ShownOutline; chosen: OutlineRef | null; onGrab: (grab: OutlineGrab, event: ReactPointerEvent) => void } | null;
+  /** What is shown is one step of a drag. */
+  draft?: boolean;
   sheetRef: Ref<HTMLDivElement>;
   onGrab: (grab: HandleGrab, event: ReactPointerEvent) => void;
 }
@@ -140,7 +151,8 @@ function SheetRulers({ widthMm, heightMm, pxPerMm }: { widthMm: number; heightMm
   );
 }
 
-const SVG = { xmlDeclaration: false, pretty: false } as const;
+/** The names inside the drawings of this page differ from those of the figure beside it: both are in one document. */
+const PARTS = { xmlDeclaration: false, pretty: false, idPrefix: 'sheet-' } as const;
 
 /** The picture of a molecule as SVG text, kept for as long as its drawing lives. */
 const written = new WeakMap<object, Map<string, string>>();
@@ -151,14 +163,14 @@ function pictureMarkup(node: SceneVectorNode, font: string | undefined): string 
   let markup = byKey.get(key);
   if (markup === undefined) {
     const { opacity: _onTheLayer, ...rest } = node;
-    markup = renderSceneToSvg({ widthMm: node.width, heightMm: node.height, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'picture', nodes: [{ ...rest, x: 0, y: 0 }] }] }, SVG);
+    markup = renderSceneToSvg({ widthMm: node.width, heightMm: node.height, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'picture', nodes: [{ ...rest, x: 0, y: 0 }] }] }, { ...PARTS, idPrefix: `sheet-${(node.id ?? 'picture').replace(/[^\w-]/g, '')}-` });
     byKey.set(key, markup);
   }
   return markup;
 }
 
 function DrawnLayer({ widthMm, heightMm, font, nodes }: { widthMm: number; heightMm: number; font: string | undefined; nodes: SceneNode[] }) {
-  const markup = useMemo(() => renderSceneToSvg({ widthMm, heightMm, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'parts', nodes }] }, SVG), [widthMm, heightMm, font, nodes]);
+  const markup = useMemo(() => renderSceneToSvg({ widthMm, heightMm, ...(font ? { defaultFontFamily: font } : {}), layers: [{ id: 'parts', nodes }] }, PARTS), [widthMm, heightMm, font, nodes]);
   return <Drawing className="ilp-layer ilp-drawn" markup={markup} />;
 }
 
@@ -180,11 +192,11 @@ function Trail({ trail, px }: { trail: NonNullable<SheetExtras['trail']>; px: (p
   );
 }
 
-export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, rulers = false, outline = null, sheetRef, onGrab }: IllustrationSheetProps) {
+export function IllustrationSheet({ workspace, illustration, typography, pxPerMm, selection, extras, piece = null, linkKnob = null, diagram = null, rulers = false, outline = null, draft = false, sheetRef, onGrab }: IllustrationSheetProps) {
   const { assets } = workspace;
   const doc = useMemo(
-    () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography),
-    [assets, illustration, typography],
+    () => buildIllustrationPanelScene({ assets, illustrations: [illustration] }, 'page', { kind: 'illustration', illustrationId: illustration.id }, illustration.widthMm, illustration.heightMm, typography, { draft }),
+    [assets, illustration, typography, draft],
   );
   const empty = illustration.parts.length === 0;
   const layers = useMemo(() => (empty ? [] : sheetLayers(doc)), [doc, empty]);
@@ -257,6 +269,24 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
               <title>Turn this piece. With Shift: in steps of 15 degrees</title>
             </circle>
           </>
+        )}
+        {/* the domains and texts of the selected diagram: under its handles, a text over the domain it is on */}
+        {single &&
+          diagram?.domains.map((d) => (
+            <polygon key={d.id} className="ilp-diagram-piece" data-testid={`drawing-domain-${d.id}`} points={d.corners.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} onPointerDown={grab({ kind: 'diagram-domain', id: d.id })}>
+              <title>{`Drag to move ${d.name || 'this domain'}; the chain goes along`}</title>
+            </polygon>
+          ))}
+        {single &&
+          diagram?.texts.map((t) => (
+            <polygon key={t.key} className="ilp-diagram-piece" data-testid={`drawing-text-${t.key}`} points={t.corners.map((c) => px(c).map((v) => v.toFixed(1)).join(',')).join(' ')} onPointerDown={grab({ kind: 'diagram-text', key: t.key })}>
+              <title>{`Drag to move “${t.text}”; click to change how it is written`}</title>
+            </polygon>
+          ))}
+        {single && diagram?.knob && (
+          <rect className="ilp-handle ilp-grip-se" data-testid="drawing-domainknob" x={px(diagram.knob)[0] - 4} y={px(diagram.knob)[1] - 4} width={8} height={8} onPointerDown={grab({ kind: 'diagram-domain-size' })}>
+            <title>Drag to make this domain larger or smaller</title>
+          </rect>
         )}
         {linkKnob && !turning && !extras.box && (
           <circle className="ilp-handle ilp-link-knob" data-testid="drawing-linkknob" cx={px(linkKnob)[0]} cy={px(linkKnob)[1]} r={4} onPointerDown={grab({ kind: 'topology-size' })}>

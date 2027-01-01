@@ -76,6 +76,12 @@ import {
   topologyLinkHandle,
   topologyLinkSize,
   topologyNumbers,
+  topologyPatch,
+  topologyTextBoxes,
+  addPtm,
+  addTopologyDomain,
+  addTopologyMarker,
+  domainMapTextBoxes,
 } from '@sigcurve/stat-core';
 import { FigureComposer } from '../src/components/FigureComposer';
 import { IllustrationFields } from '../src/components/figure/IllustrationFields';
@@ -92,6 +98,7 @@ import {
   withBend,
   withGroupScale,
   freePlaceNear,
+  canFlip,
   handlePoint,
   inkBox,
   kindName,
@@ -1742,6 +1749,217 @@ describe('the drawing page: molecules', () => {
 });
 
 // ---- in the figure page ---------------------------------------------------------------------------------
+
+describe('the drawing page: what can be mirrored and made larger', () => {
+  it('mirrors every kind of part that looks different in a mirror, and no text', () => {
+    const of = (tool: PartTool): IllustrationPart => part(put(project(), tool, [40, 30]), 'part-1');
+    for (const tool of ['rect', 'organelle', 'topology', 'domains', 'membrane', 'cell', 'strand', 'ions', 'line', 'arrow'] as PartTool[]) expect([tool, canFlip(of(tool))]).toEqual([tool, true]);
+    for (const tool of ['label', 'marker', 'ion', 'timeline'] as PartTool[]) expect([tool, canFlip(of(tool))]).toEqual([tool, false]);
+  });
+
+  it('makes a modification larger by its corners, standing where it stands', () => {
+    const made = addPtm(put(project(), 'rect', [40, 30]), ID, 'part-1', 'phosphate');
+    const mark = part(made.workspace, made.partId) as Extract<IllustrationPart, { type: 'ptm' }>;
+    expect(resizeHandles(mark)).toEqual(['nw', 'ne', 'se', 'sw']);
+    const corner = handlePoint(mark, 'nw');
+    const foot = mark.place;
+    const larger = withResize(made.workspace, ID, made.partId, 'nw', [corner[0] + (corner[0] - foot.xMm), corner[1] + (corner[1] - foot.yMm)]);
+    const now = part(larger, made.partId) as typeof mark;
+    expect(now.params.sizeMm).toBeGreaterThan(mark.params.sizeMm * 1.3);
+    close([now.place.xMm, now.place.yMm], [foot.xMm, foot.yMm], 1);
+  });
+});
+
+describe('the drawing page: the texts and domains of a diagram', () => {
+  const topology = (page: Opened): TopologyPart => page.part('part-1') as TopologyPart;
+  const middle = (b: { x0: number; y0: number; x1: number; y1: number }): [number, number] => [(b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2];
+  const textAt = (page: Opened, key: string): Point2 => {
+    const [x, y] = middle(topologyTextBoxes(topology(page).params).find((t) => t.key === key)!.box);
+    return [topology(page).place.xMm + x, topology(page).place.yMm + y];
+  };
+  const diagram = (change: (p: TopologyPart['params']) => TopologyPart['params'] = (p) => p): SigCurveWorkspace => {
+    const ws = put(project(), 'topology', [40, 30]);
+    return changeDrawnPart(ws, ID, 'part-1', { params: topologyPatch(change((part(ws, 'part-1') as TopologyPart).params)) });
+  };
+  const selectDiagram = async (page: Opened): Promise<void> => {
+    const layout = layoutTopology(topology(page).params);
+    const [x, y] = middle(layout.helices[1]!.box);
+    page.click(topology(page).place.xMm + x, topology(page).place.yMm + y);
+    await page.selected('part-1');
+  };
+
+  it('drags one text to another place, chooses what it belongs to, and puts it back with a button', async () => {
+    const page = await open(diagram());
+    await selectDiagram(page);
+    const first = layoutTopology(topology(page).params).helices[0]!;
+    const key = `helix:${first.id}`;
+    await page.until(() => page.find(`drawing-text-${key}`), 'the text to take hold of');
+    const from = textAt(page, key);
+    page.grab(`drawing-text-${key}`, from[0], from[1]);
+    page.move(from[0] + 2, from[1] - 6);
+    page.move(from[0] + 4, from[1] - 9);
+    expect(page.commits).toEqual([]);
+    page.up(from[0] + 4, from[1] - 9);
+    expect(page.commits).toHaveLength(1);
+    expect(page.commits[0]).toMatch(/^Moved the text /);
+    close(textAt(page, key), [from[0] + 4, from[1] - 9], 1);
+    // the diagram itself stayed
+    expect(topology(page).place).toMatchObject({ xMm: 40, yMm: 30 });
+    await page.until(() => page.pressed(`topology-piece-helix-${first.id}`) === 'true', 'the helix of the text chosen');
+    page.fire('topology-text-home', 'onClick');
+    await page.until(() => topology(page).params.textAt === undefined, 'the text back in its place');
+    close(textAt(page, key), from, 2);
+  });
+
+  it('drags the label of a variant where the user wants it, in a turned and mirrored diagram as well', async () => {
+    let id = '';
+    const ws = diagram((p) => {
+      const made = addTopologyMarker(p, { kind: 'helix', id: layoutTopology(p).helices[0]!.id, share: 0.5 }, { label: 'V57E' });
+      id = made.id;
+      return made.params;
+    });
+    const turned = changeDrawnPart(ws, ID, 'part-1', { place: { xMm: 40, yMm: 30, turnDeg: 90, flipped: true } });
+    const page = await open(turned);
+    page.key('a', { ctrlKey: true });
+    await page.selected('part-1');
+    await page.until(() => page.find(`drawing-text-marker:${id}`), 'the label to take hold of');
+    const before = topologyTextBoxes(topology(page).params).find((t) => t.key === `marker:${id}`)!.box;
+    page.grab(`drawing-text-marker:${id}`, 40, 20);
+    page.move(46, 20);
+    page.up(46, 20);
+    expect(page.commits).toEqual(['Moved the text V57E']);
+    const after = topologyTextBoxes(topology(page).params).find((t) => t.key === `marker:${id}`)!.box;
+    // 6 mm to the right on the page are 6 mm up or down in a diagram on its side
+    expect(Math.abs(after.y0 - before.y0)).toBeCloseTo(6, 1);
+    expect(after.x0 - before.x0).toBeCloseTo(0, 1);
+  });
+
+  it('moves and resizes a domain, and Delete takes the domain away and not the diagram', async () => {
+    let id = '';
+    const page = await open(
+      diagram((p) => {
+        const made = addTopologyDomain(p, { name: 'Made up', at: 'n', link: true, share: 0.5 });
+        id = made.id;
+        return made.params;
+      }),
+    );
+    await selectDiagram(page);
+    const box = () => layoutTopology(topology(page).params).domains.find((d) => d.id === id)!.box;
+    await page.until(() => page.find(`drawing-domain-${id}`), 'the domain to take hold of');
+    const was = box();
+    const [x, y] = middle(was);
+    page.grab(`drawing-domain-${id}`, 40 + x, 30 + y);
+    page.move(40 + x - 5, 30 + y + 4);
+    page.up(40 + x - 5, 30 + y + 4);
+    expect(page.commits).toEqual(['Moved Made up']);
+    close(middle(box()), [x - 5, y + 4], 1);
+    await page.until(() => page.find('drawing-domainknob') && page.find('topology-domain-fields'), 'its corner and its settings');
+    const corner = box();
+    page.grab('drawing-domainknob', 40 + corner.x1, 30 + corner.y1);
+    page.move(40 + corner.x1 + 3, 30 + corner.y1 + 2);
+    page.up(40 + corner.x1 + 3, 30 + corner.y1 + 2);
+    expect(page.commits[1]).toBe('Resized Made up');
+    expect(box().x1 - box().x0).toBeGreaterThan(corner.x1 - corner.x0 + 1);
+    page.key('Delete');
+    await page.until(() => topology(page).params.domains === undefined, 'the domain gone');
+    expect(page.ill().parts).toHaveLength(1);
+    expect(page.commits[2]).toBe('Took away Made up');
+    await page.until(() => !page.find('topology-domain-fields'), 'its settings gone');
+    page.key('Delete');
+    await page.until(() => page.ill().parts.length === 0, 'the diagram gone');
+  });
+
+  it('adds a domain of the user on the loop that is chosen, and colors that loop alone', async () => {
+    const page = await open(diagram());
+    await selectDiagram(page);
+    const loop = layoutTopology(topology(page).params).links.find((l) => l.kind === 'loop')!;
+    page.fire(`topology-piece-link-${loop.id}`, 'onClick');
+    await page.until(() => page.find('topology-link-color-hex'), 'the color of the loop');
+    page.type('topology-link-color-hex', '#c0392b');
+    await page.until(() => JSON.stringify(topology(page).params).includes('#c0392b'), 'the loop colored');
+    expect(layoutTopology(topology(page).params).links.filter((l) => l.color === '#c0392b').map((l) => l.id)).toEqual([loop.id]);
+    page.fire('topology-domain-add-here', 'onClick');
+    await page.until(() => topology(page).params.domains?.length === 1, 'the domain');
+    expect(topology(page).params.domains![0]).toMatchObject({ at: loop.id, link: true });
+    await page.until(() => page.find('topology-domain-name'), 'the settings of the domain');
+    page.type('topology-domain-name', 'Made up');
+    await page.until(() => topology(page).params.domains![0]!.name === 'Made up', 'its name');
+  });
+
+  it('writes all texts in one size and font, and one of them in another', async () => {
+    const page = await open(diagram());
+    await selectDiagram(page);
+    page.type('topology-texts-size', '6.5');
+    await page.until(() => topology(page).params.textLook?.sizePt === 6.5, 'the size of all texts');
+    page.fire('drawing-text-end:n', 'onPointerDown', { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+    page.fire('drawing-canvas', 'onPointerUp', { clientX: 100, clientY: 100, button: 0, pointerId: 1 });
+    await page.until(() => page.find('topology-text-size') && !page.find('topology-piece-name'), 'the fields of the one text, in place of the helix');
+    expect(page.commits).toHaveLength(1);
+    page.type('topology-text-size', '12');
+    await page.until(() => topology(page).params.textLooks?.['end:n']?.sizePt === 12, 'the size of one text');
+    expect(topology(page).params.textLook).toEqual({ sizePt: 6.5 });
+  });
+
+  it('changes the lipids of the diagram and of a membrane on the page', async () => {
+    const page = await open(diagram((p) => ({ ...p, membrane: { draw: 'lipids', thicknessMm: 4 } })));
+    await selectDiagram(page);
+    page.type('topology-lipids-tails-hex', '#7a9e5a');
+    await page.until(() => topology(page).params.membrane?.lipids?.tailColor === '#7a9e5a', 'the tails colored');
+    page.type('topology-lipids-second', '25');
+    await page.until(() => topology(page).params.membrane?.lipids?.second?.percent === 25, 'a second lipid');
+    await page.until(() => page.find('topology-lipids-second-color'), 'the color of the second lipid');
+    page.type('topology-lipids-second', '0');
+    await page.until(() => topology(page).params.membrane?.lipids?.second === undefined, 'one kind of lipid');
+    const other = await open(put(project(), 'membrane', [40, 30]));
+    other.click(40, 30);
+    await other.selected('part-1');
+    other.type('drawing-lipids-head', '1.2');
+    await other.until(() => (other.part('part-1') as Extract<IllustrationPart, { type: 'membrane' }>).params.lipids?.headMm === 1.2, 'larger heads');
+  });
+
+  it('moves a text of a domain map', async () => {
+    const page = await open(put(project({ widthMm: 120, heightMm: 60 }), 'domains', [60, 30]));
+    page.key('a', { ctrlKey: true });
+    await page.selected('part-1');
+    const map = () => page.part('part-1') as Extract<IllustrationPart, { type: 'domains' }>;
+    const text = domainMapTextBoxes(map().params).find((t) => t.role === 'domain')!;
+    await page.until(() => page.find(`drawing-text-${text.key}`), 'the text to take hold of');
+    page.grab(`drawing-text-${text.key}`, 60, 30);
+    page.move(63, 24);
+    page.up(63, 24);
+    expect(page.commits).toEqual([`Moved the text ${text.text}`]);
+    expect(domainMapTextBoxes(map().params).find((t) => t.key === text.key)!.box.y0 - text.box.y0).toBeCloseTo(-6, 1);
+    await page.until(() => page.find('domain-text-size'), 'how this text is written');
+  });
+});
+
+describe('the drawing page: keys while a window is in front', () => {
+  it('leaves the drawing behind the library alone, and Escape closes the library', async () => {
+    const page = await open(put(project(), 'rect', [40, 30]));
+    page.click(40, 30);
+    await page.selected('part-1');
+    page.key('ArrowRight');
+    await page.until(() => page.commits.length === 1, 'the part moved');
+    page.fire('drawing-tool-library', 'onClick');
+    await page.until(() => page.find('library-dialog'), 'the library');
+    let stopped = 0;
+    const more = { stopPropagation: () => void stopped++ };
+    page.key('z', { ctrlKey: true, ...more });
+    page.key('Delete', more);
+    page.key('ArrowRight', more);
+    expect(page.commits).toHaveLength(1);
+    expect(page.steps()).toBe(1);
+    expect(page.ill().parts).toHaveLength(1);
+    // the program behind does not hear them either
+    expect(stopped).toBe(2);
+    // a field of the window keeps its own undo
+    expect(page.key('z', { ctrlKey: true, target: { tagName: 'INPUT', closest: () => ({}) } }).prevented).toBe(false);
+    page.key('Escape');
+    await page.until(() => !page.find('library-dialog'), 'the library closed');
+    page.key('z', { ctrlKey: true });
+    await page.until(() => page.steps() === 0, 'the move undone');
+  });
+});
 
 describe('the drawing page: a topology diagram', () => {
   const topology = (page: Opened): TopologyPart => page.part('part-1') as TopologyPart;

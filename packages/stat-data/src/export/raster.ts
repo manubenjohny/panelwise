@@ -943,6 +943,36 @@ function clipMaskOf(
   return cover ? { x, y, w, h, cover } : null;
 }
 
+/** How far a mark with a fill and a line can reach, in pixels; null when it has no points. */
+function reachOf(node: Extract<SceneNode, { kind: 'rect' | 'circle' | 'polygon' | 'path' }>, ox: number, oy: number, pxPerMm: number): { x0: number; y0: number; x1: number; y1: number } | null {
+  const b = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+  const at = (x: number, y: number): void => {
+    if (x < b.x0) b.x0 = x;
+    if (x > b.x1) b.x1 = x;
+    if (y < b.y0) b.y0 = y;
+    if (y > b.y1) b.y1 = y;
+  };
+  if (node.kind === 'rect') {
+    at(node.x, node.y);
+    at(node.x + node.width, node.y + node.height);
+  } else if (node.kind === 'circle') {
+    at(node.cx - node.r, node.cy - node.r);
+    at(node.cx + node.r, node.cy + node.r);
+  } else if (node.kind === 'polygon') for (const [x, y] of node.points) at(x, y);
+  else {
+    // a curve stays within its control points
+    for (const c of node.commands) {
+      if (c.op === 'Z') continue;
+      if (c.op === 'C') at(c.x2, c.y2);
+      if (c.op === 'C' || c.op === 'Q') at(c.x1, c.y1);
+      at(c.x, c.y);
+    }
+  }
+  if (!(b.x0 <= b.x1)) return null;
+  const more = Math.max(0.45, ((node.strokeWidth ?? 0.25) * pxPerMm) / 2) * 1.5 + 2;
+  return { x0: (b.x0 + ox) * pxPerMm - more, y0: (b.y0 + oy) * pxPerMm - more, x1: (b.x1 + ox) * pxPerMm + more, y1: (b.y1 + oy) * pxPerMm + more };
+}
+
 class SoftwareCanvas {
   readonly width: number;
   readonly height: number;
@@ -989,6 +1019,49 @@ class SoftwareCanvas {
     this.data[off + 1] = Math.round(g * a + this.data[off + 1] * inv);
     this.data[off + 2] = Math.round(b * a + this.data[off + 2] * inv);
     this.data[off + 3] = 255;
+  }
+
+  /** What was there before something see-through was drawn, one buffer for each level of nesting. */
+  private readonly kept: Uint32Array[] = [];
+  private keptLevel = 0;
+  /**
+   * Draws something that is see-through as a whole, as SVG does it: `draw` paints it at full strength over what
+   * is there, and the result is then mixed with what was there before. So a line over its own fill, and the
+   * pieces a line is drawn in, do not add up where they overlap. `box`: where it can reach, in pixels.
+   */
+  isolated(box: { x0: number; y0: number; x1: number; y1: number }, opacity: number, draw: () => void): void {
+    if (!(opacity > 0)) return;
+    if (opacity >= 0.998) return draw();
+    const x0 = Math.max(0, Math.floor(box.x0));
+    const y0 = Math.max(0, Math.floor(box.y0));
+    const w = Math.min(this.width, Math.ceil(box.x1)) - x0;
+    const h = Math.min(this.height, Math.ceil(box.y1)) - y0;
+    if (!(w > 0 && h > 0)) return;
+    const level = this.keptLevel;
+    if ((this.kept[level]?.length ?? 0) < w * h) this.kept[level] = new Uint32Array(w * h);
+    const before = this.kept[level];
+    const pixels = new Uint32Array(this.data.buffer, this.data.byteOffset, this.width * this.height);
+    for (let y = 0; y < h; y++) {
+      const from = (y0 + y) * this.width + x0;
+      before.set(pixels.subarray(from, from + w), y * w);
+    }
+    this.keptLevel = level + 1;
+    draw();
+    this.keptLevel = level;
+    const was = new Uint8Array(before.buffer);
+    const inv = 1 - opacity;
+    for (let y = 0; y < h; y++) {
+      const from = (y0 + y) * this.width + x0;
+      const own = y * w;
+      for (let x = 0; x < w; x++) {
+        if (pixels[from + x] === before[own + x]) continue;
+        const o = (from + x) * 4;
+        const p = (own + x) * 4;
+        this.data[o] = Math.round(this.data[o] * opacity + was[p] * inv);
+        this.data[o + 1] = Math.round(this.data[o + 1] * opacity + was[p + 1] * inv);
+        this.data[o + 2] = Math.round(this.data[o + 2] * opacity + was[p + 2] * inv);
+      }
+    }
   }
 
   fillRect(x: number, y: number, w: number, h: number, rgb: [number, number, number], alpha: number, clip?: ClipBoxPx): void {
@@ -1125,8 +1198,33 @@ class SoftwareCanvas {
     clip?: ClipBoxPx,
   ): void {
     if (pts.length < 2) return;
+    if (alpha < 0.998 && pts.length > 2) {
+      const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity };
+      for (const [x, y] of pts) {
+        if (x < box.x0) box.x0 = x;
+        if (x > box.x1) box.x1 = x;
+        if (y < box.y0) box.y0 = y;
+        if (y > box.y1) box.y1 = y;
+      }
+      const reach = Math.max(0.45, widthPx / 2) * 1.5 + 2;
+      const at = { x0: box.x0 - reach, y0: box.y0 - reach, x1: box.x1 + reach, y1: box.y1 + reach };
+      if (clip) [at.x0, at.y0, at.x1, at.y1] = [Math.max(at.x0, clip.x0 - 1), Math.max(at.y0, clip.y0 - 1), Math.min(at.x1, clip.x1 + 1), Math.min(at.y1, clip.y1 + 1)];
+      return this.isolated(at, alpha, () => this.drawPolyline(pts, widthPx, rgb, 1, dashPx, linecap, clip));
+    }
     if (!dashPx || dashPx.length === 0) {
-      for (let i = 0; i < pts.length - 1; i++) {
+      const last = pts.length - 2;
+      if (linecap === 'butt' && last > 0) {
+        // the ends are cut off straight; where one piece goes over into the next, both are round, so that no gap shows
+        const closed = Math.hypot(pts[0][0] - pts[last + 1][0], pts[0][1] - pts[last + 1][1]) < 1e-3;
+        const halfW = Math.max(0.45, widthPx / 2);
+        for (let i = 0; i <= last; i++) {
+          const inner = closed || (i > 0 && i < last);
+          this.drawSegment(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], widthPx, rgb, alpha, inner ? 'round' : 'butt', clip);
+        }
+        if (!closed) for (const p of [pts[1], pts[last]]) this.drawCircle(p[0], p[1], halfW, rgb, alpha, null, 0, 0, clip);
+        return;
+      }
+      for (let i = 0; i <= last; i++) {
         this.drawSegment(pts[i][0], pts[i][1], pts[i + 1][0], pts[i + 1][1], widthPx, rgb, alpha, linecap, clip);
       }
       return;
@@ -1778,6 +1876,19 @@ export function rasterizeScene(
     if (ownClip && rawClip) ownClip.mask = maskOf(rawClip, ownClip, clipOx, clipOy);
     const clip = ownClip ?? inheritedClip;
 
+    // see-through with a fill and a line: both together, as SVG does it, so that the line is not darker over the fill
+    if (node.kind === 'rect' || node.kind === 'circle' || node.kind === 'polygon' || node.kind === 'path') {
+      const whole = (node.opacity ?? 1) * parentOp;
+      const painted = (c: string | undefined): boolean => c !== undefined && c !== 'none' && c !== 'transparent';
+      if (whole < 0.998 && painted(node.stroke) && (node.strokeWidth ?? 0.25) > 0 && (painted(node.fill) || (node.kind === 'circle' && node.fill === undefined))) {
+        if (!(whole > 0)) return;
+        const box = reachOf(node, ox, oy, pxPerMm);
+        if (!box) return;
+        const at = clip ? { x0: Math.max(box.x0, clip.x0 - 1), y0: Math.max(box.y0, clip.y0 - 1), x1: Math.min(box.x1, clip.x1 + 1), y1: Math.min(box.y1, clip.y1 + 1) } : box;
+        return canvas.isolated(at, whole, () => renderNode({ ...node, opacity: 1 }, ox, oy, 1, inheritedClip));
+      }
+    }
+
     switch (node.kind) {
       case 'rect': {
         const st = resolveStyle(node, undefined, parentOp);
@@ -1998,6 +2109,13 @@ export function rasterizeScene(
           const by1 = outer ? Math.min(outer.y + outer.height, iy1) : iy1;
           if (!(bx1 > bx0 && by1 > by0)) break;
           outer = { x: bx0, y: by0, width: bx1 - bx0, height: by1 - by0 };
+        }
+        // a see-through drawing of several pieces: see-through as a whole, as SVG does it
+        const whole = Math.max(0, Math.min(1, node.opacity ?? 1)) * parentOp;
+        const pieces = node.drawing.items ?? [];
+        if (whole < 0.998 && (pieces.length > 1 || pieces[0]?.type === 'group')) {
+          const at = { x0: (node.x + ox) * pxPerMm - 2, y0: (node.y + oy) * pxPerMm - 2, x1: (node.x + node.width + ox) * pxPerMm + 2, y1: (node.y + node.height + oy) * pxPerMm + 2 };
+          return canvas.isolated(at, whole, () => renderNode({ ...node, opacity: 1 }, ox, oy, 1, inheritedClip));
         }
         let prefix: string;
         do {

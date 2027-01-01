@@ -299,6 +299,9 @@ interface PdfObjectBody {
   streamEol?: boolean;
 }
 
+/** An opacity with two to four digits. */
+const alphaText = (a: number): string => a.toFixed(4).replace(/0{1,2}$/, '');
+
 /** The page's drawing commands as a Flate-compressed stream (the same zlib call as the pictures). */
 function compressedContentObject(content: Uint8Array): PdfObjectBody {
   const data = zlibSync(content, { level: 6 });
@@ -339,11 +342,13 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
 
   // Track unique alpha graphics states for ExtGState dictionary
   const gsMap = new Map<string, { name: string; ca: number; CA: number }>();
+
   const getGsName = (ca: number, CA: number): string | null => {
-    const rca = Math.round(Math.max(0, Math.min(1, ca)) * 100) / 100;
-    const rCA = Math.round(Math.max(0, Math.min(1, CA)) * 100) / 100;
+    // four digits: one layer of a soft edge is only a few hundredths dark
+    const rca = Math.round(Math.max(0, Math.min(1, ca)) * 10000) / 10000;
+    const rCA = Math.round(Math.max(0, Math.min(1, CA)) * 10000) / 10000;
     if (rca >= 0.999 && rCA >= 0.999) return null;
-    const key = `${rca.toFixed(2)}_${rCA.toFixed(2)}`;
+    const key = `${alphaText(rca)}_${alphaText(rCA)}`;
     let entry = gsMap.get(key);
     if (!entry) {
       entry = { name: `GS${gsMap.size + 1}`, ca: rca, CA: rCA };
@@ -503,6 +508,35 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
     cmds.push(`${colorToPdfRgb(doc.backgroundColor)} rg 0 0 ${fmtPdf(widthPt)} ${fmtPdf(heightPt)} re f`);
   }
 
+  /** The resource dictionary of the page, or of a group on it: then with the first `forms` pictures and groups only. */
+  const resourcesText = (ref: (index: number) => string, forms: number): string => {
+    const states = [...[...gsMap.values()].map((gs, i) => `/${gs.name} ${8 + i} 0 R`), ...softMasks.map((sm) => `/${sm.name} ${ref(sm.index)}`)];
+    const list = (key: string, entries: readonly { name: string; index: number }[]): string => (entries.length ? ` /${key} << ${entries.map((x) => `/${x.name} ${ref(x.index)}`).join(' ')} >>` : '');
+    const fonts = [...extraFonts.values()].map((f) => ` /${f.name} ${ref(f.index)}`).join('');
+    return `<< /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R${fonts} >>${states.length ? ` /ExtGState << ${states.join(' ')} >>` : ''}${list('XObject', xobjects.slice(0, forms))}${list('Shading', shadings)} >>`;
+  };
+  /**
+   * Something that is see-through as a whole, as SVG does it: what `draw` writes is painted at full strength in a
+   * group of its own, and the group is see-through. So its pieces do not show through one another.
+   */
+  const asOneGroup = (opacity: number, draw: () => void): void => {
+    if (!(opacity > 0)) return;
+    const from = cmds.length;
+    draw();
+    const inner = cmds.splice(from);
+    if (inner.length === 0) return;
+    const body = compressedContentObject(enc.encode(`${inner.join('\n')}\n`));
+    const forms = xobjects.length;
+    const index = addExtra({
+      dict: (ref) => `<< /Type /XObject /Subtype /Form /BBox [0 0 ${fmtPdf(widthPt)} ${fmtPdf(heightPt)}] /Group << /S /Transparency /CS /DeviceRGB /I true >> /Resources ${resourcesText(ref, forms)} ${body.dict.slice(3)}`,
+      stream: body.stream,
+    });
+    const name = `Fm${forms + 1}`;
+    xobjects.push({ name, index });
+    const gs = getGsName(opacity, opacity);
+    cmds.push(gs ? `q /${gs} gs /${name} Do Q` : `/${name} Do`);
+  };
+
   const applyStyleAndPaint = (
     style: SceneStyle,
     defaultFill: string | undefined,
@@ -511,6 +545,7 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
     parentOpacity: number,
     offsetXMm = 0,
     offsetYMm = 0,
+    asOne = false,
   ): void => {
     const fill = style.fill ?? defaultFill;
     const hasFill = Boolean(fill && fill !== 'none' && fill !== 'transparent');
@@ -518,6 +553,12 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
     if (!hasFill && !hasStroke) return;
 
     const baseOp = (style.opacity ?? 1) * parentOpacity;
+    if (asOne && hasFill && hasStroke && baseOp < 0.9995) {
+      // See-through as a whole, as SVG does it. The fill and the line are painted at full strength in a group of
+      // their own and the group is see-through: some viewers lay the line over the fill a second time otherwise.
+      asOneGroup(baseOp, () => applyStyleAndPaint({ ...style, opacity: 1 }, defaultFill, emitPath, clipId, 1, offsetXMm, offsetYMm));
+      return;
+    }
     const fillAlpha = baseOp * (style.fillOpacity ?? 1);
     const strokeAlpha = baseOp * (style.strokeOpacity ?? 1);
     const gsName = getGsName(hasFill ? fillAlpha : 1, hasStroke ? strokeAlpha : 1);
@@ -695,6 +736,7 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
           parentOpacity,
           offsetXMm,
           offsetYMm,
+          true,
         );
         break;
       }
@@ -782,6 +824,12 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
         emitImageNode(node, offsetXMm, offsetYMm, parentOpacity);
         break;
       case 'vector': {
+        const whole = Math.max(0, Math.min(1, node.opacity ?? 1)) * parentOpacity;
+        const pieces = node.drawing.items ?? [];
+        if (whole < 0.9995 && (pieces.length > 1 || pieces[0]?.type === 'group')) {
+          asOneGroup(whole, () => emitNode({ ...node, opacity: 1 }, offsetXMm, offsetYMm, 1));
+          break;
+        }
         const ops = vectorNodeToPdfOps(node, sink, heightPt, offsetXMm, offsetYMm, parentOpacity);
         if (!ops) break;
         const clip = clipRectOps(node.clipId, offsetXMm, offsetYMm);
@@ -812,30 +860,14 @@ export function exportSceneToPdf(docIn: SceneDocument, options: PdfExportOptions
   const firstExtraId = 8 + gsMap.size;
   const ref = (index: number): string => `${firstExtraId + index} 0 R`;
 
-  // Build ExtGState entries if any alpha states (or soft masks) were used
-  let extGsResource = '';
-  const gsObjects: PdfObjectBody[] = [];
-  const gsEntries: string[] = [];
-  let objId = 8;
-  for (const gs of gsMap.values()) {
-    gsEntries.push(`/${gs.name} ${objId} 0 R`);
-    gsObjects.push({ dict: `<< /Type /ExtGState /ca ${gs.ca.toFixed(2)} /CA ${gs.CA.toFixed(2)} >>` });
-    objId++;
-  }
-  for (const sm of softMasks) gsEntries.push(`/${sm.name} ${ref(sm.index)}`);
-  if (gsEntries.length > 0) extGsResource = ` /ExtGState << ${gsEntries.join(' ')} >>`;
-
-  let fontExtra = '';
-  for (const f of extraFonts.values()) fontExtra += ` /${f.name} ${ref(f.index)}`;
-  let otherResources = '';
-  if (xobjects.length > 0) otherResources += ` /XObject << ${xobjects.map((x) => `/${x.name} ${ref(x.index)}`).join(' ')} >>`;
-  if (shadings.length > 0) otherResources += ` /Shading << ${shadings.map((x) => `/${x.name} ${ref(x.index)}`).join(' ')} >>`;
+  // ExtGState entries, if any alpha states (or soft masks) were used
+  const gsObjects = [...gsMap.values()].map((gs): PdfObjectBody => ({ dict: `<< /Type /ExtGState /ca ${alphaText(gs.ca)} /CA ${alphaText(gs.CA)} >>` }));
 
   const objects: PdfObjectBody[] = [
     { dict: '<< /Type /Catalog /Pages 2 0 R >>' },
     { dict: '<< /Type /Pages /Kids [3 0 R] /Count 1 >>' },
     {
-      dict: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtPdf(widthPt)} ${fmtPdf(heightPt)}] /Resources << /Font << /F1 4 0 R /F2 5 0 R /F3 6 0 R${fontExtra} >>${extGsResource}${otherResources} >> /Contents 7 0 R >>`,
+      dict: `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${fmtPdf(widthPt)} ${fmtPdf(heightPt)}] /Resources ${resourcesText(ref, xobjects.length)} /Contents 7 0 R >>`,
     },
     { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica ${TEXT_ENCODING} >>` },
     { dict: `<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold ${TEXT_ENCODING} >>` },

@@ -384,9 +384,20 @@ export function walkLine(line: Line, step: number): (OnLine & { at: number })[] 
   return out;
 }
 
+/**
+ * The walk that `pointOnLine` and `nearestOnLine` look things up in, made once for each line: a mark that looks
+ * for a free place on an outline asks several hundred times. A line is not changed after it is made.
+ */
+const walks = new WeakMap<Line, readonly (OnLine & { at: number })[]>();
+function walkOf(line: Line): readonly (OnLine & { at: number })[] {
+  let walked = walks.get(line);
+  if (!walked) walks.set(line, (walked = walkLine(line, 0.25)));
+  return walked;
+}
+
 /** The point at a share of the length of a line (0 its start, 1 its end; a closed line goes round), or null for an empty line. */
 export function pointOnLine(line: Line, share: number): OnLine | null {
-  const walked = walkLine(line, 0.25);
+  const walked = walkOf(line);
   if (!walked.length) return null;
   const total = walked[walked.length - 1].at;
   const s = (line.closed ? share - Math.floor(share) : Math.max(0, Math.min(1, share))) * total;
@@ -394,12 +405,12 @@ export function pointOnLine(line: Line, share: number): OnLine | null {
   while (i < walked.length - 1 && walked[i].at < s) i++;
   const [a, b] = [walked[i - 1] ?? walked[0], walked[i] ?? walked[0]];
   const t = b.at > a.at ? (s - a.at) / (b.at - a.at) : 0;
-  return { point: mix(a.point, b.point, t), along: b.along };
+  return { point: mix(a.point, b.point, t), along: [...b.along] };
 }
 
 /** The share of the length of a line that is nearest to a point, and how far the point is from it. */
 export function nearestOnLine(line: Line, point: Readonly<Point>): { share: number; distance: number; on: OnLine } | null {
-  const walked = walkLine(line, 0.25);
+  const walked = walkOf(line);
   if (!walked.length) return null;
   const total = walked[walked.length - 1].at || 1;
   let best = walked[0];
@@ -408,7 +419,7 @@ export function nearestOnLine(line: Line, point: Readonly<Point>): { share: numb
     const m = Math.hypot(w.point[0] - point[0], w.point[1] - point[1]);
     if (m < d) [best, d] = [w, m];
   }
-  return { share: best.at / total, distance: d, on: best };
+  return { share: best.at / total, distance: d, on: { point: [...best.point], along: [...best.along] } };
 }
 
 /** The line without `fromStart` mm at its start and `fromEnd` mm at its end. Empty when nothing is left. */

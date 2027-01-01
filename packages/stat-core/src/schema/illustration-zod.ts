@@ -282,6 +282,13 @@ const IonPartSchema = z.object({
   }),
 }) satisfies z.ZodType<IonPart>;
 
+const LipidLookSchema = z.object({
+  headMm: Num.min(0.1).max(20).optional(),
+  gapMm: Num.min(0).max(50).optional(),
+  tailColor: Color.optional(),
+  innerColor: Color.optional(),
+  second: z.object({ color: Color, percent: Num.min(0).max(100), side: z.enum(['outer', 'inner']).optional() }).optional(),
+});
 const MembranePartSchema = z.object({
   type: z.literal('membrane'),
   ...base,
@@ -295,6 +302,7 @@ const MembranePartSchema = z.object({
     draw: z.enum(['lipids', 'band', 'line']),
     color: Color.optional(),
     between: Color.optional(),
+    lipids: LipidLookSchema.optional(),
   }),
 }) satisfies z.ZodType<MembranePart>;
 
@@ -389,7 +397,10 @@ const UniProtSourceSchema = z.object({
   fileName: z.string(),
   license: z.string().optional(),
   edited: z.boolean().optional(),
+  domains: z.array(z.object({ kind: z.string(), name: z.string(), from: z.number().int(), to: z.number().int() })).optional(),
 });
+const TextPlaces = z.record(z.string(), z.tuple([Num, Num]));
+const TextLookSchema = z.object({ sizePt: Num.min(1).max(200).optional(), fontFamily: z.string().max(200).optional(), bold: z.boolean().optional(), italic: z.boolean().optional(), underline: z.boolean().optional(), color: Color.optional(), turnDeg: Num.optional() });
 const TopologyLinkSchema = z.object({ sizeMm: Positive.optional(), residues: z.number().int().nonnegative().optional(), name: z.string().optional(), color: Color.optional() });
 const Mark = z.enum(['dot', 'ring', 'star', 'triangle', 'square', 'diamond']);
 const TopologyPartSchema = z.object({
@@ -417,11 +428,32 @@ const TopologyPartSchema = z.object({
     gapMm: z.number().nonnegative(),
     repeatGapMm: z.number().nonnegative(),
     outsideDown: z.boolean().optional(),
-    membrane: z.object({ thicknessMm: Positive, draw: z.enum(['lipids', 'band', 'line']), color: Color.optional() }).optional(),
+    membrane: z.object({ thicknessMm: Positive, draw: z.enum(['lipids', 'band', 'line']), color: Color.optional(), between: Color.optional(), lipids: LipidLookSchema.optional(), reachMm: z.number().nonnegative().optional() }).optional(),
     color: Color.optional(),
     loopColor: Color.optional(),
     names: z.object({ prefix: z.string().optional(), helices: z.boolean().optional(), repeats: z.boolean().optional(), ends: z.boolean().optional(), sides: z.boolean().optional(), outside: z.string().optional(), inside: z.string().optional() }).optional(),
     markers: z.array(z.object({ id: z.string().min(1), at: z.string().min(1), link: z.boolean().optional(), share: z.number().min(0).max(1), mark: Mark, color: Color, label: z.string().optional(), labelAt: z.enum(['right', 'left', 'above', 'below']).optional(), residue: z.number().int().optional(), variantClass: z.string().min(1).optional() })).optional(),
+    domains: z
+      .array(
+        z.object({
+          id: z.string().min(1),
+          name: z.string().optional(),
+          from: z.number().int().optional(),
+          to: z.number().int().optional(),
+          at: z.string().min(1).optional(),
+          link: z.boolean().optional(),
+          share: z.number().min(0).max(1).optional(),
+          shape: z.enum(['oval', 'box', 'stretch']).optional(),
+          color: Color,
+          widthMm: Positive.optional(),
+          heightMm: Positive.optional(),
+          offsetMm: z.tuple([Num, Num]).optional(),
+        }),
+      )
+      .optional(),
+    textAt: TextPlaces.optional(),
+    textLook: TextLookSchema.optional(),
+    textLooks: z.record(z.string(), TextLookSchema).optional(),
     variantClasses: z.array(z.object({ id: z.string().min(1), name: z.string(), mark: Mark, color: Color })).optional(),
     variantKey: z.union([z.boolean(), z.literal('counts')]).optional(),
     source: UniProtSourceSchema.optional(),
@@ -441,6 +473,9 @@ const DomainMapPartSchema = z.object({
     variantClasses: z.array(z.object({ id: z.string().min(1), name: z.string(), mark: Mark, color: Color })).optional(),
     variantKey: z.union([z.boolean(), z.literal('counts')]).optional(),
     markLabels: z.enum(['level', 'upright']).optional(),
+    textAt: TextPlaces.optional(),
+    textLook: TextLookSchema.optional(),
+    textLooks: z.record(z.string(), TextLookSchema).optional(),
     color: Color.optional(),
     names: z.object({ domains: z.boolean().optional(), numbers: z.union([z.boolean(), z.literal('ends')]).optional(), ends: z.boolean().optional(), marks: z.boolean().optional() }).optional(),
     source: UniProtSourceSchema.optional(),

@@ -243,17 +243,71 @@ export function changeDrawnPart(ws: SigCurveWorkspace, illustrationId: string, p
   return withChangedPart(ws, illustrationId, next);
 }
 
-/** Moves a part in the order of the drawing: one step, or all the way. */
-export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, to: 'front' | 'back' | 'forward' | 'backward'): SigCurveWorkspace {
+export type OrderTo = 'front' | 'back' | 'forward' | 'backward';
+/**
+ * Moves parts in the order of the drawing: one step, or all the way. Several parts keep the order they have
+ * among themselves; one that is at the edge already, or is stopped by one that is, stays where it is.
+ */
+export function orderParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], to: OrderTo): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
-  const from = d.parts.findIndex((p) => p.id === partId);
-  if (from < 0) throw new Error('This part is not in the illustration');
-  const at = to === 'front' ? d.parts.length - 1 : to === 'back' ? 0 : Math.max(0, Math.min(d.parts.length - 1, from + (to === 'forward' ? 1 : -1)));
-  if (at === from) return ws;
-  const parts = d.parts.filter((p) => p.id !== partId);
-  parts.splice(at, 0, d.parts[from]);
-  return withIllustration(ws, { ...d, parts });
+  const asked = new Set(partIds);
+  if ([...asked].some((id) => !d.parts.some((p) => p.id === id))) throw new Error('This part is not in the illustration');
+  let parts = [...d.parts];
+  const [moved, rest] = [parts.filter((p) => asked.has(p.id)), parts.filter((p) => !asked.has(p.id))];
+  if (to === 'front') parts = [...rest, ...moved];
+  else if (to === 'back') parts = [...moved, ...rest];
+  else {
+    // from the edge they go to: each takes the place of the next part that is not moved itself
+    const step = to === 'forward' ? 1 : -1;
+    for (let i = to === 'forward' ? parts.length - 2 : 1; i >= 0 && i < parts.length; i -= step) {
+      if (asked.has(parts[i].id) && !asked.has(parts[i + step].id)) [parts[i], parts[i + step]] = [parts[i + step], parts[i]];
+    }
+  }
+  return parts.every((p, i) => p === d.parts[i]) ? ws : withIllustration(ws, { ...d, parts });
 }
+/** As `orderParts`, for one part. */
+export function orderPart(ws: SigCurveWorkspace, illustrationId: string, partId: string, to: OrderTo): SigCurveWorkspace {
+  return orderParts(ws, illustrationId, [partId], to);
+}
+
+const same = (a: number, b: number): boolean => Math.abs(a - b) < 5e-4;
+/**
+ * Moves parts, each by its own distance from where it is now, as one change. A part that rides on another one
+ * of them is not moved twice: it ends where its own distance says, whatever carried it on the way. A part that
+ * rides on something else stays attached to it, at its new distance.
+ */
+export function movePartsBy(ws: SigCurveWorkspace, illustrationId: string, moves: ReadonlyMap<string, Readonly<Point>>): SigCurveWorkspace {
+  const d = illustrationOf(ws, illustrationId);
+  const byId = new Map(d.parts.map((p) => [p.id, p]));
+  const hostsOf = (p: IllustrationPart): string[] => [p.attach?.to, p.type === 'arrow' ? p.attachEnd?.to : undefined].filter((id): id is string => id !== undefined);
+  const depth = (id: string, seen = 0): number => {
+    const p = byId.get(id);
+    if (!p || seen > d.parts.length) return 0;
+    return hostsOf(p).reduce((most, host) => Math.max(most, 1 + depth(host, seen + 1)), 0);
+  };
+  // hosts first, so that what rides on them is where they brought it when its own turn comes
+  const order = d.parts.filter((p) => moves.has(p.id)).sort((a, b) => depth(a.id) - depth(b.id));
+  let next = ws;
+  for (const was of order) {
+    const [dx, dy] = moves.get(was.id)!;
+    const now = partOf(next, illustrationId, was.id);
+    const pagePoints = (p: IllustrationPart): Point[] => (partPoints(p) ?? []).map((q) => partToPage(p.place, q));
+    const points = was.type === 'arrow' && (was.attach || was.attachEnd) ? pagePoints(was) : [];
+    if (points.length) {
+      const asked = points.map(([x, y]): Point => [round3(x + dx), round3(y + dy)]);
+      const have = pagePoints(now);
+      if (have.length === asked.length && have.every((p, i) => same(p[0], asked[i][0]) && same(p[1], asked[i][1]))) continue;
+      next = changeDrawnPart(next, illustrationId, was.id, { pagePoints: asked });
+      continue;
+    }
+    const [x, y] = [round3(was.place.xMm + dx), round3(was.place.yMm + dy)];
+    if (same(now.place.xMm, x) && same(now.place.yMm, y)) continue;
+    next = changeDrawnPart(next, illustrationId, was.id, { place: { ...now.place, xMm: x, yMm: y } });
+  }
+  return next;
+}
+/** The chosen parts without the marks that stand on one of them: a modification goes where its part goes. */
+export const withoutOwnMarks = (parts: readonly IllustrationPart[]): IllustrationPart[] => parts.filter((p) => !(p.type === 'ptm' && p.attach && parts.some((h) => h.id === p.attach!.to)));
 
 /**
  * Copies of parts, a little to the right and down, on top, in the order of the drawing. The modifications of a
@@ -347,50 +401,50 @@ export function addMoleculeView(ws: SigCurveWorkspace, illustrationId: string, p
 }
 
 export type AlignHow = 'left' | 'center' | 'right' | 'top' | 'middle' | 'bottom';
+export type DistributeHow = 'across' | 'down';
+type Box4 = { x0: number; y0: number; x1: number; y1: number };
+/** How far each box has to move to line up by an edge or the middle of `frame`, or of the box around them all. */
+export function alignMoves(boxes: readonly Box4[], how: AlignHow, page: { widthMm: number; heightMm: number }): Point[] {
+  const frame = boxes.length > 1 ? { x0: Math.min(...boxes.map((b) => b.x0)), y0: Math.min(...boxes.map((b) => b.y0)), x1: Math.max(...boxes.map((b) => b.x1)), y1: Math.max(...boxes.map((b) => b.y1)) } : { x0: 0, y0: 0, x1: page.widthMm, y1: page.heightMm };
+  return boxes.map((b) => [
+    how === 'left' ? frame.x0 - b.x0 : how === 'right' ? frame.x1 - b.x1 : how === 'center' ? (frame.x0 + frame.x1 - b.x0 - b.x1) / 2 : 0,
+    how === 'top' ? frame.y0 - b.y0 : how === 'bottom' ? frame.y1 - b.y1 : how === 'middle' ? (frame.y0 + frame.y1 - b.y0 - b.y1) / 2 : 0,
+  ]);
+}
+/** How far each box has to move for equal gaps, the two at the ends staying where they are. */
+export function distributeMoves(boxes: readonly Box4[], how: DistributeHow): Point[] {
+  const [lo, hi] = how === 'across' ? (['x0', 'x1'] as const) : (['y0', 'y1'] as const);
+  const inOrder = boxes.map((box, i) => ({ box, i })).sort((a, b) => a.box[lo] + a.box[hi] - (b.box[lo] + b.box[hi]));
+  const [first, last] = [inOrder[0]!.box, inOrder[inOrder.length - 1]!.box];
+  const taken = inOrder.reduce((sum, p) => sum + (p.box[hi] - p.box[lo]), 0);
+  const gap = (Math.max(last[hi], first[hi]) - first[lo] - taken) / (inOrder.length - 1);
+  const moves: Point[] = boxes.map(() => [0, 0]);
+  let at = first[lo];
+  for (const { box, i } of inOrder) {
+    moves[i] = how === 'across' ? [at - box[lo], 0] : [0, at - box[lo]];
+    at += box[hi] - box[lo] + gap;
+  }
+  return moves;
+}
+const moved = (ids: readonly string[], by: readonly Point[]): Map<string, Point> => new Map(ids.map((id, i) => [id, by[i]!]));
+
 /** Lines parts up by an edge or the middle of the box around them all. With one part: on the page. */
 export function alignParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: AlignHow): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
-  const chosen = d.parts.filter((p) => partIds.includes(p.id));
+  const chosen = withoutOwnMarks(d.parts.filter((p) => partIds.includes(p.id)));
   if (!chosen.length) return ws;
-  const boxes = new Map(chosen.map((p) => [p.id, partPageBox(p)]));
-  const all = [...boxes.values()];
-  const frame = chosen.length > 1 ? { x0: Math.min(...all.map((b) => b.x0)), y0: Math.min(...all.map((b) => b.y0)), x1: Math.max(...all.map((b) => b.x1)), y1: Math.max(...all.map((b) => b.y1)) } : { x0: 0, y0: 0, x1: d.widthMm, y1: d.heightMm };
-  let next = ws;
-  for (const p of chosen) {
-    const b = boxes.get(p.id)!;
-    const dx = how === 'left' ? frame.x0 - b.x0 : how === 'right' ? frame.x1 - b.x1 : how === 'center' ? (frame.x0 + frame.x1 - b.x0 - b.x1) / 2 : 0;
-    const dy = how === 'top' ? frame.y0 - b.y0 : how === 'bottom' ? frame.y1 - b.y1 : how === 'middle' ? (frame.y0 + frame.y1 - b.y0 - b.y1) / 2 : 0;
-    if (Math.abs(dx) < 5e-4 && Math.abs(dy) < 5e-4) continue;
-    const now = partOf(next, illustrationId, p.id);
-    next = changeDrawnPart(next, illustrationId, p.id, { place: { ...now.place, xMm: round3(now.place.xMm + dx), yMm: round3(now.place.yMm + dy) } });
-  }
-  return next;
+  return movePartsBy(ws, illustrationId, moved(chosen.map((p) => p.id), alignMoves(chosen.map((p) => partPageBox(p)), how, d)));
 }
 
-export type DistributeHow = 'across' | 'down';
 /**
  * Spreads three or more parts evenly, across the page or down it: the gaps between one part and the next become
  * equal. The two parts at the ends stay where they are; the others move between them, in the order they had.
  */
 export function distributeParts(ws: SigCurveWorkspace, illustrationId: string, partIds: readonly string[], how: DistributeHow): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
-  const chosen = d.parts.filter((p) => partIds.includes(p.id));
+  const chosen = withoutOwnMarks(d.parts.filter((p) => partIds.includes(p.id)));
   if (chosen.length < 3) return ws;
-  const [lo, hi] = how === 'across' ? (['x0', 'x1'] as const) : (['y0', 'y1'] as const);
-  const inOrder = chosen.map((p) => ({ id: p.id, box: partPageBox(p) })).sort((a, b) => a.box[lo] + a.box[hi] - (b.box[lo] + b.box[hi]));
-  const [first, last] = [inOrder[0]!.box, inOrder[inOrder.length - 1]!.box];
-  const taken = inOrder.reduce((sum, p) => sum + (p.box[hi] - p.box[lo]), 0);
-  const gap = (Math.max(last[hi], first[hi]) - first[lo] - taken) / (inOrder.length - 1);
-  let at = first[lo];
-  let next = ws;
-  for (const p of inOrder) {
-    const move = at - p.box[lo];
-    at += p.box[hi] - p.box[lo] + gap;
-    if (Math.abs(move) < 5e-4) continue;
-    const now = partOf(next, illustrationId, p.id);
-    next = changeDrawnPart(next, illustrationId, p.id, { place: { ...now.place, ...(how === 'across' ? { xMm: round3(now.place.xMm + move) } : { yMm: round3(now.place.yMm + move) }) } });
-  }
-  return next;
+  return movePartsBy(ws, illustrationId, moved(chosen.map((p) => p.id), distributeMoves(chosen.map((p) => partPageBox(p)), how)));
 }
 
 const scaledPoints = (points: readonly Readonly<PartPoint>[], sx: number, sy: number): PartPoint[] => points.map(([x, y]) => [round3(x * sx), round3(y * sy)]);

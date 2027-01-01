@@ -2,8 +2,9 @@
  * The settings of a topology diagram on the drawing page: set up with a few numbers or a ready starting point,
  * one piece at a time (a helix, a loop, a tail), markers, and filling it in from a UniProt file.
  */
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  addTopologyDomain,
   addTopologyElement,
   addTopologyMarker,
   addTopologyResidueMarker,
@@ -12,21 +13,26 @@ import {
   changeVariantClass,
   removeVariantClass,
   topologyVariants,
+  changeTopologyDomain,
   changeTopologyElement,
   changeTopologyLink,
   changeTopologyMarker,
   layoutTopology,
+  MEMBRANE_COLOR,
   readUniProt,
+  removeTopologyDomain,
   removeTopologyElement,
   removeTopologyMarker,
   TOPOLOGY_DEFAULTS,
   TOPOLOGY_STARTS,
+  topologyDomainFrom,
   topologyFromNumbers,
   topologyFromUniProt,
   topologyLinkSize,
   topologyNumbers,
   topologyWithNumbers,
   uniProtSites,
+  type TopologyDomain,
   type TopologyHit,
   type TopologyMarker,
   type TopologyParams,
@@ -34,10 +40,13 @@ import {
   type UniProtFeature,
   uniProtRequest,
 } from '@sigcurve/stat-core';
+import { DiagramTextFields } from './DiagramTextFields';
+import { LipidFields, usualLipids } from './LipidFields';
 import { OnlineFetch } from './OnlineFetch';
 import { Check, Choice, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 
-export type TopologyChoice = Pick<TopologyHit, 'kind' | 'id' | 'share'>;
+/** A piece of a diagram that is chosen. `text`: a text that belongs to no piece (N, Outside), by its key. */
+export type TopologyChoice = Pick<TopologyHit, 'id' | 'share'> & { kind: TopologyHit['kind'] | 'text' };
 
 export interface TopologySectionProps {
   part: TopologyPart;
@@ -106,11 +115,18 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
   const nameOf = (c: TopologyChoice): string => {
     if (c.kind === 'helix') return `helix ${helixName(c.id)}`;
     if (c.kind === 'pore') return 'the pore loop';
-    if (c.kind === 'marker') return 'the marker';
+    if (c.kind === 'marker') return p.markers?.find((m) => m.id === c.id)?.label || 'the marker';
+    if (c.kind === 'domain') return p.domains?.find((d) => d.id === c.id)?.name || 'the domain';
+    if (c.kind === 'text') return layout.texts.find((t) => t.key === c.id)?.text ?? 'the text';
     if (c.id === 'n') return 'the N tail';
     if (c.id === p.elements[p.elements.length - 1]?.id) return 'the C tail';
     const e = p.elements.find((x) => x.id === c.id);
     return `the loop after ${e?.kind === 'pore' ? 'the pore loop' : helixName(c.id)}`;
+  };
+  /** The text that belongs to what is chosen. */
+  const textOf = (c: TopologyChoice): string | null => {
+    const key = c.kind === 'text' ? c.id : `${c.kind}:${c.id}`;
+    return layout.texts.some((t) => t.key === key) ? key : null;
   };
   const is = (kind: TopologyChoice['kind'], id: string): boolean => chosen?.kind === kind && chosen.id === id;
   const pieceButton = (kind: TopologyChoice['kind'], id: string, label: string, title: string) => (
@@ -127,7 +143,7 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
       // the look that was chosen stays: the membrane, the colors, which way up
       const { membrane: _usual, ...fresh } = made.params;
       const membrane = p.membrane;
-      set({ ...fresh, ...(membrane ? { membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}), ...(p.color ? { color: p.color } : {}), ...(p.loopColor ? { loopColor: p.loopColor } : {}) }, `Topology read from ${entry.entryName || entry.accession}`, true);
+      set({ ...fresh, ...(membrane ? { membrane } : {}), ...(p.outsideDown ? { outsideDown: true } : {}), ...(p.color ? { color: p.color } : {}), ...(p.loopColor ? { loopColor: p.loopColor } : {}), ...(p.textLook ? { textLook: p.textLook } : {}) }, `Topology read from ${entry.entryName || entry.accession}`, true);
       setRead({ notes: made.notes, sites: uniProtSites(entry) });
       onChoose(null);
     } catch (e) {
@@ -138,6 +154,24 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
 
   const element = chosen && (chosen.kind === 'helix' || chosen.kind === 'pore') ? p.elements.find((e) => e.id === chosen.id) : undefined;
   const link = chosen?.kind === 'link' ? (chosen.id === 'n' ? (p.nTail ?? {}) : p.elements.find((e) => e.id === chosen.id) ? (p.elements.find((e) => e.id === chosen.id)!.after ?? {}) : undefined) : undefined;
+  const domain = chosen?.kind === 'domain' ? p.domains?.find((d) => d.id === chosen.id) : undefined;
+  const textKey = chosen ? textOf(chosen) : null;
+  const thing = chosen && (element || link || domain || textKey) ? chosen : null;
+  // what was chosen on the diagram is brought into view
+  const top = useRef<HTMLDivElement>(null);
+  const chosenKey = chosen ? `${chosen.kind}:${chosen.id}` : '';
+  useEffect(() => {
+    if (chosenKey) top.current?.scrollIntoView?.({ block: 'nearest' });
+  }, [chosenKey]);
+  const chains = layout.links.map((l) => ({ id: l.id, label: nameOf({ kind: 'link', id: l.id, share: 0.5 }).replace(/^the /, '').replace(/^\w/, (x) => x.toUpperCase()) }));
+  const setDomain = (d: TopologyDomain, change: Partial<Omit<TopologyDomain, 'id'>>, summary: string) => set(changeTopologyDomain(p, d.id, change), summary);
+  const addDomain = (given: Parameters<typeof addTopologyDomain>[1]) => {
+    const made = addTopologyDomain(p, given);
+    set(made.params, `Domain ${made.params.domains!.find((d) => d.id === made.id)?.name ?? ''} added`);
+    onChoose({ kind: 'domain', id: made.id, share: 0.5 });
+  };
+  const candidates = p.source?.domains ?? [];
+  const drawnOf = (c: (typeof candidates)[number]) => p.domains?.find((d) => d.from === c.from && d.to === c.to);
   const marker = chosen?.kind === 'marker' ? p.markers?.find((m) => m.id === chosen.id) : undefined;
   const knowsResidues = p.elements.some((e) => e.residues);
   const variants = topologyVariants(p);
@@ -163,8 +197,211 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
     onChoose(null);
   };
 
+  const shapeOf = (d: TopologyDomain): { w: string; h: string } | null => {
+    const box = layout.domains.find((x) => x.id === d.id)?.box;
+    return box ? { w: (box.x1 - box.x0).toFixed(3), h: (box.y1 - box.y0).toFixed(3) } : null;
+  };
+  const setMembrane = (change: Partial<NonNullable<TopologyParams['membrane']>>, summary: string) => {
+    const next = Object.fromEntries(Object.entries({ ...(p.membrane ?? TOPOLOGY_DEFAULTS.membrane), ...change }).filter(([, v]) => v !== undefined)) as NonNullable<TopologyParams['membrane']>;
+    set({ ...p, membrane: next }, summary);
+  };
+  const plain = (v: string | undefined): string | undefined => (v === 'none' ? undefined : v);
+
   return (
     <>
+      {thing && (
+        <div ref={top}>
+          <Section title={nameOf(thing).replace(/^(the )?(\w)/, (_, _the, first: string) => first.toUpperCase())} testId="drawing-topology-chosen">
+          {element && chosen && (
+            <div data-testid="topology-piece-fields">
+              <Row label="Name" title="Empty: numbered like the others">
+                <TextField value={element.name ?? ''} placeholder={element.kind === 'helix' ? helixName(element.id) : ''} ariaLabel="Name of the piece" testId="topology-piece-name" onCommit={(v) => set(changeTopologyElement(p, element.id, { name: v.trim() || undefined }), `Named ${nameOf(chosen)}`)} />
+              </Row>
+              <Row label="Color">
+                <ColorField value={element.color} fallback={element.kind === 'helix' ? layout.helices.find((h) => h.id === element.id)?.color : layout.pores.find((x) => x.id === element.id)?.color} ariaLabel="Color of the piece" testId="topology-piece-color" onCommit={(v) => set(changeTopologyElement(p, element.id, { color: v }), `Colored ${nameOf(chosen)}`)} />
+              </Row>
+              {element.kind === 'helix' && (
+                <Row label="Charges">
+                  <SelectField
+                    value={element.marks ?? 'none'}
+                    ariaLabel="Charges drawn on the helix"
+                    testId="topology-piece-marks"
+                    options={[
+                      { id: 'none', label: 'None' },
+                      { id: 'plus', label: 'Plus' },
+                      { id: 'minus', label: 'Minus' },
+                    ]}
+                    onChange={(v) => set(changeTopologyElement(p, element.id, { marks: v === 'none' ? undefined : v }), `Charges on ${nameOf(chosen)}`)}
+                  />
+                </Row>
+              )}
+            </div>
+          )}
+          {link && chosen && (
+            <div data-testid="topology-link-fields">
+              <Row label="Length" title="How far it reaches from the membrane. Empty: the usual length for its place.">
+                <NumField
+                  value={link.sizeMm}
+                  placeholder={String(topologyLinkSize(p, chosen.id))}
+                  min={0.5}
+                  max={80}
+                  unit="mm"
+                  ariaLabel="Length of the loop or tail, mm"
+                  testId="topology-link-size"
+                  onCommit={(v) => set(changeTopologyLink(p, chosen.id, { sizeMm: round3(v) }), `Resized ${nameOf(chosen)}`)}
+                  onClear={() => set(changeTopologyLink(p, chosen.id, { sizeMm: undefined }), `${nameOf(chosen)} back to its usual length`)}
+                />
+              </Row>
+              <Row label="Name">
+                <TextField value={link.name ?? ''} ariaLabel="Name written at the loop or tail" testId="topology-link-name" onCommit={(v) => set(changeTopologyLink(p, chosen.id, { name: v.trim() || undefined }), `Named ${nameOf(chosen)}`)} />
+              </Row>
+              <Row label="Color">
+                <ColorField value={link.color} fallback={layout.links.find((l) => l.id === chosen.id)?.color} ariaLabel="Color of the loop or tail" testId="topology-link-color" onCommit={(v) => set(changeTopologyLink(p, chosen.id, { color: v }), `Colored ${nameOf(chosen)}`)} />
+              </Row>
+            </div>
+          )}
+          {chosen && (element || link) && (
+            <div className="ilp-buttons">
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="topology-marker-add"
+                title="A mark at this place of the chain, for a mutation or a site"
+                onClick={() => {
+                  const made = addTopologyMarker(p, chosen as TopologyHit);
+                  set(made.params, `Marker on ${nameOf(chosen)}`);
+                  onChoose({ kind: 'marker', id: made.id, share: 0 });
+                }}
+              >
+                Add marker
+              </button>
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="topology-add-helix"
+                onClick={() => {
+                  const made = addTopologyElement(p, chosen.id, 'helix');
+                  set(made.params, `Helix added after ${nameOf(chosen)}`);
+                  onChoose({ kind: 'helix', id: made.id, share: 0.5 });
+                }}
+              >
+                Helix after
+              </button>
+              <button
+                type="button"
+                className="sc-btn sc-btn-sm"
+                data-testid="topology-add-pore"
+                onClick={() => {
+                  const made = addTopologyElement(p, chosen.id, 'pore');
+                  set(made.params, `Pore loop added after ${nameOf(chosen)}`);
+                  onChoose({ kind: 'pore', id: made.id, share: 0.5 });
+                }}
+              >
+                Pore loop after
+              </button>
+              {element && (
+                <button
+                  type="button"
+                  className="sc-btn sc-btn-sm"
+                  data-testid="topology-remove-piece"
+                  disabled={p.elements.length < 2}
+                  onClick={() => {
+                    set(removeTopologyElement(p, element.id), `Took away ${nameOf(chosen)}`);
+                    onChoose(null);
+                  }}
+                >
+                  Remove
+                </button>
+              )}
+            </div>
+          )}
+
+          {domain && (
+            <div data-testid="topology-domain-fields">
+              <Row label="Name">
+                <TextField value={domain.name ?? ''} placeholder="no name" ariaLabel="Name of the domain" testId="topology-domain-name" onCommit={(v) => setDomain(domain, { name: v.trim() || undefined }, 'Domain named')} />
+              </Row>
+              <Row label="Color">
+                <ColorField value={domain.color} hasDefault={false} ariaLabel="Color of the domain" testId="topology-domain-color" onCommit={(v) => v && v !== 'none' && setDomain(domain, { color: v }, `Colored ${nameOf(chosen!)}`)} />
+              </Row>
+              <Row label="Drawn as" title="A stretch: the chain itself, thick and in the color of the domain. A domain that reaches over helices colors those helices and the loops between them">
+                <SelectField
+                  value={domain.shape ?? 'oval'}
+                  ariaLabel="How the domain is drawn"
+                  testId="topology-domain-shape"
+                  options={[
+                    { id: 'oval', label: 'Oval' },
+                    { id: 'box', label: 'Box' },
+                    { id: 'stretch', label: 'Stretch of the chain' },
+                  ]}
+                  onChange={(v) => setDomain(domain, { shape: v === 'oval' ? undefined : v }, 'Shape of the domain changed')}
+                />
+              </Row>
+              {knowsResidues ? (
+                <Row label="Residues" title="Its first and its last residue: they say where it is on the chain">
+                  <span className="ilp-pair">
+                    <NumField value={domain.from} placeholder="first" decimals={0} tidy min={1} max={p.source?.length} ariaLabel="First residue of the domain" testId="topology-domain-from" onCommit={(v) => setDomain(domain, { from: Math.round(v), to: Math.max(Math.round(v), domain.to ?? Math.round(v)) }, 'Domain moved')} onClear={() => setDomain(domain, { from: undefined, to: undefined }, 'Domain placed by hand')} />
+                    <NumField value={domain.to} placeholder="last" decimals={0} tidy min={1} max={p.source?.length} ariaLabel="Last residue of the domain" testId="topology-domain-to" onCommit={(v) => setDomain(domain, { to: Math.round(v), from: Math.min(Math.round(v), domain.from ?? Math.round(v)) }, 'Domain moved')} onClear={() => setDomain(domain, { from: undefined, to: undefined }, 'Domain placed by hand')} />
+                  </span>
+                </Row>
+              ) : null}
+              {(!knowsResidues || domain.from === undefined) && (
+                <>
+                  <Row label="It is on">
+                    <SelectField value={domain.at ?? p.elements[p.elements.length - 1]!.id} ariaLabel="The loop or tail the domain is on" testId="topology-domain-at" options={chains} onChange={(v) => setDomain(domain, { at: v, link: true, offsetMm: undefined }, 'Domain moved')} />
+                  </Row>
+                  <Row label="Along" title="How far along the loop or tail it sits">
+                    <NumField value={Math.round((domain.share ?? 0.5) * 100)} decimals={0} tidy min={0} max={100} unit="%" ariaLabel="How far along the loop or tail, percent" testId="topology-domain-share" onCommit={(v) => setDomain(domain, { share: round3(v / 100) }, 'Domain moved')} />
+                  </Row>
+                </>
+              )}
+              {(domain.shape !== 'stretch' || domain.from === undefined) && (
+                <Row label={domain.shape === 'stretch' ? 'Length' : 'Width'} title="Empty: by its residues and its name">
+                  <NumField value={domain.widthMm} placeholder={shapeOf(domain)?.w ?? '4.000'} min={1} max={80} unit="mm" ariaLabel={domain.shape === 'stretch' ? 'Length of the domain, mm' : 'Width of the domain, mm'} testId="topology-domain-width" onCommit={(widthMm) => setDomain(domain, { widthMm: round3(widthMm) }, 'Domain resized')} onClear={() => setDomain(domain, { widthMm: undefined }, 'Domain back to its usual size')} />
+                </Row>
+              )}
+              {domain.shape !== 'stretch' && (
+                <Row label="Height" title="Empty: by its residues">
+                  <NumField value={domain.heightMm} placeholder={shapeOf(domain)?.h} min={1} max={80} unit="mm" ariaLabel="Height of the domain, mm" testId="topology-domain-height" onCommit={(heightMm) => setDomain(domain, { heightMm: round3(heightMm) }, 'Domain resized')} onClear={() => setDomain(domain, { heightMm: undefined }, 'Domain back to its usual size')} />
+                </Row>
+              )}
+              <div className="ilp-buttons">
+                {domain.offsetMm && (
+                  <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-domain-home" onClick={() => setDomain(domain, { offsetMm: undefined }, 'Domain back at its usual place')}>
+                    Back to its place
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="sc-btn sc-btn-sm"
+                  data-testid="topology-domain-remove"
+                  onClick={() => {
+                    set(removeTopologyDomain(p, domain.id), `Domain ${domain.name ?? ''} taken away`);
+                    onChoose(null);
+                  }}
+                >
+                  Remove domain
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(element || link) && (
+            <div className="ilp-buttons ilp-buttons-1">
+              <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-domain-add-here" title="A domain outside the membrane on this loop or tail" disabled={!link} onClick={() => addDomain({ at: thing.id, link: true, share: 0.5 })}>
+                Add a domain here
+              </button>
+            </div>
+          )}
+          {textKey && (
+            <>
+              <h4 className="ilp-subtitle">Its text</h4>
+              <DiagramTextFields params={p} textKey={textKey} name={nameOf(thing)} set={set} testId="topology-text" />
+            </>
+          )}
+          </Section>
+        </div>
+      )}
       <Section title="From UniProt" testId="drawing-topology-uniprot">
         {p.source ? (
           <p className="ilp-note" data-testid="topology-source">
@@ -268,30 +505,13 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
             set(v ? { ...rest, outsideDown: true } : rest, v ? 'Outside drawn below' : 'Outside drawn above');
           }}
         />
-        <Row label="Membrane">
-          <SelectField
-            value={p.membrane?.draw ?? 'none'}
-            ariaLabel="How the membrane of the diagram is drawn"
-            testId="topology-membrane"
-            options={[
-              { id: 'lipids', label: 'Lipids' },
-              { id: 'band', label: 'Band' },
-              { id: 'line', label: 'Line' },
-              { id: 'none', label: 'None' },
-            ]}
-            onChange={(v) => {
-              const { membrane: old, ...rest } = p;
-              set(v === 'none' ? rest : { ...rest, membrane: { ...(old ?? TOPOLOGY_DEFAULTS.membrane), draw: v } }, v === 'none' ? 'Membrane of the diagram taken away' : `Membrane drawn as ${v}`);
-            }}
-          />
-        </Row>
         <Row label="Example" title="A ready example to begin from, such as a channel of six helices. It replaces the pieces of this diagram; the membrane stays.">
           <SelectField value="" ariaLabel="Begin from a ready example" testId="topology-start" options={[{ id: '', label: 'Choose…' }, ...TOPOLOGY_STARTS.map((s) => ({ id: s.id, label: s.name }))]} onChange={start} />
         </Row>
       </Section>
 
       <Section title="Pieces" testId="drawing-topology-pieces">
-        <p className="ilp-note">Choose a piece here, or click it on the diagram.</p>
+        <p className="ilp-note">Choose a piece here, or click it on the diagram, to color, name or resize it. Any text can be dragged to another place; so can a domain.</p>
         <div role="group" aria-label="The pieces of the chain, from N to C">
           {repeatsOf(p).map((group, g, groups) => (
             <div key={group.repeat} className="ilp-topology-strip">
@@ -305,109 +525,70 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
             </div>
           ))}
         </div>
-        {element && chosen && (
-          <div data-testid="topology-piece-fields">
-            <Row label="Name" title="Empty: numbered like the others">
-              <TextField value={element.name ?? ''} placeholder={element.kind === 'helix' ? helixName(element.id) : ''} ariaLabel="Name of the piece" testId="topology-piece-name" onCommit={(v) => set(changeTopologyElement(p, element.id, { name: v.trim() || undefined }), `Named ${nameOf(chosen)}`)} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={element.color} fallback={element.kind === 'helix' ? layout.helices.find((h) => h.id === element.id)?.color : layout.pores.find((x) => x.id === element.id)?.color} ariaLabel="Color of the piece" testId="topology-piece-color" onCommit={(v) => set(changeTopologyElement(p, element.id, { color: v }), `Colored ${nameOf(chosen)}`)} />
-            </Row>
-            {element.kind === 'helix' && (
-              <Row label="Charges">
-                <SelectField
-                  value={element.marks ?? 'none'}
-                  ariaLabel="Charges drawn on the helix"
-                  testId="topology-piece-marks"
-                  options={[
-                    { id: 'none', label: 'None' },
-                    { id: 'plus', label: 'Plus' },
-                    { id: 'minus', label: 'Minus' },
-                  ]}
-                  onChange={(v) => set(changeTopologyElement(p, element.id, { marks: v === 'none' ? undefined : v }), `Charges on ${nameOf(chosen)}`)}
+      </Section>
+
+      <Section title={`Domains${p.domains?.length ? ` (${p.domains.length})` : ''}`} testId="drawing-topology-domains">
+        <p className="ilp-note">Domains outside the membrane, on a loop or a tail. Drag one on the diagram to move it: the chain goes along.</p>
+        {candidates.length > 0 ? (
+          <div data-testid="topology-domain-candidates">
+            <p className="ilp-note">In the UniProt entry. Tick what the diagram should show.</p>
+            {candidates.map((c) => {
+              const drawn = drawnOf(c);
+              return (
+                <Check
+                  key={`${c.from}-${c.to}-${c.name}`}
+                  checked={drawn !== undefined}
+                  label={`${c.name} (${c.from} to ${c.to})`}
+                  title={c.kind}
+                  testId={`topology-candidate-${c.from}-${c.to}`}
+                  onChange={(v) => {
+                    if (v) addDomain(topologyDomainFrom(c));
+                    else if (drawn) {
+                      set(removeTopologyDomain(p, drawn.id), `Domain ${c.name} taken away`);
+                      if (chosen?.kind === 'domain' && chosen.id === drawn.id) onChoose(null);
+                    }
+                  }}
                 />
-              </Row>
+              );
+            })}
+            {candidates.length > 1 && (
+              <div className="ilp-buttons">
+                <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-candidates-all" disabled={candidates.every(drawnOf)} onClick={() => set(candidates.filter((c) => !drawnOf(c)).reduce((q, c) => addTopologyDomain(q, topologyDomainFrom(c)).params, p), 'All domains of the entry drawn')}>
+                  Show all
+                </button>
+                <button
+                  type="button"
+                  className="sc-btn sc-btn-sm"
+                  data-testid="topology-candidates-none"
+                  disabled={!candidates.some(drawnOf)}
+                  onClick={() => {
+                    set(candidates.reduce((q, c) => (drawnOf(c) ? removeTopologyDomain(q, drawnOf(c)!.id) : q), p), 'Domains of the entry taken away');
+                    if (chosen?.kind === 'domain') onChoose(null);
+                  }}
+                >
+                  Show none
+                </button>
+              </div>
             )}
           </div>
-        )}
-        {link && chosen && (
-          <div data-testid="topology-link-fields">
-            <Row label="Length" title="How far it reaches from the membrane. Empty: the usual length for its place.">
-              <NumField
-                value={link.sizeMm}
-                placeholder={String(topologyLinkSize(p, chosen.id))}
-                min={0.5}
-                max={80}
-                unit="mm"
-                ariaLabel="Length of the loop or tail, mm"
-                testId="topology-link-size"
-                onCommit={(v) => set(changeTopologyLink(p, chosen.id, { sizeMm: round3(v) }), `Resized ${nameOf(chosen)}`)}
-                onClear={() => set(changeTopologyLink(p, chosen.id, { sizeMm: undefined }), `${nameOf(chosen)} back to its usual length`)}
-              />
-            </Row>
-            <Row label="Name">
-              <TextField value={link.name ?? ''} ariaLabel="Name written at the loop or tail" testId="topology-link-name" onCommit={(v) => set(changeTopologyLink(p, chosen.id, { name: v.trim() || undefined }), `Named ${nameOf(chosen)}`)} />
-            </Row>
-            <Row label="Color">
-              <ColorField value={link.color} fallback={layout.links.find((l) => l.id === chosen.id)?.color} ariaLabel="Color of the loop or tail" testId="topology-link-color" onCommit={(v) => set(changeTopologyLink(p, chosen.id, { color: v }), `Colored ${nameOf(chosen)}`)} />
-            </Row>
-          </div>
-        )}
-        {chosen && chosen.kind !== 'marker' && (
-          <div className="ilp-buttons">
-            <button
-              type="button"
-              className="sc-btn sc-btn-sm"
-              data-testid="topology-marker-add"
-              title="A mark at this place of the chain, for a mutation or a site"
-              onClick={() => {
-                const made = addTopologyMarker(p, chosen);
-                set(made.params, `Marker on ${nameOf(chosen)}`);
-                onChoose({ kind: 'marker', id: made.id, share: 0 });
-              }}
-            >
-              Add marker
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn-sm"
-              data-testid="topology-add-helix"
-              onClick={() => {
-                const made = addTopologyElement(p, chosen.id, 'helix');
-                set(made.params, `Helix added after ${nameOf(chosen)}`);
-                onChoose({ kind: 'helix', id: made.id, share: 0.5 });
-              }}
-            >
-              Helix after
-            </button>
-            <button
-              type="button"
-              className="sc-btn sc-btn-sm"
-              data-testid="topology-add-pore"
-              onClick={() => {
-                const made = addTopologyElement(p, chosen.id, 'pore');
-                set(made.params, `Pore loop added after ${nameOf(chosen)}`);
-                onChoose({ kind: 'pore', id: made.id, share: 0.5 });
-              }}
-            >
-              Pore loop after
-            </button>
-            {element && (
-              <button
-                type="button"
-                className="sc-btn sc-btn-sm"
-                data-testid="topology-remove-piece"
-                disabled={p.elements.length < 2}
-                onClick={() => {
-                  set(removeTopologyElement(p, element.id), `Took away ${nameOf(chosen)}`);
-                  onChoose(null);
-                }}
-              >
-                Remove
+        ) : p.source ? (
+          <p className="ilp-note">{p.source.domains ? 'The entry names no domains.' : 'To list the domains of the entry here, get it from UniProt again, or open its file again.'} You can add your own.</p>
+        ) : null}
+        {(p.domains?.length ?? 0) > 0 && (
+          <div className="ilp-topology-strip" role="group" aria-label="The domains on the diagram">
+            {p.domains!.map((d) => (
+              <button key={d.id} type="button" className={`ilp-topology-piece${is('domain', d.id) ? ' is-on' : ''}`} aria-pressed={is('domain', d.id)} data-testid={`topology-domain-${d.id}`} onClick={() => onChoose(is('domain', d.id) ? null : { kind: 'domain', id: d.id, share: 0.5 })}>
+                <span className="ilp-dot" style={{ background: d.color }} aria-hidden="true" />
+                {d.name ?? 'Domain'}
               </button>
-            )}
+            ))}
           </div>
         )}
+        <div className="ilp-buttons ilp-buttons-1">
+          <button type="button" className="sc-btn sc-btn-sm" data-testid="topology-domain-add" title="A domain of your own, on the loop or tail that is chosen, or else on the C tail. Its name, place, size and color can then be changed" onClick={() => addDomain(chosen?.kind === 'link' ? { at: chosen.id, link: true, share: 0.5 } : { at: p.elements[p.elements.length - 1]!.id, link: true, share: 0.5 })}>
+            Add your own domain
+          </button>
+        </div>
       </Section>
 
       <Section title={`Markers${p.markers?.length ? ` (${p.markers.length})` : ''}`} testId="drawing-topology-markers">
@@ -580,6 +761,54 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
         )}
       </Section>
 
+      <Section title="Membrane" testId="drawing-topology-membrane">
+        <Row label="Draw as">
+          <SelectField
+            value={p.membrane?.draw ?? 'none'}
+            ariaLabel="How the membrane of the diagram is drawn"
+            testId="topology-membrane"
+            options={[
+              { id: 'lipids', label: 'Lipids' },
+              { id: 'band', label: 'Band' },
+              { id: 'line', label: 'Line' },
+              { id: 'none', label: 'None' },
+            ]}
+            onChange={(v) => {
+              const { membrane: old, ...rest } = p;
+              set(v === 'none' ? rest : { ...rest, membrane: { ...(old ?? TOPOLOGY_DEFAULTS.membrane), draw: v } }, v === 'none' ? 'Membrane of the diagram taken away' : `Membrane drawn as ${v}`);
+            }}
+          />
+        </Row>
+        {p.membrane && (
+          <Row label="Thickness">
+            <NumField value={p.membrane.thicknessMm} min={0.5} max={60} unit="mm" ariaLabel="Thickness of the membrane, mm" testId="topology-membrane-thickness" onCommit={(v) => set({ ...p, membrane: { ...p.membrane!, thicknessMm: round3(v) } }, 'Membrane thickness changed')} />
+          </Row>
+        )}
+        {p.membrane && (
+          <>
+            <Row label="Color" title="Of the heads of the lipids, or of the band or line">
+              <ColorField value={p.membrane.color} fallback={MEMBRANE_COLOR} ariaLabel="Color of the membrane of the diagram" testId="topology-membrane-color" onCommit={(v) => setMembrane({ color: plain(v) }, 'Membrane colored')} />
+            </Row>
+            {p.membrane.draw === 'lipids' && (
+              <>
+                <LipidFields look={p.membrane.lipids} color={p.membrane.color ?? MEMBRANE_COLOR} usual={usualLipids(p.membrane.thicknessMm, p.membrane.lipids)} testId="topology-lipids" onChange={(lipids, summary) => setMembrane({ lipids }, summary)} />
+                <Row label="Between" title="The color between the lipids, from head to head. None: open">
+                  <ColorField value={p.membrane.between} none ariaLabel="Color between the lipids of the diagram" testId="topology-membrane-between" onCommit={(v) => setMembrane({ between: plain(v) }, 'Color between the lipids changed')} />
+                </Row>
+              </>
+            )}
+            <Row label="Reaches" title="How far the membrane goes on beyond the diagram, on each side. Empty: 4 mm">
+              <NumField value={p.membrane.reachMm} placeholder="4.000" min={0} max={200} unit="mm" ariaLabel="How far the membrane goes beyond the diagram, mm" testId="topology-membrane-reach" onCommit={(reachMm) => setMembrane({ reachMm: round3(reachMm) }, 'Membrane made longer or shorter')} onClear={() => setMembrane({ reachMm: undefined }, 'Membrane back to its usual length')} />
+            </Row>
+          </>
+        )}
+      </Section>
+
+      <Section title="All texts of the diagram" testId="drawing-topology-texts">
+        <p className="ilp-note">To change or move one text only, click it on the diagram, or drag it.</p>
+        <DiagramTextFields params={p} textKey={null} name="the texts of the diagram" set={set} testId="topology-texts" />
+      </Section>
+
       <Section title="Sizes and names" testId="drawing-topology-sizes">
         <Row label="Helix width">
           <NumField value={p.helixWidthMm} min={1} max={30} unit="mm" ariaLabel="Width of a helix, mm" testId="topology-helix-width" onCommit={(v) => set({ ...p, helixWidthMm: round3(v) }, 'Helix width changed')} />
@@ -593,11 +822,6 @@ export function TopologySection({ part, set, chosen, onChoose }: TopologySection
         {numbers.repeats > 1 && (
           <Row label="Repeat gap" title="The gap between two repeats">
             <NumField value={p.repeatGapMm} min={0} max={60} unit="mm" ariaLabel="Gap between two repeats, mm" testId="topology-repeat-gap" onCommit={(v) => set({ ...p, repeatGapMm: round3(v) }, 'Gap between repeats changed')} />
-          </Row>
-        )}
-        {p.membrane && (
-          <Row label="Membrane">
-            <NumField value={p.membrane.thicknessMm} min={0.5} max={60} unit="mm" ariaLabel="Thickness of the membrane, mm" testId="topology-membrane-thickness" onCommit={(v) => set({ ...p, membrane: { ...p.membrane!, thicknessMm: round3(v) } }, 'Membrane thickness changed')} />
           </Row>
         )}
         <Row label="Helices" title={numbers.repeats > 1 ? 'One color for all helices. Without it each repeat has its own.' : undefined}>

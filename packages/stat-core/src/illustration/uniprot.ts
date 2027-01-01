@@ -6,7 +6,7 @@
  * Two forms are read: the flat text form (`.txt`; its layout is from the UniProtKB user manual) and the JSON
  * form. Nothing is looked up: what the file does not say is not known.
  */
-import type { TopologyElement, TopologyParams, TopologySource } from '../schema/illustration-types.js';
+import type { TopologyDomain, TopologyElement, TopologyParams, TopologySource } from '../schema/illustration-types.js';
 import { addTopologyMarker, TOPOLOGY_DEFAULTS, TOPOLOGY_TIGHT, type TopologyHit } from './topology.js';
 
 export interface UniProtFeature {
@@ -217,6 +217,8 @@ export function topologyFromUniProt(entry: UniProtEntry, fileName: string): UniP
   if (signal) notes.push(`The entry has a signal peptide (residues ${signal.first} to ${signal.last}), which is cut off in the mature protein. It is not drawn.`);
   const { helixHeightMm, membrane } = TOPOLOGY_DEFAULTS;
   const { helixWidthMm, gapMm, repeatGapMm } = crossing.length > 14 ? TOPOLOGY_TIGHT : TOPOLOGY_DEFAULTS;
+  const domains = uniProtDomains(entry);
+  if (domains.length) notes.push(`The entry names ${domains.length} domain${domains.length === 1 ? '' : 's'}, region${domains.length === 1 ? '' : 's'} or motif${domains.length === 1 ? '' : 's'}. Choose under Domains which ones to draw.`);
   const source: TopologySource = {
     database: 'UniProt',
     accession: entry.accession,
@@ -227,11 +229,58 @@ export function topologyFromUniProt(entry: UniProtEntry, fileName: string): UniP
     ...(entry.length ? { length: entry.length } : {}),
     fileName,
     ...(entry.license ? { license: entry.license } : {}),
+    ...(domains.length ? { domains } : {}),
   };
   return {
     params: { start: start ?? 'inside', elements, nTail: { residues: Math.max(0, pieces[0]!.f.first - 1) }, helixWidthMm, helixHeightMm, gapMm, repeatGapMm, membrane: { ...membrane }, ...(words.inside || words.outside ? { names: words } : {}), source },
     notes,
   };
+}
+
+/** The features of an entry that name a domain, a region or a motif, in both forms of their keys, with a name for one without a note. */
+const PLACES_ON_THE_CHAIN: Record<string, { kind: string; name: string }> = {
+  DOMAIN: { kind: 'Domain', name: '' },
+  REGION: { kind: 'Region', name: '' },
+  MOTIF: { kind: 'Motif', name: '' },
+  REPEAT: { kind: 'Repeat', name: '' },
+  COILED: { kind: 'Coiled coil', name: 'Coiled coil' },
+  'COILED COIL': { kind: 'Coiled coil', name: 'Coiled coil' },
+  ZN_FING: { kind: 'Zinc finger', name: 'Zinc finger' },
+  'ZINC FINGER': { kind: 'Zinc finger', name: 'Zinc finger' },
+  DNA_BIND: { kind: 'DNA binding', name: 'DNA binding' },
+  'DNA BINDING': { kind: 'DNA binding', name: 'DNA binding' },
+  CA_BIND: { kind: 'Calcium binding', name: 'Calcium binding' },
+  'CALCIUM BINDING': { kind: 'Calcium binding', name: 'Calcium binding' },
+  NP_BIND: { kind: 'Nucleotide binding', name: 'Nucleotide binding' },
+  'NUCLEOTIDE BINDING': { kind: 'Nucleotide binding', name: 'Nucleotide binding' },
+  SIGNAL: { kind: 'Signal peptide', name: 'Signal' },
+  PROPEP: { kind: 'Propeptide', name: 'Propeptide' },
+  PROPEPTIDE: { kind: 'Propeptide', name: 'Propeptide' },
+};
+/**
+ * The domains, regions and motifs of an entry that could be drawn on its topology diagram, in the order of the
+ * chain. Repeats that hold membrane-crossing segments are left out: they are the repeats of the diagram.
+ */
+export function uniProtDomains(entry: UniProtEntry): NonNullable<TopologySource['domains']> {
+  const crossing = entry.features.filter((f) => f.key === 'TRANSMEM');
+  const seen = new Set<string>();
+  return entry.features
+    .filter((f) => f.key in PLACES_ON_THE_CHAIN && !(f.key === 'REPEAT' && crossing.some((c) => c.first >= f.first && c.last <= f.last)))
+    .sort((a, b) => a.first - b.first || b.last - a.last)
+    .map((f) => {
+      const { kind, name } = PLACES_ON_THE_CHAIN[f.key]!;
+      return { kind, name: f.note.split(';')[0]!.trim() || name || kind, from: f.first, to: f.last };
+    })
+    .filter((d) => {
+      const id = `${d.from}-${d.to}-${d.name}`;
+      return seen.has(id) ? false : (seen.add(id), true);
+    })
+    .slice(0, 200);
+}
+/** A domain of the entry as it is drawn when it is chosen: short pieces and regions without a fold of their own as a stretch of the chain, the others as a shape. */
+export function topologyDomainFrom(d: NonNullable<TopologySource['domains']>[number]): Pick<TopologyDomain, 'name' | 'from' | 'to' | 'shape'> {
+  const stretch = d.kind === 'Motif' || d.kind === 'Signal peptide' || d.kind === 'Propeptide' || /^disordered$/i.test(d.name) || d.to - d.from + 1 < 25;
+  return { name: d.name, from: d.from, to: d.to, ...(stretch ? { shape: 'stretch' as const } : d.kind === 'Coiled coil' ? { shape: 'box' as const } : {}) };
 }
 
 const SITE_KEYS = ['MOD_RES', 'BINDING', 'ACT_SITE', 'SITE', 'CARBOHYD', 'DISULFID', 'VARIANT', 'MUTAGEN'];

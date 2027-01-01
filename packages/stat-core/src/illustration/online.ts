@@ -97,15 +97,13 @@ export interface BioArtFile {
   credit: string;
 }
 
+const ENTITIES: Record<string, string> = { '&amp;': '&', '&lt;': '<', '&gt;': '>', '&quot;': '"', '&#x27;': "'", '&#39;': "'" };
 const plainText = (html: string): string =>
   html
     .replace(/<!--[^]*?-->/g, '')
     .replace(/<[^>]*>/g, '')
-    .replace(/&amp;/g, '&')
-    .replace(/&lt;/g, '<')
-    .replace(/&gt;/g, '>')
-    .replace(/&quot;/g, '"')
-    .replace(/&#x27;|&#39;/g, "'")
+    // in one pass: a written-out "&amp;lt;" is the text "&lt;", not "<"
+    .replace(/&(?:amp|lt|gt|quot|#x27|#39);/g, (m) => ENTITIES[m]!)
     .replace(/\s+/g, ' ')
     .trim();
 
@@ -116,7 +114,9 @@ const plainText = (html: string): string =>
  */
 export function bioArtFileRequest(entryHtml: string, entry: number): BioArtFile {
   const page = entryHtml.replace(/\\"/g, '"');
-  const files = page.match(/"filemapping":\{[^]*?"SVG":(\d{1,12})/);
+  // the list of files of this entry only: one group of files for each drawing of the entry
+  const mapping = page.match(/"filemapping":(\{(?:[^{}]|\{[^{}]*\})*\})/)?.[1] ?? '';
+  const files = mapping.match(/"SVG":(\d{1,12})/);
   if (!files) throw new Error('The page of this entry does not say where its SVG file is. Download the SVG from the site, then use Art from an SVG file');
   const cite = plainText(page.match(/Cite This Entry<\/h6><h6[^>]*>([^]*?)<\/h6>/)?.[1] ?? '');
   const parts = cite.match(/^(.*?)\. \(([^)]*)\)\. (.*?)\. NIAID NIH BIOART Source/);

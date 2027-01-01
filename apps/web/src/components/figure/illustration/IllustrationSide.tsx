@@ -8,6 +8,7 @@
 import { FontField } from '../FigureTextMenu';
 import { DomainMapSection } from './DomainMapSection';
 import { TimelineSection } from './TimelineSection';
+import { LipidFields, usualLipids } from './LipidFields';
 import { TopologyFields, TopologySection, type TopologyChoice } from './TopologySection';
 import { ArtworkFields, OriginNote } from './ArtworkSection';
 import { useRef, useState, type ReactNode } from 'react';
@@ -57,7 +58,7 @@ import {
   ILLUSTRATION_TEXT_LIMITS,
   LABEL_SIZE_PT,
   MEMBRANE_COLOR,
-  orderPart,
+  orderParts,
   groupsOf,
   lockParts,
   parseResidueList,
@@ -287,7 +288,7 @@ function OnePart(props: IllustrationSideProps & { part: IllustrationPart }) {
         </Row>
         <div className="ilp-buttons ilp-buttons-4">
           {ORDER.map((o) => (
-            <button key={o.to} type="button" className="sc-btn sc-btn-sm" title={o.title} data-testid={`drawing-order-${o.to}`} onClick={() => apply((ws) => orderPart(ws, id, part.id, o.to), `Moved ${part.name} ${o.label.toLowerCase()}`)}>
+            <button key={o.to} type="button" className="sc-btn sc-btn-sm" title={o.title} data-testid={`drawing-order-${o.to}`} onClick={() => apply((ws) => orderParts(ws, id, [part.id], o.to), `Moved ${part.name} ${o.label.toLowerCase()}`)}>
               {o.label}
             </button>
           ))}
@@ -1048,6 +1049,7 @@ function KindFields(props: KindProps) {
             <ColorField value={p.between} none ariaLabel="Color between the lipids" testId="drawing-membrane-between" onCommit={(v) => change({ params: { between: v === 'none' ? undefined : v } }, v === 'none' ? `${part.name} open between its lipids` : `${part.name} filled between its lipids`)} />
           </Row>
         )}
+        {p.draw === 'lipids' && <LipidFields look={p.lipids} color={p.color ?? MEMBRANE_COLOR} usual={usualLipids(p.thicknessMm, p.lipids)} testId="drawing-lipids" onChange={(lipids, summary) => change({ params: { lipids } }, `${summary}: ${part.name}`)} />}
         {sheet && (
           <Check
             checked={p.closed === true}
@@ -1093,7 +1095,7 @@ function KindFields(props: KindProps) {
 
   if (part.type === 'domains') {
     const store = (params: DomainMapParams, summary: string, fresh?: boolean) => storeOnPage((ws) => changeDrawnPart(ws, id, part.id, { params: domainMapPatch(params) }), summary, fresh);
-    return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} />;
+    return <DomainMapSection key={part.id} part={part} workspace={props.workspace} illustration={illustration} store={store} chosenText={props.topologyPiece?.kind === 'text' ? props.topologyPiece.id : null} />;
   }
 
   if (part.type === 'timeline') {
@@ -1455,10 +1457,10 @@ function PartsList({ illustration, selection, onSelect, apply, inState }: Pick<I
               <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-eye-${p.id}`} aria-pressed={!p.hidden && !withHost} disabled={withHost} aria-label={withHost ? `${p.name} is hidden with ${host?.name}` : p.hidden ? `Show ${p.name}` : `Hide ${p.name}`} title={withHost ? `Hidden with ${host?.name}. Show ${host?.name} to see it again` : `${p.hidden ? 'Show' : hasMarks ? 'Hide, with its modifications' : 'Hide'}${here}`} onClick={() => apply((ws) => changeDrawnPart(ws, id, p.id, { hidden: !stored(ws, id, p.id)?.hidden }), p.hidden ? `Showed ${p.name}` : `Hid ${p.name}`)}>
                 <Icon name={p.hidden || withHost ? 'eye-off' : 'eye'} size={14} />
               </button>
-              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-up-${p.id}`} disabled={i === 0} aria-label={`Bring ${p.name} forward`} title="Forward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'forward'), `Moved ${p.name} forward`)}>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-up-${p.id}`} disabled={i === 0} aria-label={`Bring ${p.name} forward`} title="Forward" onClick={() => apply((ws) => orderParts(ws, id, [p.id], 'forward'), `Moved ${p.name} forward`)}>
                 <StepIcon up />
               </button>
-              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-down-${p.id}`} disabled={i === parts.length - 1} aria-label={`Send ${p.name} backward`} title="Backward" onClick={() => apply((ws) => orderPart(ws, id, p.id, 'backward'), `Moved ${p.name} backward`)}>
+              <button type="button" className="sc-btn sc-btn-ghost sc-btn-sm sc-btn-icon" data-testid={`drawing-down-${p.id}`} disabled={i === parts.length - 1} aria-label={`Send ${p.name} backward`} title="Backward" onClick={() => apply((ws) => orderParts(ws, id, [p.id], 'backward'), `Moved ${p.name} backward`)}>
                 <StepIcon up={false} />
               </button>
             </li>

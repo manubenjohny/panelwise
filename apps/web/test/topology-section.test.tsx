@@ -5,7 +5,7 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { addTopologyMarker, addTopologyVariants, addVariantClass, readUniProt, topologyFromNumbers, topologyFromUniProt, type TopologyParams, type TopologyPart } from '@sigcurve/stat-core';
+import { addTopologyDomain, addTopologyMarker, topologyDomainFrom, addTopologyVariants, addVariantClass, readUniProt, topologyFromNumbers, topologyFromUniProt, type TopologyParams, type TopologyPart } from '@sigcurve/stat-core';
 import { siteLabel, TopologySection, type TopologyChoice } from '../src/components/figure/illustration/TopologySection';
 
 const ENTRY = ['ID   MADE_UPTWO               Reviewed;         90 AA.', 'AC   X0MADE7;', 'DE   RecName: Full=Made-up carrier;', 'FT   TOPO_DOM        1..20', 'FT                   /note="Cytoplasmic"', 'FT   TRANSMEM        21..41', 'FT                   /note="Helical"', 'FT   TRANSMEM        50..70', 'FT                   /note="Helical"', '//'].join('\n');
@@ -92,9 +92,45 @@ describe('the topology section of the side panel', () => {
     expect(at('drawing-topology-uniprot')).toBeLessThan(at('drawing-kind-topology'));
     expect(at('topology-uniprot-open')).toBeLessThan(at('topology-repeats'));
     // the ready examples are the last thing of setting up by hand, not the first thing of the panel
-    expect(at('topology-start')).toBeGreaterThan(at('topology-membrane'));
+    expect(at('topology-start')).toBeGreaterThan(at('topology-begins-inside'));
     expect(at('topology-start')).toBeLessThan(at('drawing-topology-pieces'));
     expect(html).toContain('Start with your protein');
+    // the membrane and all texts have sections of their own, by name
+    for (const id of ['drawing-topology-membrane', 'topology-membrane', 'topology-membrane-color', 'drawing-topology-domains', 'topology-domain-add', 'drawing-topology-texts', 'topology-texts-font', 'topology-texts-size']) expect(at(id), id).toBeGreaterThan(-1);
+    expect(html).not.toContain('drawing-topology-chosen');
+  });
+
+  it('shows what is chosen above everything else, with its color and how its text is written', () => {
+    const params = topologyFromNumbers({ repeats: 1, helices: 6 });
+    const html = drawn(params, { kind: 'helix', id: 'h2', share: 0.5 });
+    const at = (testId: string): number => html.indexOf(`data-testid="${testId}"`);
+    expect(at('drawing-topology-chosen')).toBeGreaterThan(-1);
+    for (const id of ['topology-piece-color', 'topology-text-size', 'topology-text-bold', 'topology-text-angle']) {
+      expect(at(id), id).toBeGreaterThan(at('drawing-topology-chosen'));
+      expect(at(id), id).toBeLessThan(at('drawing-topology-uniprot'));
+    }
+    // a text that belongs to no piece: how it is written, and nothing else
+    const end = drawn(params, { kind: 'text', id: 'end:n', share: 0 });
+    expect(end).toContain('data-testid="topology-text-size"');
+    expect(end).not.toContain('topology-piece-fields');
+  });
+
+  it('lists the domains the entry names, ticked when they are drawn, and offers one of the user', () => {
+    const entry = ENTRY.replace('//', 'FT   DOMAIN          2..15\nFT                   /note="Made-up fold"\n//');
+    const made = topologyFromUniProt(readUniProt(entry), 'made-up.txt').params;
+    const html = drawn(made);
+    expect(html).toContain('data-testid="topology-candidate-2-15"');
+    expect(html).toContain('Made-up fold (2 to 15)');
+    expect(html).toContain('data-testid="topology-domain-add"');
+    const ticked = (h: string) => /<input[^>]*(checked=""[^>]*topology-candidate-2-15|topology-candidate-2-15[^>]*checked="")/.test(h);
+    expect(ticked(html)).toBe(false);
+    const { params, id } = addTopologyDomain(made, { ...topologyDomainFrom(made.source!.domains![0]!), shape: 'oval' });
+    expect(ticked(drawn(params))).toBe(true);
+    const fields = drawn(params, { kind: 'domain', id, share: 0.5 });
+    for (const name of ['topology-domain-name', 'topology-domain-color', 'topology-domain-shape', 'topology-domain-from', 'topology-domain-to', 'topology-domain-width', 'topology-domain-height', 'topology-domain-remove']) expect(fields, name).toContain(`data-testid="${name}"`);
+    // a diagram read before the list was kept says how to get it
+    const { domains: _none, ...source } = made.source!;
+    expect(drawn({ ...made, source })).toContain('get it from UniProt again');
   });
 
   it('offers the number of variants in the key only while the key is drawn', () => {

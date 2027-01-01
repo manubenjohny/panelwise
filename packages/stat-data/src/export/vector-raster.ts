@@ -543,22 +543,39 @@ export interface FilledPathNode extends ScenePathNode {
 /**
  * The colour of a gradient at every point of the page: the point is taken back into the space of the
  * gradient, and its place along the gradient gives the colour between the stops. Null when the gradient
- * cannot be taken back (a matrix that flattens it).
+ * cannot be taken back (a matrix that flattens it). It is asked for at every pixel, so the answer is always
+ * the same object, filled in anew: read it before asking again.
  */
 function gradientShade(paint: Extract<ResolvedVectorPaint, { kind: 'gradient' }>, local: Matrix2D, fillAlpha: number): ((xMm: number, yMm: number) => ShadeColor) | null {
   const inv = invertMatrix2D(multiplyMatrix2D(local, paint.matrix));
   if (!inv) return null;
+  if (paint.stops.length === 0) return null;
   const g = paint.source;
-  const colorAt = (t: number): ShadeColor => {
-    const c = sampleGradientStops(paint.stops, applySpread(t, g.spread));
-    return { r: Math.round(clamp01(c.rgb[0]) * 255), g: Math.round(clamp01(c.rgb[1]) * 255), b: Math.round(clamp01(c.rgb[2]) * 255), alpha: fillAlpha * c.alpha };
+  const [ia, ib, ic, id, ie, iff] = inv;
+  const stops = paint.stops;
+  const out: ShadeColor = { r: 0, g: 0, b: 0, alpha: 0 };
+  const colorAt = (at: number): ShadeColor => {
+    // as `sampleGradientStops`, without making anything new
+    const t = clamp01(applySpread(at, g.spread));
+    let i = 0;
+    while (i < stops.length && t > stops[i].offset) i++;
+    const b = stops[Math.min(i, stops.length - 1)];
+    const a = i > 0 && i < stops.length ? stops[i - 1] : b;
+    const span = b.offset - a.offset;
+    const f = a === b ? 0 : span > 1e-12 ? (t - a.offset) / span : 1;
+    out.r = Math.round(clamp01(a.rgb[0] + (b.rgb[0] - a.rgb[0]) * f) * 255);
+    out.g = Math.round(clamp01(a.rgb[1] + (b.rgb[1] - a.rgb[1]) * f) * 255);
+    out.b = Math.round(clamp01(a.rgb[2] + (b.rgb[2] - a.rgb[2]) * f) * 255);
+    out.alpha = fillAlpha * (a.alpha + (b.alpha - a.alpha) * f);
+    return out;
   };
   if (g.type === 'linear') {
     const [dx, dy] = [g.x2 - g.x1, g.y2 - g.y1];
     const len2 = dx * dx + dy * dy;
     if (!(len2 > 0)) return null;
     return (x, y) => {
-      const [qx, qy] = applyMatrix2D(inv, x, y);
+      const qx = ia * x + ic * y + ie;
+      const qy = ib * x + id * y + iff;
       return colorAt(((qx - g.x1) * dx + (qy - g.y1) * dy) / len2);
     };
   }
@@ -572,8 +589,8 @@ function gradientShade(paint: Extract<ResolvedVectorPaint, { kind: 'gradient' }>
   const [px, py] = [g.cx - ax, g.cy - ay];
   const A = ax * ax + ay * ay - g.r * g.r;
   return (x, y) => {
-    const [qx, qy] = applyMatrix2D(inv, x, y);
-    const [ex, ey] = [qx - px, qy - py];
+    const ex = ia * x + ic * y + ie - px;
+    const ey = ib * x + id * y + iff - py;
     const C = ex * ex + ey * ey;
     if (C <= 0) return colorAt(0);
     const B = ex * ax + ey * ay;

@@ -366,6 +366,8 @@ export function ColorField({
   const give = (v: string | undefined) => {
     if (v !== value) onCommit(v);
   };
+  const giveNow = useRef(give);
+  giveNow.current = give;
   // the color window of the system tells when it is closed with a `change` of its own; until then nothing is stored
   useEffect(() => {
     const el = other.current;
@@ -373,11 +375,11 @@ export function ColorField({
     const done = () => {
       const v = picked.current;
       picked.current = null;
-      if (v) give(v);
+      if (v) giveNow.current(v);
     };
     el.addEventListener('change', done);
     return () => el.removeEventListener('change', done);
-  });
+  }, [open]);
   const drop = () => {
     typed.current = null;
     setDraft(null);

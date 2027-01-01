@@ -44,6 +44,11 @@ export interface SvgRenderOptions {
    * of the drawing says which piece it is (`data-piece`), so it can be picked on screen.
    */
   pieceIds?: (drawing: { id?: string }) => boolean;
+  /**
+   * Interactive previews only: written before every name that the picture refers to (clips, gradients, filters),
+   * so that two pictures on one page do not take each other's. Default: none.
+   */
+  idPrefix?: string;
 }
 
 type ResolvedSvgOptions = Required<Omit<SvgRenderOptions, 'resolveImageHref' | 'pieceIds'>> &
@@ -288,7 +293,7 @@ function renderNodes(
         j++;
       }
       if (j - i >= SVG_DENSE_RUN) {
-        const clip = first.clipId ? ` clip-path="url(#${escapeXmlAttr(first.clipId)})"` : '';
+        const clip = first.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(first.clipId)})"` : '';
         const head = `${indent}<g ${serializeStyleAttrs(ctx, first, first.kind === 'circle' ? '#111114' : 'none')}${clip}${serializeDataAttrs(ctx, first.dataAttr)}>`;
         const marks: string[] = new Array(j - i);
         for (let k = i; k < j; k++) marks[k - i] = inner + bareMark(nodes[k] as PlainMark);
@@ -316,34 +321,34 @@ function renderNode(
 
   switch (node.kind) {
     case 'rect': {
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       const rx = node.rx ? ` rx="${fmt(node.rx)}"` : '';
       const ry = node.ry ? ` ry="${fmt(node.ry)}"` : '';
       return `${indent}<rect${idAttr} x="${fmt(node.x)}" y="${fmt(node.y)}" width="${fmt(node.width)}" height="${fmt(node.height)}"${rx}${ry} ${serializeStyleAttrs(ctx, node, 'none')}${clip}${dataAttrs}/>`;
     }
     case 'line': {
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       return `${indent}<line${idAttr} x1="${fmt(node.x1)}" y1="${fmt(node.y1)}" x2="${fmt(node.x2)}" y2="${fmt(node.y2)}" ${serializeStyleAttrs(ctx, node, 'none')}${clip}${dataAttrs}/>`;
     }
     case 'circle': {
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       return `${indent}<circle${idAttr} cx="${fmt(node.cx)}" cy="${fmt(node.cy)}" r="${fmt(node.r)}" ${serializeStyleAttrs(ctx, node, '#111114')}${clip}${dataAttrs}/>`;
     }
     case 'polyline': {
       if (node.points.length === 0) return '';
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       const pts = node.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
       return `${indent}<polyline${idAttr} points="${pts}" ${serializeStyleAttrs(ctx, node, 'none')}${clip}${dataAttrs}/>`;
     }
     case 'polygon': {
       if (node.points.length === 0) return '';
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       const pts = node.points.map(([x, y]) => `${fmt(x)},${fmt(y)}`).join(' ');
       return `${indent}<polygon${idAttr} points="${pts}" ${serializeStyleAttrs(ctx, node, 'none')}${clip}${dataAttrs}/>`;
     }
     case 'path': {
       if (node.commands.length === 0) return '';
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       const d = serializePathCommands(node.commands);
       return `${indent}<path${idAttr} d="${d}" ${serializeStyleAttrs(ctx, node, 'none')}${clip}${dataAttrs}/>`;
     }
@@ -394,7 +399,7 @@ function renderNode(
       const ih = node.pixelHeight * ky;
       const href = opts.resolveImageHref?.(node) ?? node.href;
       const opacity = node.opacity !== undefined && node.opacity < 1 ? ` opacity="${fmt(node.opacity)}"` : '';
-      const clip = node.clipId ? ` clip-path="url(#${escapeXmlAttr(node.clipId)})"` : '';
+      const clip = node.clipId ? ` clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"` : '';
       const cropped =
         src.x > 1e-6 ||
         src.y > 1e-6 ||
@@ -406,7 +411,7 @@ function renderNode(
       let levelsAttr = '';
       if (lin) {
         ctx.imageSeq += 1;
-        const fid = `${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'img'}-levels-${ctx.imageSeq}`;
+        const fid = `${opts.idPrefix}${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'img'}-levels-${ctx.imageSeq}`;
         const fn = (c: string) => `<feFunc${c} type="linear" slope="${fmt(lin.slope)}" intercept="${fmt(lin.intercept)}"/>`;
         levelsDef = `<filter id="${fid}" x="0" y="0" width="1" height="1" color-interpolation-filters="sRGB"><feComponentTransfer>${fn('R')}${fn('G')}${fn('B')}</feComponentTransfer></filter>`;
         levelsAttr = ` filter="url(#${fid})"`;
@@ -417,7 +422,7 @@ function renderNode(
         return `${indent}${imageEl(`${idAttr}${opacity}${clip}${dataAttrs}`)}`;
       }
       ctx.imageSeq += 1;
-      const cropId = `${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'img'}-crop-${ctx.imageSeq}`;
+      const cropId = `${opts.idPrefix}${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'img'}-crop-${ctx.imageSeq}`;
       if (!cropped) return `${indent}<g${idAttr}${opacity}${clip}${dataAttrs}>${levelsDef}${imageEl('')}</g>`;
       if (!lin) {
         return `${indent}<g${idAttr}${opacity}${clip}${dataAttrs}><clipPath id="${cropId}"><rect x="${fmt(node.x)}" y="${fmt(node.y)}" width="${fmt(node.width)}" height="${fmt(node.height)}"/></clipPath>${imageEl(` clip-path="url(#${cropId})"`)}</g>`;
@@ -428,7 +433,7 @@ function renderNode(
     }
     case 'vector': {
       ctx.imageSeq += 1;
-      const prefix = `${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'vec'}-v${ctx.imageSeq}`;
+      const prefix = `${opts.idPrefix}${node.id ? node.id.replace(/[^a-zA-Z0-9_-]/g, '_') : 'vec'}-v${ctx.imageSeq}`;
       return vectorNodeToSvg(node, { idPrefix: prefix, indent, resolveImageHref: opts.resolveImageHref, pieceIds: opts.pieceIds?.(node) === true });
     }
     case 'group': {
@@ -441,7 +446,7 @@ function renderNode(
         attrs.push(`transform="translate(${fmt(node.translateX ?? 0)} ${fmt(node.translateY ?? 0)})"`);
       }
       if (node.clipId) {
-        attrs.push(`clip-path="url(#${escapeXmlAttr(node.clipId)})"`);
+        attrs.push(`clip-path="url(#${opts.idPrefix}${escapeXmlAttr(node.clipId)})"`);
       }
       if (node.opacity !== undefined && node.opacity < 1) {
         attrs.push(`opacity="${fmt(node.opacity)}"`);
@@ -468,6 +473,7 @@ export function renderSceneToSvg(doc: SceneDocument, options: SvgRenderOptions =
     includeEmptyLayers: options.includeEmptyLayers ?? false,
     resolveImageHref: options.resolveImageHref,
     pieceIds: options.pieceIds,
+    idPrefix: (options.idPrefix ?? '').replace(/[^a-zA-Z0-9_-]/g, '_'),
   };
   const ctx: SvgRenderContext = { imageSeq: 0 };
   const xlinkNs = sceneHasImages(doc) ? ' xmlns:xlink="http://www.w3.org/1999/xlink"' : '';
@@ -496,7 +502,7 @@ export function renderSceneToSvg(doc: SceneDocument, options: SvgRenderOptions =
     lines.push(`${i1}<defs>`);
     for (const c of doc.clips) {
       lines.push(
-        `${i2}<clipPath id="${escapeXmlAttr(c.id)}"><rect x="${fmt(c.x)}" y="${fmt(c.y)}" width="${fmt(c.width)}" height="${fmt(c.height)}"/></clipPath>`,
+        `${i2}<clipPath id="${opts.idPrefix}${escapeXmlAttr(c.id)}"><rect x="${fmt(c.x)}" y="${fmt(c.y)}" width="${fmt(c.width)}" height="${fmt(c.height)}"/></clipPath>`,
       );
     }
     lines.push(`${i1}</defs>`);

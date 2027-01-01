@@ -18,6 +18,7 @@ import {
   domainMapFromChain,
   domainMapFromUniProt,
   domainMapWithLook,
+  layoutDomainMap,
   moleculeStructure,
   readUniProt,
   removeDomain,
@@ -32,6 +33,7 @@ import {
   type UniProtFeature,
   uniProtRequest,
 } from '@sigcurve/stat-core';
+import { DiagramTextFields } from './DiagramTextFields';
 import { OnlineFetch } from './OnlineFetch';
 import { Check, ColorField, NumField, Row, Section, SelectField, TextField } from './fields';
 import { siteLabel, UNIPROT_FILE_ACCEPT } from './TopologySection';
@@ -43,6 +45,8 @@ export interface DomainMapSectionProps {
   illustration: Illustration;
   /** Stores new settings as one step that can be undone. `fresh`: the whole map was replaced (read from a file, or taken from a molecule). */
   store: (params: DomainMapParams, summary: string, fresh?: boolean) => void;
+  /** The text that was clicked on the map, by its key. */
+  chosenText?: string | null;
 }
 
 const MARKS: ReadonlyArray<{ id: DomainMapMarker['mark']; label: string }> = [
@@ -68,8 +72,9 @@ function chainsOf(illustration: Illustration): { id: string; label: string; part
   });
 }
 
-export function DomainMapSection({ part, workspace, illustration, store }: DomainMapSectionProps) {
+export function DomainMapSection({ part, workspace, illustration, store, chosenText = null }: DomainMapSectionProps) {
   const p = part.params;
+  const text = chosenText ? layoutDomainMap(p).texts.find((t) => t.key === chosenText) : undefined;
   const fileRef = useRef<HTMLInputElement>(null);
   const [read, setRead] = useState<{ notes: string[]; sites: UniProtFeature[] } | null>(null);
   const [problem, setProblem] = useState('');
@@ -138,6 +143,11 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
 
   return (
     <>
+      {text && (
+        <Section title={text.text} testId="drawing-domains-text">
+          <DiagramTextFields params={p} textKey={text.key} name={text.text} set={store} testId="domain-text" />
+        </Section>
+      )}
       <Section title="From UniProt" testId="drawing-domains-uniprot">
         {p.source ? (
           <p className="ilp-note" data-testid="domain-source">
@@ -399,6 +409,11 @@ export function DomainMapSection({ part, workspace, illustration, store }: Domai
         )}
       </Section>
 
+
+      <Section title="All texts of the map" testId="drawing-domains-texts">
+        <p className="ilp-note">To change or move one text only, click it on the map, or drag it.</p>
+        <DiagramTextFields params={p} textKey={null} name="the texts of the map" set={store} testId="domain-texts" />
+      </Section>
 
       {chains.length > 0 && (
         <Section title="From a molecule on this page" testId="drawing-domains-molecule">

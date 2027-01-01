@@ -144,7 +144,11 @@ export interface PartAttachment {
    * label it is on the page there too. Absent: none.
    */
   offsetMm?: [number, number];
-  /** On a `path` anchor: the turn of the part, clockwise from the way the path runs there. Absent: it does not turn with the path. */
+  /**
+   * On a `path` anchor: the turn of the part, clockwise from the way the path runs there. Absent: it does not
+   * turn with the path. For a modification on a part without an outline: its turn seen from that part, which it
+   * turns and is mirrored with (absent in older drawings: it keeps its own turn until its part is turned).
+   */
   turnDeg?: number;
   /** A residue or site that is on the far side of its molecule as it is drawn now. Written when the part is placed. */
   far?: boolean;
@@ -564,6 +568,33 @@ export interface IonPart extends PartBase {
  * and a height. Parts attached along it ride it (`PartAttachment`, anchor `path`). A closed membrane with a
  * fill in its `style` has its inside in that color.
  */
+/** How a text of a diagram is written, where it is not the usual way. */
+export interface DiagramTextLook {
+  /** Points. Absent: 8. */
+  sizePt?: number;
+  /** Absent: the font of the figure. */
+  fontFamily?: string;
+  bold?: boolean;
+  italic?: boolean;
+  underline?: boolean;
+  /** `#rrggbb`. Absent: the figure's ink, or the paper on something dark. */
+  color?: string;
+  /** Degrees clockwise. Absent: as the diagram writes it. */
+  turnDeg?: number;
+}
+/** How the lipids of a membrane look, where it is not the usual way. */
+export interface LipidLook {
+  /** The heads, from edge to edge, mm. Absent: by the thickness of the membrane. */
+  headMm?: number;
+  /** Between the edges of two heads, mm. Absent: a small gap. */
+  gapMm?: number;
+  /** `#rrggbb` of the tails. Absent: a darker tone of the heads. */
+  tailColor?: string;
+  /** `#rrggbb` of the heads on the inner side (of a sheet: the lower one). Absent: as the others. */
+  innerColor?: string;
+  /** Some of the lipids in another color, spread evenly: this many of every hundred, on both sides or on one. */
+  second?: { color: string; percent: number; side?: 'outer' | 'inner' };
+}
 export interface MembranePart extends PartBase {
   type: 'membrane';
   params: {
@@ -583,6 +614,7 @@ export interface MembranePart extends PartBase {
     color?: string;
     /** For `lipids`, `#rrggbb`: what fills the membrane from head to head, so that nothing behind it shows. Absent: open between the lipids. */
     between?: string;
+    lipids?: LipidLook;
   };
 }
 
@@ -756,6 +788,30 @@ export interface TopologyMarker {
   /** The class of variants it belongs to. Its mark and color are then those of the class. */
   variantClass?: string;
 }
+/**
+ * A domain on the chain of a topology diagram: on a loop or a tail, as a shape that the chain runs through, or a
+ * stretch of the chain in a color of its own.
+ */
+export interface TopologyDomain {
+  id: string;
+  name?: string;
+  /** First and last residue, when they are known. They say where it is on a diagram that knows its residues. */
+  from?: number;
+  to?: number;
+  /** Without residues: where its middle is, as for a marker. */
+  at?: string;
+  link?: boolean;
+  share?: number;
+  /** `stretch`: the chain itself is drawn thick in its color. One that reaches over helices is always drawn so. Absent: `oval`. */
+  shape?: 'oval' | 'box' | 'stretch';
+  /** `#rrggbb`. */
+  color: string;
+  /** Absent: by its residues and its name. */
+  widthMm?: number;
+  heightMm?: number;
+  /** It was moved this far from its usual place, mm; the chain goes with it. */
+  offsetMm?: [number, number];
+}
 /** A class of variants of a protein, with the mark its variants are drawn with: loss of function as a star, and so on. The user's own. */
 export interface TopologyVariantClass {
   id: string;
@@ -778,6 +834,8 @@ export interface TopologySource {
   license?: string;
   /** Helices or pore loops were added or taken away by hand since it was read. */
   edited?: boolean;
+  /** The domains, regions and motifs outside the membrane that the entry names, to choose from. */
+  domains?: { kind: string; name: string; from: number; to: number }[];
 }
 export interface TopologyParams {
   /** The side the chain begins on. */
@@ -793,13 +851,31 @@ export interface TopologyParams {
   /** The outside is drawn below. Absent: above. */
   outsideDown?: boolean;
   /** Its own membrane. Absent: none is drawn (the diagram sits on a membrane part). */
-  membrane?: { thicknessMm: number; draw: 'lipids' | 'band' | 'line'; color?: string };
+  membrane?: {
+    thicknessMm: number;
+    draw: 'lipids' | 'band' | 'line';
+    color?: string;
+    /** As for a membrane part. */
+    between?: string;
+    lipids?: LipidLook;
+    /** How far it reaches beyond the diagram on each side, mm. Absent: the usual. */
+    reachMm?: number;
+  };
   /** `#rrggbb` of helices and of loops that have none of their own. */
   color?: string;
   loopColor?: string;
   /** Which names are written; all unless set to false. `prefix` is written before the number of a helix ("S"); `outside` and `inside` are the words for the two sides. */
   names?: { prefix?: string; helices?: boolean; repeats?: boolean; ends?: boolean; sides?: boolean; outside?: string; inside?: string };
   markers?: TopologyMarker[];
+  domains?: TopologyDomain[];
+  /**
+   * Texts that were moved by hand: how far the middle of each is from what it belongs to, mm. By the key of the
+   * text (`helix:h1`, `link:h2`, `marker:m1`, `side:outside`, ...), see `topology.ts`.
+   */
+  textAt?: Record<string, [number, number]>;
+  /** How all texts of the diagram are written, and single ones of them, by the same keys. */
+  textLook?: DiagramTextLook;
+  textLooks?: Record<string, DiagramTextLook>;
   /** The classes of variants that can be marked on the chain. */
   variantClasses?: TopologyVariantClass[];
   /** The key of the classes in use is drawn under the diagram, unless this is false. `counts`: with the number of variants of each class. */
@@ -849,6 +925,10 @@ export interface DomainMapParams {
   variantKey?: boolean | 'counts';
   /** How the labels of the marks are written. Absent: level, and upright where they stand too close for that. */
   markLabels?: 'level' | 'upright';
+  /** Texts that were moved by hand, and how texts are written, as on a topology diagram. */
+  textAt?: Record<string, [number, number]>;
+  textLook?: DiagramTextLook;
+  textLooks?: Record<string, DiagramTextLook>;
   /** `#rrggbb` of the chain between the domains. */
   color?: string;
   /** What is written; all unless set to false. `numbers`: `ends` writes only the first and the last residue. `marks`: the labels of the marks. */

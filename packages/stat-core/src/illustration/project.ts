@@ -21,7 +21,7 @@ import type { StructureModel } from '../structure/model.js';
 import { base64ToBytes } from '../traces/samples.js';
 import { withContentAssets, withoutUnusedAssets } from './content-assets.js';
 import { drawnFrom, makeMoleculePart, moleculeInputsHash, readMoleculeFile, storeMoleculeDrawing, type MoleculeDrawing, type MoleculeFile, type MoleculeFileInput } from './molecule.js';
-import { heldAttachments, settleAttachments } from './attach.js';
+import { heldAttachments, settleAttachments, withMarkTurns } from './attach.js';
 import { partToPage } from './part-geometry.js';
 import { conformationModels, moleculeStructure } from './structure-of.js';
 
@@ -62,9 +62,12 @@ export function withIllustration(ws: SigCurveWorkspace, next: Illustration): Sig
  */
 export function withChangedPart(ws: SigCurveWorkspace, illustrationId: string, next: IllustrationPart): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);
-  if (!d.parts.some((p) => p.id === next.id)) throw new Error('This part is not in the illustration');
-  const held = heldAttachments(ws, d, next);
-  return withIllustration(ws, settleAttachments(ws, { ...d, parts: d.parts.map((p) => (p.id === held.id ? held : p)) }));
+  const was = d.parts.find((p) => p.id === next.id);
+  if (!was) throw new Error('This part is not in the illustration');
+  const turned = (was.place.turnDeg ?? 0) !== (next.place.turnDeg ?? 0) || (was.place.flipped === true) !== (next.place.flipped === true);
+  const marked = turned ? withMarkTurns(d, was) : d;
+  const held = heldAttachments(ws, marked, next);
+  return withIllustration(ws, settleAttachments(ws, { ...marked, parts: marked.parts.map((p) => (p.id === held.id ? held : p)) }));
 }
 function withPart(ws: SigCurveWorkspace, illustrationId: string, next: IllustrationPart): SigCurveWorkspace {
   const d = illustrationOf(ws, illustrationId);

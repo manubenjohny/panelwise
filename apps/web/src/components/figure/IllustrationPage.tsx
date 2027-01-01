@@ -10,7 +10,7 @@
  * hidden. The page shows and changes the drawing as the chosen state has it (`world`); what a change means for
  * the drawing and its states is sorted out when it is stored (`editInState`).
  */
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, Fragment } from 'react';
+import { useCallback, useDeferredValue, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactElement, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, Fragment } from 'react';
 import {
   addConformation,
   addDrawnPart,
@@ -35,7 +35,7 @@ import {
   findIllustration,
   keepPictureOnly,
   moleculeStructure,
-  orderPart,
+  orderParts,
   type AlignHow,
   type DistributeHow,
   partAt,
@@ -66,6 +66,19 @@ import {
   topologyPatch,
   topologyPieceAt,
   topologyPieceBox,
+  topologyDomainSizeAt,
+  topologyTextBoxes,
+  changeTopologyDomain,
+  domainMapPatch,
+  domainMapTextBoxes,
+  layoutTopology,
+  moveDomainMapText,
+  moveTopologyDomain,
+  moveTopologyText,
+  removeTopologyDomain,
+  removeTopologyMarker,
+  type DomainMapPart,
+  type PartPlace,
   type TopologyPart,
   addArtwork,
   licenseWarning,
@@ -113,7 +126,7 @@ import type { TopologyChoice } from './illustration/TopologySection';
 import { Icon } from '../UI';
 import { MoleculeFileDialog } from './MoleculeFileDialog';
 import { ConformationDialog } from './illustration/ConformationDialog';
-import { IllustrationSheet, type HandleGrab, type SheetExtras } from './illustration/IllustrationSheet';
+import { IllustrationSheet, type HandleGrab, type SheetDiagram, type SheetExtras } from './illustration/IllustrationSheet';
 import { IllustrationSide } from './illustration/IllustrationSide';
 import { StatesBar } from './illustration/StatesBar';
 import { StatesTableDialog } from './illustration/StatesTableDialog';
@@ -223,6 +236,14 @@ interface PiecesOf {
 }
 type OpenDialog = { mode: 'add' } | { mode: 'edit'; partId: string } | { mode: 'conformation'; partId: string };
 
+/** What a click on a text of a diagram chooses: the piece it belongs to, or the text itself. */
+function choiceOfText(host: TopologyPart | DomainMapPart, key: string): TopologyChoice {
+  const t = host.type === 'topology' ? topologyTextBoxes(host.params).find((x) => x.key === key) : undefined;
+  if (t?.on && (t.role === 'helix' || t.role === 'link' || t.role === 'marker' || t.role === 'domain')) return { kind: t.role, id: t.on, share: 0.5 };
+  return { kind: 'text', id: key, share: 0.5 };
+}
+/** The corners on the page of a box in the frame of a part. */
+const boxOnPage = (place: PartPlace, b: { x0: number; y0: number; x1: number; y1: number }): Corners => [[b.x0, b.y0], [b.x1, b.y0], [b.x1, b.y1], [b.x0, b.y1]].map((c) => partToPage(place, c as [number, number])) as Corners;
 /** Where the choice for the rulers of the drawing page is kept on this computer. */
 const RULERS_KEY = 'panelwise.drawing.rulers';
 
@@ -245,7 +266,11 @@ type Drag =
   | { kind: 'draw'; tool: PartTool }
   | { kind: 'piece'; partId: string; ref: PieceRef }
   | { kind: 'piece-turn'; partId: string; ref: PieceRef }
-  | { kind: 'topology-size'; partId: string; linkId: string };
+  | { kind: 'topology-size'; partId: string; linkId: string }
+  /** A text of a topology diagram or a domain map, by its key; a domain of a topology diagram, and its corner. */
+  | { kind: 'diagram-text'; partId: string; key: string }
+  | { kind: 'diagram-domain'; partId: string; domainId: string }
+  | { kind: 'diagram-domain-size'; partId: string; domainId: string };
 interface Dragging {
   drag: Drag;
   start: Point2;
@@ -581,6 +606,29 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       const changed: Op = (w) => changeDrawnPart(w, illustrationId, host.id, { params: topologyPatch(changeTopologyLink(host.params, g.linkId, { sizeMm: size })) });
       return { op: changed, summary: `Changed a loop of ${host.name}`, extras: {} };
     }
+    if (g.kind === 'diagram-text' || g.kind === 'diagram-domain' || g.kind === 'diagram-domain-size') {
+      const host = partIn(ill, g.partId);
+      if (host?.type !== 'topology' && host?.type !== 'domains') return null;
+      // the way the mouse went, as the diagram sees it: it may be turned, mirrored or scaled
+      const [from, to] = [pageToPart(host.place, d.start), pageToPart(host.place, d.last)];
+      const way: Point2 = [to[0] - from[0], to[1] - from[1]];
+      if (host.type === 'domains') {
+        if (g.kind !== 'diagram-text') return null;
+        const text = domainMapTextBoxes(host.params).find((t) => t.key === g.key)?.text ?? 'a text';
+        return { op: (w) => changeDrawnPart(w, illustrationId, host.id, { params: domainMapPatch(moveDomainMapText(host.params, g.key, way)) }), summary: `Moved the text ${text}`, extras: {} };
+      }
+      const store = (params: TopologyPart['params']): Op => (w) => changeDrawnPart(w, illustrationId, host.id, { params: topologyPatch(params) });
+      if (g.kind === 'diagram-text') {
+        const text = topologyTextBoxes(host.params).find((t) => t.key === g.key)?.text ?? 'a text';
+        return { op: store(moveTopologyText(host.params, g.key, way)), summary: `Moved the text ${text}`, extras: {} };
+      }
+      const name = host.params.domains?.find((x) => x.id === g.domainId)?.name ?? 'a domain';
+      if (g.kind === 'diagram-domain') return { op: store(moveTopologyDomain(host.params, g.domainId, way)), summary: `Moved ${name}`, extras: {} };
+      const box = layoutTopology(host.params).domains.find((x) => x.id === g.domainId)?.box;
+      // the corner goes as far as the mouse went
+      const size = box ? topologyDomainSizeAt(host.params, g.domainId, [box.x1 + way[0], box.y1 + way[1]]) : null;
+      return size ? { op: store(changeTopologyDomain(host.params, g.domainId, size)), summary: `Resized ${name}`, extras: {} } : null;
+    }
     if (g.kind === 'draw' && g.tool === 'ptm') {
       // a modification goes on the part that was clicked, at the place of its edge nearest to the click
       const hit = partIn(ill, partAt(ws, ill, d.start, reach) ?? '');
@@ -808,6 +856,11 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     }
     // a curve or a freeform shape is drawn point by point; a curve can also be dragged out as a simple bow
     if (g.kind === 'draw' && isPenTool(g.tool) && (penRef.current !== null || !d.moved || g.tool === 'freeform')) return penPoint(g.tool, d);
+    if (g.kind === 'diagram-text' || g.kind === 'diagram-domain') {
+      // what was clicked or moved is chosen, for its settings
+      const host = partIn(drawing(), g.partId);
+      if (host?.type === 'topology' || host?.type === 'domains') setTopologyPiece({ partId: host.id, piece: g.kind === 'diagram-text' ? choiceOfText(host, g.key) : { kind: 'domain', id: g.domainId, share: 0.5 } });
+    }
     if (!d.moved && g.kind !== 'draw') {
       // a click between selected parts lets go of them, as a click on empty paper does
       if (g.kind === 'move' && g.hit === null) return select([]);
@@ -1137,6 +1190,16 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
       if (topologyPiece?.partId === partId && topologyPiece.piece.kind === 'link') begin({ kind: 'topology-size', partId, linkId: topologyPiece.piece.id }, e, pageAt(e));
       return;
     }
+    if (grab.kind === 'diagram-text' || grab.kind === 'diagram-domain') {
+      // with Shift or Ctrl a press is for choosing parts, as anywhere else
+      if (e.shiftKey || e.ctrlKey || e.metaKey) return onCanvasDown(e);
+      begin(grab.kind === 'diagram-text' ? { kind: 'diagram-text', partId, key: grab.key } : { kind: 'diagram-domain', partId, domainId: grab.id }, e, pageAt(e));
+      return;
+    }
+    if (grab.kind === 'diagram-domain-size') {
+      if (topologyPiece?.partId === partId && topologyPiece.piece.kind === 'domain') begin({ kind: 'diagram-domain-size', partId, domainId: topologyPiece.piece.id }, e, pageAt(e));
+      return;
+    }
     if (grab.kind === 'point' && e.altKey) {
       apply((w) => withOutlinePointRemoved(w, illustrationId, partId, { run: 0, node: grab.index }), `Took a point out of ${part.name}`);
       return;
@@ -1323,9 +1386,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const orderChosen = (to: 'front' | 'back' | 'forward' | 'backward') => {
     const ids = chosenIds();
     if (!ids.length) return;
-    // so that several parts keep their own order: the one that goes first is the one nearest to where they go
-    const inTurn = to === 'forward' || to === 'back' ? [...ids].reverse() : ids;
-    apply((w) => inTurn.reduce((next, id) => orderPart(next, illustrationId, id, to), w), `Moved ${called(ids)} ${to === 'front' ? 'to the front' : to === 'back' ? 'to the back' : to}`);
+    apply((w) => orderParts(w, illustrationId, ids, to), `Moved ${called(ids)} ${to === 'front' ? 'to the front' : to === 'back' ? 'to the back' : to}`);
   };
   const alignChosen = (how: AlignHow) => {
     const ids = freeIds();
@@ -1358,11 +1419,41 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     if (done && piece) setPiecesNow({ ...of, chosen: { pieceId: piece } });
   };
 
+  /** Takes the chosen domain or marker of the selected topology diagram away. True when there was one. */
+  const removePieceOfDiagram = (): boolean => {
+    const L = live.current;
+    const of = topologyPiece;
+    const host = L.selection.length === 1 && of?.partId === L.selection[0] ? partIn(drawing(), of.partId) : undefined;
+    if (!of || host?.type !== 'topology' || host.locked) return false;
+    const { kind, id } = of.piece;
+    const there = kind === 'domain' ? host.params.domains?.find((d) => d.id === id)?.name ?? '' : kind === 'marker' ? host.params.markers?.find((m) => m.id === id)?.label ?? '' : null;
+    if (there === null || !(kind === 'domain' ? host.params.domains : host.params.markers)?.some((x) => x.id === id)) return false;
+    const params = kind === 'domain' ? removeTopologyDomain(host.params, id) : removeTopologyMarker(host.params, id);
+    if (apply((w) => changeDrawnPart(w, illustrationId, host.id, { params: topologyPatch(params) }), `Took away ${there || (kind === 'domain' ? 'a domain' : 'a marker')}`)) setTopologyPiece(null);
+    return true;
+  };
+
   // ---- the keyboard --------------------------------------------------------------------------------------
 
   const onKey = (e: KeyboardEvent) => {
     const L = live.current;
-    if (L.dialog) return;
+    if (L.dialog) {
+      // A window in front hears its own keys. With nothing in it chosen, a key must not change what lies behind it.
+      const inWindow = (e.target as { closest?: (what: string) => unknown } | null)?.closest?.('[role="dialog"]');
+      if (inWindow) return;
+      const command = (e.ctrlKey || e.metaKey) && e.key.toLowerCase() !== 'c';
+      const closes = e.key === 'Escape' && (library || table);
+      if (closes) {
+        setLibrary(false);
+        setTable(false);
+      }
+      if (closes || command || e.key === 'Delete' || e.key === 'Backspace') {
+        if (closes || /^[zydg]$/i.test(e.key)) e.preventDefault();
+        e.stopPropagation();
+        e.stopImmediatePropagation?.();
+      }
+      return;
+    }
     if (menuRef.current && e.key === 'Escape') {
       setMenuNow(null);
       e.preventDefault();
@@ -1399,7 +1490,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     else if (penRef.current && (key === 'Delete' || key === 'Backspace')) setPenNow(penRef.current.points.length > 1 ? { ...penRef.current, points: penRef.current.points.slice(0, -1) } : null);
     else if (key === 'Delete' || key === 'Backspace') {
       if (points) removePointHere();
-      else if (!moving) removeChosen();
+      else if (!moving && !removePieceOfDiagram()) removeChosen();
     } else if (points && key === 'Enter') endPoints();
     else if (key === 'ArrowLeft') push(-far, 0);
     else if (key === 'ArrowRight') push(far, 0);
@@ -1690,12 +1781,31 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const movingPieces = Boolean(piecesHost && pieces?.moving && tool === 'select');
   // the chosen piece of a topology diagram, as a box on the page
   const topologyHost = selection.length === 1 ? illustration?.parts.find((p): p is TopologyPart => p.id === selection[0] && p.type === 'topology') : undefined;
-  const topologyBox = topologyHost && topologyPiece?.partId === topologyHost.id ? topologyPieceBox(topologyHost.params, topologyPiece.piece) : null;
+  /** The one selected diagram whose texts can be moved: a topology diagram or a domain map. */
+  const diagramHost = topologyHost ?? (selection.length === 1 ? illustration?.parts.find((p): p is DomainMapPart => p.id === selection[0] && p.type === 'domains') : undefined);
+  const diagramChosen = diagramHost && topologyPiece?.partId === diagramHost.id ? topologyPiece.piece : null;
+  const diagramTexts = diagramHost ? (diagramHost.type === 'topology' ? topologyTextBoxes(diagramHost.params) : domainMapTextBoxes(diagramHost.params)) : [];
+  const diagramShapes = topologyHost ? layoutTopology(topologyHost.params).domains : [];
+  const sheetDiagram: SheetDiagram | null =
+    diagramHost && tool === 'select' && !diagramHost.locked && !pointing
+      ? {
+          texts: diagramTexts.map((t) => ({ key: t.key, text: t.text, corners: boxOnPage(diagramHost.place, t.box) })),
+          domains: diagramShapes.map((d) => ({ id: d.id, name: topologyHost?.params.domains?.find((x) => x.id === d.id)?.name ?? '', corners: boxOnPage(diagramHost.place, d.box) })),
+          knob: diagramChosen?.kind === 'domain' ? (diagramShapes.filter((d) => d.id === diagramChosen.id).map((d) => partToPage(diagramHost.place, [d.box.x1, d.box.y1]))[0] ?? null) : null,
+        }
+      : null;
+  const topologyBox =
+    diagramChosen?.kind === 'text' ? (diagramTexts.find((t) => t.key === diagramChosen.id)?.box ?? null) : topologyHost && diagramChosen ? topologyPieceBox(topologyHost.params, { kind: diagramChosen.kind as 'helix', id: diagramChosen.id }) : null;
   const topologyKnobAt = topologyHost && topologyPiece?.partId === topologyHost.id && topologyPiece.piece.kind === 'link' && tool === 'select' ? topologyLinkHandle(topologyHost.params, topologyPiece.piece.id) : null;
   const topologyKnob: Point2 | null = topologyHost && topologyKnobAt ? partToPage(topologyHost.place, topologyKnobAt) : null;
-  const topologyCorners: Corners | null = topologyHost && topologyBox ? ([[topologyBox.x0, topologyBox.y0], [topologyBox.x1, topologyBox.y0], [topologyBox.x1, topologyBox.y1], [topologyBox.x0, topologyBox.y1]].map((c) => partToPage(topologyHost.place, c as [number, number])) as Corners) : null;
+  const topologyCorners: Corners | null = diagramHost && topologyBox ? boxOnPage(diagramHost.place, topologyBox) : null;
   const shownAssets = (preview ?? world).assets;
   const pieceBox = useMemo(() => (piecesHost && piece ? pieceCorners({ assets: shownAssets }, piecesHost, piece) : null), [shownAssets, piecesHost, piece]);
+
+  // While something is dragged, the drawing comes first: the settings beside it follow as soon as there is time.
+  const shownWorld = preview ?? world;
+  const sideWorld = useDeferredValue(shownWorld);
+  const sideShown = useRef<ReactElement | null>(null);
 
   if (!stored || !committed || !illustration) return null;
   const chosen = selection.filter((id) => partIn(illustration, id));
@@ -1733,6 +1843,50 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
         : (toolHints[tool] ?? (LINE_TOOLS.includes(tool as PartTool) ? 'Click on the page, or drag from the start to the end. Esc leaves the tool.' : 'Click on the page. Esc leaves the tool.'));
   const editing = dialog?.mode === 'edit' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
   const conforming = dialog?.mode === 'conformation' && partIn(committed, dialog.partId)?.type === 'molecule' ? dialog.partId : null;
+
+  if (preview === null || sideWorld === shownWorld || !sideShown.current) {
+    sideShown.current = (
+      <IllustrationSide
+        workspace={preview ?? world}
+        illustration={illustration}
+        selection={chosen}
+        ink={typography.inkColor}
+        onSelect={select}
+        apply={apply}
+        show={show}
+        onDuplicate={duplicateChosen}
+        onDelete={removeChosen}
+        onEditMolecule={(partId) => setDialog({ mode: 'edit', partId })}
+        inState={stateId !== undefined}
+        piece={piece}
+        movingPieces={movingPieces}
+        onPiece={(ref) => chosen.length === 1 && choosePiece(chosen[0], ref)}
+        onMovePieces={(on) => chosen.length === 1 && movePieces(chosen[0], on)}
+        onAddConformation={(partId) => setDialog({ mode: 'conformation', partId })}
+        onTell={notify}
+        topologyPiece={diagramChosen}
+        onTopologyPiece={(piece) => setTopologyPiece(piece && diagramHost ? { partId: diagramHost.id, piece } : null)}
+        pointing={pointing}
+        onPointAt={setPointing}
+        focusText={focusText}
+        onEditPoints={editable.ok && !outline ? () => beginPoints() : undefined}
+        points={
+          outline && pointsPart ? (
+            <PointFields
+              outline={outline}
+              runs={outlineOf(pointsPart)}
+              chosen={pointChosen}
+              onChoose={(ref) => setPointsNow({ partId: pointsPart.id, chosen: ref })}
+              onPlace={placeAlong}
+              onRound={roundPoints}
+              onAngle={anglePoint}
+              {...pointActions}
+            />
+          ) : null
+        }
+      />
+    );
+  }
 
   return (
     <div className="ilp-page" data-testid="drawing-page" role="region" aria-label={`Drawing: ${committed.name}`}>
@@ -1924,6 +2078,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
                 extras={pen ? { ...extras, trail: { points: pen.points, smooth: pen.tool === 'curve', dots: true, to: pen.hover } } : extras}
                 piece={piecesHost ? { corners: pieceBox, moving: movingPieces } : topologyCorners ? { corners: topologyCorners, moving: false } : null}
                 linkKnob={topologyKnob}
+                diagram={sheetDiagram}
+                draft={preview !== null}
                 rulers={rulersOn}
                 sheetRef={sheetRef}
                 onGrab={onGrab}
@@ -1939,45 +2095,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             </span>
           </div>
         </div>
-        <IllustrationSide
-          workspace={preview ?? world}
-          illustration={illustration}
-          selection={chosen}
-          ink={typography.inkColor}
-          onSelect={select}
-          apply={apply}
-          show={show}
-          onDuplicate={duplicateChosen}
-          onDelete={removeChosen}
-          onEditMolecule={(partId) => setDialog({ mode: 'edit', partId })}
-          inState={stateId !== undefined}
-          piece={piece}
-          movingPieces={movingPieces}
-          onPiece={(ref) => chosen.length === 1 && choosePiece(chosen[0], ref)}
-          onMovePieces={(on) => chosen.length === 1 && movePieces(chosen[0], on)}
-          onAddConformation={(partId) => setDialog({ mode: 'conformation', partId })}
-          onTell={notify}
-          topologyPiece={topologyHost ? (topologyPiece?.piece ?? null) : null}
-          onTopologyPiece={(piece) => setTopologyPiece(piece && topologyHost ? { partId: topologyHost.id, piece } : null)}
-          pointing={pointing}
-          onPointAt={setPointing}
-          focusText={focusText}
-          onEditPoints={editable.ok && !outline ? () => beginPoints() : undefined}
-          points={
-            outline && pointsPart ? (
-              <PointFields
-                outline={outline}
-                runs={outlineOf(pointsPart)}
-                chosen={pointChosen}
-                onChoose={(ref) => setPointsNow({ partId: pointsPart.id, chosen: ref })}
-                onPlace={placeAlong}
-                onRound={roundPoints}
-                onAngle={anglePoint}
-                {...pointActions}
-              />
-            ) : null
-          }
-        />
+        {sideShown.current}
       </div>
       {menu && (
         <PartMenu

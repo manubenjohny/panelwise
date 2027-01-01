@@ -348,6 +348,7 @@ export function PictureEditor({ layout, panel }: { layout: LayoutSpec; panel: La
     () =>
       // Marks are placed on the merge; a split view repeats them on each tile.
       renderSceneToSvg(buildImagePanelScene(s.workspace, panel.id, mergeView(liveContent), W, H, typo), {
+        idPrefix: 'edit-',
         xmlDeclaration: false,
         pretty: false,
         svgClassName: 'sc-scene-svg',
