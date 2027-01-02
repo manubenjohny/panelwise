@@ -22,6 +22,7 @@ import {
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core';
 import { Drawing } from '../../Drawing';
+import { onPhone } from '../../../store/phone';
 import type { ShownOutline } from '../../../store/drawingOutline';
 import { OutlineHandles, type OutlineGrab } from './PointEditor';
 import { bendKnob, canTurn, findsItsWay, GROUP_HANDLES, groupHandlePoint, handlePoint, handlesStandOut, leaderEnd, partsPageBox, pieceKnob, pointsOnPage, resizeHandles, sheetLayers, turnHandle, type Corners, type HandleId, type PageBox, type Point2 } from '../../../store/illustrationPage';
@@ -240,7 +241,7 @@ export function IllustrationSheet({ workspace, illustration, typography, pxPerMm
       })}
       {empty && (
         <div className="ilp-empty" data-testid="drawing-empty-hint">
-          Pick a tool on the left, then click on the page. For a ready scene, open the library, the last tool
+          {onPhone() ? 'Pick a tool below, then tap the page. For a ready scene, open the library, the last tool' : 'Pick a tool on the left, then click on the page. For a ready scene, open the library, the last tool'}
         </div>
       )}
       <svg className="ilp-overlay" width={Math.max(1, width)} height={Math.max(1, height)} aria-hidden="true">

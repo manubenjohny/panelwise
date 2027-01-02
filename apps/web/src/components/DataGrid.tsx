@@ -1105,6 +1105,10 @@ export function DataGrid({
   const excludeInputRef = useRef<HTMLInputElement | null>(null);
   const formulaInputRef = useRef<HTMLInputElement | null>(null);
   const editHandledRef = useRef(false);
+  /** Values are typed by touch: Enter goes on in the next row, so that the keyboard of the phone stays open. */
+  const typingByTouch = useRef(false);
+  /** The selected cell was pressed again with a finger: that opens it, as a double-click does. */
+  const pressedAgain = useRef(false);
   const headerEditHandledRef = useRef(false);
   const isDraggingRangeRef = useRef(false);
   /** A drag over the column headers or the row numbers: the rows or columns it began on, and those kept from before. */
@@ -3401,6 +3405,16 @@ export function DataGrid({
                           setSelectionAnchor((prev) => prev ?? { row: safeRow, col: safeCol });
                           setSelected({ row: r, col: c });
                         }}
+                        onPointerDown={(ev) => {
+                          typingByTouch.current = ev.pointerType === 'touch';
+                          pressedAgain.current = ev.pointerType === 'touch' && isSel && !isEdit;
+                        }}
+                        onClick={() => {
+                          if (!pressedAgain.current || readOnly || isEdit) return;
+                          pressedAgain.current = false;
+                          setSelectionAnchor(null);
+                          beginEdit(r, c, raw === null ? '' : String(raw));
+                        }}
                         onDoubleClick={() => {
                           if (!readOnly) {
                             setSelectionAnchor(null);
@@ -3446,6 +3460,11 @@ export function DataGrid({
                                   ? Math.max(0, r - 1)
                                   : Math.min(rowCount - 1, r + 1);
                                 setSelected({ row: nextRow, col: c });
+                                if (typingByTouch.current && nextRow !== r) {
+                                  const next = getRawCellValue(table, col, nextRow);
+                                  beginEdit(nextRow, c, next === null ? '' : String(next));
+                                  return;
+                                }
                                 window.requestAnimationFrame(() => focusViewport());
                               } else if (ev.key === 'Tab') {
                                 ev.preventDefault();

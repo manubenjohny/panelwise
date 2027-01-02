@@ -28,13 +28,16 @@ import './styles/results-sheet.css';
 import './styles/plain.css';
 import './styles/welcome.css';
 import './styles/colour.css';
+import './styles/phone.css';
 import { App } from './App';
 import { DrawingWindow } from './components/figure/DrawingWindow';
 import { drawPictureTextWithScreenFonts } from './store/canvasText';
 import { drawingAddress } from './store/drawingLink';
+import { keepPageSizeInSafari } from './store/phone';
 import { getInitialFontPreset, getInitialTheme } from './store/workspaceStore';
 
 drawPictureTextWithScreenFonts();
+keepPageSizeInSafari();
 
 // Restore persisted appearance preferences synchronously before first React paint
 // (kept in module script rather than inline HTML script to honor strict Tauri CSP `script-src 'self'`)

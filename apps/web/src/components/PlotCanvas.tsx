@@ -44,9 +44,11 @@ import {
 import { downloadSceneExport, downloadWorkspaceExport, type SceneExportFormat } from '../store/importers';
 import { openPictureExport } from './PictureExport';
 import { plotOptionProfile, withXyConnect, withXyShow } from '../store/plotOptions';
+import { useOnPhone } from '../store/phone';
 import { useStudio, type InspectorSectionId } from '../store/workspaceStore';
 import { tidyTitlePlacement, withAxis } from './inspector/AxisStyleControls';
 import { fmtNum, Icon } from './UI';
+import { usePinch } from './usePinch';
 import { markData, slotAt, useGroupDrag } from './useGroupDrag';
 
 const BASE_PX_PER_MM = 3.7795275591; // 96 CSS px / 25.4 mm
@@ -654,6 +656,9 @@ export function PlotCanvas({
   const panRafRef = useRef<number | null>(null);
   const zoomRafRef = useRef<number | null>(null);
 
+  const phone = useOnPhone();
+  /** The graph is fitted to the room it has until the user zooms: beside its data, and on a phone. */
+  const fitsItself = compactSplit || phone;
   const [zoom, setZoom] = useState<number>(compactSplit ? 1.05 : 1.35);
   const zoomRef = useRef<number>(compactSplit ? 1.05 : 1.35);
   const targetZoomRef = useRef<number>(compactSplit ? 1.05 : 1.35);
@@ -929,28 +934,29 @@ export function PlotCanvas({
   const fitToStage = useCallback(() => {
     const el = stageRef.current;
     if (!el) return;
-    const availW = el.clientWidth - (compactSplit ? 32 : 64);
-    const availH = el.clientHeight - (compactSplit ? 128 : 104);
+    const availW = el.clientWidth - (phone ? 24 : compactSplit ? 32 : 64);
+    const availH = el.clientHeight - (phone ? 24 : compactSplit ? 128 : 104);
     const scaleW = availW / (plot.widthMm * BASE_PX_PER_MM);
     const scaleH = availH / (plot.heightMm * BASE_PX_PER_MM);
     const maxZoom = compactSplit ? 1.45 : 2.5;
     const scale = Math.min(scaleW, scaleH, maxZoom);
-    setZoomImmediate(compactSplit ? Math.floor(scale * 100) / 100 : Math.max(0.5, Math.round(scale * 20) / 20));
-    followSplitSize.current = compactSplit;
+    setZoomImmediate(fitsItself ? Math.floor(scale * 100) / 100 : Math.max(0.5, Math.round(scale * 20) / 20));
+    followSplitSize.current = fitsItself;
     resetPan();
-  }, [compactSplit, plot.widthMm, plot.heightMm, resetPan, setZoomImmediate]);
+  }, [compactSplit, fitsItself, phone, plot.widthMm, plot.heightMm, resetPan, setZoomImmediate]);
 
   // Follow the divider until the user explicitly zooms or pans. Fit resumes tracking.
   useEffect(() => {
     const stage = stageRef.current;
-    if (!compactSplit || !stage) return;
+    if (!fitsItself || !stage) return;
     fitToStage();
     const observer = new ResizeObserver(() => {
       if (followSplitSize.current) fitToStage();
     });
     observer.observe(stage);
     return () => observer.disconnect();
-  }, [compactSplit, fitToStage]);
+  }, [fitsItself, fitToStage]);
+  usePinch(stageRef, { zoom: () => zoomRef.current, setZoom: setZoomImmediate, onStart: cancelDrag, holds: () => dragRef.current !== null });
 
   useEffect(() => {
     return () => {

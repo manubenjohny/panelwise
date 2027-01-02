@@ -39,7 +39,7 @@ export function PanelResizeHandles({
   // Corners last, so they win where they meet an edge.
   const order = [...PANEL_RESIZE_HANDLES].sort((a, b) => a.length - b.length);
   return (
-    <g data-testid="composer-resize-handles">
+    <g data-testid="composer-resize-handles" data-finger="">
       {order.map((handle) => {
         const { cx, cy } = at(handle);
         const common = {

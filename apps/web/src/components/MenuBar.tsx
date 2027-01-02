@@ -55,8 +55,10 @@ function MenuList({
   nested?: boolean;
 }) {
   const [openSub, setOpenSub] = useState<number | null>(null);
+  /** Pressed with a finger: a second press on an open submenu closes it. */
+  const touched = useRef(false);
   return (
-    <div className={`pm-menu ${nested ? 'pm-submenu' : ''}`} role="menu">
+    <div className={`pm-menu ${nested ? 'pm-submenu' : ''}`} role="menu" onPointerDown={(e) => (touched.current = e.pointerType === 'touch')}>
       {items.map((item, i) => {
         if (item.separator) return <div key={`sep-${i}`} className="pm-sep" role="separator" />;
         const hasSub = Boolean(item.submenu && item.submenu.length > 0);
@@ -64,7 +66,7 @@ function MenuList({
           <div
             key={`${item.label}-${i}`}
             className="pm-item-wrap"
-            onMouseEnter={() => setOpenSub(hasSub ? i : null)}
+            onPointerEnter={(e) => e.pointerType !== 'touch' && setOpenSub(hasSub ? i : null)}
           >
             <button
               type="button"
@@ -76,7 +78,7 @@ function MenuList({
               aria-checked={item.checked}
               onClick={() => {
                 if (hasSub) {
-                  setOpenSub(i);
+                  setOpenSub((now) => (touched.current && now === i ? null : i));
                   return;
                 }
                 onDone();
@@ -488,8 +490,9 @@ export function MenuBar({ right }: { right?: ReactNode }) {
                 e.preventDefault();
                 setOpen((cur) => (cur === m.id ? null : m.id));
               }}
-              onMouseEnter={() => {
-                if (open && open !== m.id) setOpen(m.id);
+              // a finger does not point before it presses: its press alone opens another menu
+              onPointerEnter={(e) => {
+                if (e.pointerType !== 'touch' && open && open !== m.id) setOpen(m.id);
               }}
             >
               {m.label}

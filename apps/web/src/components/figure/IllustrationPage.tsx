@@ -202,6 +202,8 @@ import {
   withShape,
   withSideBent,
 } from '../../store/drawingOutline';
+import { useOnPhone } from '../../store/phone';
+import { usePinch } from '../usePinch';
 import '../../styles/illustration-page.css';
 
 export interface IllustrationPageProps {
@@ -376,6 +378,9 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const [pointsOf, setPointsOf] = useState<{ partId: string; chosen: OutlineRef | null } | null>(null);
   const [zoom, setZoom] = useState(1);
   const [snapOn, setSnapOn] = useState(true);
+  // on a phone the settings of the part come up from the bottom, when they are asked for
+  const phone = useOnPhone();
+  const [sideOpen, setSideOpen] = useState(false);
   // rulers along the four sides of the page; the choice is remembered on this computer
   const [rulersOn, setRulersOn] = useState(() => {
     try {
@@ -548,8 +553,8 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   const fit = useCallback(() => {
     const d = findIllustration(live.current.ws, illustrationId);
     const room = canvasRef.current;
-    if (d && room) setZoom(fitZoom(d, { width: room.clientWidth, height: room.clientHeight }));
-  }, [illustrationId]);
+    if (d && room) setZoom(fitZoom(d, { width: room.clientWidth, height: room.clientHeight }, phone ? 26 : undefined));
+  }, [illustrationId, phone]);
   useLayoutEffect(() => fit(), [fit]);
 
   // ---- what a drag gives ---------------------------------------------------------------------------------
@@ -1085,8 +1090,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     return box && at[0] >= box.x0 && at[0] <= box.x1 && at[1] >= box.y0 && at[1] <= box.y1 ? ids : null;
   };
 
+  /** What was selected when the first finger came down: a second finger makes it a zoom, which selects nothing. */
+  const selectedBefore = useRef<string[]>([]);
   const onCanvasDown = (e: ReactPointerEvent) => {
     if (e.button !== undefined && e.button !== 0) return;
+    if (e.isPrimary === false) return;
+    selectedBefore.current = [...live.current.selection];
     if (onScrollBar(e)) return;
     const L = live.current;
     const ill = drawing();
@@ -1169,9 +1178,17 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
     release(d);
     endPreview();
   };
+  const onPinch = () => {
+    onCanvasCancel();
+    const ill = drawing();
+    if (ill) select(selectedBefore.current.filter((id) => partIn(ill, id)));
+  };
+  usePinch(canvasRef, { zoom: () => live.current.zoom, setZoom: (z) => setZoom(Math.max(0.1, Math.min(8, z))), onStart: onPinch, handles: () => (live.current.tool === 'select' ? '.ilp-overlay .ilp-handle' : undefined) });
   const onGrab = (grab: HandleGrab, e: ReactPointerEvent) => {
     e.stopPropagation();
     if (e.button !== undefined && e.button !== 0) return;
+    if (e.isPrimary === false) return;
+    selectedBefore.current = [...live.current.selection];
     const L = live.current;
     if (grab.kind === 'piece-turn') {
       const of = L.pieces;
@@ -1889,7 +1906,7 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
   }
 
   return (
-    <div className="ilp-page" data-testid="drawing-page" role="region" aria-label={`Drawing: ${committed.name}`}>
+    <div className={`ilp-page${sideOpen ? ' ilp-side-open' : ''}`} data-testid="drawing-page" role="region" aria-label={`Drawing: ${committed.name}`}>
       <header className="ilp-bar">
         <button type="button" className="sc-btn sc-btn-sm" data-testid="drawing-back" title={ownWindow ? 'Shows the figure in the Panelwise window. This window stays open; close it when you are done. The drawing is kept in the project as you draw' : 'Back to the figure. The drawing stays as it is here'} onClick={onBack}>
           <BackIcon />
@@ -1906,6 +1923,12 @@ export function IllustrationPage({ workspace, layout, illustrationId, onCommit, 
             <Icon name="redo" size={14} />
           </button>
         </span>
+        {phone && (
+          <button type="button" className={`sc-btn sc-btn-sm${sideOpen ? ' sc-btn-active' : ''}`} data-testid="drawing-side-toggle" aria-pressed={sideOpen} title="Settings of the selected part, and the list of parts" onClick={() => setSideOpen((on) => !on)}>
+            <Icon name="sliders" size={14} />
+            {chosen.length ? 'Settings' : 'Parts'}
+          </button>
+        )}
         <EditBar
           count={chosen.length}
           canSelect={selectableParts(illustration).length}

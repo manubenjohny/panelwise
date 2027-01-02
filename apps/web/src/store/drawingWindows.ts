@@ -6,6 +6,7 @@
 import { invokeDesktop, isDesktopRuntime } from './desktopBridge';
 import { drawingSearch } from './drawingLink';
 import type { DrawingHost, DrawingWindows } from './drawingHost';
+import { onPhone } from './phone';
 
 // ---- the size of the window, as the user left it ------------------------------------------------------------
 
@@ -66,6 +67,8 @@ export function browserWindows(project: string, gone: (window: string) => void):
   };
   return {
     open: (name) => {
+      // a phone shows one page at a time and puts the others to sleep: the drawing opens over its figure there
+      if (onPhone()) return false;
       const { width, height } = drawingWindowSize();
       let w: Window | null = null;
       try {

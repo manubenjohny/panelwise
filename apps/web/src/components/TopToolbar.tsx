@@ -21,7 +21,7 @@ function formatHandoffSyncTime(iso: string): string {
 
 function RibbonGroup({ label, children, testId }: { label: string; children: ReactNode; testId?: string }) {
   return (
-    <div className="pr-group" data-testid={testId}>
+    <div className="pr-group" data-group={label} data-testid={testId}>
       <div className="pr-group-body">{children}</div>
       <div className="pr-group-label">{label}</div>
     </div>

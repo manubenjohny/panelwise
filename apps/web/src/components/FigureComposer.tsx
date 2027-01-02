@@ -113,6 +113,8 @@ import { IllustrationPage } from './figure/IllustrationPage';
 import { fitPageToParts, outgrewPage, panelGrownForDrawing, withStatePanel } from '../store/illustrationPage';
 import { illustrationPanelSize, moleculeOfPanel, newIllustrationId, pageHoldingPanel, withMoleculeEdit, withNewMolecule, type MoleculeEdit, type NewMolecule } from '../store/moleculePanel';
 import { isStructureFileName } from '../store/chemistry';
+import { useOnPhone } from '../store/phone';
+import { usePinch } from './usePinch';
 import { drawingHasWindows, drawingWindowIsOpen, openDrawingWindow } from '../store/drawingWindows';
 import {
   clampMm,
@@ -255,6 +257,7 @@ function GridGlyph({ kind }: { kind: '1x2' | '2x1' | '2x2' | 'fit' }) {
 
 export function FigureComposer({ layout }: { layout: LayoutSpec }) {
   const s = useStudio();
+  const phone = useOnPhone();
   const [zoom, setZoom] = useState(1.0);
   const [showGrid, setShowGrid] = useState(true);
   const [drag, setDrag] = useState<PanelDragState | null>(null);
@@ -449,13 +452,33 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
       setZoom(1.0);
       return;
     }
-    const availW = Math.max(240, el.clientWidth - 72);
-    const availH = Math.max(200, el.clientHeight - 116);
+    const availW = Math.max(240, el.clientWidth - (phone ? 40 : 72));
+    const availH = Math.max(phone ? 60 : 200, el.clientHeight - (phone ? 44 : 116));
     const fitW = availW / (layout.widthMm * BASE_PX_PER_MM);
     const fitH = availH / (layout.heightMm * BASE_PX_PER_MM);
-    const next = Math.max(0.45, Math.min(2.0, Math.floor(Math.min(fitW, fitH) * 20) / 20));
+    const next = Math.max(phone ? 0.3 : 0.45, Math.min(2.0, Math.floor(Math.min(fitW, fitH) * 20) / 20));
     setZoom(next);
-  }, [layout.widthMm, layout.heightMm]);
+  }, [layout.widthMm, layout.heightMm, phone]);
+  const fitNow = useRef(fitZoomToStage);
+  fitNow.current = fitZoomToStage;
+  // On a phone the whole figure is seen when it is opened, and again when the phone is turned.
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!phone || !stage) return;
+    let width = -1;
+    const look = () => {
+      if (stage.clientWidth === width) return;
+      width = stage.clientWidth;
+      fitNow.current();
+    };
+    look();
+    const observer = new ResizeObserver(look);
+    observer.observe(stage);
+    return () => observer.disconnect();
+  }, [phone, layout.id]);
+  const zoomNow = useRef(zoom);
+  zoomNow.current = zoom;
+  usePinch(stageRef, { zoom: () => zoomNow.current, setZoom: (z) => setZoom(Math.max(0.3, Math.min(2.2, z))), onStart: () => cancelPanelDrag(), handles: () => '[data-testid="composer-resize-handles"] .sc-overlay-hit' });
 
   const handleStageWheel = (ev: WheelEvent<HTMLDivElement>) => {
     if (!ev.ctrlKey && !ev.metaKey) return;
@@ -1836,7 +1859,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
     const { drawingId, ...at } = drawingToShow;
     setDrawingToShow(null);
     openDrawingWindow({ drawingId, ...at }, () => {
-      if (drawingHasWindows()) s.notify('No window could be opened for the drawing, so it is shown here');
+      if (drawingHasWindows() && !phone) s.notify('No window could be opened for the drawing, so it is shown here');
       setDrawingPage(at);
     });
   }, [drawingToShow]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -2657,6 +2680,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                     <rect
                       className="sc-overlay-hit"
                       data-testid={`composer-panel-${p.id}`}
+                      data-finger={isSel ? '' : undefined}
                       x={box.xMm}
                       y={box.yMm}
                       width={box.widthMm}
@@ -2780,6 +2804,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                         stroke="var(--fit)"
                         strokeWidth={0.55}
                         rx={0.5}
+                        data-finger=""
                         onPointerDown={(ev) => startPanelResize(ev, p, 'se')}
                       />
                     )}
@@ -2818,6 +2843,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                       strokeWidth={0.25}
                       strokeDasharray={sel || moving ? undefined : '0.8 0.6'}
                       style={{ cursor: 'move' }}
+                      data-finger={sel ? '' : undefined}
                       onPointerDown={(ev) => {
                         ev.stopPropagation();
                         try {
@@ -2853,6 +2879,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
               {legendHit && !drag && !previewTemplate && (
                 <rect
                   className="sc-overlay-hit"
+                  data-finger=""
                   data-testid="composer-legend-handle"
                   x={legendHit.bounds.x - 0.6 + (legendDrag?.dx ?? 0)}
                   y={legendHit.bounds.y - 0.6 + (legendDrag?.dy ?? 0)}
@@ -2942,7 +2969,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
                 }}
               >
                 <span
-                  className="sc-mono"
+                  className="sc-mono sc-panel-size"
                   style={{ fontSize: 10, color: '#37373e', paddingInline: 4, whiteSpace: 'nowrap' }}
                 >
                   {selectedPanelMeta.tag} · {formatMm(selectedPanelMeta.panel.widthMm)}×
@@ -3107,6 +3134,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         {/* Properties of the structure selected on a panel */}
         {selectedPanel && selectedInset && findInset(selectedInset.panelId, selectedInset.insetId) && (
           <div
+            className="sc-card-dock"
             style={{
               position: 'absolute',
               top: 12,
@@ -3130,6 +3158,7 @@ export function FigureComposer({ layout }: { layout: LayoutSpec }) {
         {/* Properties of the selected panel */}
         {propertiesOpen && selectedPanel && !selectedInset && (
           <div
+            className="sc-card-dock"
             style={{
               position: 'absolute',
               top: 12,
