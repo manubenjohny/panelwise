@@ -9,7 +9,7 @@ import { rangeText } from '../structure/ranges.js';
 import { citationAuthors, citationText } from '../structure/references.js';
 import { isDrawnByOlderMethod } from './molecule.js';
 import { stillPlaced } from './place-on.js';
-import { illustrationInState } from './states.js';
+import { illustrationInState, stateOf } from './states.js';
 import { rowsWithoutTimeUnit } from './timeline-recording.js';
 import { TRACE_TIME_UNIT_LABEL } from '../traces/samples.js';
 
@@ -176,6 +176,15 @@ export function describePart(ws: Pick<SigCurveWorkspace, 'assets'>, part: Molecu
   };
 }
 
+/** The parts a state shows, each with the settings it has in that state (a molecule keeps its own: see `describeIllustration`). */
+export function partsInState(illustration: Illustration, stateId?: string): ShownPart[] {
+  const overrides = stateOf(illustration, stateId)?.overrides ?? [];
+  return shownParts(illustration, stateId).map((s) => {
+    const params = s.part.type === 'molecule' ? undefined : overrides.find((o) => o.partId === s.part.id)?.params;
+    return params ? { ...s, part: { ...s.part, params } as ShownPart['part'] } : s;
+  });
+}
+
 /** What the visible parts of a drawing came from, from back to front. */
 export function describeIllustration(ws: Pick<SigCurveWorkspace, 'assets'>, illustration: Illustration, stateId?: string): PartOrigin[] {
   const shown = illustrationInState(ws, illustration, stateId);
@@ -253,7 +262,7 @@ export interface ArtOrigin {
  */
 export function artOrigins(illustration: Illustration, stateId?: string, ws?: Pick<SigCurveWorkspace, 'assets'>): ArtOrigin[] {
   const seen = new Set<string>();
-  return shownParts(illustration, stateId).flatMap((s): ArtOrigin[] => [...ofArt(s), ...ofItem(s)]);
+  return partsInState(illustration, stateId).flatMap((s): ArtOrigin[] => [...ofArt(s), ...ofItem(s)]);
   function ofArt(s: ShownPart): ArtOrigin[] {
     if (s.hidden || s.part.type !== 'artwork') return [];
     {
@@ -298,7 +307,7 @@ export function illustrationCredit(origins: readonly Pick<PartOrigin, 'credit'>[
 export function describeDrawnParts(illustration: Illustration, stateId?: string): string {
   const names: [string, string][] = [['shape', 'shape'], ['arrow', 'arrow'], ['membrane', 'membrane'], ['label', 'label'], ['ion', 'ion'], ['marker', 'marker'], ['topology', 'topology diagram'], ['domains', 'domain map'], ['timeline', 'timeline'], ['strand', 'strand'], ['organelle', 'organelle'], ['protein', 'protein shape'], ['ptm', 'modification']];
   // art from a file is not drawn here: it is listed with its source
-  const shown = shownParts(illustration, stateId).filter((s) => !s.hidden);
+  const shown = partsInState(illustration, stateId).filter((s) => !s.hidden);
   const counts = names.flatMap(([type, word]) => {
     // the ions of a cloud are counted one by one
     const n = shown.reduce((sum, s) => sum + (s.part.type !== type ? 0 : s.part.type === 'ion' ? Math.max(1, Math.floor(s.part.params.count ?? 1)) : 1), 0);
@@ -327,7 +336,7 @@ export interface TimelineUnitProblem {
  * that is no unit of time: their steps are placed by the numbers of the recording.
  */
 export function timelineUnitProblems(illustration: Illustration, stateId?: string, ws?: Pick<SigCurveWorkspace, 'traceSets'>): TimelineUnitProblem[] {
-  return shownParts(illustration, stateId).flatMap((s) => {
+  return partsInState(illustration, stateId).flatMap((s) => {
     if (s.hidden || s.part.type !== 'timeline') return [];
     const rows = rowsWithoutTimeUnit(s.part.params);
     if (!rows.length) return [];
@@ -346,7 +355,7 @@ export function timelineUnitProblems(illustration: Illustration, stateId?: strin
 /** The entries that the visible domain maps of a drawing were read from, each once. */
 export function domainMapSources(illustration: Illustration, stateId?: string): TopologySource[] {
   const seen = new Set<string>();
-  return shownParts(illustration, stateId).flatMap((s) => {
+  return partsInState(illustration, stateId).flatMap((s) => {
     const source = !s.hidden && s.part.type === 'domains' ? s.part.params.source : undefined;
     if (!source || seen.has(source.accession + source.fileName)) return [];
     seen.add(source.accession + source.fileName);
@@ -357,7 +366,7 @@ export function domainMapSources(illustration: Illustration, stateId?: string): 
 /** The entries that the visible topology diagrams of a drawing were read from, each once. */
 export function topologySources(illustration: Illustration, stateId?: string): TopologySource[] {
   const seen = new Set<string>();
-  return shownParts(illustration, stateId).flatMap((s) => {
+  return partsInState(illustration, stateId).flatMap((s) => {
     const source = !s.hidden && s.part.type === 'topology' ? s.part.params.source : undefined;
     if (!source || seen.has(source.accession + source.fileName)) return [];
     seen.add(source.accession + source.fileName);

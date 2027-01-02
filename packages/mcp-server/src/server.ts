@@ -709,7 +709,7 @@ export const SIGCURVE_TOOL_DEFINITIONS: readonly McpToolDefinition[] = [
   {
     name: 'eject_code',
     description:
-      'Compile the active workspace table, analysis, and figure into a standalone reproducible R (ggplot2 + drc/emmeans/survival) or Python (matplotlib + scipy/statsmodels/lifelines) script.',
+      'Write a graph as a standalone R (ggplot2) or Python (matplotlib + scipy) script: its data, the analyses the graph shows (none if it shows none) and its drawing. What a script cannot repeat is left out and named in its header.',
     inputSchema: {
       type: 'object',
       properties: {

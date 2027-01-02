@@ -35,6 +35,7 @@ import {
 import { serializeWorkspace } from '../codecs/workspace.js';
 import { ejectToRScript } from './eject-r.js';
 import { ejectToPythonScript } from './eject-python.js';
+import { resolveExportTarget } from './export-target.js';
 import { exportSceneToPng } from './raster.js';
 import { exportSceneToSvg } from './svg.js';
 import {
@@ -485,6 +486,10 @@ function resolveFigureAssets(
   };
 }
 
+function oneLine(err: unknown): string {
+  return (err instanceof Error ? err.message : String(err)).replace(/\s+/g, ' ');
+}
+
 function safeEjectScripts(ws: SigCurveWorkspace, options: ElnExportOptions): {
   rScript: string;
   pyScript: string;
@@ -494,13 +499,13 @@ function safeEjectScripts(ws: SigCurveWorkspace, options: ElnExportOptions): {
   if (ws.tables.length > 0) {
     try {
       rScript = ejectToRScript(ws, { plotId: options.plotId });
-    } catch {
-      // keep fallback comment
+    } catch (err) {
+      rScript = `# No R script: ${oneLine(err)}\n`;
     }
     try {
       pyScript = ejectToPythonScript(ws, { plotId: options.plotId });
-    } catch {
-      // keep fallback comment
+    } catch (err) {
+      pyScript = `# No Python script: ${oneLine(err)}\n`;
     }
   }
   return { rScript, pyScript };
@@ -1178,7 +1183,7 @@ function adaptPythonForInlineExecution(pyScript: string): string {
 function adaptRForQuartoExecution(rScript: string): string {
   return rScript
     .replace(
-      /args <- commandArgs\(trailingOnly = TRUE\)\r?\nout_file <- .*\r?\nggsave\(.*\)\r?\ncat\(sprintf\("Saved figure.*\)\)/,
+      /args <- commandArgs\(trailingOnly = TRUE\)\r?\nout_file <- [\s\S]*?\nggsave\(.*\)\r?\ncat\(sprintf\("Saved figure.*\)\)/,
       'print(p)',
     )
     .trim();
@@ -1308,18 +1313,26 @@ function toNotebookSourceLines(text: string): string[] {
   return raw.map((line, idx) => (idx < raw.length - 1 ? `${line}\n` : line));
 }
 
+/** The data the scripts are about. */
+function scriptTable(ws: SigCurveWorkspace, options: ElnExportOptions): DataTable | undefined {
+  try {
+    return resolveExportTarget(ws, { plotId: options.plotId }).table;
+  } catch {
+    return ws.tables[0];
+  }
+}
+
 function splitPythonScriptForNotebook(
   pyScript: string,
   table?: DataTable,
 ): { dataStatsCode: string; figureCode: string } {
   const cleaned = adaptPythonForInlineExecution(pyScript);
-  const paletteMarker = '\nPALETTE = ';
-  const splitIdx = cleaned.indexOf(paletteMarker);
+  const splitIdx = cleaned.indexOf('\n# --- The graph ---');
 
   if (splitIdx < 0) {
     return {
       dataStatsCode: cleaned,
-      figureCode: 'import matplotlib.pyplot as plt\nplt.show()',
+      figureCode: '# This script draws no graph; its first lines say why.',
     };
   }
 
@@ -1364,7 +1377,7 @@ export function exportJupyterNotebook(
   }));
   const ws = summary.evaluatedWorkspace;
   const { pyScript } = safeEjectScripts(ws, options);
-  const { dataStatsCode, figureCode } = splitPythonScriptForNotebook(pyScript, ws.tables[0]);
+  const { dataStatsCode, figureCode } = splitPythonScriptForNotebook(pyScript, scriptTable(ws, options));
 
   const headerMdLines: string[] = [
     `# ${summary.title}`,

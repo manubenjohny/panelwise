@@ -79,7 +79,8 @@ describe('buildDepositionPackage', () => {
     expect(ws.deposition?.authors?.[0]?.orcid).toContain('0000-0002-1825-0097'); // survives the schema
     const pkg = buildDepositionPackage(ws, { tiffDpi: 72 });
     expect(pkg.filename).toBe('pharmacology-and-migration-data-deposition.zip');
-    expect(pkg.warnings).toEqual([]);
+    // What a script leaves out is said, not passed over.
+    expect(pkg.warnings).toEqual(['Figure 1, panel b, scripts: This script does not work out the multiple comparisons of the nested test "Nested 1-Way ANOVA".']);
 
     const zip = unzipSync(pkg.bytes);
     const names = Object.keys(zip).sort();

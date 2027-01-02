@@ -77,7 +77,7 @@ import {
 import { writeXlsxWorkbook, type XlsxCellValue, type XlsxSheet, type XlsxWorkbook } from '../codecs/xlsx.js';
 import { cytometrySourceRows } from './source-data-cytometry.js';
 import { figureGraphErrorBars, figureGraphPanelData, heatmapClusterOrderRows } from './source-data-figures.js';
-import { artOrigins, describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, stateLabel, xyXErrorBarKind } from '@sigcurve/stat-core';
+import { artOrigins, drawnNumbers, describeDrawnParts, describeFrameStrip, describeIllustration, prismPercentile, stateLabel, xyXErrorBarKind } from '@sigcurve/stat-core';
 
 // ============================================================================
 // Public API
@@ -1464,8 +1464,15 @@ function buildPanelSheet(ctx: SourceDataContext, panel: LayoutPanel, letter: str
     }
     const drawn = describeDrawnParts(illustration, content.stateId);
     if (drawn) rows.push(['Drawn by hand', drawn], []);
-    rows.push(['Note', 'Schematic (vector drawing); it has no underlying numerical data.']);
-    return { rows, content: 'Schematic', itemName: illustration.name, tableName: '' };
+    const numbers = drawnNumbers(illustration, content.stateId, ctx.workspace);
+    for (const n of numbers) {
+      rows.push([n.holds, n.name]);
+      for (const note of n.notes) rows.push(['', note]);
+      pushAll(rows, [n.columns], n.rows, [[]]);
+    }
+    rows.push(['Note', numbers.length ? 'Schematic (vector drawing). The numbers it is drawn from are above; the rest of it has none.' : 'Schematic (vector drawing); it has no underlying numerical data.']);
+    const followed = new Set(numbers.flatMap((n) => (n.sources ?? []).flatMap((s) => (s.from === 'recording' && s.recording?.inProject ? [s.recording.name] : []))));
+    return { rows, content: 'Schematic', itemName: illustration.name, tableName: followed.size ? `${[...followed].join(', ')} (protocol)` : '' };
   }
   if (content?.kind === 'text' || content?.kind === 'shape') {
     const label = content.kind === 'text' ? 'Text' : 'Shape';

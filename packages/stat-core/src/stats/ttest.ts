@@ -28,6 +28,7 @@ import type {
   TwoSampleTestResult,
 } from '../schema/types.js';
 import { cleanFinite, type NamedNumericGroup } from './descriptive.js';
+import { welchSatterthwaiteDf } from './scale-free.js';
 
 export interface TTestOptions {
   alpha?: number;
@@ -466,7 +467,7 @@ export function welchTTest(
       pValue = tail === 'two_sided' ? 0 : (tail === 'greater' ? (diff > 0 ? 0 : 1) : (diff < 0 ? 0 : 1));
     }
   } else {
-    df = (se2 * se2) / ((vA * vA) / (nA - 1) + (vB * vB) / (nB - 1));
+    df = welchSatterthwaiteDf(vA, nA - 1, vB, nB - 1);
     t = diff / se;
     pValue = tPValue(t, df, tail);
   }

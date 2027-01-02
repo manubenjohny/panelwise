@@ -698,6 +698,8 @@ describe('a drawing in its own window: in the program', () => {
     root.render(<DrawingWindow address={{ window: 'w1', project: 'p1' }} line={end} />);
     await page.until(() => page.find('drawing-window-note'), 'the note');
     expect(page.text('drawing-window-note')).toContain('Opening the drawing');
+    // the window asks for its drawing just after the note is on the page
+    await page.until(() => wire.sent.some((m) => m.kind === 'hello'), 'the first question');
     wire.run();
     await page.until(() => page.find('drawing-page'), 'the drawing page');
     expect(page.find('drawing-window-note')).toBeUndefined();

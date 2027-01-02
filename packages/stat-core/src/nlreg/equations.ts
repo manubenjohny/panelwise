@@ -23,6 +23,7 @@ import {
   PHYSIOLOGY_EQUATIONS,
   THREE_PHASE_DECAY_EQUATION,
 } from './physiology-models.js';
+import { lineCrossing } from './line-crossing.js';
 
 export type EquationCategory =
   | 'dose_response'
@@ -222,7 +223,7 @@ function summarizeXY(x: ArrayLike<number>, y: ArrayLike<number>): SortedDataSumm
   const xMedian = medianSorted(xs);
   const xQ25 = xs[Math.floor((n - 1) * 0.25)]!;
   const xQ75 = xs[Math.floor((n - 1) * 0.75)]!;
-  const ySpan = Math.max(yMax - yMin, 1e-9);
+  const ySpan = positiveOr(yMax - yMin, 1e-9);
 
   return {
     xs,
@@ -241,6 +242,11 @@ function summarizeXY(x: ArrayLike<number>, y: ArrayLike<number>): SortedDataSumm
     peakX,
     peakY,
   };
+}
+
+/** A starting value for a size: the estimate when there is one, whatever its unit, else a small number. */
+function positiveOr(estimate: number, otherwise: number): number {
+  return estimate > 0 ? estimate : otherwise;
 }
 
 /**
@@ -334,7 +340,7 @@ function estimateHyperbolaGuess(
   y: ArrayLike<number>,
 ): { vmax: number; km: number; summary: SortedDataSummary } {
   const s = summarizeXY(x, y);
-  const vmax = Math.max(s.yMax * 1.08, 1e-6);
+  const vmax = positiveOr(s.yMax * 1.08, 1e-6);
   const { xCross } = interpolateXAtY(s, 0.5 * vmax);
   const positiveXs = s.xs.filter((v) => v > 0);
   const fallbackKm = positiveXs.length > 0 ? medianSorted(positiveXs) : Math.max(s.xSpan * 0.25, 1e-3);
@@ -348,7 +354,7 @@ function estimateDecayK(
   plateau: number,
 ): number {
   const spanY = y0 - plateau;
-  if (Math.abs(spanY) < 1e-12) {
+  if (Math.abs(spanY) <= 1e-12 * Math.min(1, Math.max(Math.abs(y0), Math.abs(plateau)))) {
     return Math.LN2 / Math.max(0.25 * s.xSpan, 1e-9);
   }
   const target = plateau + 0.5 * spanY;
@@ -1194,7 +1200,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
       const peakX = Math.max(s.peakX, 1e-6);
       const km = 0.3 * peakX;
       const ki = 3.0 * peakX;
-      const vmax = Math.max(s.peakY * (1 + 2 * Math.sqrt(km / ki)), 1e-6);
+      const vmax = positiveOr(s.peakY * (1 + 2 * Math.sqrt(km / ki)), 1e-6);
       return applyOverrides(
         EQUATION_CATALOG.substrate_inhibition!.parameters,
         [vmax, km, ki],
@@ -1289,7 +1295,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
     },
     initialGuess: (x, y, ov) => {
       const s = summarizeXY(x, y);
-      const v0 = Math.max(s.yLowX, s.yMax, 1e-6);
+      const v0 = positiveOr(Math.max(s.yLowX, s.yMax), 1e-6);
       const et = ov?.Et ?? 1;
       const sub = ov?.S ?? 0;
       const km = ov?.Km ?? 1;
@@ -1934,7 +1940,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
     category: 'exponential_growth',
     formula: 'Y = YM * Y0 / ((YM - Y0) * exp(-k * X) + Y0)',
     parameters: [
-      { name: 'YM', description: 'Maximum population (carrying capacity)', defaultMin: 1e-12, positive: true },
+      { name: 'YM', description: 'Maximum population (carrying capacity)', defaultMin: 1e-250, positive: true },
       { name: 'Y0', description: 'Starting population at X = 0', defaultMin: 1e-250, positive: true },
       { name: 'k', description: 'Growth rate constant', defaultMin: 1e-15, positive: true },
     ],
@@ -1997,7 +2003,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
         const y0Est = Math.max(1e-250, Math.min(ymCand * 0.999, ymCand * sigmoid(-kEst * xCross)));
         return [ymCand, y0Est, kEst];
       };
-      const ym = Math.max(s.yMax * 1.15, 1e-3);
+      const ym = positiveOr(s.yMax * 1.15, 1e-3);
       return applyOverrides(
         EQUATION_CATALOG.logistic_growth!.parameters,
         estimateForYM(ym),
@@ -2030,9 +2036,9 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
       };
       return [
         base.slice(),
-        buildSeed(Math.max(s.yMax * 1.05, 1e-3)),
-        buildSeed(Math.max(s.yMax * 1.6, 1e-3)),
-        buildSeed(Math.max(s.yMax * 3.0, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 1.05, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 1.6, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 3.0, 1e-3)),
       ];
     },
     derivedParameters: (p) => {
@@ -2052,7 +2058,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
     category: 'exponential_growth',
     formula: 'Y = YM * (Y0 / YM)^exp(-k * X)',
     parameters: [
-      { name: 'YM', description: 'Maximum asymptotic population', defaultMin: 1e-12, positive: true },
+      { name: 'YM', description: 'Maximum asymptotic population', defaultMin: 1e-250, positive: true },
       { name: 'Y0', description: 'Starting population at X = 0', defaultMin: 1e-250, positive: true },
       { name: 'k', description: 'Growth rate constant', defaultMin: 1e-15, positive: true },
     ],
@@ -2130,7 +2136,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
         const y0Fallback = Math.max(Math.min(s.yLowX, ymCand * 0.5), ymCand * 0.01);
         return [ymCand, y0Fallback, kFallback];
       };
-      const ym = Math.max(s.yMax * 1.25, 1e-3);
+      const ym = positiveOr(s.yMax * 1.25, 1e-3);
       return applyOverrides(
         EQUATION_CATALOG.gompertz_growth!.parameters,
         estimateForYM(ym),
@@ -2182,10 +2188,10 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
       };
       return [
         base.slice(),
-        buildSeed(Math.max(s.yMax * 1.08, 1e-3)),
-        buildSeed(Math.max(s.yMax * 2.5, 1e-3)),
-        buildSeed(Math.max(s.yMax * 10.0, 1e-3)),
-        buildSeed(Math.max(s.yMax * 100.0, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 1.08, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 2.5, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 10.0, 1e-3)),
+        buildSeed(positiveOr(s.yMax * 100.0, 1e-3)),
       ];
     },
     derivedParameters: (p) => {
@@ -2211,7 +2217,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
     category: 'exponential_growth',
     formula: 'Y = YM / (1 + exp(-k * (X - Xmid)))^(1 / nu)',
     parameters: [
-      { name: 'YM', description: 'Maximum population (carrying capacity)', defaultMin: 1e-12, positive: true },
+      { name: 'YM', description: 'Maximum population (carrying capacity)', defaultMin: 1e-250, positive: true },
       { name: 'Xmid', description: 'Location parameter (equals inflection X when nu = 1)' },
       { name: 'k', description: 'Growth rate constant', defaultMin: 1e-15, positive: true },
       { name: 'nu', description: 'Asymmetry shape parameter (1 = logistic, -> 0+ = Gompertz)', defaultMin: 1e-4, positive: true },
@@ -2249,7 +2255,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
     },
     initialGuess: (x, y, ov) => {
       const s = summarizeXY(x, y);
-      const ym = Math.max(s.yMax * 1.08, 1e-3);
+      const ym = positiveOr(s.yMax * 1.08, 1e-3);
       const xsFit: number[] = [];
       const logits: number[] = [];
       for (let i = 0; i < s.xs.length; i++) {
@@ -2283,7 +2289,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
       const s = summarizeXY(x, y);
       const seeds: number[][] = [base.slice()];
       for (const ymMult of [1.05, 1.3]) {
-        const ym = Math.max(s.yMax * ymMult, 1e-3);
+        const ym = positiveOr(s.yMax * ymMult, 1e-3);
         for (const nu of [0.35, 1.0, 2.5]) {
           seeds.push([ym, base[1]!, base[2]!, nu]);
         }
@@ -2425,7 +2431,7 @@ const EQUATIONS_LIST: readonly EquationDefinition[] = [
       );
     },
     derivedParameters: (p) => ({
-      XIntercept: Math.abs(p.Slope!) > 1e-15 ? -p.YIntercept! / p.Slope! : Number.NaN,
+      XIntercept: lineCrossing(p.Slope!, p.YIntercept!),
     }),
   },
   {

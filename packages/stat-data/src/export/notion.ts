@@ -42,8 +42,7 @@ import {
   type SigCurveWorkspace,
   type XYTable,
 } from '@sigcurve/stat-core/schema';
-import { ejectToRScript } from './eject-r.js';
-import { ejectToPythonScript } from './eject-python.js';
+import { exportGraphScript } from './script-export.js';
 
 export const NOTION_API_VERSION = '2022-06-28';
 export const MAX_NOTION_EMBED_PAYLOAD_BYTES = 32 * 1024; // 32 KB safe URL cap
@@ -1652,23 +1651,13 @@ export function buildNotionDatabaseRowPayload(
   // 5. Collapsible R & Python reproducible code toggle blocks
   if (options.includeCodeToggles !== false && evalWs.tables.length > 0) {
     const codeToggles: NotionBlock[] = [];
-    try {
-      const rCode = ejectToRScript(evalWs);
-      codeToggles.push(
-        makeToggleBlock('Reproducible R Script (ggplot2)', [makeCodeBlock(rCode, 'r')]),
-      );
-    } catch {
-      // Skip if workspace table cannot be ejected
-    }
-    try {
-      const pyCode = ejectToPythonScript(evalWs);
-      codeToggles.push(
-        makeToggleBlock('Reproducible Python Script (scipy + matplotlib)', [
-          makeCodeBlock(pyCode, 'python'),
-        ]),
-      );
-    } catch {
-      // Skip if workspace table cannot be ejected
+    for (const [language, title] of [['r', 'R script of the graph'], ['python', 'Python script of the graph']] as const) {
+      try {
+        const { code } = exportGraphScript(evalWs, {}, language);
+        codeToggles.push(makeToggleBlock(title, [makeCodeBlock(code, language)]));
+      } catch (err) {
+        codeToggles.push(makeBullet(`No ${title}: ${err instanceof Error ? err.message : String(err)}`));
+      }
     }
     if (codeToggles.length > 0) {
       pushAll(blocks, [makeHeading(2, 'Reproducible Code')], codeToggles);

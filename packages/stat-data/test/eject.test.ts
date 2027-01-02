@@ -63,7 +63,7 @@ describe('Standalone Reproducible Python Code Ejection (Executed in .venv)', () 
     const kmCode = ejectToPythonScript(kmWs);
 
     expect(spCode).toContain('bio_means');
-    expect(kmCode).toContain('KaplanMeierFitter');
+    expect(kmCode).toContain('def survival_curve(');
     expect(kmCode).toContain('multivariate_logrank_test');
 
     if (!HAS_VENV_PYTHON) return;

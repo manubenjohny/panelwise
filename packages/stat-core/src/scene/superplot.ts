@@ -349,6 +349,7 @@ export function buildSuperPlotScene(input: SuperPlotRenderInput): SceneDocument 
       min: yAxis.domainMin,
       max: yAxis.domainMax,
       scale: yAxis.scale,
+      ticks: yAxis.ticks,
       reverse: input.yAxis?.reverse,
     },
   };

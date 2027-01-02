@@ -40,6 +40,7 @@ import {
   type NamedNumericGroup,
 } from './descriptive.js';
 import { maxOfAll } from '../math/spread-safe.js';
+import { welchSatterthwaiteDf } from './scale-free.js';
 
 // ============================================================================
 // Standalone P-Value / Q-Value Multiplicity Adjustments
@@ -592,7 +593,7 @@ export function gamesHowell(
     const dfPair = !validN
       ? NaN
       : se2 > 0
-        ? (se2 * se2) / ((vA * vA) / (gA.n - 1) + (vB * vB) / (gB.n - 1))
+        ? welchSatterthwaiteDf(vA, gA.n - 1, vB, gB.n - 1)
         : gA.n + gB.n - 2;
     const validPair =
       Number.isFinite(dfPair) &&
@@ -670,7 +671,7 @@ export function dunnettT3(
     const dfPair = !validN
       ? NaN
       : se2 > 0
-        ? (se2 * se2) / ((vA * vA) / (gA.n - 1) + (vB * vB) / (gB.n - 1))
+        ? welchSatterthwaiteDf(vA, gA.n - 1, vB, gB.n - 1)
         : gA.n + gB.n - 2;
     const validPair =
       Number.isFinite(dfPair) &&

@@ -198,6 +198,9 @@ function xyWorkspace(spec: Omit<NonlinearRegressionSpec, 'kind'>, format: XYTabl
   return ws;
 }
 
+/** With its results, as in the app: the two scripts then read one fit. */
+const evaluated = (ws: SigCurveWorkspace): SigCurveWorkspace => ({ ...ws, computedSnapshot: evaluateWorkspace(ws).snapshot });
+
 function scripts(ws: SigCurveWorkspace): { r: string; py: string } {
   return { r: ejectToRScript(ws, { analysisId: 'an' }), py: ejectToPythonScript(ws, { analysisId: 'an' }) };
 }
@@ -216,6 +219,14 @@ const NONLINEAR_IDS = EquationIdSchema.options.filter((id) => id !== 'deming' &&
 
 function specFor(id: EquationId): Omit<NonlinearRegressionSpec, 'kind'> {
   return id === 'custom' ? { equationId: id, customExpression: 'Y = A * exp(-k * X) + C' } : { equationId: id };
+}
+
+/** The scripts of one model, written once for all the tests that read them. */
+const written = new Map<EquationId, { r: string; py: string }>();
+function scriptsOf(id: EquationId): { r: string; py: string } {
+  const known = written.get(id) ?? scripts(evaluated(xyWorkspace(specFor(id))));
+  written.set(id, known);
+  return known;
 }
 
 function expectModelExpression(id: EquationId, r: string, py: string): void {
@@ -237,7 +248,7 @@ describe('R and Python export of every nonlinear regression model', () => {
   it('covers every equation id with its own model, never a stand-in 4PL', () => {
     const catalogCovered = new Set<string>();
     for (const id of NONLINEAR_IDS) {
-      const { r, py } = scripts(xyWorkspace(specFor(id)));
+      const { r, py } = scriptsOf(id);
       expect(r, id).toContain(`parity_summary <- list(analysisKind = "nonlinear_regression", equationId = "${id}"`);
       expect(py, id).toContain(`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "${id}"`);
       expect(r, id).not.toContain('stop(');
@@ -275,7 +286,7 @@ describe('R and Python export of every nonlinear regression model', () => {
       const eq = id === 'custom' ? null : getEquation(id)!;
       const first = eq ? eq.parameters.find((p) => !p.isConstantByDefault)!.name : 'A';
       const ws = xyWorkspace({ ...specFor(id), constraints: { [first]: { mode: 'bounded', max: 1e9 } } });
-      const { r, py } = scripts(ws);
+      const { r, py } = scripts(evaluated(ws));
       expectModelExpression(id, r, py);
       expect(r, id).toContain('nls(nls_formula, data = fit_dat');
       expect(py, id).toContain('_fit_curve_multistart(model_fn, xv, yv, p0_list, bounds=(lb, ub), weights=w)');
@@ -349,10 +360,13 @@ describe('R and Python export of every nonlinear regression model', () => {
     expect(reserved.r).toContain('p_out[["lambda"]] <- free_param_out(1L)');
   });
 
-  it('stops with a clear message instead of fitting another model when a model cannot be exported', () => {
+  it('says what it leaves out instead of fitting another model when a model cannot be exported', () => {
     const { r, py } = scripts(xyWorkspace({ equationId: 'custom', customExpression: 'Y = A * gamma(X)' }));
-    expect(r).toMatch(/stop\(".*custom.*could not be exported to R/);
-    expect(py).toMatch(/raise NotImplementedError\(".*custom.*could not be exported to Python/);
+    for (const code of [r, py]) {
+      expect(code).toContain('# Analysis: none in this script');
+      expect(code).toMatch(/# NOT INCLUDED: .*"Fit".*custom equation could not be read/);
+      expect(code).not.toMatch(/nls\(|curve_fit/);
+    }
     expect(r).not.toContain('model_fn <-');
     expect(py).not.toContain('def model_');
     expect(r).not.toContain('drc::drm');
@@ -384,17 +398,17 @@ describe('R and Python export of every nonlinear regression model', () => {
     expect(lasso.py).toContain('PEN_KIND = "lasso"');
     expect(lasso.r).toContain('local quadratic');
 
-    // Cross-validated lambda with no stored result: fitted without the penalty, and the script says so.
+    // Cross-validated lambda with no stored result: worked out while the script is written.
     const auto = scripts(
       xyWorkspace({
         equationId: 'one_phase_association',
         regularization: { kind: 'ridge', autoLambda: true, terms: { K: { target: 0.3, scale: 0.1 } } },
       }),
     );
-    for (const code of [auto.r, auto.py]) {
-      expect(code).toContain('fits WITHOUT the penalty');
-      expect(code).not.toMatch(/penalized_fit_r|_penalized_fit/);
-    }
+    expect(auto.r).toMatch(/pen_lambda <- function\(s\) (?!0\.5)/);
+    expect(auto.r).toContain('penalized_fit_r(');
+    expect(auto.py).toContain('_penalized_fit(');
+    for (const code of [auto.r, auto.py]) expect(code).not.toContain('WITHOUT the penalty');
 
     // Cross-validated lambda with a stored result: the app's per-series lambda is used.
     const ws = xyWorkspace({
@@ -430,7 +444,7 @@ describe('R and Python export of every nonlinear regression model', () => {
 
   it('describes methods without naming other software in the generated analysis code', () => {
     for (const id of NONLINEAR_IDS) {
-      const { r, py } = scripts(xyWorkspace(specFor(id)));
+      const { r, py } = scriptsOf(id);
       expect(body(r), id).not.toMatch(/Prism|GraphPad/);
       expect(body(py), id).not.toMatch(/Prism|GraphPad/);
     }

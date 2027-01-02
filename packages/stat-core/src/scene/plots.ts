@@ -142,7 +142,7 @@ import {
 import { buildFigureScene } from './figure-scene.js';
 import { drawPlotBaseline } from './plot-baseline.js';
 import { seriesLook } from './series-looks.js';
-import { PCA_UNGROUPED, graphSeries, hiddenSeriesIds, inSeriesOrder, seriesOnGraph, tableOnGraph } from './series-order.js';
+import { PCA_UNGROUPED, graphSeries, hiddenSeriesIds, inSeriesOrder, seriesOnGraph, tableOnGraph, tableSeries } from './series-order.js';
 import {
   axisStyleInsets,
   hasCustomAxisLayout,
@@ -1357,8 +1357,8 @@ export function buildXyPlotScene(input: XyPlotRenderInput): SceneDocument {
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, reverse: xAxisSpec.reverse },
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, reverse: yAxisSpec.reverse },
+    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, ticks: xAxis.ticks, reverse: xAxisSpec.reverse },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks, reverse: yAxisSpec.reverse },
   };
 
   renderAxesToScene(doc, box, xAxis, yAxis, xAxisSpec, yAxisSpec, typo);
@@ -2336,7 +2336,7 @@ export function buildColumnPlotScene(input: ColumnPlotRenderInput): SceneDocumen
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, reverse: yAxisSpec.reverse },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks, reverse: yAxisSpec.reverse },
   };
 
   renderAxesToScene(
@@ -2652,7 +2652,7 @@ export function buildGroupedPlotScene(input: GroupedPlotRenderInput): SceneDocum
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, reverse: yAxisSpec.reverse },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks, reverse: yAxisSpec.reverse },
   };
 
   const xCats = table.rowLabels.map((label, r) => ({
@@ -2818,8 +2818,8 @@ export function buildRocPlotScene(input: RocPlotRenderInput): SceneDocument {
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale },
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale },
+    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, ticks: xAxis.ticks },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks },
   };
 
   renderAxesToScene(
@@ -3368,8 +3368,8 @@ export function buildPcaBiplotScene(input: PcaPlotRenderInput): SceneDocument {
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale },
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale },
+    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, ticks: xAxis.ticks },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks },
   };
 
   renderAxesToScene(
@@ -4022,8 +4022,8 @@ export function buildQqPlotScene(
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale },
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale },
+    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, ticks: xAxis.ticks },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks },
   };
 
   renderAxesToScene(
@@ -4725,4 +4725,127 @@ export function buildLayoutSceneLegacy(
     backgroundColor: layout.backgroundColor,
     panels: placements,
   });
+}
+
+// ---------------------------------------------------------------------------
+// 10. How a graph is drawn, in plain values (exported R and Python scripts draw it again from these)
+// ---------------------------------------------------------------------------
+
+/** The looks a graph gives one of its data sets, worked out: nothing is left to a default. */
+export interface DrawnSeries {
+  id: string;
+  /** Its name on the graph. */
+  label: string;
+  color: string;
+  symbol: MarkerShape;
+  /** Diameter of its symbol in pt. */
+  symbolSizePt: number;
+  /** Fill of its symbol: a color, or 'none' for an open one. */
+  symbolFill: string;
+  symbolEdge: string;
+  symbolEdgePt: number;
+  symbolOpacity: number;
+  /** The symbol was chosen; nested and survival graphs show their own marks until then. */
+  symbolChosen: boolean;
+  /** A line runs from point to point (XY graphs). */
+  connected: boolean;
+  /** Its fitted curve is drawn (XY graphs). */
+  curve: boolean;
+  lineColor: string;
+  lineStyle: 'solid' | 'dashed' | 'dotted';
+  lineWidthPt: number;
+  errorColor: string;
+  /** Its bar, box, violin or slice. */
+  fill: string;
+  fillOpacity: number;
+  edge: string;
+  edgePt: number;
+}
+
+/** A graph as it is drawn: the data sets it shows in its own order, each with its looks. */
+export interface DrawnGraph {
+  spec: PlotSpec;
+  /** The graph's table with only the data sets it shows, in its order (see {@link tableOnGraph}). */
+  table: DataTable;
+  series: DrawnSeries[];
+  /** The colors data sets, experiments and categories take in turn. */
+  palette: string[];
+  textPt: { numbers: number; axisTitles: number; title: number; legend: number };
+  /** Line width and full cap width of error bars in pt; no cap width: each style has its own. */
+  errorBarPt: { line: number; cap?: number };
+}
+
+const NO_MARK = (v: string | undefined) => (v && v !== 'none' ? v : 'none');
+
+export function drawnGraph(plot: PlotSpec, sourceTable: DataTable, results: readonly AnalysisResult[] = []): DrawnGraph {
+  const { spec, table } = withShownSeries(plot, sourceTable);
+  const palette = resolvePaletteColors(spec.palette, spec.customColors, spec.cvdSimulation);
+  const typo = typographyFromPlotSpec(spec);
+  const fitted = new Set(
+    results.flatMap((r) => (r.kind === 'nonlinear_regression' ? r.fits.filter((f) => f.curvePoints.length > 1).map((f) => f.seriesId) : [])),
+  );
+  const ink = typo.inkColor;
+  const rep = spec.representation;
+  const barDefaults =
+    table.kind === 'contingency'
+      ? { fillOpacity: 0.85, stroke: ink, strokeWidth: 0.16 }
+      : table.kind === 'parts_of_whole'
+        ? { fillOpacity: 1, stroke: '#FFFFFF', strokeWidth: 0.35 }
+        : rep === 'box_points'
+          ? { fillOpacity: 0.22, stroke: ink, strokeWidth: BAR_EDGE_PT * PT_TO_MM }
+          : rep === 'violin_points' || rep === 'raincloud'
+            ? { fillOpacity: 0.24, stroke: '', strokeWidth: 0.65 * PT_TO_MM }
+            : { fillOpacity: rep === 'bar_only' ? 0.85 : 0.25, stroke: '', strokeWidth: BAR_EDGE_PT * PT_TO_MM };
+
+  const items = tableSeries(table);
+  const shown =
+    table.kind === 'xy'
+      ? items.filter((s) => seriesStyleOf(spec, s.id)?.visible !== false)
+      : table.kind === 'parts_of_whole'
+        ? inSeriesOrder(items, spec.seriesOrder)
+        : items;
+  const series = shown.map((s): DrawnSeries => {
+    const index = items.findIndex((it) => it.id === s.id);
+    const own = seriesStyleOf(spec, s.id);
+    const color = applyCvdHex(own?.color ?? s.color ?? palette[index % palette.length]!, spec.cvdSimulation);
+    const sizeMm = own?.symbolSizePt && own.symbolSizePt > 0 ? own.symbolSizePt * 0.5 * PT_TO_MM : typo.markerRadiusMm;
+    const mark = resolveSeriesMarkerStyle(cvdSymbolStyle(own, spec.cvdSimulation), color, { fillOpacity: 1, stroke: '#FFFFFF', strokeWidth: 0.16 });
+    const bar = resolveSeriesBarStyle(cvdBarStyle(own, spec.cvdSimulation), color, { ...barDefaults, stroke: barDefaults.stroke || color });
+    const hasFit = fitted.has(s.id);
+    const lineOff = own?.lineStyle === 'none';
+    return {
+      id: s.id,
+      label: own?.label ?? s.name,
+      color,
+      symbol: own?.symbol ?? MARKER_SHAPES[index % MARKER_SHAPES.length]!,
+      symbolSizePt: (sizeMm * 2) / PT_TO_MM,
+      symbolFill: NO_MARK(mark.fill),
+      symbolEdge: NO_MARK(mark.stroke),
+      symbolEdgePt: (mark.strokeWidth ?? 0) / PT_TO_MM,
+      symbolOpacity: own?.fillOpacity ?? (table.kind === 'xy' ? 0.9 : 0.85),
+      symbolChosen: own?.symbol !== undefined,
+      connected: table.kind === 'xy' && (own?.lineStyle ? !hasFit && !lineOff : spec.xy?.connect === true),
+      curve: hasFit && !lineOff,
+      lineColor: own?.lineColor ? applyCvdHex(own.lineColor, spec.cvdSimulation) : color,
+      lineStyle: own?.lineStyle === 'dashed' || own?.lineStyle === 'dotted' ? own.lineStyle : 'solid',
+      lineWidthPt: own?.lineWidthPt ?? typo.dataLineWidthMm / PT_TO_MM,
+      errorColor: cvdBarStyle(own, spec.cvdSimulation)?.errorBarColor || (table.kind === 'xy' ? color : ink),
+      fill: NO_MARK(bar.fill),
+      fillOpacity: bar.fillOpacity ?? 1,
+      edge: NO_MARK(bar.stroke),
+      edgePt: (bar.strokeWidth ?? 0) / PT_TO_MM,
+    };
+  });
+
+  return {
+    spec,
+    table,
+    series,
+    palette,
+    textPt: { numbers: typo.tickLabelSizePt, axisTitles: typo.axisTitleSizePt, title: typo.titleSizePt, legend: typo.legendSizePt },
+    errorBarPt: {
+      line: errorBarWidthMm(spec) / PT_TO_MM,
+      ...(spec.errorCapWidthPt !== undefined ? { cap: spec.errorCapWidthPt } : {}),
+    },
+  };
 }

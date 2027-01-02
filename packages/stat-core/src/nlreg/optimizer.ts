@@ -18,6 +18,7 @@ import {
   type EquationDefinition,
   getEquation,
 } from './equations.js';
+import { correlationFromSums } from '../stats/scale-free.js';
 
 export type WeightingMode =
   | 'none'
@@ -870,6 +871,8 @@ export interface RawLMProblem {
   readonly upperBounds: Float64Array;
   readonly baseWeights: Float64Array; // Observation weights w_i >= 0
   readonly evalResiduals: (freeParams: Float64Array, outRes: Float64Array) => boolean;
+  /** The measured Y values: the solver's smallest steps follow their size (1 and more when left out). */
+  readonly response?: ArrayLike<number>;
   readonly evalJacobian?: (
     freeParams: Float64Array,
     outJacColMajor: Float64Array,
@@ -971,6 +974,20 @@ function computeWeightedSSR(
 }
 
 /**
+ * The size of the weighted Y values, at most 1. The solver's fixed limits are multiplied by it: data in very
+ * small units (a velocity in mol/s, a current in amperes) is not taken for a finished fit.
+ */
+function responseSize(response: ArrayLike<number> | undefined, weights: Float64Array): number {
+  if (!response) return 1;
+  let size = 0;
+  for (let i = 0; i < response.length; i++) {
+    const v = Math.abs(response[i]!) * Math.sqrt(Math.max(weights[i]!, 0));
+    if (v > size) size = v;
+  }
+  return size > 0 && size < 1 ? size : 1;
+}
+
+/**
  * Core damped Levenberg-Marquardt solver with column-scaled stacked QR,
  * geodesic acceleration (Transtrum & Sethna 2012), Nielsen step-size control,
  * and active-set box constraints.
@@ -1017,6 +1034,7 @@ export function runLevenbergMarquardt(
     sqrtW[i] = Math.sqrt(Math.max(weights[i]!, 0));
   }
 
+  const size = responseSize(problem.response, weights);
   const jac = new Float64Array(nObs * nFree); // col-major df/dp
   const colScales = new Float64Array(nFree);
   const activeMask = new Uint8Array(nFree);
@@ -1068,7 +1086,10 @@ export function runLevenbergMarquardt(
           norm = maxAbs * Math.sqrt(s2);
         }
         if (norm > colScales[j]!) colScales[j] = norm;
-        if (colScales[j]! < 1e-15) colScales[j] = 1;
+        // A parameter without influence stays put. A small slope alone is not that: the quadratic term of a
+        // curve against mol/L has one of 1e-16 and a value of 1e16.
+        const sway = params[j] === 0 ? size : colScales[j]! * Math.abs(params[j]!);
+        if (!(colScales[j]! >= 1e-15 * size || (colScales[j]! > 0 && sway >= 1e-6 * size))) colScales[j] = 1;
 
         // Projected gradient check for active box bounds
         const lbScale = Math.max(Math.abs(lowerBounds[j]!), Math.abs(params[j]!), 1e-30);
@@ -1082,7 +1103,7 @@ export function runLevenbergMarquardt(
         const blocked = (atLo && g <= 0) || (atHi && g >= 0);
         activeMask[j] = blocked ? 0 : 1;
         if (!blocked) {
-          const scaledG = Math.abs(g) / (colScales[j]! * Math.max(Math.sqrt(ssW), 1e-15));
+          const scaledG = Math.abs(g) / (colScales[j]! * Math.max(Math.sqrt(ssW), 1e-15 * size));
           if (scaledG > maxProjGrad) maxProjGrad = scaledG;
         }
       }
@@ -1217,7 +1238,7 @@ export function runLevenbergMarquardt(
       const clamped = Math.min(upperBounds[j]!, Math.max(lowerBounds[j]!, unclamped));
       const actualStep = clamped - params[j]!;
       trialParams[j] = clamped;
-      const rel = Math.abs(actualStep) / Math.max(Math.abs(params[j]!), 1e-30);
+      const rel = Math.abs(actualStep) / Math.max(Math.abs(params[j]!), 1e-30 * Math.min(1, 1 / colScales[j]!) * size);
       if (rel > maxRelStep) maxRelStep = rel;
       const actualDu = actualStep * colScales[j]!;
       const scaledGrad = grad[j]! / colScales[j]!;
@@ -1536,11 +1557,12 @@ function applyRobustIRLS(
   const n = problem.nObs;
   let current = initialSol;
   const effWeights = new Float64Array(baseWeights);
-  let scale = Math.max(computeRSDR(current.residuals, problem.nFree, baseWeights), 1e-12);
+  const floor = 1e-12 * responseSize(problem.response, baseWeights);
+  let scale = Math.max(computeRSDR(current.residuals, problem.nFree, baseWeights), floor);
 
   for (let outer = 0; outer < outerIters; outer++) {
     const prevParams = new Float64Array(current.freeParams);
-    scale = Math.max(computeRSDR(current.residuals, problem.nFree, baseWeights), 1e-12);
+    scale = Math.max(computeRSDR(current.residuals, problem.nFree, baseWeights), floor);
 
     for (let i = 0; i < n; i++) {
       const rScaled = Math.abs(current.residuals[i]! * Math.sqrt(baseWeights[i]!)) / scale;
@@ -2182,6 +2204,7 @@ function fitNonlinearOnce(
         upperBounds,
         baseWeights,
         evalResiduals,
+        response: ys,
         ...(evalJacobian ? { evalJacobian } : {}),
       };
       const initEval = evaluateInitialSolution(prob, baseWeights, initFree);
@@ -2221,6 +2244,7 @@ function fitNonlinearOnce(
           upperBounds,
           baseWeights,
           evalResiduals,
+          response: ys,
           ...(evalJacobian ? { evalJacobian } : {}),
         };
         const polished = applyRobustIRLS(
@@ -2261,6 +2285,7 @@ function fitNonlinearOnce(
         upperBounds,
         baseWeights,
         evalResiduals,
+        response: ys,
         ...(evalJacobian ? { evalJacobian } : {}),
       };
       const olsSol = runLevenbergMarquardt(fallbackProb, baseWeights, maxIterations, tolerance);
@@ -2289,6 +2314,7 @@ function fitNonlinearOnce(
         upperBounds,
         baseWeights,
         evalResiduals,
+        response: ys,
         ...(evalJacobian ? { evalJacobian } : {}),
       };
       bestSol = runLevenbergMarquardt(prob, baseWeights, maxIterations, tolerance);
@@ -2305,6 +2331,7 @@ function fitNonlinearOnce(
           upperBounds,
           baseWeights,
           evalResiduals,
+          response: ys,
           ...(evalJacobian ? { evalJacobian } : {}),
         };
         const sol = runLevenbergMarquardt(prob, baseWeights, 45, 1e-8);
@@ -2324,6 +2351,7 @@ function fitNonlinearOnce(
           upperBounds,
           baseWeights,
           evalResiduals,
+          response: ys,
           ...(evalJacobian ? { evalJacobian } : {}),
         };
         const polished = runLevenbergMarquardt(polishProb, baseWeights, maxIterations, tolerance);
@@ -2347,6 +2375,7 @@ function fitNonlinearOnce(
             upperBounds,
             baseWeights,
             evalResiduals,
+            response: ys,
             ...(evalJacobian ? { evalJacobian } : {}),
           },
           baseWeights,
@@ -2372,7 +2401,7 @@ function fitNonlinearOnce(
     const canonRes = new Float64Array(n);
     if (evalResiduals(canonParams, canonRes)) {
       const { ssW: cSSW, ssU: cSSU } = computeWeightedSSR(canonRes, finalWeights);
-      if (Number.isFinite(cSSW) && cSSW <= bestSol!.ssWeighted * (1 + 1e-12) + 1e-15) {
+      if (Number.isFinite(cSSW) && cSSW <= bestSol!.ssWeighted * (1 + 1e-12) + 1e-15 * responseSize(ys, finalWeights) ** 2) {
         bestSol = {
           ...bestSol!,
           freeParams: canonParams,
@@ -2634,6 +2663,7 @@ function fitNonlinearOnce(
       upperBounds,
       baseWeights: finalWeights,
       evalResiduals,
+      response: ys,
       ...(evalJacobian ? { evalJacobian } : {}),
     };
     if (evalJacobian) {
@@ -2655,7 +2685,7 @@ function fitNonlinearOnce(
     const ay = Math.abs(ys[i]!);
     if (ay > maxAbsY) maxAbsY = ay;
   }
-  const yScale = Math.max(maxAbsY, wNorm > 0 ? Math.sqrt(ssTotal) / wNorm : 0, 1e-30);
+  const yScale = Math.max(maxAbsY, wNorm > 0 ? Math.sqrt(ssTotal) / wNorm : 0, 1e-300);
   const covStats = buildCovarianceStats(
     jacAtOpt,
     n,
@@ -3010,6 +3040,7 @@ export function fitGlobalNonlinear(
     return true;
   };
 
+  const allY = cleanDS.flatMap((ds) => Array.from(ds.ys));
   const problem: RawLMProblem = {
     nObs: totalN,
     nFree,
@@ -3018,6 +3049,7 @@ export function fitGlobalNonlinear(
     upperBounds,
     baseWeights: allWeights,
     evalResiduals,
+    response: allY,
   };
 
   let sol: RawLMSolution;
@@ -3104,7 +3136,7 @@ export function fitGlobalNonlinear(
       const canonRes = new Float64Array(totalN);
       if (evalResiduals(canonParams, canonRes)) {
         const { ssW: cSSW, ssU: cSSU } = computeWeightedSSR(canonRes, finalWeights);
-        if (Number.isFinite(cSSW) && cSSW <= sol.ssWeighted * (1 + 1e-12) + 1e-15) {
+        if (Number.isFinite(cSSW) && cSSW <= sol.ssWeighted * (1 + 1e-12) + 1e-15 * responseSize(allY, finalWeights) ** 2) {
           sol = {
             ...sol,
             freeParams: canonParams,
@@ -3913,7 +3945,7 @@ export function fitSimpleLinearRegression(
     df > 0 && sxx > 0 ? syx * Math.sqrt(1 / n + (mx * mx) / sxx) : Number.NaN;
   const tCrit = df > 0 ? studentTQuantile(0.5 + 0.5 * confidenceLevel, df) : Infinity;
 
-  const r = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+  const r = sxx > 0 && syy > 0 ? correlationFromSums(sxy, sxx, syy) : 0;
   const rSquared = syy > 0 ? Math.max(0, 1 - ssRes / syy) : ssRes === 0 ? 1 : 0;
   const ssReg = Math.max(0, syy - ssRes);
   const fStat = df > 0 && ssRes > 0 ? ssReg / (ssRes / df) : ssReg > 0 ? Infinity : 0;

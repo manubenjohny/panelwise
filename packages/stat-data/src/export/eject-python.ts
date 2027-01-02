@@ -2,72 +2,35 @@
  * Standalone Reproducible Python Script Ejector
  * (`numpy` + `pandas` + `scipy` + `matplotlib` + optional `statsmodels` / `lifelines`).
  *
- * Compiles any `SigCurveWorkspace` into a clean, executable scientific Python script
- * honoring non-destructive exclusions, exact physical `mm` `figsize=(W/25.4, H/25.4)`,
- * publication Arial/Helvetica typography, `points_mean_sd` defaults, exact hex palettes,
- * verified `MethodSignature` provenance headers, and self-contained exact biostatistics
- * helpers (F-threshold profile-likelihood CIs, true LogEC50 5PL, Pratt Wilcoxon, Type III
+ * Writes the data of a graph, the analyses it shows and its drawing (`eject-graph-python.ts`) as a
+ * clean, executable script honoring non-destructive exclusions, with verified `MethodSignature`
+ * provenance headers and self-contained exact biostatistics helpers (F-threshold profile-likelihood CIs, true LogEC50 5PL, Pratt Wilcoxon, Type III
  * ANOVA, Baptista-Pike OR CI, exact Dunnett quadrature, DeLong ROC SE, and Mantel-Haenszel
  * + Log-rank Hazard Ratios with Greenwood/log-log KM CIs).
  */
 
-import {
-  getMethodSignatureForAnalysis,
-  type MethodSignature,
-  linkedAnalysisIds,
-  plainTextDeep,
-  pushAll,
-} from '@sigcurve/stat-core';
+import { pushAll, type MethodSignature } from '@sigcurve/stat-core';
 import {
   isCellExcluded,
   type AnalysisNode,
   type AnalysisResult,
   type ColumnTable,
   type DataTable,
-  type PlotSpec,
   type SigCurveWorkspace,
 } from '@sigcurve/stat-core/schema';
-import { getPalette } from '../catalogs/palettes.js';
-import { resolveExportTarget } from './export-target.js';
+import type { GraphPlan } from './eject-graph.js';
+import { canvasPython, curveHelpersPython, drawGraphPython, graphSettingsPython } from './eject-graph-python.js';
 import { chooseNonlinearRoute, planNonlinearExport } from './eject-models.js';
-import { buildGenericNonlinearPython, buildUnsupportedNonlinearPython } from './eject-nlreg-scripts.js';
-import {
-  hiddenSeriesNames,
-  hideSeriesInPythonPlot,
-  renamedSeriesNotes,
-  withUniqueSeriesNames,
-} from './eject-series.js';
+import { buildGenericNonlinearPython } from './eject-nlreg-scripts.js';
+import { prepareScript, withoutRepeats, type PreparedScript, type ScriptRun } from './eject-scripts.js';
+import { renamedSeriesNotes } from './eject-series.js';
+import { pyBool, pyComment, pyNum, pyStr } from './eject-text.js';
 
 export interface EjectPythonOptions {
   tableId?: string;
   analysisId?: string;
   plotId?: string;
   defaultOutputFile?: string;
-}
-
-/** Convert Unicode subscripts into Matplotlib mathtext so Arial/Helvetica emit zero missing-glyph warnings. */
-function pyLabelStr(s: string): string {
-  const mapped = s
-    .replace(/[\r\n\u2028\u2029\x00]+/g, ' ')
-    .replaceAll('₁₀', '$_{10}$')
-    .replaceAll('₂', '$_2$')
-    .replaceAll('₀', '$_0$')
-    .replaceAll('₁', '$_1$');
-  return JSON.stringify(mapped);
-}
-
-/** Strictly sanitize any text placed inside a Python `#` comment (zero newline code injection). */
-function pyComment(s: string): string {
-  return String(s).replace(/[\r\n\u2028\u2029\x00]+/g, ' ').trim();
-}
-
-function pyStr(s: string): string {
-  return JSON.stringify(s);
-}
-
-function pyNum(v: number | null | undefined): string {
-  if (v === null || v === undefined || !Number.isFinite(v)) return 'np.nan';
-  return String(v);
 }
 
 function uniqueStrings(arr: readonly string[]): string[] {
@@ -80,41 +43,8 @@ function mapTailToPython(tail: string | undefined): string {
   return 'two-sided';
 }
 
-function resolveRelevantAnalyses(
-  workspace: SigCurveWorkspace,
-  table: DataTable,
-  plot: PlotSpec | undefined,
-  primary: AnalysisNode | undefined,
-): AnalysisNode[] {
-  const out: AnalysisNode[] = [];
-  const seen = new Set<string>();
-  const add = (an: AnalysisNode | undefined): void => {
-    if (!an || seen.has(an.id)) return;
-    seen.add(an.id);
-    out.push(an);
-  };
-  add(primary);
-  if (plot) {
-    for (const id of linkedAnalysisIds(plot, workspace.analyses)) {
-      add(workspace.analyses.find((a) => a.id === id));
-    }
-  }
-  for (const an of workspace.analyses) {
-    if (an.sourceId === table.id) add(an);
-  }
-  return out;
-}
-
-function resolveProvenanceFromWorkspace(
-  workspace: SigCurveWorkspace,
-  analysis: AnalysisNode,
-): MethodSignature {
-  const res = workspace.computedSnapshot?.results[analysis.id];
-  return res?.methodSignature ?? getMethodSignatureForAnalysis(analysis.spec, res);
-}
-
 function buildMethodProvenanceHeaderPython(
-  workspace: SigCurveWorkspace,
+  signatures: ReadonlyMap<string, MethodSignature>,
   analyses: readonly AnalysisNode[],
 ): string[] {
   if (analyses.length === 0) return [];
@@ -123,7 +53,7 @@ function buildMethodProvenanceHeaderPython(
     '# Method Provenance & Parity',
   ];
   for (const an of analyses) {
-    const sig = resolveProvenanceFromWorkspace(workspace, an);
+    const sig = signatures.get(an.id)!;
     lines.push(
       `# Analysis: ${pyComment(an.name)} (${pyComment(an.spec.kind)})`,
       `#   Method: ${pyComment(sig.displayName)} [${pyComment(sig.algorithmId)}]`,
@@ -310,9 +240,10 @@ function buildInlineDataPython(table: DataTable): string[] {
 
     case 'parts_of_whole': {
       const records = table.slices.map(
-        (s) => `    {"slice": ${pyStr(s.label)}, "value": ${pyNum(s.value)}},`,
+        (s) =>
+          `    {"slice": ${pyStr(s.label)}, "value": ${pyNum(s.value)}, "excluded": ${pyBool(isCellExcluded(table, { columnId: s.id, subcolumnIndex: 0, rowIndex: 0 }))}},`,
       );
-      pushAll(lines, ['df = pd.DataFrame(['], records, ['], columns=["slice", "value"])']);
+      pushAll(lines, ['df = pd.DataFrame(['], records, ['], columns=["slice", "value", "excluded"])'], records.length === 0 ? ['df["excluded"] = df["excluded"].astype(bool)'] : []);
       break;
     }
 
@@ -1130,98 +1061,34 @@ function emitOutliersHelpersPython(): string[] {
   ];
 }
 
-function buildAnalysisAndPlotPython(
-  table: DataTable,
-  analysis: AnalysisNode | undefined,
-  plot: PlotSpec | undefined,
-  paletteHex: readonly string[],
-  defaultOutFile: string,
-  result?: AnalysisResult,
-): string[] {
-  const widthMm = plot?.widthMm ?? 89;
-  const heightMm = plot?.heightMm ?? 65;
-  const title = plot?.title ?? table.name;
-  const xLabel =
-    plot?.xAxis?.title ||
-    (table.kind === 'xy' ? (table.xTitle ?? 'X') : table.kind === 'survival' ? (table.timeTitle ?? 'Time') : '');
-  const yLabel =
-    plot?.yAxis?.title ||
-    ('yTitle' in table && table.yTitle ? table.yTitle : table.kind === 'survival' ? 'Survival (%)' : 'Value');
-
-  const lines: string[] = [
-    '',
-    `PALETTE = [${paletteHex.map(pyStr).join(', ')}]`,
-    `WIDTH_MM = ${widthMm}`,
-    `HEIGHT_MM = ${heightMm}`,
-    'parity_summary = {}',
-    '',
-    'plt.rcParams.update({',
-    '    "font.family": "sans-serif",',
-    '    "font.sans-serif": ["Arial", "Helvetica", "DejaVu Sans"],',
-    '    "font.size": 7,',
-    '    "axes.titlesize": 9,',
-    '    "axes.labelsize": 8,',
-    '    "xtick.labelsize": 7,',
-    '    "ytick.labelsize": 7,',
-    '    "legend.fontsize": 7,',
-    '    "axes.linewidth": 0.625,',
-    '    "axes.spines.top": False,',
-    '    "axes.spines.right": False,',
-    '})',
-    '',
-    'fig, ax = plt.subplots(figsize=(WIDTH_MM / 25.4, HEIGHT_MM / 25.4), dpi=300)',
-  ];
-
-  const spec = analysis?.spec;
+/** The code of one analysis. What it draws with is kept for the drawing part (`keep_curve`). */
+function buildAnalysisPython(table: DataTable, analysis: AnalysisNode, plan: GraphPlan, result?: AnalysisResult): string[] {
+  const spec = analysis.spec;
+  const lines: string[] = [];
 
   if (table.kind === 'xy') {
-    const eqId = spec?.kind === 'nonlinear_regression' ? spec.equationId : 'log_inhibitor_4pl';
-    const alpha = spec?.kind === 'nonlinear_regression' ? (spec.alpha ?? 0.05) : 0.05;
-    const weighting = spec?.kind === 'nonlinear_regression' ? (spec.weighting ?? 'none') : 'none';
-    const isSummary = Boolean(table.subcolumnFormat && table.subcolumnFormat !== 'replicates');
-    const isAsymCi =
-      table.subcolumnFormat === 'mean_ci_n' &&
-      table.series.some((s) => s.subcolumns.length >= 4);
-    const plotPointLines = isSummary
-      ? isAsymCi
-        ? [
-            '    yerr_low = np.clip(sub["y"] - sub["ci_lower"].fillna(sub["y"]), 0, None)',
-            '    yerr_high = np.clip(sub["ci_upper"].fillna(sub["y"]) - sub["y"], 0, None)',
-            '    ax.errorbar(sub["x"], sub["y"], yerr=[yerr_low, yerr_high],',
-            '                fmt="o", color=color, markersize=3.5, elinewidth=0.75, capsize=2.5, label=name)',
-          ]
-        : [
-            '    ax.errorbar(sub["x"], sub["y"], yerr=sub["err"].fillna(0),',
-            '                fmt="o", color=color, markersize=3.5, elinewidth=0.75, capsize=2.5, label=name)',
-          ]
-      : [
-          '    summary = sub.groupby("x")["y"].agg(["mean", "std"]).reset_index()',
-          '    ax.errorbar(summary["x"], summary["mean"], yerr=summary["std"].fillna(0),',
-          '                fmt="o", color=color, markersize=3.5, elinewidth=0.75, capsize=2.5, label=name)',
-        ];
-
-    const nlSpec = spec?.kind === 'nonlinear_regression' ? spec : undefined;
-    const route = chooseNonlinearRoute(nlSpec);
+    if (spec.kind !== 'nonlinear_regression') return lines;
+    const eqId = spec.equationId;
+    const alpha = spec.alpha ?? 0.05;
+    const weighting = spec.weighting ?? 'none';
+    const route = chooseNonlinearRoute(spec);
     // Every model without a dedicated branch below, and any model with held, bounded or shared
     // parameters or a penalty, is fitted with its own equation (never a stand-in model).
-    const genericPlan = route === 'generic' && nlSpec ? planNonlinearExport(table, nlSpec, result) : undefined;
+    const genericPlan = route === 'generic' ? planNonlinearExport(table, spec, result) : undefined;
     const needsFitHelpers =
       route === 'hyperbola' ||
       route === 'one_phase_decay' ||
       route === 'sigmoid' ||
       genericPlan?.kind === 'generic';
     // spec.demingVarianceRatio = σ²x/σ²y (as the dialog asks); the Deming λ below is σ²y/σ²x.
-    const demingLambda =
-      spec?.kind === 'nonlinear_regression' ? 1 / (spec.demingVarianceRatio ?? 1.0) : 1.0;
+    const demingLambda = 1 / (spec.demingVarianceRatio ?? 1.0);
 
     if (needsFitHelpers) {
       pushAll(lines, emitProfileLikelihoodHelperPython());
     }
 
-    if (genericPlan?.kind === 'unsupported') {
-      pushAll(lines, buildUnsupportedNonlinearPython(genericPlan));
-    } else if (genericPlan?.kind === 'generic') {
-      pushAll(lines, buildGenericNonlinearPython(genericPlan.model, { table, alpha, weighting }, plotPointLines), [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+    if (genericPlan?.kind === 'generic') {
+      pushAll(lines, buildGenericNonlinearPython(genericPlan.model, { table, alpha, weighting }));
     } else if (route === 'linear') {
       pushAll(lines, (weighting !== 'none'
           ? [
@@ -1245,11 +1112,7 @@ function buildAnalysisAndPlotPython(
               '        return 1.0 / (denom ** 2 if "2" in mode else denom)',
               '    return np.ones_like(y)',
             ]
-          : []), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], (isSummary
-          ? plotPointLines
-          : [
-              '    ax.scatter(sub["x"], sub["y"], color=color, s=16, alpha=0.85, edgecolors="white", linewidths=0.3, label=name)',
-            ]), ['    if len(sub) >= 2:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], ['        mask_xy = np.isfinite(xv) & np.isfinite(yv)'], ['        xv, yv = xv[mask_xy], yv[mask_xy]'], ['        n_pts = len(xv)'], ['        df_fit = n_pts - 2'], (weighting === 'none'
+          : []), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if len(sub) >= 2:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], ['        mask_xy = np.isfinite(xv) & np.isfinite(yv)'], ['        xv, yv = xv[mask_xy], yv[mask_xy]'], ['        n_pts = len(xv)'], ['        df_fit = n_pts - 2'], (weighting === 'none'
           ? [
               '        lr = stats.linregress(xv, yv)',
               '        slope, intercept = float(lr.slope), float(lr.intercept)',
@@ -1275,32 +1138,24 @@ function buildAnalysisAndPlotPython(
               '        se_slope = float(np.sqrt(max(0.0, cov_b[0, 0]))) if np.isfinite(cov_b[0, 0]) else np.nan',
               '        se_int = float(np.sqrt(max(0.0, cov_b[1, 1]))) if np.isfinite(cov_b[1, 1]) else np.nan',
               '        p_slope = float(2.0 * stats.t.sf(abs(slope / se_slope), df_fit)) if (df_fit > 0 and np.isfinite(se_slope) and se_slope > 0.0) else np.nan',
-            ]), ['        syx = float(np.sqrt(ssr / df_fit)) if df_fit > 0 else np.nan'], [`        t_crit = float(stats.t.ppf(1.0 - ${alpha} / 2.0, df_fit)) if df_fit > 0 else np.nan`], ['        slope_lo = (slope - t_crit * se_slope) if (np.isfinite(t_crit) and np.isfinite(se_slope)) else None'], ['        slope_hi = (slope + t_crit * se_slope) if (np.isfinite(t_crit) and np.isfinite(se_slope)) else None'], ['        int_lo = (intercept - t_crit * se_int) if (np.isfinite(t_crit) and np.isfinite(se_int)) else None'], ['        int_hi = (intercept + t_crit * se_int) if (np.isfinite(t_crit) and np.isfinite(se_int)) else None'], ['        x_int = float(-intercept / slope) if abs(slope) > 1e-15 else None'], ['        params_out = {'], ['            "Slope": {"value": slope, "se": se_slope, "ciLower": slope_lo, "ciUpper": slope_hi, "profileCiLower": slope_lo, "profileCiUpper": slope_hi, "waldCiLower": slope_lo, "waldCiUpper": slope_hi},'], ['            "YIntercept": {"value": intercept, "se": se_int, "ciLower": int_lo, "ciUpper": int_hi, "profileCiLower": int_lo, "profileCiUpper": int_hi, "waldCiLower": int_lo, "waldCiUpper": int_hi},'], ['        }'], ['        fit_records.append({"series": name, "n": int(n_pts), "df": int(df_fit), "rSquared": r2, "ssr": ssr, "syx": syx, "pValue": p_slope, "xIntercept": x_int, "parameters": params_out})'], ['        print(f"{name} (Linear): Slope={slope:.4f} (SE={se_slope:.4f}), YIntercept={intercept:.4f} (SE={se_int:.4f}), R2={r2:.5f}, p={p_slope:.6g}")'], ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['        y_fit = slope * x_fit + intercept'], ['        ax.plot(x_fit, y_fit, color=color, linewidth=1.5)'], (weighting === 'none'
+            ]), ['        syx = float(np.sqrt(ssr / df_fit)) if df_fit > 0 else np.nan'], [`        t_crit = float(stats.t.ppf(1.0 - ${alpha} / 2.0, df_fit)) if df_fit > 0 else np.nan`], ['        slope_lo = (slope - t_crit * se_slope) if (np.isfinite(t_crit) and np.isfinite(se_slope)) else None'], ['        slope_hi = (slope + t_crit * se_slope) if (np.isfinite(t_crit) and np.isfinite(se_slope)) else None'], ['        int_lo = (intercept - t_crit * se_int) if (np.isfinite(t_crit) and np.isfinite(se_int)) else None'], ['        int_hi = (intercept + t_crit * se_int) if (np.isfinite(t_crit) and np.isfinite(se_int)) else None'], ['        x_int = float(-intercept / slope) if abs(slope) > 1e-15 else None'], ['        params_out = {'], ['            "Slope": {"value": slope, "se": se_slope, "ciLower": slope_lo, "ciUpper": slope_hi, "profileCiLower": slope_lo, "profileCiUpper": slope_hi, "waldCiLower": slope_lo, "waldCiUpper": slope_hi},'], ['            "YIntercept": {"value": intercept, "se": se_int, "ciLower": int_lo, "ciUpper": int_hi, "profileCiLower": int_lo, "profileCiUpper": int_hi, "waldCiLower": int_lo, "waldCiUpper": int_hi},'], ['        }'], ['        fit_records.append({"series": name, "n": int(n_pts), "df": int(df_fit), "rSquared": r2, "ssr": ssr, "syx": syx, "pValue": p_slope, "xIntercept": x_int, "parameters": params_out})'], ['        print(f"{name} (Linear): Slope={slope:.4f} (SE={se_slope:.4f}), YIntercept={intercept:.4f} (SE={se_int:.4f}), R2={r2:.5f}, p={p_slope:.6g}")'], ['        x_fit = curve_x(xv)'], ['        y_fit = slope * x_fit + intercept'], ['        keep_curve(name, x_fit, y_fit)'], (weighting === 'none'
           ? [
               '        sxx_lin = float(np.sum((xv - np.mean(xv)) ** 2))',
               '        if df_fit > 0 and sxx_lin > 0.0 and np.isfinite(syx) and np.isfinite(t_crit):',
               '            se_band = syx * np.sqrt(1.0 / n_pts + ((x_fit - float(np.mean(xv))) ** 2) / sxx_lin)',
-              '            ax.fill_between(x_fit, y_fit - t_crit * se_band, y_fit + t_crit * se_band, color=color, alpha=0.14, linewidth=0)',
+              '            keep_curve(name, x_fit, y_fit, y_fit - t_crit * se_band, y_fit + t_crit * se_band)',
             ]
-          : []), ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "linear", "fits": fit_records}'], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+          : []), ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "linear", "fits": fit_records}']);
     } else if (eqId === 'deming') {
-      pushAll(lines, emitDemingHelperPython(), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], (isSummary
-          ? plotPointLines
-          : [
-              '    ax.scatter(sub["x"], sub["y"], color=color, s=16, alpha=0.85, edgecolors="white", linewidths=0.3, label=name)',
-            ]), ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        dm = _deming_regression(xv, yv, lam=${demingLambda}, alpha=${alpha})`], ['        params_out = {'], ['            "Slope": {"value": dm["slope"], "se": dm["slopeSE"], "ciLower": dm["slopeCI"][0], "ciUpper": dm["slopeCI"][1]},'], ['            "YIntercept": {"value": dm["intercept"], "se": dm["interceptSE"], "ciLower": dm["interceptCI"][0], "ciUpper": dm["interceptCI"][1]},'], ['        }'], ['        fit_records.append({"series": name, "n": dm["n"], "df": dm["df"], "lambda": dm["lambda"], "rSquared": dm["rSquared"], "ssr": dm["ssWeighted"], "syx": dm["syx"], "sigmaX": dm["sigmaX"], "sigmaY": dm["sigmaY"], "xIntercept": dm["xIntercept"], "parameters": params_out})'], ['        print(f"{name} (Deming, lambda={dm[\'lambda\']}): Slope={dm[\'slope\']:.4f} (jackknife SE={dm[\'slopeSE\']:.4f}), YIntercept={dm[\'intercept\']:.4f} (SE={dm[\'interceptSE\']:.4f})")'], ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['        ax.plot(x_fit, dm["intercept"] + dm["slope"] * x_fit, color=color, linewidth=1.5)'], ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "deming", "fits": fit_records}'], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+      pushAll(lines, emitDemingHelperPython(), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        dm = _deming_regression(xv, yv, lam=${demingLambda}, alpha=${alpha})`], ['        params_out = {'], ['            "Slope": {"value": dm["slope"], "se": dm["slopeSE"], "ciLower": dm["slopeCI"][0], "ciUpper": dm["slopeCI"][1]},'], ['            "YIntercept": {"value": dm["intercept"], "se": dm["interceptSE"], "ciLower": dm["interceptCI"][0], "ciUpper": dm["interceptCI"][1]},'], ['        }'], ['        fit_records.append({"series": name, "n": dm["n"], "df": dm["df"], "lambda": dm["lambda"], "rSquared": dm["rSquared"], "ssr": dm["ssWeighted"], "syx": dm["syx"], "sigmaX": dm["sigmaX"], "sigmaY": dm["sigmaY"], "xIntercept": dm["xIntercept"], "parameters": params_out})'], ['        print(f"{name} (Deming, lambda={dm[\'lambda\']}): Slope={dm[\'slope\']:.4f} (jackknife SE={dm[\'slopeSE\']:.4f}), YIntercept={dm[\'intercept\']:.4f} (SE={dm[\'interceptSE\']:.4f})")'], ['        x_fit = curve_x(xv)'], ['        keep_curve(name, x_fit, dm["intercept"] + dm["slope"] * x_fit)'], ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "deming", "fits": fit_records}']);
     } else if (eqId === 'passing_bablok') {
-      pushAll(lines, emitPassingBablokHelperPython(), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], (isSummary
-          ? plotPointLines
-          : [
-              '    ax.scatter(sub["x"], sub["y"], color=color, s=16, alpha=0.85, edgecolors="white", linewidths=0.3, label=name)',
-            ]), ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        pb = _passing_bablok_regression(xv, yv, alpha=${alpha})`], ['        params_out = {'], ['            "Slope": {"value": pb["slope"], "ciLower": pb["slopeCI"][0], "ciUpper": pb["slopeCI"][1]},'], ['            "YIntercept": {"value": pb["intercept"], "ciLower": pb["interceptCI"][0], "ciUpper": pb["interceptCI"][1]},'], ['        }'], ['        fit_records.append({"series": name, "n": pb["n"], "df": pb["df"], "validSlopeCount": pb["validSlopeCount"], "offsetK": pb["offsetK"], "ssr": pb["ssr"], "syx": pb["syx"], "cusumH": pb["cusumH"], "cusumPValue": pb["cusumPValue"], "parameters": params_out})'], ['        print(f"{name} (Passing-Bablok): Slope={pb[\'slope\']:.4f} (95% CI: [{pb[\'slopeCI\'][0]}, {pb[\'slopeCI\'][1]}]), YIntercept={pb[\'intercept\']:.4f}, CUSUM H={pb[\'cusumH\']:.4f} (p={pb[\'cusumPValue\']:.6g})")'], ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['        ax.plot(x_fit, pb["intercept"] + pb["slope"] * x_fit, color=color, linewidth=1.5)'], ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "passing_bablok", "fits": fit_records}'], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+      pushAll(lines, emitPassingBablokHelperPython(), [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        pb = _passing_bablok_regression(xv, yv, alpha=${alpha})`], ['        params_out = {'], ['            "Slope": {"value": pb["slope"], "ciLower": pb["slopeCI"][0], "ciUpper": pb["slopeCI"][1]},'], ['            "YIntercept": {"value": pb["intercept"], "ciLower": pb["interceptCI"][0], "ciUpper": pb["interceptCI"][1]},'], ['        }'], ['        fit_records.append({"series": name, "n": pb["n"], "df": pb["df"], "validSlopeCount": pb["validSlopeCount"], "offsetK": pb["offsetK"], "ssr": pb["ssr"], "syx": pb["syx"], "cusumH": pb["cusumH"], "cusumPValue": pb["cusumPValue"], "parameters": params_out})'], ['        print(f"{name} (Passing-Bablok): Slope={pb[\'slope\']:.4f} (95% CI: [{pb[\'slopeCI\'][0]}, {pb[\'slopeCI\'][1]}]), YIntercept={pb[\'intercept\']:.4f}, CUSUM H={pb[\'cusumH\']:.4f} (p={pb[\'cusumPValue\']:.6g})")'], ['        x_fit = curve_x(xv)'], ['        keep_curve(name, x_fit, pb["intercept"] + pb["slope"] * x_fit)'], ['parity_summary = {"analysisKind": "nonlinear_regression", "equationId": "passing_bablok", "fits": fit_records}']);
     } else if (route === 'hyperbola') {
       const p1 = eqId === 'michaelis_menten' ? 'Vmax' : 'Bmax';
       const p2 = eqId === 'michaelis_menten' ? 'Km' : 'Kd';
-      pushAll(lines, [''], [`def model_hyperbola(x, ${p1.toLowerCase()}, ${p2.toLowerCase()}):`], [`    return (${p1.toLowerCase()} * x) / (${p2.toLowerCase()} + x)`], [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], plotPointLines, ['    if len(sub) >= 2:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        pos_x = xv[xv > 0]'], ['        km0 = float(np.median(pos_x)) if len(pos_x) > 0 else 1.0'], ['        vmax0 = max(float(np.max(yv)) * 1.1, 1e-6)'], ['        p0_list = [[vmax0, km0], [vmax0, max(km0 * 0.25, 1e-6)], [vmax0, km0 * 3.0]]'], ['        popt, pcov = _fit_curve_multistart(model_hyperbola, xv, yv, p0_list, bounds=(0.0, np.inf), weights=w)'], ['        y_bar_w = float(np.sum(w * yv) / np.sum(w))'], ['        ssr = float(np.sum(w * (yv - model_hyperbola(xv, *popt)) ** 2))'], ['        sst = float(np.sum(w * (yv - y_bar_w) ** 2))'], ['        r2 = 1.0 - ssr / sst if sst > 0 else (1.0 if ssr == 0 else 0.0)'], [`        param_names = [${pyStr(p1)}, ${pyStr(p2)}]`], ['        params_out = {}'], ['        for pidx, pname in enumerate(param_names):'], [`            plo, phi, wald = _profile_likelihood_ci(model_hyperbola, xv, yv, popt, pcov, pidx, alpha=${alpha}, bounds=(0.0, np.inf), weights=w)`], ['            params_out[pname] = {"value": float(popt[pidx]), "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], [`        fit_records.append({"series": name, "rSquared": r2, "ssr": ssr, "df": int(len(xv) - 2), "parameters": params_out})`], [`        print(f"{name}: ${p1}={popt[0]:.3f}, ${p2}={popt[1]:.4f}, R2={r2:.5f}")`], ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['        ax.plot(x_fit, model_hyperbola(x_fit, *popt), color=color, linewidth=1.5)'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+      pushAll(lines, [''], [`def model_hyperbola(x, ${p1.toLowerCase()}, ${p2.toLowerCase()}):`], [`    return (${p1.toLowerCase()} * x) / (${p2.toLowerCase()} + x)`], [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if len(sub) >= 2:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        pos_x = xv[xv > 0]'], ['        km0 = float(np.median(pos_x)) if len(pos_x) > 0 else 1.0'], ['        vmax0 = max(float(np.max(yv)) * 1.1, 1e-6)'], ['        p0_list = [[vmax0, km0], [vmax0, max(km0 * 0.25, 1e-6)], [vmax0, km0 * 3.0]]'], ['        popt, pcov = _fit_curve_multistart(model_hyperbola, xv, yv, p0_list, bounds=(0.0, np.inf), weights=w)'], ['        y_bar_w = float(np.sum(w * yv) / np.sum(w))'], ['        ssr = float(np.sum(w * (yv - model_hyperbola(xv, *popt)) ** 2))'], ['        sst = float(np.sum(w * (yv - y_bar_w) ** 2))'], ['        r2 = 1.0 - ssr / sst if sst > 0 else (1.0 if ssr == 0 else 0.0)'], [`        param_names = [${pyStr(p1)}, ${pyStr(p2)}]`], ['        params_out = {}'], ['        for pidx, pname in enumerate(param_names):'], [`            plo, phi, wald = _profile_likelihood_ci(model_hyperbola, xv, yv, popt, pcov, pidx, alpha=${alpha}, bounds=(0.0, np.inf), weights=w)`], ['            params_out[pname] = {"value": float(popt[pidx]), "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], [`        fit_records.append({"series": name, "rSquared": r2, "ssr": ssr, "df": int(len(xv) - 2), "parameters": params_out})`], [`        print(f"{name}: ${p1}={popt[0]:.3f}, ${p2}={popt[1]:.4f}, R2={r2:.5f}")`], ['        x_fit = curve_x(xv)'], ['        keep_curve(name, x_fit, model_hyperbola(x_fit, *popt))'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`]);
     } else if (route === 'one_phase_decay') {
-      pushAll(lines, [''], ['def model_decay(x, y0, plateau, k):'], ['    return (y0 - plateau) * np.exp(-k * x) + plateau'], [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], plotPointLines, ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        k0 = np.log(2.0) / max(1e-6, float(np.median(xv)))'], ['        p0_list = [[float(np.max(yv)), float(np.min(yv)), k0], [float(np.max(yv)), float(np.min(yv)), k0 * 0.3], [float(np.max(yv)), float(np.min(yv)), k0 * 3.0]]'], ['        bounds_d = ([-np.inf, -np.inf, 0.0], [np.inf, np.inf, np.inf])'], ['        popt, pcov = _fit_curve_multistart(model_decay, xv, yv, p0_list, bounds=bounds_d, weights=w)'], ['        y_bar_w = float(np.sum(w * yv) / np.sum(w))'], ['        ssr = float(np.sum(w * (yv - model_decay(xv, *popt)) ** 2))'], ['        sst = float(np.sum(w * (yv - y_bar_w) ** 2))'], ['        r2 = 1.0 - ssr / sst if sst > 0 else (1.0 if ssr == 0 else 0.0)'], ['        params_out = {}'], ['        for pidx, pname in enumerate(["Y0", "Plateau", "K"]):'], [`            plo, phi, wald = _profile_likelihood_ci(model_decay, xv, yv, popt, pcov, pidx, alpha=${alpha}, bounds=bounds_d, weights=w)`], ['            params_out[pname] = {"value": float(popt[pidx]), "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], ['        fit_records.append({"series": name, "rSquared": r2, "ssr": ssr, "df": int(len(xv) - 3), "parameters": params_out})'], ['        print(f"{name}: Y0={popt[0]:.2f}, Plateau={popt[1]:.2f}, K={popt[2]:.4f}, HalfLife={np.log(2) / popt[2]:.3f}, R2={r2:.5f}")'], ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['        ax.plot(x_fit, model_decay(x_fit, *popt), color=color, linewidth=1.5)'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+      pushAll(lines, [''], ['def model_decay(x, y0, plateau, k):'], ['    return (y0 - plateau) * np.exp(-k * x) + plateau'], [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if len(sub) >= 3:'], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        k0 = np.log(2.0) / max(1e-6, float(np.median(xv)))'], ['        p0_list = [[float(np.max(yv)), float(np.min(yv)), k0], [float(np.max(yv)), float(np.min(yv)), k0 * 0.3], [float(np.max(yv)), float(np.min(yv)), k0 * 3.0]]'], ['        bounds_d = ([-np.inf, -np.inf, 0.0], [np.inf, np.inf, np.inf])'], ['        popt, pcov = _fit_curve_multistart(model_decay, xv, yv, p0_list, bounds=bounds_d, weights=w)'], ['        y_bar_w = float(np.sum(w * yv) / np.sum(w))'], ['        ssr = float(np.sum(w * (yv - model_decay(xv, *popt)) ** 2))'], ['        sst = float(np.sum(w * (yv - y_bar_w) ** 2))'], ['        r2 = 1.0 - ssr / sst if sst > 0 else (1.0 if ssr == 0 else 0.0)'], ['        params_out = {}'], ['        for pidx, pname in enumerate(["Y0", "Plateau", "K"]):'], [`            plo, phi, wald = _profile_likelihood_ci(model_decay, xv, yv, popt, pcov, pidx, alpha=${alpha}, bounds=bounds_d, weights=w)`], ['            params_out[pname] = {"value": float(popt[pidx]), "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], ['        fit_records.append({"series": name, "rSquared": r2, "ssr": ssr, "df": int(len(xv) - 3), "parameters": params_out})'], ['        print(f"{name}: Y0={popt[0]:.2f}, Plateau={popt[1]:.2f}, K={popt[2]:.4f}, HalfLife={np.log(2) / popt[2]:.3f}, R2={r2:.5f}")'], ['        x_fit = curve_x(xv)'], ['        keep_curve(name, x_fit, model_decay(x_fit, *popt))'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`]);
     } else {
       const is5pl = eqId === 'asymmetric_5pl';
       const isAgonist =
@@ -1373,7 +1228,7 @@ function buildAnalysisAndPlotPython(
         ? '([-np.inf, -np.inf, -np.inf, -np.inf, 1e-4], [np.inf, np.inf, np.inf, np.inf, 1e4])'
         : '(-np.inf, np.inf)';
 
-      pushAll(lines, [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], plotPointLines, [`    if len(sub) >= ${minPts}:`], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        order_x = np.argsort(xv)'], ['        edge_n = max(1, min(3, int(np.ceil(len(xv) * 0.15))))'], ['        y_low_x = float(np.mean(yv[order_x[:edge_n]]))'], ['        y_high_x = float(np.mean(yv[order_x[-edge_n:]]))'], ['        sign_h = 1.0 if y_high_x >= y_low_x else -1.0'], ['        x_cross = _estimate_x_cross(xv, yv)'], ['        x_q25, x_med, x_q75 = [float(np.percentile(xv, q)) for q in (25, 50, 75)]'], ['        y_min, y_max = float(np.min(yv)), float(np.max(yv))'], (is5pl
+      pushAll(lines, [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], [`    if len(sub) >= ${minPts}:`], ['        xv = sub["x"].to_numpy(dtype=float)'], ['        yv = sub["y"].to_numpy(dtype=float)'], [`        w = _compute_weights(xv, yv, ${pyStr(weighting)})`], ['        order_x = np.argsort(xv)'], ['        edge_n = max(1, min(3, int(np.ceil(len(xv) * 0.15))))'], ['        y_low_x = float(np.mean(yv[order_x[:edge_n]]))'], ['        y_high_x = float(np.mean(yv[order_x[-edge_n:]]))'], ['        sign_h = 1.0 if y_high_x >= y_low_x else -1.0'], ['        x_cross = _estimate_x_cross(xv, yv)'], ['        x_q25, x_med, x_q75 = [float(np.percentile(xv, q)) for q in (25, 50, 75)]'], ['        y_min, y_max = float(np.min(yv)), float(np.max(yv))'], (is5pl
           ? [
               '        p0_list = [[y_min, y_max, xc, h, s] for xc in (x_cross, x_q25, x_med, x_q75) for s in (0.35, 1.0, 2.8) for h in (1.0 * sign_h, 2.5 * sign_h)]',
             ]
@@ -1415,14 +1270,17 @@ function buildAnalysisAndPlotPython(
               : [
                   `        print(f"{name}: Bottom={popt[0]:.2f}, Top={popt[1]:.2f}, ${midpointName}={popt[${midIdx}]:.4f}, ${derivedMidName}={10**popt[${midIdx}]:.3e}, Hill={popt[3]:.3f}, R2={r2:.5f}")`,
                   `        print(f"  Profile-Likelihood 95% CI (${midpointName}): [{mid_ci['profileCiLower']}, {mid_ci['profileCiUpper']}] vs symmetric Wald [{mid_ci['waldCiLower']}, {mid_ci['waldCiUpper']}]")`,
-                ]), ['        x_fit = np.linspace(xv.min(), xv.max(), 200)'], [`        ax.plot(x_fit, ${fnName}(x_fit, *popt), color=color, linewidth=1.5)`], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`], [''], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+                ]), ['        x_fit = curve_x(xv)'], [`        keep_curve(name, x_fit, ${fnName}(x_fit, *popt))`], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(eqId)}, "fits": fit_records}`]);
     }
   } else if (table.kind === 'contingency') {
-    const method = spec?.kind === 'contingency' ? spec.method : 'fisher_exact';
-    const alpha = spec?.kind === 'contingency' ? (spec.alpha ?? 0.05) : 0.05;
-    const yates = spec?.kind === 'contingency' ? Boolean(spec.yatesCorrection) : false;
+    if (spec.kind !== 'contingency') return lines;
+    const method = spec.method;
+    const alpha = spec.alpha ?? 0.05;
+    const yates = Boolean(spec.yatesCorrection);
 
-    pushAll(lines, emitBaptistaPikeHelperPython(), [''], ['ct = df.pivot(index="outcome", columns="group", values="count").reindex(index=outcome_order, columns=group_order).fillna(0)'], ['print(ct)'], ['mat = ct.to_numpy(dtype=float)'], ['if ct.shape == (2, 2):'], ['    a, b, c, d = float(mat[0, 0]), float(mat[0, 1]), float(mat[1, 0]), float(mat[1, 1])'], ['    odds_ratio, p_fisher = stats.fisher_exact(mat)'], [`    bp_lo, bp_hi = _baptista_pike_or_ci(a, b, c, d, alpha=${alpha})`], [`    woolf_lo, woolf_hi = _woolf_or_ci(a, b, c, d, alpha=${alpha})`], ['    # Baptista-Pike exact conditional CI (Panelwise default) contrasted with asymptotic Woolf logit CI'], ['    print(f"Fisher exact test: OR = {odds_ratio:.4f}, p = {p_fisher:.6g}")'], ['    print(f"  Baptista-Pike exact 95% CI: [{bp_lo:.4f}, {bp_hi:.4f}] (vs Woolf logit CI: [{woolf_lo:.4f}, {woolf_hi:.4f}])")'], (method === 'chi_square'
+    pushAll(lines, emitBaptistaPikeHelperPython(), [''], ['ct = df.pivot(index="outcome", columns="group", values="count").reindex(index=outcome_order, columns=group_order).fillna(0)'], ['print(ct)'], ['mat = ct.to_numpy(dtype=float)'], ['if ct.shape == (2, 2):'], ['    a, b, c, d = float(mat[0, 0]), float(mat[0, 1]), float(mat[1, 0]), float(mat[1, 1])'], ['    odds_ratio, p_fisher = stats.fisher_exact(mat)'], [`    bp_lo, bp_hi = _baptista_pike_or_ci(a, b, c, d, alpha=${alpha})`], [`    woolf_lo, woolf_hi = _woolf_or_ci(a, b, c, d, alpha=${alpha})`], [method === 'fisher_exact'
+        ? '    print(f"Fisher exact test: OR = {odds_ratio:.4f}, p = {p_fisher:.6g}")'
+        : '    print(f"Odds ratio = {odds_ratio:.4f}")'], ['    # Baptista-Pike exact conditional CI (Panelwise default) contrasted with asymptotic Woolf logit CI'], ['    print(f"  Baptista-Pike exact 95% CI: [{bp_lo:.4f}, {bp_hi:.4f}] (vs Woolf logit CI: [{woolf_lo:.4f}, {woolf_hi:.4f}])")'], (method === 'chi_square'
         ? [
             `    chi2, p_val, dof, _ = stats.chi2_contingency(mat, correction=${yates ? 'True' : 'False'})`,
             '    print(f"Chi-square test: chi2 = {chi2:.4f}, df = {dof}, p = {p_val:.6g}")',
@@ -1437,66 +1295,44 @@ function buildAnalysisAndPlotPython(
             '        print(f"Fisher-Freeman-Halton exact test (R x C): p = {p_rxc:.6g}")',
             '        parity_summary = {"analysisKind": "contingency", "method": "fisher_exact", "exact": True, "pValue": float(p_rxc)}',
             '    else:',
-            '        chi2, p_val, dof, _ = stats.chi2_contingency(mat, correction=False)',
-            '        print(f"Chi-square fallback (R x C table exceeded exact node budget): chi2 = {chi2:.4f}, df = {dof}, p = {p_val:.6g}")',
-            '        parity_summary = {"analysisKind": "contingency", "method": "chi_square_fallback", "exact": False, "chi2": float(chi2), "df": int(dof), "pValue": float(p_val)}',
+            '        print("Fisher exact test: the table is too large for this script to work out the exact P value. No other test is run in its place.")',
           ]
         : [
             '    chi2, p_val, dof, _ = stats.chi2_contingency(mat, correction=False)',
             '    print(f"Chi-square test: chi2 = {chi2:.4f}, df = {dof}, p = {p_val:.6g}")',
             `    parity_summary = {"analysisKind": "contingency", "method": ${pyStr(method)}, "chi2": float(chi2), "df": int(dof), "pValue": float(p_val)}`,
-          ]), [''], ['bottom = np.zeros(len(group_order))'], ['for oi, outcome_name in enumerate(outcome_order):'], ['    vals = ct.loc[outcome_name].to_numpy(dtype=float)'], ['    ax.bar(range(len(group_order)), vals, bottom=bottom, color=PALETTE[oi % len(PALETTE)], width=0.55, label=outcome_name)'], ['    bottom += vals'], ['ax.set_xticks(range(len(group_order)))'], ['ax.set_xticklabels(group_order)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], ['ax.set_ylabel("Count")'], ['ax.legend(frameon=False)']);
+          ]));
   } else if (table.kind === 'survival') {
-    const cmpTest = spec?.kind === 'survival' ? (spec.comparisonTest ?? 'log_rank') : 'log_rank';
-    const alpha = spec?.kind === 'survival' ? (spec.alpha ?? 0.05) : 0.05;
+    if (spec.kind !== 'survival') return lines;
+    const cmpTest = spec.comparisonTest ?? 'log_rank';
+    const alpha = spec.alpha ?? 0.05;
     const isGehan = cmpTest === 'gehan_breslow_wilcoxon';
-    pushAll(lines, [''], ['from lifelines import KaplanMeierFitter'], ['from lifelines.statistics import multivariate_logrank_test'], emitSurvivalHelpersPython(), [''], ['arms_summary = []'], ['arm_arrays = []'], ['for idx, arm_name in enumerate(arm_order):'], ['    sub = df[df["arm"] == arm_name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], ['    t_arr = sub["time"].to_numpy(dtype=float)'], ['    e_arr = sub["status"].to_numpy(dtype=int)'], ['    arm_arrays.append((arm_name, t_arr, e_arr))'], ['    kmf = KaplanMeierFitter()'], [`    kmf.fit(t_arr, event_observed=e_arr, label=arm_name, alpha=${alpha})`], ['    sf = kmf.survival_function_[arm_name] * 100.0'], ['    ci = kmf.confidence_interval_ * 100.0'], ['    ax.step(sf.index, sf.values, where="post", color=color, linewidth=1.5, label=arm_name)'], ['    ax.fill_between(ci.index, ci.iloc[:, 0], ci.iloc[:, 1], step="post", color=color, alpha=0.15)'], [`    km_exact = _km_greenwood_loglog(t_arr, e_arr, alpha=${alpha})`], ['    km_exact["arm"] = arm_name'], ['    arms_summary.append(km_exact)'], ['    print(f"{arm_name}: median survival = {km_exact[\'medianSurvival\']} (95% CI: [{km_exact[\'medianCiLower\']}, {km_exact[\'medianCiUpper\']}])")'], [''], ['comparison_out = None'], ['hr_out = None'], ['if df["arm"].dropna().nunique() >= 2:'], [isGehan
+    pushAll(lines, [''], ['from lifelines.statistics import multivariate_logrank_test'], emitSurvivalHelpersPython(), [''], ['arms_summary = []'], ['arm_arrays = []'], ['for idx, arm_name in enumerate(arm_order):'], ['    sub = df[df["arm"] == arm_name]'], ['    if len(sub) == 0:'], ['        continue'], ['    t_arr = sub["time"].to_numpy(dtype=float)'], ['    e_arr = sub["status"].to_numpy(dtype=int)'], ['    arm_arrays.append((arm_name, t_arr, e_arr))'], [`    km_exact = _km_greenwood_loglog(t_arr, e_arr, alpha=${alpha})`], ['    km_exact["arm"] = arm_name'], ['    arms_summary.append(km_exact)'], ['    print(f"{arm_name}: median survival = {km_exact[\'medianSurvival\']} (95% CI: [{km_exact[\'medianCiLower\']}, {km_exact[\'medianCiUpper\']}])")'], [''], ['comparison_out = None'], ['hr_out = None'], ['if df["arm"].dropna().nunique() >= 2:'], [isGehan
         ? '    lr = multivariate_logrank_test(df["time"], df["arm"], df["status"], weightings="wilcoxon")'
-        : '    lr = multivariate_logrank_test(df["time"], df["arm"], df["status"])'], ['    comparison_out = {"chi2": float(lr.test_statistic), "df": int(lr.degrees_of_freedom), "pValue": float(lr.p_value)}'], ['    print(f"Log-rank test: chi2 = {lr.test_statistic:.4f}, df = {lr.degrees_of_freedom}, p = {lr.p_value:.6g}")'], ['    if len(arm_arrays) == 2:'], [`        hr_out = _survival_hazard_ratios(arm_arrays[0][1], arm_arrays[0][2], arm_arrays[1][1], arm_arrays[1][2], alpha=${alpha})`], ['        _fmt_hr = lambda v: f"{v:.4f}" if (v is not None and np.isfinite(v)) else "NA"'], ['        print(f"Mantel-Haenszel HR ({arm_arrays[0][0]} / {arm_arrays[1][0]}): {_fmt_hr(hr_out[\'mantelHaenszel\'][\'hr\'])}; Log-rank HR: {_fmt_hr(hr_out[\'logRank\'][\'hr\'])}")'], [`parity_summary = {"analysisKind": "survival", "comparisonTest": ${pyStr(cmpTest)}, "arms": arms_summary, "comparison": comparison_out, "hazardRatio": hr_out}`], ['ax.set_ylim(0, 102)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel || 'Time')})`], ['ax.set_ylabel("Survival (%)")'], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
+        : '    lr = multivariate_logrank_test(df["time"], df["arm"], df["status"])'], ['    comparison_out = {"chi2": float(lr.test_statistic), "df": int(lr.degrees_of_freedom), "pValue": float(lr.p_value)}'], ['    print(f"' + (isGehan ? 'Gehan-Breslow-Wilcoxon' : 'Log-rank') + ' test: chi2 = {lr.test_statistic:.4f}, df = {lr.degrees_of_freedom}, p = {lr.p_value:.6g}")'], ['    if len(arm_arrays) == 2:'], [`        hr_out = _survival_hazard_ratios(arm_arrays[0][1], arm_arrays[0][2], arm_arrays[1][1], arm_arrays[1][2], alpha=${alpha})`], ['        _fmt_hr = lambda v: f"{v:.4f}" if (v is not None and np.isfinite(v)) else "NA"'], ['        print(f"Mantel-Haenszel HR ({arm_arrays[0][0]} / {arm_arrays[1][0]}): {_fmt_hr(hr_out[\'mantelHaenszel\'][\'hr\'])}; Log-rank HR: {_fmt_hr(hr_out[\'logRank\'][\'hr\'])}")'], [`parity_summary = {"analysisKind": "survival", "comparisonTest": ${pyStr(cmpTest)}, "arms": arms_summary, "comparison": comparison_out, "hazardRatio": hr_out}`]);
   } else if (table.kind === 'nested') {
+    if (spec.kind !== 'nested_model') return lines;
     lines.push(
       '',
+      '# Every experiment has the same number of values, so the means of the experiments give the F and P of the',
+      '# nested model (and for two groups t = sqrt(F)).',
       'bio_means = df.groupby(["condition", "bio_replicate"], as_index=False)["value"].mean()',
       'bio_groups = [bio_means[bio_means["condition"] == c]["value"].to_numpy() for c in condition_order]',
       'bio_groups_valid = [g for g in bio_groups if len(g) > 0]',
       'if len(bio_groups_valid) >= 2:',
       '    f_stat, p_val = stats.f_oneway(*bio_groups_valid)',
-      '    print(f"Biological-replicate 1-way ANOVA: F = {f_stat:.4f}, p = {p_val:.4g}")',
+      '    print(f"Nested comparison of the groups: F({len(bio_groups_valid) - 1}, {sum(len(g) for g in bio_groups_valid) - len(bio_groups_valid)}) = {f_stat:.4f}, p = {p_val:.6g}")',
       '    parity_summary = {"analysisKind": "nested_model", "bioAnovaF": float(f_stat), "bioAnovaPValue": float(p_val)}',
-      '',
-      'replicates = list(dict.fromkeys(df["bio_replicate"]))',
-      'rng = np.random.default_rng(42)',
-      'for ci, cond in enumerate(condition_order):',
-      '    sub = df[df["condition"] == cond]',
-      '    for ri, rep in enumerate(replicates):',
-      '        rsub = sub[sub["bio_replicate"] == rep]["value"].to_numpy()',
-      '        color = PALETTE[ri % len(PALETTE)]',
-      '        jitter = rng.uniform(-0.18, 0.18, size=len(rsub))',
-      '        ax.scatter(ci + jitter, rsub, color=color, alpha=0.30, s=12, edgecolors="none")',
-      '        if len(rsub) > 0:',
-      '            ax.scatter(ci, np.mean(rsub), color=color, s=36, edgecolors="white", linewidths=0.75, zorder=5, label=rep if ci == 0 else None)',
-      '    bm = bio_means[bio_means["condition"] == cond]["value"].to_numpy()',
-      '    if len(bm) > 0:',
-      '        ax.hlines(np.mean(bm), ci - 0.22, ci + 0.22, color="#111114", linewidth=1.2, zorder=6)',
-      '    if len(bm) > 1:',
-      '        ax.errorbar(ci, np.mean(bm), yerr=np.std(bm, ddof=1), color="#111114", elinewidth=0.9, capsize=3, zorder=6)',
-      '',
-      'ax.set_xticks(range(len(condition_order)))',
-      'ax.set_xticklabels(condition_order)',
-      `ax.set_title(${pyLabelStr(title)}, fontweight="bold")`,
-      `ax.set_ylabel(${pyLabelStr(yLabel)})`,
-      'ax.legend(frameon=False)',
     );
   } else if (table.kind === 'grouped') {
-    const isSummary = Boolean(table.subcolumnFormat && table.subcolumnFormat !== 'replicates');
-    if (!isSummary && spec?.kind === 'reml_mixed') {
+    if (spec.kind === 'reml_mixed') {
       const design = spec.design;
       pushAll(lines, [''], ['if len(df) > 0 and df["row_factor"].nunique() >= 2 and df["col_factor"].nunique() >= 2:'], ['    try:'], ['        import statsmodels.formula.api as smf'], ['        df_reml = df.copy()'], ['        df_reml["cell"] = df_reml["row_factor"].astype(str) + "::" + df_reml["col_factor"].astype(str)'], (design === 'two_way_rm_column'
           ? ['        df_reml["reml_subj"] = df_reml["row_factor"].astype(str) + "::" + df_reml["subject"].astype(str).str.split("_").str[-1]']
           : design === 'two_way_rm_both'
             ? ['        df_reml["reml_subj"] = df_reml["subject"].astype(str).str.split("_").str[-1]']
             : ['        df_reml["reml_subj"] = df_reml["subject"].astype(str)']), ['        # Cell-means parameterization (0 + C(cell)) matches Panelwise / lme4 REML logLik identically'], ['        reml_fit = smf.mixedlm("value ~ 0 + C(cell)", df_reml, groups=df_reml["reml_subj"]).fit(reml=True)'], ['        var_subj = float(reml_fit.cov_re.iloc[0, 0])'], ['        var_res = float(reml_fit.scale)'], ['        print(reml_fit.summary())'], ['        parity_summary = {"analysisKind": "reml_mixed", "design": ' + pyStr(design) + ', "converged": bool(reml_fit.converged), "logLik": float(reml_fit.llf), "varSubject": var_subj, "varResidual": var_res}'], ['    except Exception as exc:'], ['        print(f"REML mixed model skipped: {exc}")']);
-    } else if (!isSummary) {
+    } else if (spec.kind === 'two_way_anova') {
       lines.push(
         '',
         '# Exact Type III Sums of Squares 2-Way ANOVA using sum-to-zero contrasts (matches Panelwise & R car::Anova(type=3))',
@@ -1524,31 +1360,6 @@ function buildAnalysisAndPlotPython(
         '    }',
       );
     }
-
-    pushAll(lines, [''], ['n_cols = len(col_order)'], ['rng = np.random.default_rng(42)'], ['for ci, c_name in enumerate(col_order):'], ['    color = PALETTE[ci % len(PALETTE)]'], ['    offset = (ci - (n_cols - 1) / 2.0) * (0.65 / max(1, n_cols))'], ['    for ri, r_name in enumerate(row_order):'], ['        sub = df[(df["row_factor"] == r_name) & (df["col_factor"] == c_name)]'], ['        if len(sub) == 0:'], ['            continue'], ['        x_pos = ri + offset'], (isSummary
-        ? [
-            '        ax.errorbar(x_pos, sub["value"].iloc[0], yerr=float(sub["err"].fillna(0).iloc[0]),',
-            '                    fmt="o", color=color, markersize=4.5, elinewidth=0.85, capsize=2.5, label=c_name if ri == 0 else None)',
-          ]
-        : [
-            '        vals = sub["value"].to_numpy()',
-            '        jitter = rng.uniform(-0.06, 0.06, size=len(vals))',
-            '        ax.scatter(x_pos + jitter, vals, color=color, alpha=0.85, s=14, edgecolors="white", linewidths=0.3, label=c_name if ri == 0 else None)',
-            '        ax.hlines(np.mean(vals), x_pos - 0.1, x_pos + 0.1, color="#111114", linewidth=1.0)',
-            '        if len(vals) > 1:',
-            '            ax.errorbar(x_pos, np.mean(vals), yerr=np.std(vals, ddof=1), color="#111114", elinewidth=0.75, capsize=2)',
-          ]), [''], ['ax.set_xticks(range(len(row_order)))'], ['ax.set_xticklabels(row_order)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel || table.rowFactorName || '')})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if len(df) > 0:'], ['    ax.legend(frameon=False)']);
-  } else if (table.kind === 'parts_of_whole') {
-    const valLabel = table.valueTitle || yLabel || 'Value';
-    lines.push(
-      '',
-      'colors = [PALETTE[i % len(PALETTE)] for i in range(len(df))]',
-      'ax.bar(range(len(df)), df["value"].fillna(0).to_numpy(dtype=float), color=colors, width=0.6)',
-      'ax.set_xticks(range(len(df)))',
-      'ax.set_xticklabels(df["slice"].astype(str).tolist())',
-      `ax.set_title(${pyLabelStr(title)}, fontweight="bold")`,
-      `ax.set_ylabel(${pyLabelStr(valLabel)})`,
-    );
   } else if (table.kind === 'multiple_variables') {
     const selectedVarNames = (colIds: readonly string[] | undefined): string[] => {
       const filter = colIds && colIds.length > 0 ? new Set(colIds) : null;
@@ -1663,6 +1474,8 @@ function buildAnalysisAndPlotPython(
         '    "nMatrix": n_mat.tolist(),',
         '    "pairs": pair_records,',
         '}',
+      );
+      if (plan.result === 'correlation') lines.push(
         'if p_vars >= 2:',
         '    im = ax.imshow(r_mat, cmap="RdBu_r", vmin=-1.0, vmax=1.0, aspect="auto")',
         '    cbar = fig.colorbar(im, ax=ax, fraction=0.046, pad=0.04)',
@@ -1678,7 +1491,6 @@ function buildAnalysisAndPlotPython(
         '                if np.isfinite(rv):',
         '                    txt_col = "white" if abs(rv) > 0.55 else "#111114"',
         '                    ax.text(j, i, f"{rv:.2f}", ha="center", va="center", color=txt_col, fontsize=6.5)',
-        `ax.set_title(${pyLabelStr(title)}, fontweight="bold")`,
       );
     } else if (spec?.kind === 'pca') {
       const standardize = spec.standardize ?? true;
@@ -1738,6 +1550,8 @@ function buildAnalysisAndPlotPython(
         '        "loadings": loadings_arr.tolist(),',
         '        "scores": scores_arr.tolist(),',
         '    }',
+      );
+      if (plan.result === 'pca') lines.push(
         '    if n_comp >= 2:',
         '        ax.axhline(0.0, color="#D1D5DB", linewidth=0.6, linestyle="--", zorder=1)',
         '        ax.axvline(0.0, color="#D1D5DB", linewidth=0.6, linestyle="--", zorder=1)',
@@ -1763,14 +1577,13 @@ function buildAnalysisAndPlotPython(
         '    else:',
         '        ax.bar([f"PC{c + 1}" for c in range(n_comp)], [v * 100.0 for v in var_explained], color=PALETTE[0], width=0.5)',
         '        ax.set_ylabel("Variance Explained (%)")',
-        `ax.set_title(${pyLabelStr(title)}, fontweight="bold")`,
       );
     } else if (spec?.kind === 'outliers') {
       const outMethod = spec.method ?? 'rout';
       const qPercent = spec.qPercent ?? 1.0;
       const alpha = spec.alpha ?? 0.05;
       const outVarNames = selectedVarNames(spec.columnIds);
-      pushAll(lines, emitOutliersHelpersPython(), [''], [`out_cols = [${outVarNames.map(pyStr).join(', ')}]`], ['if len(out_cols) == 0:'], ['    out_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]'], [`outlier_method = ${pyStr(outMethod)}`], ['per_group_out = []'], ['rng = np.random.default_rng(42)'], ['labeled_outlier = False'], ['for gi, cname in enumerate(out_cols):'], ['    vals = pd.to_numeric(df[cname], errors="coerce").dropna().to_numpy(dtype=float)'], (outMethod === 'rout'
+      pushAll(lines, emitOutliersHelpersPython(), [''], [`out_cols = [${outVarNames.map(pyStr).join(', ')}]`], ['if len(out_cols) == 0:'], ['    out_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]'], [`outlier_method = ${pyStr(outMethod)}`], ['per_group_out = []'], ['for gi, cname in enumerate(out_cols):'], ['    vals = pd.to_numeric(df[cname], errors="coerce").dropna().to_numpy(dtype=float)'], (outMethod === 'rout'
           ? [
               `    res_o = _rout_outliers(vals, q_percent=${qPercent})`,
               '    res_o["groupName"] = cname',
@@ -1782,24 +1595,9 @@ function buildAnalysisAndPlotPython(
               '    res_o["groupName"] = cname',
               '    per_group_out.append(res_o)',
               '    print(f"Grubbs ({cname}, alpha=' + String(alpha) + '): n={res_o[\'n\']}, G={res_o[\'g\']:.4f}, p={res_o[\'pValue\']:.6g}, outliers={res_o[\'outlierCount\']} {res_o[\'outlierValues\']}")',
-            ]), ['    out_set = set(res_o["outlierIndices"])'], ['    inliers = np.array([vals[i] for i in range(len(vals)) if i not in out_set], dtype=float)'], ['    outliers = np.array([vals[i] for i in range(len(vals)) if i in out_set], dtype=float)'], ['    color = PALETTE[gi % len(PALETTE)]'], ['    if len(inliers) > 0:'], ['        ax.scatter(gi + rng.uniform(-0.14, 0.14, size=len(inliers)), inliers, color=color, alpha=0.85, s=18, edgecolors="white", linewidths=0.3, zorder=3)'], ['    if len(outliers) > 0:'], ['        ax.scatter(gi + rng.uniform(-0.08, 0.08, size=len(outliers)), outliers, color="#DC2626", marker="D", s=26, edgecolors="#111114", linewidths=0.5, zorder=6, label="Outlier" if not labeled_outlier else None)'], ['        labeled_outlier = True'], [`parity_summary = {"analysisKind": "outliers", "method": outlier_method, "qPercent": ${outMethod === 'rout' ? qPercent : 'None'}, "alpha": ${outMethod === 'grubbs' ? alpha : 'None'}, "perGroup": per_group_out}`], ['ax.set_xticks(range(len(out_cols)))'], ['ax.set_xticklabels(out_cols)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if labeled_outlier:'], ['    ax.legend(frameon=False)']);
-    } else {
-      lines.push(
-        '',
-        'num_cols = [c for c in df.columns if pd.api.types.is_numeric_dtype(df[c])]',
-        'if len(num_cols) >= 2 and len(df) > 0:',
-        '    ax.scatter(df[num_cols[0]], df[num_cols[1]], color=PALETTE[0], s=18, alpha=0.85)',
-        '    ax.set_xlabel(str(num_cols[0]))',
-        '    ax.set_ylabel(str(num_cols[1]))',
-        'elif len(num_cols) == 1 and len(df) > 0:',
-        '    ax.scatter(range(len(df)), df[num_cols[0]], color=PALETTE[0], s=18, alpha=0.85)',
-        '    ax.set_xlabel("Observation")',
-        '    ax.set_ylabel(str(num_cols[0]))',
-        `ax.set_title(${pyLabelStr(title)}, fontweight="bold")`,
-      );
+            ]), [`parity_summary = {"analysisKind": "outliers", "method": outlier_method, "qPercent": ${outMethod === 'rout' ? qPercent : 'None'}, "alpha": ${outMethod === 'grubbs' ? alpha : 'None'}, "perGroup": per_group_out}`]);
     }
-  } else {
-    // Column table: ROC, two-sample tests, one-sample tests, or 1-way ANOVA + Post-hoc
+  } else if (table.kind === 'column') {
     const colTable = table as ColumnTable;
     const findColName = (id: string | undefined, fallbackIdx: number): string => {
       if (id) {
@@ -1828,7 +1626,8 @@ function buildAnalysisAndPlotPython(
               },
             ];
 
-      pushAll(lines, emitDeLongRocHelperPython(), [''], [`roc_targets = [${targets.map((t) => `(${pyStr(t.name)}, ${pyStr(t.ctrl)}, ${pyStr(t.cas)})`).join(', ')}]`], ['roc_curves_out = []'], ['roc_dl_list = []'], ['for idx, (cname, ctrl_name, case_name) in enumerate(roc_targets):'], ['    ctrl_vals = df[df["group"] == ctrl_name]["value"].to_numpy(dtype=float)'], ['    case_vals = df[df["group"] == case_name]["value"].to_numpy(dtype=float)'], ['    if len(ctrl_vals) == 0 or len(case_vals) == 0:'], ['        continue'], [`    dl = _delong_roc_auc_se(ctrl_vals, case_vals, direction=${pyStr(direction)}, se_method=${pyStr(seMethod)}, alpha=${alpha})`], ['    roc_dl_list.append(dl)'], ['    roc_curves_out.append({"name": cname, "auc": dl["auc"], "se": dl["se"], "ciLower": dl["ciLower"], "ciUpper": dl["ciUpper"]})'], ['    print(f"ROC ({cname}): AUC = {dl[\'auc\']:.4f}, DeLong SE = {dl[\'se\']:.4f}, 95% CI = [{dl[\'ciLower\']:.4f}, {dl[\'ciUpper\']:.4f}]")'], ['    ax.plot(dl["fpr"], dl["tpr"], color=PALETTE[idx % len(PALETTE)], linewidth=1.5, label=f"{cname} (AUC={dl[\'auc\']:.3f})")'], ['roc_cmp_out = None'], ['roc_paired_cmp_out = None'], ['if len(roc_dl_list) >= 2:'], ['    roc_cmp_out = _compare_roc_delong(roc_dl_list[0], roc_dl_list[1], paired=False)'], ['    print(f"2-Curve DeLong comparison (unpaired): diff = {roc_cmp_out[\'aucDiff\']:.4f}, SE = {roc_cmp_out[\'seDiff\']:.4f}, z = {roc_cmp_out[\'z\']:.4f}, p = {roc_cmp_out[\'pValue\']:.6g}")'], ['    if len(roc_dl_list[0]["v10"]) == len(roc_dl_list[1]["v10"]) and len(roc_dl_list[0]["v01"]) == len(roc_dl_list[1]["v01"]):'], ['        roc_paired_cmp_out = _compare_roc_delong(roc_dl_list[0], roc_dl_list[1], paired=True)'], ['        print(f"2-Curve DeLong comparison (paired):   diff = {roc_paired_cmp_out[\'aucDiff\']:.4f}, SE = {roc_paired_cmp_out[\'seDiff\']:.4f}, z = {roc_paired_cmp_out[\'z\']:.4f}, p = {roc_paired_cmp_out[\'pValue\']:.6g}")'], ['ax.plot([0, 1], [0, 1], linestyle="--", color="#9CA3AF", linewidth=0.8)'], ['ax.set_xlim(0, 1)'], ['ax.set_ylim(0, 1.02)'], ['ax.set_xlabel("1 - Specificity (FPR)")'], ['ax.set_ylabel("Sensitivity (TPR)")'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], ['if len(roc_curves_out) > 0:'], ['    ax.legend(frameon=False, loc="lower right")'], [`parity_summary = {"analysisKind": "roc", "seMethod": ${pyStr(seMethod)}, "curves": roc_curves_out, "comparison": roc_cmp_out, "pairedComparison": roc_paired_cmp_out}`]);
+      const drawn = plan.result === 'roc';
+      pushAll(lines, emitDeLongRocHelperPython(), [''], [`roc_targets = [${targets.map((t) => `(${pyStr(t.name)}, ${pyStr(t.ctrl)}, ${pyStr(t.cas)})`).join(', ')}]`], ['roc_curves_out = []'], ['roc_dl_list = []'], ['for idx, (cname, ctrl_name, case_name) in enumerate(roc_targets):'], ['    ctrl_vals = df[df["group"] == ctrl_name]["value"].to_numpy(dtype=float)'], ['    case_vals = df[df["group"] == case_name]["value"].to_numpy(dtype=float)'], ['    if len(ctrl_vals) == 0 or len(case_vals) == 0:'], ['        continue'], [`    dl = _delong_roc_auc_se(ctrl_vals, case_vals, direction=${pyStr(direction)}, se_method=${pyStr(seMethod)}, alpha=${alpha})`], ['    roc_dl_list.append(dl)'], ['    roc_curves_out.append({"name": cname, "auc": dl["auc"], "se": dl["se"], "ciLower": dl["ciLower"], "ciUpper": dl["ciUpper"]})'], ['    print(f"ROC ({cname}): AUC = {dl[\'auc\']:.4f}, DeLong SE = {dl[\'se\']:.4f}, 95% CI = [{dl[\'ciLower\']:.4f}, {dl[\'ciUpper\']:.4f}]")'], (drawn ? ['    ax.plot(dl["fpr"], dl["tpr"], color=PALETTE[idx % len(PALETTE)], linewidth=1.5, label=f"{cname} (AUC={dl[\'auc\']:.3f})")'] : []), ['roc_cmp_out = None'], ['roc_paired_cmp_out = None'], ['if len(roc_dl_list) >= 2:'], ['    roc_cmp_out = _compare_roc_delong(roc_dl_list[0], roc_dl_list[1], paired=False)'], ['    print(f"2-Curve DeLong comparison (unpaired): diff = {roc_cmp_out[\'aucDiff\']:.4f}, SE = {roc_cmp_out[\'seDiff\']:.4f}, z = {roc_cmp_out[\'z\']:.4f}, p = {roc_cmp_out[\'pValue\']:.6g}")'], ['    if len(roc_dl_list[0]["v10"]) == len(roc_dl_list[1]["v10"]) and len(roc_dl_list[0]["v01"]) == len(roc_dl_list[1]["v01"]):'], ['        roc_paired_cmp_out = _compare_roc_delong(roc_dl_list[0], roc_dl_list[1], paired=True)'], ['        print(f"2-Curve DeLong comparison (paired):   diff = {roc_paired_cmp_out[\'aucDiff\']:.4f}, SE = {roc_paired_cmp_out[\'seDiff\']:.4f}, z = {roc_paired_cmp_out[\'z\']:.4f}, p = {roc_paired_cmp_out[\'pValue\']:.6g}")'], (drawn ? ['ax.plot([0, 1], [0, 1], linestyle="--", color="#9CA3AF", linewidth=0.8)', 'ax.set_xlim(0, 1)', 'ax.set_ylim(0, 1.02)', 'ax.set_xlabel("1 - Specificity (FPR)")', 'ax.set_ylabel("Sensitivity (TPR)")', 'if len(roc_curves_out) > 0:', '    ax.legend(frameon=False, loc="lower right")'] : []), [`parity_summary = {"analysisKind": "roc", "seMethod": ${pyStr(seMethod)}, "curves": roc_curves_out, "comparison": roc_cmp_out, "pairedComparison": roc_paired_cmp_out}`]);
     } else if (spec?.kind === 'outliers') {
       const outMethod = spec.method ?? 'rout';
       const qPercent = spec.qPercent ?? 1.0;
@@ -1837,31 +1636,22 @@ function buildAnalysisAndPlotPython(
         spec.columnIds && spec.columnIds.length > 0
           ? colTable.columns.filter((c) => spec.columnIds!.includes(c.id)).map((c) => c.name)
           : uniqueStrings(colTable.columns.map((c) => c.name));
-      pushAll(lines, emitOutliersHelpersPython(), [''], [`out_groups = [${targetGroups.map(pyStr).join(', ')}]`], [`outlier_method = ${pyStr(outMethod)}`], ['per_group_out = []'], ['rng = np.random.default_rng(42)'], ['labeled_outlier = False'], ['for gi, g_name in enumerate(out_groups):'], ['    vals = df[df["group"] == g_name]["value"].to_numpy(dtype=float)'], ['    vals = vals[np.isfinite(vals)]'], (outMethod === 'rout'
+      pushAll(lines, emitOutliersHelpersPython(), [''], [`out_groups = [${targetGroups.map(pyStr).join(', ')}]`], [`outlier_method = ${pyStr(outMethod)}`], ['per_group_out = []'], ['for gi, g_name in enumerate(out_groups):'], ['    vals = df[df["group"] == g_name]["value"].to_numpy(dtype=float)'], ['    vals = vals[np.isfinite(vals)]'], (outMethod === 'rout'
           ? [
               `    res_o = _rout_outliers(vals, q_percent=${qPercent})`,
               '    res_o["groupName"] = g_name',
               '    per_group_out.append(res_o)',
               `    print(f"ROUT ({g_name}, Q=${qPercent}%): n={res_o['n']}, robustMean={res_o['robustMean']:.4f}, RSDR={res_o['rsdr']:.4f}, outliers={res_o['outlierCount']} {res_o['outlierValues']}")`,
-              '    center_y = res_o["robustMean"]',
-              '    spread_y = res_o["rsdr"]',
             ]
           : [
               `    res_o = _grubbs_test(vals, alpha=${alpha})`,
               '    res_o["groupName"] = g_name',
               '    per_group_out.append(res_o)',
               `    print(f"Grubbs ({g_name}, alpha=${alpha}): n={res_o['n']}, G={res_o['g']:.4f}, Gcrit={res_o['gCrit']}, p={res_o['pValue']:.6g}, outliers={res_o['outlierCount']} {res_o['outlierValues']}")`,
-              '    center_y = res_o["mean"]',
-              '    spread_y = res_o["sd"]',
-            ]), ['    out_set = set(res_o["outlierIndices"])'], ['    inliers = np.array([vals[i] for i in range(len(vals)) if i not in out_set], dtype=float)'], ['    outliers = np.array([vals[i] for i in range(len(vals)) if i in out_set], dtype=float)'], ['    color = PALETTE[gi % len(PALETTE)]'], ['    if len(inliers) > 0:'], ['        ax.scatter(gi + rng.uniform(-0.14, 0.14, size=len(inliers)), inliers, color=color, alpha=0.85, s=18, edgecolors="white", linewidths=0.3, zorder=3)'], ['    if len(outliers) > 0:'], ['        ax.scatter(gi + rng.uniform(-0.08, 0.08, size=len(outliers)), outliers, color="#DC2626", marker="D", s=26, edgecolors="#111114", linewidths=0.5, zorder=6, label="Outlier" if not labeled_outlier else None)'], ['        labeled_outlier = True'], ['    if center_y is not None and np.isfinite(center_y):'], ['        ax.hlines(center_y, gi - 0.22, gi + 0.22, color="#111114", linewidth=1.1, zorder=4)'], ['        if spread_y is not None and np.isfinite(spread_y) and spread_y > 0.0:'], ['            ax.errorbar(gi, center_y, yerr=spread_y, color="#111114", elinewidth=0.8, capsize=3, zorder=4)'], [`parity_summary = {"analysisKind": "outliers", "method": outlier_method, "qPercent": ${outMethod === 'rout' ? qPercent : 'None'}, "alpha": ${outMethod === 'grubbs' ? alpha : 'None'}, "perGroup": per_group_out}`], ['ax.set_xticks(range(len(out_groups)))'], ['ax.set_xticklabels(out_groups)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`], ['if labeled_outlier:'], ['    ax.legend(frameon=False)']);
+            ]), [`parity_summary = {"analysisKind": "outliers", "method": outlier_method, "qPercent": ${outMethod === 'rout' ? qPercent : 'None'}, "alpha": ${outMethod === 'grubbs' ? alpha : 'None'}, "perGroup": per_group_out}`]);
     } else {
-      const isBeforeAfter = plot?.representation === 'before_after';
-      lines.push(
-        '',
-        'groups_data = [df[df["group"] == g]["value"].to_numpy(dtype=float) for g in group_order]',
-      );
-
-      if (spec?.kind === 'two_sample_test') {
+      lines.push('');
+      if (spec.kind === 'two_sample_test') {
         const gAName = findColName(spec.groupAId, 0);
         const gBName = findColName(spec.groupBId, 1);
         const alt = mapTailToPython(spec.tail);
@@ -1962,7 +1752,7 @@ function buildAnalysisAndPlotPython(
             '    t_stat, p_val = float(res_t.statistic), float(res_t.pvalue)',
             '    v_a, v_b = float(np.var(va, ddof=1) / len(va)), float(np.var(vb, ddof=1) / len(vb))',
             '    se2 = v_a + v_b',
-            '    df_val = float((se2 ** 2) / ((v_a ** 2) / (len(va) - 1) + (v_b ** 2) / (len(vb) - 1))) if se2 > 0 else float(len(va) + len(vb) - 2)',
+            '    df_val = float(1.0 / ((v_a / se2) ** 2 / (len(va) - 1) + (v_b / se2) ** 2 / (len(vb) - 1))) if se2 > 0 else float(len(va) + len(vb) - 2)',
             '    mean_diff = float(np.mean(va) - np.mean(vb))',
             `    t_crit = float(stats.t.ppf(1.0 - ${alpha} / 2.0, df_val))`,
             '    se = float(np.sqrt(se2))',
@@ -2133,8 +1923,12 @@ function buildAnalysisAndPlotPython(
           const ctrlName = spec.postHoc?.controlGroupId
             ? findColName(spec.postHoc.controlGroupId, 0)
             : (colTable.columns[0]?.name ?? '');
-          const effPostHoc = postHocMethod ?? 'tukey';
-          pushAll(lines, ['valid_pairs = [(g, df[df["group"] == g]["value"].to_numpy(dtype=float)) for g in group_order]'], ['valid_pairs = [(g, v) for g, v in valid_pairs if len(v) > 0]'], ['if len(valid_pairs) >= 2 and sum(len(v) for _, v in valid_pairs) > len(valid_pairs):'], ['    v_names = [g for g, _ in valid_pairs]'], ['    v_arrs = [v for _, v in valid_pairs]'], ['    f_stat, p_val = stats.f_oneway(*v_arrs)'], ['    k_grp = len(v_arrs)'], ['    df1 = k_grp - 1'], ['    df2 = sum(len(v) for v in v_arrs) - k_grp'], ['    ss_within = sum(float(np.sum((v - np.mean(v)) ** 2)) for v in v_arrs)'], ['    mse = ss_within / df2'], ['    print(f"1-Way ANOVA: F({df1}, {df2}) = {f_stat:.4f}, p = {p_val:.6g}")'], ['    posthoc_out = []'], (effPostHoc === 'dunnett'
+          const effPostHoc = postHocMethod;
+          pushAll(lines, ['valid_pairs = [(g, df[df["group"] == g]["value"].to_numpy(dtype=float)) for g in group_order]'], ['valid_pairs = [(g, v) for g, v in valid_pairs if len(v) > 0]'], ['if len(valid_pairs) >= 2 and sum(len(v) for _, v in valid_pairs) > len(valid_pairs):'], ['    v_names = [g for g, _ in valid_pairs]'], ['    v_arrs = [v for _, v in valid_pairs]'], ['    f_stat, p_val = stats.f_oneway(*v_arrs)'], ['    k_grp = len(v_arrs)'], ['    df1 = k_grp - 1'], ['    df2 = sum(len(v) for v in v_arrs) - k_grp'], ['    ss_within = sum(float(np.sum((v - np.mean(v)) ** 2)) for v in v_arrs)'], ['    mse = ss_within / df2'], ['    print(f"1-Way ANOVA: F({df1}, {df2}) = {f_stat:.4f}, p = {p_val:.6g}")'], (effPostHoc ? ['    posthoc_out = []'] : []), (effPostHoc === undefined
+              ? [
+                  '    parity_summary = {"analysisKind": "one_way_anova", "method": "ordinary", "f": float(f_stat), "df1": int(df1), "df2": int(df2), "pValue": float(p_val)}',
+                ]
+              : effPostHoc === 'dunnett'
               ? [
                   `    ctrl_name = ${pyStr(ctrlName)}`,
                   '    ctrl_idx = v_names.index(ctrl_name) if ctrl_name in v_names else 0',
@@ -2168,7 +1962,7 @@ function buildAnalysisAndPlotPython(
                       '            diff = float(np.mean(v_arrs[i]) - np.mean(v_arrs[j]))',
                       '            va, vb = float(np.var(v_arrs[i], ddof=1) / len(v_arrs[i])), float(np.var(v_arrs[j], ddof=1) / len(v_arrs[j]))',
                       '            se2 = va + vb',
-                      '            df_ij = (se2 ** 2) / ((va ** 2) / (len(v_arrs[i]) - 1) + (vb ** 2) / (len(v_arrs[j]) - 1)) if se2 > 0 else float(len(v_arrs[i]) + len(v_arrs[j]) - 2)',
+                      '            df_ij = 1.0 / ((va / se2) ** 2 / (len(v_arrs[i]) - 1) + (vb / se2) ** 2 / (len(v_arrs[j]) - 1)) if se2 > 0 else float(len(v_arrs[i]) + len(v_arrs[j]) - 2)',
                       '            q_val = abs(diff) / np.sqrt(0.5 * se2) if se2 > 0 else 0.0',
                       '            adj_p = float(stats.studentized_range.sf(q_val, k_grp, df_ij))',
                       '            posthoc_out.append({"groupA": v_names[i], "groupB": v_names[j], "meanDiff": diff, "statistic": float(q_val), "df": float(df_ij), "adjustedPValue": adj_p})',
@@ -2224,54 +2018,23 @@ function buildAnalysisAndPlotPython(
                       `    parity_summary = {"analysisKind": "one_way_anova", "method": "ordinary", "f": float(f_stat), "df1": int(df1), "df2": int(df2), "pValue": float(p_val), "postHocMethod": ph_method, "alpha": ${alpha}, "postHoc": posthoc_out}`,
                     ]));
         }
-      } else {
-        // Default column analysis when no explicit spec attached
-        lines.push(
-          'valid_groups = [g for g in groups_data if len(g) >= 2]',
-          'if len(valid_groups) == 2:',
-          '    res_t = stats.ttest_ind(valid_groups[0], valid_groups[1], equal_var=False)',
-          '    t_stat, p_val = float(res_t.statistic), float(res_t.pvalue)',
-          '    print(f"Welch t-test: t = {t_stat:.4f}, p = {p_val:.4g}")',
-          '    parity_summary = {"analysisKind": "two_sample_test", "method": "welch_t", "t": t_stat, "pValue": p_val}',
-          'elif len(valid_groups) >= 3:',
-          '    f_stat, p_val = stats.f_oneway(*valid_groups)',
-          '    print(f"1-Way ANOVA: F = {f_stat:.4f}, p = {p_val:.4g}")',
-          '    parity_summary = {"analysisKind": "one_way_anova", "method": "ordinary", "f": float(f_stat), "pValue": float(p_val)}',
-        );
       }
-
-      pushAll(lines, [''], (isBeforeAfter
-          ? [
-              'if len(groups_data) >= 2:',
-              '    n_pairs = min(len(groups_data[0]), len(groups_data[1]))',
-              '    for i in range(n_pairs):',
-              '        ax.plot([0, 1], [groups_data[0][i], groups_data[1][i]], color="#9CA3AF", linewidth=0.8, alpha=0.75, zorder=2)',
-              'for gi, g_name in enumerate(group_order):',
-              '    vals = groups_data[gi]',
-              '    color = PALETTE[gi % len(PALETTE)]',
-              '    ax.scatter(np.full(len(vals), gi), vals, color=color, alpha=0.9, s=22, edgecolors="white", linewidths=0.4, zorder=4)',
-            ]
-          : [
-              'rng = np.random.default_rng(42)',
-              'for gi, g_name in enumerate(group_order):',
-              '    vals = groups_data[gi]',
-              '    color = PALETTE[gi % len(PALETTE)]',
-              '    jitter = rng.uniform(-0.16, 0.16, size=len(vals))',
-              '    ax.scatter(gi + jitter, vals, color=color, alpha=0.85, s=16, edgecolors="white", linewidths=0.3)',
-              '    if len(vals) > 0:',
-              '        ax.hlines(np.mean(vals), gi - 0.22, gi + 0.22, color="#111114", linewidth=1.0)',
-              '    if len(vals) > 1:',
-              '        ax.errorbar(gi, np.mean(vals), yerr=np.std(vals, ddof=1), color="#111114", elinewidth=0.75, capsize=3)',
-            ]), [''], ['ax.set_xticks(range(len(group_order)))'], ['ax.set_xticklabels(group_order)'], [`ax.set_title(${pyLabelStr(title)}, fontweight="bold")`], [`ax.set_xlabel(${pyLabelStr(xLabel)})`], [`ax.set_ylabel(${pyLabelStr(yLabel)})`]);
     }
   }
+  return lines;
+}
 
-  lines.push(
+/** Saving the figure, versions, and the numbers for an automatic check against the project. */
+function buildEndPython(plan: GraphPlan, defaultOutFile: string): string[] {
+  const lines: string[] = [];
+  if (plan.kind !== 'none') lines.push(
     '',
-    'fig.tight_layout()',
     `out_path = sys.argv[1] if len(sys.argv) >= 2 else ${pyStr(defaultOutFile)}`,
     'fig.savefig(out_path)',
     'print(f"Saved figure to {out_path} ({WIDTH_MM} x {HEIGHT_MM} mm)")',
+  );
+  lines.push(
+    ...(plan.kind === 'none' ? [''] : []),
     'print(f"Versions: Python {sys.version.split()[0]}, numpy {np.__version__}, pandas {pd.__version__}, scipy {scipy.__version__}, matplotlib {matplotlib.__version__}")',
     '',
     '# --- Panelwise Parity Summary ---',
@@ -2294,82 +2057,105 @@ function buildAnalysisAndPlotPython(
   return lines;
 }
 
+const ORDER_PY: Partial<Record<DataTable['kind'], readonly [column: string, order: string]>> = {
+  xy: ['series', 'series_order'],
+  column: ['group', 'group_order'],
+  grouped: ['col_factor', 'col_order'],
+  nested: ['condition', 'condition_order'],
+};
+
+/** The code of an analysis, on the data sets it was run on. */
+function runPython(prepared: PreparedScript, run: ScriptRun): string[] {
+  const code = buildAnalysisPython(prepared.table, run.node, prepared.plan, run.result);
+  const keys = ORDER_PY[prepared.table.kind];
+  const head = ['', `# --- ${pyComment(run.node.name)} (${run.node.spec.kind}) ---`];
+  if (!run.only || !keys) return [...head, ...code];
+  const [column, order] = keys;
+  return [
+    ...head,
+    '# Run on these data sets only, as in the project.',
+    `df_all, order_all = df, ${order}`,
+    `${order} = [${run.only.map(pyStr).join(', ')}]`,
+    `df = df[df["${column}"].isin(${order})].copy()`,
+    ...code,
+    `df, ${order} = df_all, order_all`,
+  ];
+}
+
 /**
- * Compile a `SigCurveWorkspace` into a standalone reproducible Python script.
+ * A standalone Python script of a graph: its data, the analyses it shows and its drawing.
+ *
+ * A graph that shows no analysis gets a script that runs none. What a script cannot repeat is left
+ * out and named in its header (see `eject-coverage.ts`).
  */
-export function ejectToPythonScript(
-  workspace: SigCurveWorkspace,
-  options: EjectPythonOptions = {},
-): string {
-  // The graph's own data (or its transform's result), never another table's; names in plain characters.
-  const target = plainTextDeep(resolveExportTarget(workspace, options));
-  const { plot, analysis } = target;
+export function ejectToPythonScript(workspace: SigCurveWorkspace, options: EjectPythonOptions = {}): string {
+  return pythonScriptOf(workspace, prepareScript(workspace, options, 'python'), options);
+}
 
-  if (!target.table) {
-    throw new Error('Cannot eject Python script: workspace contains no data tables');
-  }
-  // The script keys data sets on their names: two that share one are told apart, not pooled.
-  const { table, renamed } = withUniqueSeriesNames(target.table);
-
-  const pal = getPalette(plot?.palette ?? 'okabe_ito');
+export function pythonScriptOf(workspace: SigCurveWorkspace, prepared: PreparedScript, options: EjectPythonOptions = {}): string {
+  const { table, plot, plan, runs, missing, renamed, signatures } = prepared;
+  const outFile = options.defaultOutputFile ?? 'panelwise_figure.svg';
   const activeExclusions = table.exclusions.filter((e) => e.active);
-  const relevantAnalyses = resolveRelevantAnalyses(workspace, table, plot, analysis);
-  const isGroupedNonSummary =
-    table.kind === 'grouped' && (!table.subcolumnFormat || table.subcolumnFormat === 'replicates');
-  const needsStatsmodels = isGroupedNonSummary || analysis?.spec.kind === 'reml_mixed';
-  const pipPackages =
-    table.kind === 'survival'
-      ? ['numpy', 'pandas', 'scipy', 'matplotlib', 'lifelines']
-      : needsStatsmodels
-        ? ['numpy', 'pandas', 'scipy', 'matplotlib', 'statsmodels']
-        : ['numpy', 'pandas', 'scipy', 'matplotlib'];
-
+  const runsKind = (kind: AnalysisNode['spec']['kind']) => runs.some((r) => r.node.spec.kind === kind);
+  const pipPackages = [
+    'numpy',
+    'pandas',
+    'scipy',
+    'matplotlib',
+    ...(runsKind('survival') ? ['lifelines'] : []),
+    ...(runsKind('two_way_anova') || runsKind('reml_mixed') ? ['statsmodels'] : []),
+  ];
   const needsIntegrateSpecial =
-    table.kind === 'contingency' ||
-    (analysis?.spec.kind === 'one_way_anova' && analysis.spec.postHoc?.method === 'dunnett');
+    runsKind('contingency') ||
+    runs.some((r) => r.node.spec.kind === 'one_way_anova' && r.node.spec.postHoc?.method === 'dunnett');
 
   const header: string[] = [
     '#!/usr/bin/env python3',
     '# =============================================================================',
     `# Panelwise Reproducible Python Script — ${pyComment(workspace.name)}`,
+    ...(plot ? [`# Graph: ${pyComment(plot.name)}`] : []),
     `# Table: ${pyComment(table.name)} (${table.kind})`,
-    ...(analysis ? [`# Analysis: ${pyComment(analysis.name)} (${analysis.spec.kind})`] : []),
-    `# Palette: ${pyComment(pal.name)} | Physical Size: ${plot?.widthMm ?? 89} x ${plot?.heightMm ?? 65} mm`,
+    ...(runs.length > 0
+      ? runs.map((r) => `# Analysis: ${pyComment(r.node.name)} (${r.node.spec.kind})`)
+      : [`# Analysis: none${missing.length > 0 ? ' in this script' : plot ? ' (the graph shows none)' : ''}`]),
+    ...missing.map((m) => `# NOT INCLUDED: ${pyComment(m)}`),
+    `# Physical size: ${plan.widthMm} x ${plan.heightMm} mm`,
     `# pip install ${pipPackages.join(' ')}`,
-    `# Run: python3 analysis.py [${pyComment(options.defaultOutputFile ?? 'panelwise_figure.svg')}]`,
+    `# Run: python3 analysis.py [${pyComment(outFile)}]`,
     ...(activeExclusions.length > 0
       ? [`# Non-destructive exclusions (${activeExclusions.length}) documented and filtered cleanly.`]
       : ['# Active exclusions: none']),
     ...renamedSeriesNotes(renamed).map((n) => `# ${pyComment(n)}`),
     '# =============================================================================',
-    ...buildMethodProvenanceHeaderPython(workspace, relevantAnalyses),
+    ...buildMethodProvenanceHeaderPython(signatures, runs.map((r) => r.node)),
     '',
     'import json',
     'import sys',
     'import numpy as np',
     'import pandas as pd',
     'import scipy',
-    needsIntegrateSpecial
-      ? 'from scipy import integrate, optimize, special, stats'
-      : 'from scipy import optimize, stats',
+    needsIntegrateSpecial ? 'from scipy import integrate, optimize, special, stats' : 'from scipy import optimize, stats',
     'import matplotlib',
     'matplotlib.use("Agg")',
     'import matplotlib.pyplot as plt',
+    'from matplotlib.colors import to_rgba',
     '',
   ];
 
-  const dataBlock = buildInlineDataPython(table);
-  const analysisPlotBlock = buildAnalysisAndPlotPython(
-    table,
-    analysis,
-    plot,
-    pal.colors,
-    options.defaultOutputFile ?? 'panelwise_figure.svg',
-    analysis ? workspace.computedSnapshot?.results[analysis.id] : undefined,
-  );
-
-  // A data set hidden on the graph is fitted and reported like the others, and not drawn.
-  const drawn = hideSeriesInPythonPlot(analysisPlotBlock, hiddenSeriesNames(table, plot).map(pyStr));
-
-  return [...header, ...dataBlock, ...drawn, ''].join('\n');
+  const isAsymCi = table.kind === 'xy' && table.subcolumnFormat === 'mean_ci_n' && table.series.some((s) => s.subcolumns.length >= 4);
+  const body = [
+    ...graphSettingsPython(plan),
+    'parity_summary = {}',
+    ...(plan.kind === 'result' ? canvasPython(plan) : []),
+    ...(runs.length > 0 && table.kind === 'xy' ? curveHelpersPython(plan) : []),
+    ...runs.flatMap((r, i) => [
+      ...runPython(prepared, r),
+      ...(i === 0 && runs.length > 1 ? ['first_summary = parity_summary'] : []),
+    ]),
+    ...(runs.length > 1 ? ['parity_summary = first_summary'] : []),
+    ...drawGraphPython(plan, { asymmetric: isAsymCi, wide: table.kind === 'multiple_variables' }),
+    ...buildEndPython(plan, outFile),
+  ];
+  const code = withoutRepeats(body, (l) => /^(def|class) /.test(l));
+  return [...header, ...buildInlineDataPython(table), ...code, ''].join('\n');
 }

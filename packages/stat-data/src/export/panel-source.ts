@@ -18,6 +18,8 @@ import {
   describeIllustration,
   type ArtOrigin,
   type TimelineUnitProblem,
+  drawnNumbers,
+  type DrawnNumbers,
   stateDifferences,
   stateLabel,
   describePictureLevels,
@@ -97,6 +99,10 @@ export interface PanelSource {
   art?: ArtOrigin[];
   /** Illustrations: timelines that follow a recording while they count in no unit of time. */
   timelineUnits?: TimelineUnitProblem[];
+  /** Illustrations: the numbers its parts are drawn from (steps of a timeline, residues), in the state shown. */
+  numbers?: DrawnNumbers[];
+  /** Illustrations: the name of the state shown, when it has states. */
+  state?: string;
   /** What was done to a picture or drawing after it was brought in. */
   changes: string[];
   /** What stops the panel from being traced: a graph, table or file that is gone. */
@@ -227,8 +233,9 @@ function panelSource(
     const differs = stateDifferences(illustration, c.stateId);
     const art = artOrigins(illustration, c.stateId, ws);
     const timelineUnits = timelineUnitProblems(illustration, c.stateId, ws);
+    const numbers = drawnNumbers(illustration, c.stateId, ws);
     const notes = [...(state ? [`State shown: ${state}${differs ? ` (${differs})` : ''}`] : []), ...(drawn ? [drawn] : origins.length ? [] : ['Nothing is drawn in it yet.'])];
-    return { ...found, origins, ...(art.length ? { art } : {}), ...(timelineUnits.length ? { timelineUnits } : {}), ...(notes.length ? { notes } : {}) };
+    return { ...found, origins, ...(art.length ? { art } : {}), ...(timelineUnits.length ? { timelineUnits } : {}), ...(numbers.length ? { numbers } : {}), ...(state ? { state } : {}), ...(notes.length ? { notes } : {}) };
   }
   if (c?.kind === 'diagram') {
     const asset = ws.assets?.find((a) => a.id === c.assetId);

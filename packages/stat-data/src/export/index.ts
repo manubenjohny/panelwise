@@ -24,3 +24,4 @@ export * from './vector-pdf.js';
 export * from './vector-ps.js';
 export * from './vector-raster.js';
 export * from './export-target.js';
+export * from './script-export.js';

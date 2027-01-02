@@ -266,7 +266,8 @@ export function timelineOfRecording(set: TraceSet): TimelineParams | null {
   };
 }
 
-const sameSteps = (a: TimelineRow, b: TimelineRow): boolean =>
+/** Whether two rows of a protocol hold the same steps of the same recording. */
+export const rowInStep = (a: TimelineRow, b: TimelineRow): boolean =>
   a.base === b.base && a.unit === b.unit && a.recording?.name === b.recording?.name && a.items.length === b.items.length && JSON.stringify(a.items) === JSON.stringify(b.items);
 
 /** A timeline with the rows that follow a recording in step with it; the same object when they already are. */
@@ -277,7 +278,7 @@ function timelineInStep(params: TimelineParams, sets: ReadonlyMap<string, TraceS
     const set = row.recording && row.kind === 'protocol' ? sets.get(row.recording.id) : undefined;
     if (!set) return row;
     const next = rowFollowingRecording(row, set, params.unit);
-    if (next === row || sameSteps(next, row)) return row;
+    if (next === row || rowInStep(next, row)) return row;
     changed = true;
     return next;
   });

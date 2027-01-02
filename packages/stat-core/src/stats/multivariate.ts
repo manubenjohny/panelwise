@@ -28,6 +28,7 @@ import type {
 import { computeRanks } from './descriptive.js';
 import { adjustBenjaminiHochberg } from './posthoc.js';
 import { extractFinitePairs } from './ttest.js';
+import { correlationFromSums } from './scale-free.js';
 
 export interface PairwiseCorrelationResult {
   n: number;
@@ -105,7 +106,7 @@ export function pearsonCorrelation(
   for (let i = 0; i < n; i++) {
     sxy += (xc[i]! - sx.mean) * (yc[i]! - sy.mean);
   }
-  const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sx.m2 * sy.m2)));
+  const r = Math.max(-1, Math.min(1, correlationFromSums(sxy, sx.m2, sy.m2)));
   const rSquared = r * r;
 
   let t = NaN;

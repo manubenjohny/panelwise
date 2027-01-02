@@ -33,8 +33,8 @@ import {
 import { ejectToPythonScript } from '../src/export/eject-python.js';
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..');
-const VENV_PYTHON = path.join(REPO_ROOT, '.venv', 'bin', 'python');
-const RSCRIPT_BIN = existsSync('/usr/local/bin/Rscript') ? '/usr/local/bin/Rscript' : 'Rscript';
+const VENV_PYTHON = process.env.SIGCURVE_PYTHON ?? path.join(REPO_ROOT, '.venv', 'bin', 'python');
+const RSCRIPT_BIN = process.env.SIGCURVE_RSCRIPT ?? (existsSync('/usr/local/bin/Rscript') ? '/usr/local/bin/Rscript' : 'Rscript');
 
 interface PublicDatasets {
   sleepstudy: Array<{ Reaction: number; Days: number; Subject: string }>;
@@ -78,11 +78,16 @@ cat(sprintf(
   paste(vapply(ch, to_json_val, character(1)), collapse = ",")
 ))
 `;
-  const stdout = execFileSync(RSCRIPT_BIN, ['--vanilla', '-e', rLoader], {
-    encoding: 'utf8',
-    timeout: 30_000,
-  });
-  return JSON.parse(stdout.trim()) as PublicDatasets;
+  // as a file: Windows passes only the first line of a program on the command line
+  const folder = mkdtempSync(path.join(tmpdir(), 'sigcurve-public-data-'));
+  try {
+    const file = path.join(folder, 'data.R');
+    writeFileSync(file, rLoader, 'utf8');
+    const stdout = execFileSync(RSCRIPT_BIN, ['--vanilla', file], { encoding: 'utf8', timeout: 30_000 });
+    return JSON.parse(stdout.trim()) as PublicDatasets;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 const DATA: PublicDatasets = loadPublicRDatasets();

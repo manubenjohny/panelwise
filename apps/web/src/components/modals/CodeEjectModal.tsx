@@ -1,11 +1,12 @@
 import { useMemo, useState, type CSSProperties, type ReactNode } from 'react';
 import {
-  ejectToPythonScript,
-  ejectToRScript,
+  exportGraphScript,
   exportReproducibleCodeBundle,
   exportTidyDataFrameSnippet,
   generateCliBatchSnippet,
+  resolveExportTarget,
 } from '@sigcurve/stat-data';
+import { codeExportRequest } from '../../store/projectTree';
 import { slugFilename, triggerFileDownload } from '../../store/importers';
 import { useStudio } from '../../store/workspaceStore';
 import { copyToClipboard, Icon, Modal } from '../UI';
@@ -26,7 +27,7 @@ const TABS: ReadonlyArray<{
   },
   {
     id: 'python',
-    label: 'Python (scipy)',
+    label: 'Python (matplotlib)',
     testId: 'eject-tab-python',
     tip: 'Standalone numpy, pandas, scipy, and matplotlib Python script',
   },
@@ -190,35 +191,44 @@ export function CodeEjectModal({ close }: { close: () => void }) {
   const [copied, setCopied] = useState(false);
   const [copiedDf, setCopiedDf] = useState(false);
 
-  const plot = s.activePlot ?? s.workspace.plots[0];
-  const plotId = plot?.id;
-  // The open graph decides the data; an analysis is passed only if one is open (the exporters
-  // check that it belongs to that data and otherwise pick the graph's own).
-  const analysisId = s.activeAnalysis?.id;
-  const tableId = plot ? plot.sourceId : (s.activeTable ?? s.workspace.tables[0])?.id;
-  const activeTable = tableId
-    ? s.resolvedTables[tableId] ?? s.workspace.tables.find((t) => t.id === tableId)
-    : undefined;
-  const widthMm = Math.round(plot?.widthMm ?? 89);
+  // What is open decides what the code is about.
+  const selectedPanelId = s.selectedElement?.kind === 'panel' ? s.selectedElement.id : undefined;
+  const request = useMemo(
+    () => codeExportRequest(s.workspace, { section: s.section, activeId: s.activeId, panelContext: s.panelContext, selectedPanelId }),
+    [s.workspace, s.section, s.activeId, s.panelContext, selectedPanelId],
+  );
+  const target = useMemo(() => {
+    try {
+      return resolveExportTarget(s.workspace, request, s.resolvedTables);
+    } catch {
+      return null;
+    }
+  }, [s.workspace, s.resolvedTables, request]);
+  const activeTable = target?.table;
+  const widthMm = Math.round(target?.plot?.widthMm ?? 89);
 
   // Lazy bundle synthesis only when inspecting the Repro .zip tab
   const bundlePreview = useMemo(() => {
     if (tab !== 'bundle') return null;
     try {
-      return exportReproducibleCodeBundle(s.workspace, { plotId, analysisId, tableId });
+      return exportReproducibleCodeBundle(s.workspace, request);
     } catch {
       return null;
     }
-  }, [tab, s.workspace, plotId, analysisId, tableId]);
+  }, [tab, s.workspace, request]);
+
+  const script = useMemo(() => {
+    if (tab !== 'r' && tab !== 'python') return null;
+    try {
+      return exportGraphScript(s.workspace, request, tab);
+    } catch (err) {
+      return { code: `# Unable to generate script: ${err instanceof Error ? err.message : String(err)}`, notIncluded: [], notDrawn: [] };
+    }
+  }, [tab, s.workspace, request]);
 
   const code = useMemo(() => {
+    if (script) return script.code;
     try {
-      if (tab === 'r') {
-        return ejectToRScript(s.workspace, { plotId, analysisId, tableId });
-      }
-      if (tab === 'python') {
-        return ejectToPythonScript(s.workspace, { plotId, analysisId, tableId });
-      }
       if (tab === 'cli') {
         return generateCliBatchSnippet(s.workspace, {
           figureFormat: 'svg',
@@ -261,7 +271,7 @@ export function CodeEjectModal({ close }: { close: () => void }) {
     } catch (err) {
       return `# Unable to generate script: ${err instanceof Error ? err.message : String(err)}`;
     }
-  }, [tab, s.workspace, plotId, analysisId, tableId, bundlePreview]);
+  }, [tab, s.workspace, script, bundlePreview]);
 
   const highlightedCode = useMemo(() => highlightCode(code, tab), [code, tab]);
 
@@ -312,7 +322,7 @@ export function CodeEjectModal({ close }: { close: () => void }) {
   const handleDownloadBundle = () => {
     try {
       const bundle =
-        bundlePreview ?? exportReproducibleCodeBundle(s.workspace, { plotId, analysisId, tableId });
+        bundlePreview ?? exportReproducibleCodeBundle(s.workspace, request);
       triggerFileDownload(bundle.filename, bundle.bytes, bundle.mimeType);
       s.notify(
         `Downloaded ${bundle.filename} (${bundle.summary.fileCount} files · ${formatKb(bundle.summary.byteLength)})`,
@@ -453,6 +463,23 @@ export function CodeEjectModal({ close }: { close: () => void }) {
               {filename}
             </span>
           ))}
+        </div>
+      )}
+
+      {script && target && (
+        <div data-testid="eject-about" style={{ fontSize: 12, lineHeight: '17px', color: 'var(--mute)' }}>
+          <div>
+            {target.plot ? `Graph: ${target.plot.name}. ` : `Table: ${target.table.name}. `}
+            {target.analyses.length > 0
+              ? `Analyses: ${target.analyses.map((a) => a.name).join(', ')}.`
+              : `${target.plot ? 'The graph shows no analysis' : 'There is no analysis of it'}, so the script runs none.`}
+          </div>
+          {script.notIncluded.map((n) => (
+            <div key={n} data-testid="eject-left-out" style={{ color: 'var(--ink)' }}>
+              {n}
+            </div>
+          ))}
+          {script.notDrawn.length > 0 && <div data-testid="eject-not-drawn">On the graph here and not drawn by the script: {script.notDrawn.join('; ')}.</div>}
         </div>
       )}
 

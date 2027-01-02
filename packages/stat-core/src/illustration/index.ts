@@ -46,6 +46,7 @@ export * from './artwork.js';
 export * from './online.js';
 export * from './variants.js';
 export * from './sources.js';
+export * from './drawn-numbers.js';
 export * from './starter.js';
 export * from './checks.js';
 export * from './mark-labels.js';

@@ -23,6 +23,9 @@
 
 import {
   decodeSamples,
+  float32Number,
+  type DrawnNumbers,
+  type TimelineRowSource,
   evaluateWorkspace,
   generateWorkspaceMethodsSection,
   isLetteredPanel,
@@ -56,8 +59,7 @@ import { exportSceneToPdf } from './pdf.js';
 import { exportSceneToTiff } from './raster.js';
 import { buildFigureSourceData, type ExcludedEntry } from './source-data.js';
 import { describeFigureSources, panelSourceLines, type PanelSource, type PanelSourceFit } from './panel-source.js';
-import { ejectToRScript } from './eject-r.js';
-import { ejectToPythonScript } from './eject-python.js';
+import { exportGraphScript, joinScriptNotes, type GraphScript } from './script-export.js';
 
 // ============================================================================
 // Licences, ORCID, DOI
@@ -288,7 +290,10 @@ export function moleculeToMolfile(content: MoleculePanelContent, title?: string)
 // Recordings as CSV
 // ============================================================================
 
-/** One CSV per channel of a recording: time, then one column per sweep / ROI (raw samples). */
+/**
+ * One CSV per channel of a recording: time, then one column per sweep / ROI (raw samples). Each sample is written
+ * with as many digits as it takes to read back the same 32-bit number.
+ */
 export function traceSetToCsvFiles(set: TraceSet): Array<{ channelName: string; csv: string }> {
   const tu = TRACE_TIME_UNIT_LABEL[set.timeUnit] ?? set.timeUnit;
   const out: Array<{ channelName: string; csv: string }> = [];
@@ -299,10 +304,10 @@ export function traceSetToCsvFiles(set: TraceSet): Array<{ channelName: string; 
     const header = [`Time (${tu})`, ...set.sweeps.map((s, i) => `${s.label || `Sweep ${i + 1}`}${unit}`)];
     const lines: string[] = [header.map((h) => formatCsvField(h)).join(',')];
     for (let i = 0; i < n; i++) {
-      const row: string[] = [String(Number((set.t0 + i * set.samplingInterval).toPrecision(12)))];
+      const row: string[] = [String(Number((set.t0 + i * set.samplingInterval).toPrecision(15)))];
       for (const col of columns) {
         const v = i < col.length ? col[i]! : NaN;
-        row.push(Number.isFinite(v) ? String(Number(v.toPrecision(7))) : '');
+        row.push(Number.isFinite(v) ? String(float32Number(v)) : '');
       }
       lines.push(row.join(','));
     }
@@ -343,6 +348,19 @@ export interface DepositionPackageResult {
 /** A script longer than this is left out (a graph of a very large table). */
 const MAX_SCRIPT_CHARS = 3_000_000;
 
+/** The numbers of one part of a schematic in `manifest.json`. */
+export interface ManifestNumbers {
+  /** The name of the part, and what its file holds: `Steps of the timeline`. */
+  name: string;
+  holds: string;
+  file: string;
+  /** The state of the schematic the numbers belong to. */
+  state?: string;
+  notes?: string[];
+  /** A timeline: where the steps of each row come from, with the files of the recording a row follows. */
+  from?: Array<TimelineRowSource & { files?: string[] }>;
+}
+
 /** One panel in `manifest.json`: where it comes from, for a program or a careful reader. */
 export interface DepositionManifestPanel {
   letter: string;
@@ -370,8 +388,12 @@ export interface DepositionManifestPanel {
   changes?: string[];
   /** What could not be traced (a graph, table or file that is gone). */
   problems?: string[];
-  /** Scripts that redraw the panel and run its analysis. */
+  /** A schematic: the numbers its parts are drawn from, each part in a file of its own. */
+  numbers?: ManifestNumbers[];
+  /** Scripts that redraw the panel and run the analyses it shows. */
   scripts?: string[];
+  /** What those scripts leave out. */
+  scriptNotes?: string[];
 }
 
 export interface DepositionManifest {
@@ -384,7 +406,7 @@ export interface DepositionManifest {
   figures: Array<{ figure: string; title: string; legend: string; files: string[]; panels: DepositionManifestPanel[] }>;
 }
 
-function manifestPanel(src: PanelSource, row: { data: string[] } | undefined, sheet: { file: string; sheet: string } | undefined, scripts: string[]): DepositionManifestPanel {
+function manifestPanel(src: PanelSource, row: { data: string[] } | undefined, sheet: { file: string; sheet: string } | undefined, scripts: string[], scriptNotes: string[], numbers: ManifestNumbers[]): DepositionManifestPanel {
   const through = src.transforms.filter((t) => t.enabled).map((t) => ({ name: t.name, steps: t.steps }));
   return {
     letter: src.letter,
@@ -409,7 +431,9 @@ function manifestPanel(src: PanelSource, row: { data: string[] } | undefined, sh
     })),
     ...(src.changes.length ? { changes: src.changes } : {}),
     ...(src.problems.length ? { problems: src.problems } : {}),
+    ...(numbers.length ? { numbers } : {}),
     ...(scripts.length ? { scripts } : {}),
+    ...(scriptNotes.length ? { scriptNotes } : {}),
   };
 }
 
@@ -473,6 +497,8 @@ interface FigureEntry {
   sheets: { file: string; names: string[] } | null;
   /** The scripts of each graph panel, by panel id. */
   scripts: Map<string, string[]>;
+  /** What those scripts leave out, by panel id. */
+  scriptNotes: Map<string, string[]>;
 }
 
 /** Build the deposition package of a project (all figures, data, project file, metadata). */
@@ -551,6 +577,7 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
 
   // --- Figures --------------------------------------------------------------
   const figures: FigureEntry[] = [];
+  const numberFiles = new Map<string, NumbersFile[]>();
   ws.layouts.forEach((layout, index) => {
     const { number, title } = figureNumberAndTitle(layout.name, index + 1);
     const base = slug(`figure-${number}${title ? `-${title}` : ''}`, `figure-${index + 1}`);
@@ -576,26 +603,49 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
     } catch {
       sources = [];
     }
+    // The numbers a schematic is drawn from, in the state its panel shows.
+    for (const src of sources) {
+      const files = (src.numbers ?? []).map((n): NumbersFile => {
+        const path = paths.take('data/schematics', `${slug(`figure-${number}`, `figure-${index + 1}`)}-panel-${slug(src.letter, 'x')}-${slug(n.name, n.type)}`, 'csv');
+        put(path, drawnNumbersCsv(n));
+        return { path, numbers: n, where: `figure ${number}, panel ${src.letter}${src.state ? `, state "${src.state}"` : ''}` };
+      });
+      if (files.length) numberFiles.set(src.panelId, files);
+    }
     const scripts = new Map<string, string[]>();
+    const scriptNotes = new Map<string, string[]>();
     if (!options.skipScripts) {
       for (const src of sources) {
         if (src.kind !== 'graph' || !src.graph || src.problems.length > 0) continue;
+        const panel = `Figure ${number}, panel ${src.letter}`;
+        const drawn = ws.plots.find((p) => p.id === src.graph!.id)?.kind;
+        if (drawn === 'trace' || drawn === 'cytometry') {
+          warnings.push(`${panel}: no R or Python script (the scripts cover graphs of data tables, not ${drawn === 'trace' ? 'recordings' : 'flow cytometry events'}).`);
+          continue;
+        }
         const made: string[] = [];
-        for (const [ext, eject] of [['R', ejectToRScript], ['py', ejectToPythonScript]] as const) {
+        const written: Partial<Record<'r' | 'python', GraphScript>> = {};
+        for (const [ext, language] of [['R', 'r'], ['py', 'python']] as const) {
           try {
-            const text = eject(ws, { plotId: src.graph.id });
+            const script = exportGraphScript(ws, { plotId: src.graph.id }, language);
+            const text = script.code;
             if (text.length > MAX_SCRIPT_CHARS) {
-              warnings.push(`Figure ${number}, panel ${src.letter}: the ${ext === 'R' ? 'R' : 'Python'} script was left out (its table is very large).`);
+              warnings.push(`${panel}: the ${ext === 'R' ? 'R' : 'Python'} script was left out (its table is very large).`);
               continue;
             }
             const path = paths.take('scripts', `${slug(`figure-${number}`, `figure-${index + 1}`)}-panel-${slug(src.letter, 'x')}`, ext);
             put(path, text);
             made.push(path);
-          } catch {
-            // A kind of graph the scripts do not cover: the panel has none.
+            written[language] = script;
+          } catch (err) {
+            warnings.push(`${panel}: the ${ext === 'R' ? 'R' : 'Python'} script was not made (${err instanceof Error ? err.message : String(err)}).`);
           }
         }
         if (made.length) scripts.set(src.panelId, made);
+        const left = joinScriptNotes(written.r?.notIncluded, written.python?.notIncluded);
+        warnings.push(...left.map((n) => `${panel}, scripts: ${n}`));
+        const notDrawn = joinScriptNotes(written.r?.notDrawn, written.python?.notDrawn).map((n) => `Not drawn by the scripts: ${n}.`);
+        if (left.length + notDrawn.length > 0) scriptNotes.set(src.panelId, [...left, ...notDrawn]);
       }
     }
     const figFiles: string[] = [];
@@ -635,10 +685,11 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
       title,
       legend,
       files: figFiles,
-      panels: panelRows(plain, plain.layouts[index], { tableFiles, recordingFiles, assetFiles, structureFiles }),
+      panels: panelRows(plain, plain.layouts[index], { tableFiles, recordingFiles, assetFiles, structureFiles, numberFiles }),
       sources,
       sheets,
       scripts,
+      scriptNotes,
     });
   });
 
@@ -680,12 +731,21 @@ export function buildDepositionPackage(workspace: SigCurveWorkspace, options: De
           // A panel's sheet carries its letter.
           f.sheets && f.sheets.names.includes(src.letter) ? { file: f.sheets.file, sheet: src.letter } : undefined,
           f.scripts.get(src.panelId) ?? [],
+          f.scriptNotes.get(src.panelId) ?? [],
+          (numberFiles.get(src.panelId) ?? []).map(({ path, numbers: n }) => ({
+            name: n.name,
+            holds: n.holds,
+            file: path,
+            ...(src.state ? { state: src.state } : {}),
+            ...(n.notes.length ? { notes: n.notes } : {}),
+            ...(n.sources?.length ? { from: n.sources.map((s) => ({ ...s, ...(s.recording?.id && recordingFiles.get(s.recording.id)?.length ? { files: recordingFiles.get(s.recording.id)! } : {}) })) } : {}),
+          })),
         ),
       ),
     })),
   };
 
-  const dataFiles = describeDataFiles(plain, { tableFiles, recordingFiles, assetFiles, structureFiles });
+  const dataFiles = describeDataFiles(plain, { tableFiles, recordingFiles, assetFiles, structureFiles, numberFiles });
   const formats = [...new Set(order.map(formatOf).filter((f): f is string => Boolean(f)))];
   const readme = buildReadme(plain, meta, { software, date, figures, methods, dataFiles, projectPath, warnings });
   const head: Zippable = {};
@@ -730,11 +790,26 @@ function assetPath(paths: PathSet, a: WorkspaceAsset): string {
   return paths.take(dir, slug(stem, a.id), ext);
 }
 
+/** The file with the numbers of one part of a schematic. */
+interface NumbersFile {
+  path: string;
+  numbers: DrawnNumbers;
+  /** `figure 1, panel B, state "Open"`. */
+  where: string;
+}
+
+function drawnNumbersCsv(n: DrawnNumbers): string {
+  const cell = (v: string | number | null): string => (v === null ? '' : typeof v === 'number' ? String(v) : formatCsvField(v));
+  return `${[n.columns, ...n.rows].map((row) => row.map(cell).join(',')).join('\n')}\n`;
+}
+
 interface FileMaps {
   tableFiles: Map<string, string>;
   recordingFiles: Map<string, string[]>;
   assetFiles: Map<string, string>;
   structureFiles: Map<string, string>;
+  /** By panel id. */
+  numberFiles: Map<string, NumbersFile[]>;
 }
 
 function rootTableId(ws: SigCurveWorkspace, sourceId: string): string | undefined {
@@ -786,7 +861,7 @@ function panelContent(ws: SigCurveWorkspace, panel: LayoutPanel, maps: FileMaps)
   if (c?.kind === 'illustration') {
     const illustration = ws.illustrations?.find((d) => d.id === c.illustrationId);
     const files = (illustration?.parts ?? []).map((p) => (p.type === 'molecule' ? maps.assetFiles.get(p.source.fileAssetId ?? '') : undefined)).filter((p): p is string => Boolean(p));
-    return { content: `Schematic ${illustration?.name ?? ''}`.trim(), data: [...new Set(files)] };
+    return { content: `Schematic ${illustration?.name ?? ''}`.trim(), data: [...new Set(files), ...(maps.numberFiles.get(panel.id) ?? []).map((f) => f.path)] };
   }
   if (c?.kind === 'text') return { content: 'Text', data: [] };
   if (c?.kind === 'shape') return { content: 'Shape', data: [] };
@@ -817,6 +892,9 @@ function describeDataFiles(ws: SigCurveWorkspace, maps: FileMaps): string[] {
     if (!f) continue;
     const conv = a.sourceMimeType && a.sourceMimeType !== a.mimeType ? `; converted from ${a.sourceMimeType} when added` : '';
     lines.push(`- \`${f}\`: ${a.name}${a.widthPx && a.heightPx ? ` (${a.widthPx} × ${a.heightPx} px${conv})` : conv ? ` (${conv.slice(2)})` : ''}`);
+  }
+  for (const { path, numbers, where } of [...maps.numberFiles.values()].flat()) {
+    lines.push(`- \`${path}\`: ${numbers.holds.charAt(0).toLowerCase()}${numbers.holds.slice(1)} ${numbers.name} (${where}). ${numbers.notes.join(' ')}`.trim());
   }
   for (const f of maps.structureFiles.values()) lines.push(`- \`${f}\`: chemical structure (MOL file)`);
   return lines;
@@ -889,10 +967,10 @@ function buildReadme(
   out.push('| Folder | What it holds |', '| --- | --- |');
   out.push('| `figures/` | Each figure as vector PDF and as TIFF |');
   out.push('| `source-data/` | The numbers behind each panel, one workbook per figure (one sheet per panel letter) |');
-  out.push('| `data/` | Data tables (CSV), recordings (CSV), pictures and diagrams (as stored in the project), chemical structures (MOL) |');
+  out.push('| `data/` | Data tables (CSV), recordings (CSV), the numbers schematics are drawn from (CSV), pictures and diagrams (as stored in the project), chemical structures (MOL) |');
   out.push('| `project/` | The project file, with every table, analysis, graph and figure; it opens in Panelwise |');
   if (info.figures.some((f) => f.scripts.size > 0)) {
-    out.push('| `scripts/` | For each graph panel, an R and a Python script that redraw it and run its analysis; the numbers are written in the script |');
+    out.push('| `scripts/` | For each graph panel, an R and a Python script that redraw it and run the analyses it shows, if any; the numbers are written in the script, and its first lines say what it leaves out |');
   }
   out.push('| `manifest.json` | For each panel: its data files, the sheet with its numbers, the values shown and excluded, the fit or test and how it ended (for programs) |');
   out.push('| `metadata.json`, `.zenodo.json` | Metadata for data repositories |', '');

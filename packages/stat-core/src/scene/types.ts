@@ -242,6 +242,8 @@ export interface SceneAxisDomainMeta {
   max: number;
   scale: 'linear' | 'log10' | 'log2' | 'ln';
   reverse?: boolean;
+  /** The numbers written along it, for scripts that draw the same axis. */
+  ticks?: ReadonlyArray<{ value: number; label: string }>;
 }
 
 export interface SceneMetadata {

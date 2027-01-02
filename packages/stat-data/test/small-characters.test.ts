@@ -203,7 +203,7 @@ describe('small characters and Greek letters', () => {
     expect(back).toContain('1.2');
   });
 
-  it('are plain in tables, scripts, legends and lab notebooks, but small on their figures', () => {
+  it('are plain in tables, legends, lab notebooks and the data of scripts, but small on their figures', () => {
     const g = samples['column, bar_points_sd']!;
     const ws = workspaceOf(g.plot, renamed(g.table));
     ws.computedSnapshot = evaluateWorkspace(ws, { now: ws.updatedAt }).snapshot;
@@ -219,9 +219,12 @@ describe('small characters and Greek letters', () => {
       python: ejectToPythonScript(ws),
     };
     for (const [what, text] of Object.entries(texts)) {
-      expect(text, what).not.toContain('_{');
+      expect(text, what).not.toContain('K_{d}');
       expect(text, what).toContain('Kdα1');
     }
+    // A script draws them small, as the graph does.
+    expect(texts.r).toContain('"K"["d"] * "α1"');
+    expect(texts.python).toContain('"name": "Kdα1", "label": "K$_{d}$α1"');
     const notebook = exportObsidianBundle(ws, { includePng: false });
     expect(notebook.markdown).not.toContain('_{');
     const svg = Object.entries(notebook.attachments).find(([n]) => n.endsWith('.svg'))![1];

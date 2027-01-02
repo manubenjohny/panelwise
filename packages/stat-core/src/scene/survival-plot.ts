@@ -329,8 +329,8 @@ export function buildSurvivalPlotScene(input: SurvivalPlotRenderInput): SceneDoc
   doc.metadata = {
     ...doc.metadata,
     plotBoxMm: box,
-    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, reverse: input.xAxis?.reverse },
-    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, reverse: input.yAxis?.reverse },
+    xDomain: { min: xAxis.domainMin, max: xAxis.domainMax, scale: xAxis.scale, ticks: xAxis.ticks, reverse: input.xAxis?.reverse },
+    yDomain: { min: yAxis.domainMin, max: yAxis.domainMax, scale: yAxis.scale, ticks: yAxis.ticks, reverse: input.yAxis?.reverse },
   };
 
   renderAxesToScene(

@@ -19,6 +19,7 @@ import {
   exportReproducibleCodeBundle,
   JOURNAL_PRESETS,
 } from '@sigcurve/stat-data';
+import { codeExportRequest } from '../store/projectTree';
 import { STUDIO_FIXTURES } from '../store/fixtures';
 import { downloadWorkspaceExport, triggerFileDownload } from '../store/importers';
 import { openNonlinearFitDialog } from '../store/fitModels';
@@ -278,11 +279,15 @@ export function CommandPalette({
 
   const handleExportReproBundle = useCallback(() => {
     try {
-      const bundle = exportReproducibleCodeBundle(s.workspace, {
-        plotId: s.activePlot?.id,
-        tableId: s.activeTable?.id,
-        analysisId: s.activeAnalysis?.id,
-      });
+      const bundle = exportReproducibleCodeBundle(
+        s.workspace,
+        codeExportRequest(s.workspace, {
+          section: s.section,
+          activeId: s.activeId,
+          panelContext: s.panelContext,
+          selectedPanelId: s.selectedElement?.kind === 'panel' ? s.selectedElement.id : undefined,
+        }),
+      );
       triggerFileDownload(bundle.filename, bundle.bytes, bundle.mimeType);
       toast.success(
         'Downloaded Reproducible .zip Bundle',

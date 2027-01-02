@@ -101,6 +101,7 @@ vi.mock('../src/workers/computeClient', async (importOriginal) => {
 
 import { App } from '../src/App';
 import { CodeEjectModal } from '../src/components/modals/CodeEjectModal';
+import { codeExportRequest } from '../src/store/projectTree';
 import { useExportActions } from '../src/store/exportActions';
 import { ProjectUiProvider } from '../src/store/projectUi';
 import { projectSavePayload } from '../src/store/projectFile';
@@ -848,6 +849,38 @@ describe('exports outside the toolbar resolve the same source', () => {
     );
     expect(html).toContain('# Table: Table B');
     expect(html).not.toContain('# Analysis: fitA');
+  });
+
+  it('Code Studio says what the script is about, and that a graph without an analysis gets none', () => {
+    const w = project();
+    const [a, b] = [w.plots.find((p) => p.id === 'pA')!, w.plots.find((p) => p.id === 'pB')!];
+    w.plots = [b, a];
+    const open = (): string =>
+      renderToStaticMarkup(
+        <StudioProvider initialWorkspace={w}>
+          <CodeEjectModal close={() => {}} />
+        </StudioProvider>,
+      );
+    const fitB = w.analyses.find((n) => n.sourceId === 'B')!;
+    expect(open()).toContain(`Analyses: ${fitB.name}.`);
+    w.plots[0] = { ...b, analysisIds: [], ownAnalyses: true };
+    const html = open();
+    expect(html).toContain('The graph shows no analysis, so the script runs none.');
+    expect(html).toContain('# Analysis: none (the graph shows none)');
+    expect(html).not.toMatch(/curve_fit|nls\(|lm\(/);
+  });
+
+  it('a script is asked for what is open: an analysis with a graph that shows it, never with the first graph', () => {
+    const w = project();
+    const at = (section: string, activeId: string) => codeExportRequest(w, { section, activeId });
+    const fitB = w.analyses.find((n) => n.sourceId === 'B')!;
+    expect(at('graphs', 'pB')).toEqual({ plotId: 'pB' });
+    expect(at('analyses', fitB.id)).toMatchObject({ analysisId: fitB.id });
+    expect(at('analyses', fitB.id).plotId).not.toBe('pA');
+    expect(at('tables', 'B').plotId).not.toBe('pA');
+    w.plots = w.plots.filter((p) => p.id === 'pA');
+    expect(at('analyses', fitB.id)).toEqual({ analysisId: fitB.id });
+    expect(at('tables', 'B')).toEqual({ tableId: 'B' });
   });
 
   it('reproducibility bundle of a figure that only shows table B does not ship table A as its data', () => {

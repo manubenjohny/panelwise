@@ -19,11 +19,7 @@ import {
 } from '@sigcurve/stat-core/schema';
 import { ejectToPythonScript } from '../src/export/eject-python.js';
 import { ejectToRScript } from '../src/export/eject-r.js';
-import {
-  hiddenSeriesNames,
-  hideSeriesInPythonPlot,
-  withUniqueSeriesNames,
-} from '../src/export/eject-series.js';
+import { withUniqueSeriesNames } from '../src/export/eject-series.js';
 
 const X = [1, 2, 3, 4, 5, 6, 7, 8];
 const REPS = [
@@ -235,54 +231,32 @@ describe('a data set hidden on the graph is fitted but not drawn', () => {
     { id: 'series1', name: 'Other', subcolumns: line(4) },
   ];
 
-  it('Python: its drawing calls go to a stand-in, in every loop over the data sets', () => {
+  /** What a script draws: the names in its SERIES list. */
+  const drawnNames = (code: string): string[] =>
+    code.includes('SERIES <- data.frame(')
+      ? [...code.slice(code.indexOf('SERIES <- data.frame(')).match(/name = c\(([^)]*(?:\(2\)")?[^)]*)\)/)![1]!.matchAll(/"([^"]*)"/g)].map((m) => m[1]!)
+      : [...code.slice(code.indexOf('SERIES = [')).split('\n]')[0]!.matchAll(/\{"name": "([^"]*)"/g)].map((m) => m[1]!);
+
+  it('is in the data and in the fit, and not in the list of what is drawn', () => {
     for (const spec of [{}, { equationId: 'one_phase_association' }, { weighting: '1/SD2' }] as Partial<NonlinearRegressionSpec>[]) {
-      const py = ejectToPythonScript(workspace({ series }, spec, ['series1']), { analysisId: 'an' });
-      const lines = py.split('\n');
-      expect(py).toContain('HIDDEN_SERIES = ["Other"]');
-      expect(py).toContain('_shown_ax, _hidden_ax = ax, _NoDraw()');
-      const loops = lines.flatMap((l, i) => (l === 'for idx, name in enumerate(series_order):' ? [i] : []));
-      expect(loops.length).toBeGreaterThan(0);
-      for (const i of loops) {
-        expect(lines[i + 1]).toBe('    ax = _hidden_ax if name in HIDDEN_SERIES else _shown_ax');
-        // The real axes are back before the first statement after the loop.
-        const after = lines.findIndex((l, j) => j > i + 1 && l !== '' && !l.startsWith(' '));
-        expect(lines[after]).toBe('ax = _shown_ax');
-      }
+      const { py, r } = scripts(workspace({ series }, spec, ['series1']));
+      expect(drawnNames(py)).toEqual(['Dose']);
+      expect(drawnNames(r)).toEqual(['Dose']);
       // Still fitted: both data sets stay in the data and in the loop.
       expect(py).toContain('series_order = ["Dose", "Other"]');
+      expect(py).toContain('"series": "Other"');
+      expect(r).toMatch(/levels = [^\n]*"Dose", "Other"/);
     }
   });
 
-  it('R: the plot is drawn from the shown data sets, with the colors tied to the names', () => {
-    const r = ejectToRScript(workspace({ series }, {}, ['series1']), { analysisId: 'an' });
-    expect(r).toContain('hidden_series <- c("Other")');
-    expect(r).toContain('df_shown <- df[!(df$series %in% hidden_series), , drop = FALSE]');
-    expect(r).toContain('pred_shown <- pred_grid[!(pred_grid$series %in% hidden_series), , drop = FALSE]');
-    expect(r).toContain('p <- ggplot(df_shown, aes(x = x, y = y, color = series)) +');
-    expect(r).toContain('geom_line(data = pred_shown, aes(x = x, y = y_fit, color = series), linewidth = 0.7) +');
-    expect(r).toContain('scale_color_manual(values = setNames(expand_palette(palette_hex, length(levels(df$series))), levels(df$series))) +');
-    // Still fitted: the fit loop runs over every data set.
-    expect(r).toContain('pred_list <- lapply(levels(df$series), function(s) {');
-  });
-
-  it('changes nothing when no data set is hidden', () => {
+  it('is drawn when it is not hidden', () => {
     const { py, r } = scripts(workspace({ series }));
-    expect(py).not.toMatch(/HIDDEN_SERIES|_NoDraw|_shown_ax/);
-    expect(r).not.toMatch(/hidden_series|df_shown|pred_shown|setNames/);
-    expect(r).toContain('p <- ggplot(df, aes(x = x, y = y, color = series)) +');
+    expect(drawnNames(py)).toEqual(['Dose', 'Other']);
+    expect(drawnNames(r)).toEqual(['Dose', 'Other']);
   });
 
-  it('names the hidden data sets by the names the script uses', () => {
-    const ws = workspace({ series: [series[0]!, { ...series[1]!, name: 'Dose' }] }, {}, ['series1']);
-    const { table } = withUniqueSeriesNames(ws.tables[0]!);
-    expect(hiddenSeriesNames(table, ws.plots[0])).toEqual(['Dose (2)']);
-    expect(ejectToPythonScript(ws, { analysisId: 'an' })).toContain('HIDDEN_SERIES = ["Dose (2)"]');
-  });
-
-  it('the Python helper leaves a script without hidden data sets alone', () => {
-    const lines = ['fig, ax = plt.subplots(figsize=(WIDTH_MM / 25.4, HEIGHT_MM / 25.4), dpi=300)', 'for idx, name in enumerate(series_order):', '    ax.plot([0], [0])'];
-    expect(hideSeriesInPythonPlot(lines, [])).toEqual(lines);
-    expect(hideSeriesInPythonPlot(lines, ['"B"']).at(-1)).toBe('ax = _shown_ax');
+  it('is told apart from a shown one with the same name', () => {
+    const ws = workspace({ series: [series[0]!, { ...series[1]!, name: 'Dose' }] }, {}, ['series0']);
+    expect(drawnNames(ejectToPythonScript(ws, { analysisId: 'an' }))).toEqual(['Dose (2)']);
   });
 });

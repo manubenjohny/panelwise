@@ -131,12 +131,6 @@ function weightLinesR(ctx: NonlinearScriptContext): string[] {
       '  w <- 1 / row_sd^2',
     ];
   }
-  if (fmt === 'mean_ci_n' && ctx.table.series.some((s) => s.subcolumns.length >= 4)) {
-    return [
-      '  # 1/SD^2 weights cannot be rebuilt from asymmetric confidence-interval columns; equal weights are used.',
-      '  w <- rep(1, nrow(sub))',
-    ];
-  }
   const lines = [
     '  # 1/SD^2 weights from the summary columns: w = n / SD^2, as in the app. Every row needs an',
     '  # error value above zero and a whole n of 2 or more.',
@@ -272,7 +266,7 @@ export function buildGenericNonlinearR(model: GenericNonlinearModel, ctx: Nonlin
       : `  p_out[[${rStr(p.name)}]] <- list(value = ${rLit(p.fixed!)}, fixed = TRUE)`;
   });
 
-  pushAll(lines, ['fit_records <- list()'], ['pred_list <- lapply(levels(df$series), function(s) {'], ['  empty_pred <- data.frame(x = numeric(0), y_fit = numeric(0), series = factor(character(0), levels = levels(df$series)))'], ['  if (!(s %in% fit_series)) return(empty_pred)'], ['  sub <- df[df$series == s & is.finite(df$x) & is.finite(df$y), , drop = FALSE]'], ['  if (nrow(sub) == 0L) return(empty_pred)'], ['  if (nrow(sub) < n_free) {'], ['    message(sprintf("Series %s: %d points are too few to fit %d parameters; skipped.", s, nrow(sub), n_free))'], ['    return(empty_pred)'], ['  }'], ['  x_seq <- seq(min(sub$x), max(sub$x), length.out = 160)'], weightLinesR(ctx), ['  st <- if (s %in% names(start_by_series)) start_by_series[[s]] else start_default'], ['  par_hat <- NULL'], ['  fit_method <- NA_character_'], ['  if (n_free == 0L) {'], ['    par_hat <- numeric(0)'], ['    fit_method <- "none (every parameter held constant)"'], ['  } else {'], ['    fit_dat <- data.frame(x = sub$x, y = sub$y, w_fit = w)'], ['    fit_nls <- tryCatch('], ['      nls(nls_formula, data = fit_dat, start = as.list(st), weights = w_fit, algorithm = "port",'], ['          lower = unname(lower_b), upper = unname(upper_b), control = nls.control(maxiter = 1000)),'], ['      error = function(e) NULL'], ['    )'], ['    if (!is.null(fit_nls)) {'], ['      par_hat <- unname(coef(fit_nls)[free_names])'], ['      fit_method <- "nls (port)"'], ['    } else {'], ['      starts <- lapply(list(st, st * 0.8, st * 1.25), function(v) unname(pmin(pmax(v, lower_b), upper_b)))'], ['      fit_s <- fit_nl_multistart_r(model_fn, sub$x, sub$y, starts, unname(lower_b), unname(upper_b), w)'], ['      if (!is.null(fit_s)) {'], ['        par_hat <- unname(fit_s$par)'], ['        fit_method <- "optim (L-BFGS-B, multistart)"'], ['      }'], ['    }'], ['  }'], ['  if (is.null(par_hat)) {'], ['    message(sprintf("Series %s: the fit did not converge; no curve is drawn.", s))'], ['    return(empty_pred)'], ['  }'], ['  ssr <- sum(w * (sub$y - model_fn(sub$x, par_hat))^2)'], ['  df_res <- nrow(sub) - n_free'], ['  se_s <- if (n_free > 0L) wald_se_r(model_fn, sub$x, sub$y, par_hat, w) else numeric(0)']);
+  pushAll(lines, ['fit_records <- list()'], ['for (s in levels(df$series)) {'], ['  if (!(s %in% fit_series)) next'], ['  sub <- df[df$series == s & is.finite(df$x) & is.finite(df$y), , drop = FALSE]'], ['  if (nrow(sub) == 0L) next'], ['  if (nrow(sub) < n_free) {'], ['    message(sprintf("Series %s: %d points are too few to fit %d parameters; skipped.", s, nrow(sub), n_free))'], ['    next'], ['  }'], weightLinesR(ctx), ['  st <- if (s %in% names(start_by_series)) start_by_series[[s]] else start_default'], ['  par_hat <- NULL'], ['  fit_method <- NA_character_'], ['  if (n_free == 0L) {'], ['    par_hat <- numeric(0)'], ['    fit_method <- "none (every parameter held constant)"'], ['  } else {'], ['    fit_dat <- data.frame(x = sub$x, y = sub$y, w_fit = w)'], ['    fit_nls <- tryCatch('], ['      nls(nls_formula, data = fit_dat, start = as.list(st), weights = w_fit, algorithm = "port",'], ['          lower = unname(lower_b), upper = unname(upper_b), control = nls.control(maxiter = 1000)),'], ['      error = function(e) NULL'], ['    )'], ['    if (!is.null(fit_nls)) {'], ['      par_hat <- unname(coef(fit_nls)[free_names])'], ['      fit_method <- "nls (port)"'], ['    } else {'], ['      starts <- lapply(list(st, st * 0.8, st * 1.25), function(v) unname(pmin(pmax(v, lower_b), upper_b)))'], ['      fit_s <- fit_nl_multistart_r(model_fn, sub$x, sub$y, starts, unname(lower_b), unname(upper_b), w)'], ['      if (!is.null(fit_s)) {'], ['        par_hat <- unname(fit_s$par)'], ['        fit_method <- "optim (L-BFGS-B, multistart)"'], ['      }'], ['    }'], ['  }'], ['  if (is.null(par_hat)) {'], ['    message(sprintf("Series %s: the fit did not converge; no curve is drawn.", s))'], ['    next'], ['  }'], ['  ssr <- sum(w * (sub$y - model_fn(sub$x, par_hat))^2)'], ['  df_res <- nrow(sub) - n_free'], ['  se_s <- if (n_free > 0L) wald_se_r(model_fn, sub$x, sub$y, par_hat, w) else numeric(0)']);
 
   if (reg) {
     lines.push(
@@ -306,18 +300,8 @@ export function buildGenericNonlinearR(model: GenericNonlinearModel, ctx: Nonlin
           '      return(list(value = par_hat[[j]], unpenalizedValue = unpen_par[[j]], penalized = j %in% pen_idx, shrunkToTarget = j %in% reg_held))',
           '    }',
         ]
-      : []), [`    ci <- profile_ci_r(model_fn, sub$x, sub$y, par_hat, se_s, j, unname(lower_b), unname(upper_b), alpha = ${ctx.alpha}, w = w)`], ['    list(value = par_hat[[j]], se = se_s[j], profileCiLower = ci$lower, profileCiUpper = ci$upper, waldCiLower = ci$waldLower, waldCiUpper = ci$waldUpper)'], ['  }'], ['  p_out <- list()'], paramOut, [`  rec <- list(series = s, rSquared = r2, ssr = ssr, df = df_res, fitMethod = fit_method, parameters = p_out)`], (reg ? ['  if (!is.null(reg_out)) rec$regularization <- reg_out'] : []), ['  fit_records[[length(fit_records) + 1]] <<- rec'], ['  vals <- vapply(p_out, function(e) as.numeric(e$value), numeric(1))'], ['  cat(sprintf("Series %s fit (%s): %s, R2 = %.5f\\n", s, fit_method, paste(sprintf("%s = %.6g", names(vals), vals), collapse = ", "), r2))'], ['  data.frame(x = x_seq, y_fit = model_fn(x_seq, par_hat), series = factor(s, levels = levels(df$series)))'], ['})'], ['pred_grid <- do.call(rbind, pred_list)'], [`parity_summary <- list(analysisKind = "nonlinear_regression", equationId = ${rStr(model.equationId)}, fits = fit_records)`]);
+      : []), [`    ci <- profile_ci_r(model_fn, sub$x, sub$y, par_hat, se_s, j, unname(lower_b), unname(upper_b), alpha = ${ctx.alpha}, w = w)`], ['    list(value = par_hat[[j]], se = se_s[j], profileCiLower = ci$lower, profileCiUpper = ci$upper, waldCiLower = ci$waldLower, waldCiUpper = ci$waldUpper)'], ['  }'], ['  p_out <- list()'], paramOut, [`  rec <- list(series = s, rSquared = r2, ssr = ssr, df = df_res, fitMethod = fit_method, parameters = p_out)`], (reg ? ['  if (!is.null(reg_out)) rec$regularization <- reg_out'] : []), ['  fit_records[[length(fit_records) + 1]] <- rec'], ['  vals <- vapply(p_out, function(e) as.numeric(e$value), numeric(1))'], ['  cat(sprintf("Series %s fit (%s): %s, R2 = %.5f\\n", s, fit_method, paste(sprintf("%s = %.6g", names(vals), vals), collapse = ", "), r2))'], ['  x_seq <- curve_x(sub$x)'], ['  keep_curve(s, x_seq, model_fn(x_seq, par_hat))'], ['}'], [`parity_summary <- list(analysisKind = "nonlinear_regression", equationId = ${rStr(model.equationId)}, fits = fit_records)`]);
   return lines;
-}
-
-/** R code for a model that cannot be exported: says why and stops. */
-export function buildUnsupportedNonlinearR(plan: Extract<NonlinearExportPlan, { kind: 'unsupported' }>): string[] {
-  const reason = oneLine(plan.reason);
-  return [
-    ...wrapComment(`Nonlinear regression (${plan.equationId}) cannot be exported to R: ${reason}.`, '# '),
-    '# The script stops here rather than fit a different model in its place.',
-    `stop(${rStr(`The nonlinear regression model "${plan.equationId}" could not be exported to R: ${reason}`)}, call. = FALSE)`,
-  ];
 }
 
 // ----------------------------------------------------------------------------
@@ -337,12 +321,6 @@ function weightLinesPython(ctx: NonlinearScriptContext): string[] {
       '    if bad.any():',
       '        raise SystemExit(f"1/SD^2 weighting needs at least two different replicate values at every X. {name}, row {int(sub[\'row\'].to_numpy()[bad][0])} has none: exclude that row or choose another weighting.")',
       '    w = 1.0 / row_sd ** 2',
-    ];
-  }
-  if (fmt === 'mean_ci_n' && ctx.table.series.some((s) => s.subcolumns.length >= 4)) {
-    return [
-      '    # 1/SD^2 weights cannot be rebuilt from asymmetric confidence-interval columns; equal weights are used.',
-      '    w = np.ones_like(yv)',
     ];
   }
   const lines = [
@@ -421,13 +399,12 @@ const PENALIZED_FIT_PY: readonly string[] = [
 ];
 
 /**
- * Python code fitting a model through the generic path (after the profile-likelihood helpers),
- * plotting each series and its curve on `ax`.
+ * Python code fitting a model through the generic path (after the profile-likelihood helpers) and
+ * handing each curve to the drawing part (`keep_curve`).
  */
 export function buildGenericNonlinearPython(
   model: GenericNonlinearModel,
   ctx: NonlinearScriptContext,
-  plotPointLines: readonly string[],
 ): string[] {
   const free = model.free;
   const nFree = free.length;
@@ -477,7 +454,7 @@ export function buildGenericNonlinearPython(
         : `PEN_LAMBDA = {${reg.lambdaBySeries.map((l) => `${pyStr(l.series)}: ${pyLit(l.lambda)}`).join(', ')}}  # chosen by cross-validation in the app`]);
   }
 
-  pushAll(lines, [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    color = PALETTE[idx % len(PALETTE)]'], plotPointLines, ['    if FIT_SERIES is not None and name not in FIT_SERIES:'], ['        continue'], ['    sub = sub[np.isfinite(sub["x"].to_numpy(dtype=float)) & np.isfinite(sub["y"].to_numpy(dtype=float))]'], ['    xv = sub["x"].to_numpy(dtype=float)'], ['    yv = sub["y"].to_numpy(dtype=float)'], ['    n_free = len(FREE_NAMES)'], ['    if len(xv) == 0 or len(xv) < n_free:'], ['        print(f"{name}: {len(xv)} points are too few to fit {n_free} parameters; skipped.")'], ['        continue'], weightLinesPython(ctx), ['    lb, ub = np.asarray(LOWER_B, dtype=float), np.asarray(UPPER_B, dtype=float)'], ['    p0 = np.clip(np.asarray(START_BY_SERIES.get(name, START_DEFAULT), dtype=float), lb, ub)'], ['    if n_free > 0:'], ['        p0_list = [p0, np.clip(p0 * 0.8, lb, ub), np.clip(p0 * 1.25, lb, ub)]'], ['        try:'], ['            popt, pcov = _fit_curve_multistart(model_fn, xv, yv, p0_list, bounds=(lb, ub), weights=w)'], ['        except RuntimeError as err:'], ['            print(f"{name}: the fit did not converge ({err}); no curve is drawn.")'], ['            continue'], ['        fit_method = "scipy.optimize.curve_fit"'], ['    else:'], ['        popt, pcov = np.zeros(0), np.zeros((0, 0))'], ['        fit_method = "none (every parameter held constant)"'], ['    ssr = float(np.sum(w * (yv - model_fn(xv, *popt)) ** 2))'], ['    df_res = int(len(xv) - n_free)']);
+  pushAll(lines, [''], ['fit_records = []'], ['for idx, name in enumerate(series_order):'], ['    sub = df[df["series"] == name]'], ['    if len(sub) == 0:'], ['        continue'], ['    if FIT_SERIES is not None and name not in FIT_SERIES:'], ['        continue'], ['    sub = sub[np.isfinite(sub["x"].to_numpy(dtype=float)) & np.isfinite(sub["y"].to_numpy(dtype=float))]'], ['    xv = sub["x"].to_numpy(dtype=float)'], ['    yv = sub["y"].to_numpy(dtype=float)'], ['    n_free = len(FREE_NAMES)'], ['    if len(xv) == 0 or len(xv) < n_free:'], ['        print(f"{name}: {len(xv)} points are too few to fit {n_free} parameters; skipped.")'], ['        continue'], weightLinesPython(ctx), ['    lb, ub = np.asarray(LOWER_B, dtype=float), np.asarray(UPPER_B, dtype=float)'], ['    p0 = np.clip(np.asarray(START_BY_SERIES.get(name, START_DEFAULT), dtype=float), lb, ub)'], ['    if n_free > 0:'], ['        p0_list = [p0, np.clip(p0 * 0.8, lb, ub), np.clip(p0 * 1.25, lb, ub)]'], ['        try:'], ['            popt, pcov = _fit_curve_multistart(model_fn, xv, yv, p0_list, bounds=(lb, ub), weights=w)'], ['        except RuntimeError as err:'], ['            print(f"{name}: the fit did not converge ({err}); no curve is drawn.")'], ['            continue'], ['        fit_method = "scipy.optimize.curve_fit"'], ['    else:'], ['        popt, pcov = np.zeros(0), np.zeros((0, 0))'], ['        fit_method = "none (every parameter held constant)"'], ['    ssr = float(np.sum(w * (yv - model_fn(xv, *popt)) ** 2))'], ['    df_res = int(len(xv) - n_free)']);
 
   if (reg) {
     lines.push(
@@ -506,19 +483,6 @@ export function buildGenericNonlinearPython(
           '            params_out[pname] = {"value": float(popt[j]), "unpenalizedValue": float(unpen[j]), "penalized": j in PEN_IDX, "shrunkToTarget": j in pen_held}',
           '            continue',
         ]
-      : []), [`        plo, phi, wald = _profile_likelihood_ci(model_fn, xv, yv, popt, pcov, j, alpha=${ctx.alpha}, bounds=(lb, ub), weights=w)`], ['        var_j = pcov[j, j] if pcov is not None else np.nan'], ['        se_j = float(np.sqrt(var_j)) if (np.isfinite(var_j) and var_j >= 0) else None'], ['        params_out[pname] = {"value": float(popt[j]), "se": se_j, "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], ['    for pname, value in FIXED_PARAMS.items():'], ['        params_out[pname] = {"value": value, "fixed": True}'], ['    params_out = {k: params_out[k] for k in PARAM_NAMES}'], ['    record = {"series": name, "rSquared": r2, "ssr": ssr, "df": df_res, "fitMethod": fit_method, "parameters": params_out}'], (reg ? ['    if reg_out is not None:', '        record["regularization"] = reg_out'] : []), ['    fit_records.append(record)'], ['    print(f"{name} ({fit_method}): " + ", ".join(f"{k}={v[\'value\']:.6g}" for k, v in params_out.items()) + f", R2={r2:.5f}")'], ['    x_fit = np.linspace(xv.min(), xv.max(), 200)'], ['    ax.plot(x_fit, model_fn(x_fit, *popt), color=color, linewidth=1.5)'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(model.equationId)}, "fits": fit_records}`]);
+      : []), [`        plo, phi, wald = _profile_likelihood_ci(model_fn, xv, yv, popt, pcov, j, alpha=${ctx.alpha}, bounds=(lb, ub), weights=w)`], ['        var_j = pcov[j, j] if pcov is not None else np.nan'], ['        se_j = float(np.sqrt(var_j)) if (np.isfinite(var_j) and var_j >= 0) else None'], ['        params_out[pname] = {"value": float(popt[j]), "se": se_j, "profileCiLower": plo, "profileCiUpper": phi, "waldCiLower": wald[0], "waldCiUpper": wald[1]}'], ['    for pname, value in FIXED_PARAMS.items():'], ['        params_out[pname] = {"value": value, "fixed": True}'], ['    params_out = {k: params_out[k] for k in PARAM_NAMES}'], ['    record = {"series": name, "rSquared": r2, "ssr": ssr, "df": df_res, "fitMethod": fit_method, "parameters": params_out}'], (reg ? ['    if reg_out is not None:', '        record["regularization"] = reg_out'] : []), ['    fit_records.append(record)'], ['    print(f"{name} ({fit_method}): " + ", ".join(f"{k}={v[\'value\']:.6g}" for k, v in params_out.items()) + f", R2={r2:.5f}")'], ['    x_fit = curve_x(xv)'], ['    keep_curve(name, x_fit, model_fn(x_fit, *popt))'], [`parity_summary = {"analysisKind": "nonlinear_regression", "equationId": ${pyStr(model.equationId)}, "fits": fit_records}`]);
   return lines;
-}
-
-/** Python code for a model that cannot be exported: says why and raises. */
-export function buildUnsupportedNonlinearPython(
-  plan: Extract<NonlinearExportPlan, { kind: 'unsupported' }>,
-): string[] {
-  const reason = oneLine(plan.reason);
-  return [
-    '',
-    ...wrapComment(`Nonlinear regression (${plan.equationId}) cannot be exported to Python: ${reason}.`, '# '),
-    '# The script stops here rather than fit a different model in its place.',
-    `raise NotImplementedError(${pyStr(`The nonlinear regression model "${plan.equationId}" could not be exported to Python: ${reason}`)})`,
-  ];
 }

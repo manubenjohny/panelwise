@@ -19,6 +19,18 @@ const B64_LOOKUP = (() => {
 
 const LITTLE_ENDIAN_HOST = new Uint8Array(new Uint16Array([1]).buffer)[0] === 1;
 
+/**
+ * A 32-bit sample with the fewest digits that read back as the same 32-bit number (at most nine). Seven digits,
+ * the usual "precision" of such numbers, change many of them.
+ */
+export function float32Number(v: number): number {
+  for (let digits = 6; digits < 9; digits++) {
+    const short = Number(v.toPrecision(digits));
+    if (Math.fround(short) === v) return short;
+  }
+  return Number(v.toPrecision(9));
+}
+
 /** Encode raw bytes as standard base64 (with padding). */
 export function bytesToBase64(bytes: Uint8Array): string {
   // The browser's own way, where it has one: far faster for pictures.

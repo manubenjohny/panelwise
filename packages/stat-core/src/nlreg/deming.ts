@@ -10,6 +10,8 @@
  */
 
 import { normalQuantile, tQuantile, tTwoSidedP } from '../math/index.js';
+import { binaryScale, correlationFromSums } from '../stats/scale-free.js';
+import { lineCrossing } from './line-crossing.js';
 
 export interface DemingRegressionOptions {
   /** Error variance ratio lambda = Var(error_Y) / Var(error_X) > 0. Default = 1 (orthogonal). */
@@ -133,13 +135,15 @@ function solveDemingCore(xs: readonly number[], ys: readonly number[], lambda: n
   }
 
   let slope: number;
-  const d = syy - lambda * sxx;
-  if (Math.abs(sxy) <= 1e-300) {
+  const scale = binaryScale(Math.max(sxx, syy));
+  const p = sxy / scale;
+  const d = syy / scale - lambda * (sxx / scale);
+  if (Math.abs(p) <= 1e-300) {
     slope = d > 0 ? Infinity : 0;
   } else {
-    const disc = Math.sqrt(d * d + 4 * lambda * sxy * sxy);
+    const disc = Math.sqrt(d * d + 4 * lambda * p * p);
     // Avoid catastrophic cancellation when d < 0 by using the rationalized identity
-    slope = d >= 0 ? (d + disc) / (2 * sxy) : (2 * lambda * sxy) / (disc - d);
+    slope = d >= 0 ? (d + disc) / (2 * p) : (2 * lambda * p) / (disc - d);
   }
 
   const intercept = Number.isFinite(slope) ? meanY - slope * meanX : Number.NaN;
@@ -213,7 +217,7 @@ export function demingRegression(
   const sigmaX = Math.sqrt(Math.max(0, sigmaX2));
   const sigmaY = Math.sqrt(Math.max(0, lambda * sigmaX2));
   const syx = Math.sqrt(Math.max(0, (ssWeighted * denom) / df));
-  const r = sxx > 0 && syy > 0 ? sxy / Math.sqrt(sxx * syy) : 0;
+  const r = sxx > 0 && syy > 0 ? correlationFromSums(sxy, sxx, syy) : 0;
 
   let slopeSE: number;
   let interceptSE: number;
@@ -328,7 +332,7 @@ export function demingRegression(
     intercept,
     interceptSE,
     interceptCI,
-    xIntercept: Math.abs(slope) > 1e-15 ? -intercept / slope : Number.NaN,
+    xIntercept: lineCrossing(slope, intercept),
     tStatSlopeZero,
     pValueSlopeZero,
     tStatSlopeOne,
@@ -368,9 +372,10 @@ function computeFullerAnalyticalSE(
   // Exact Fuller (1987, Theorem 1.2.1) / Gillard (2010) analytical Deming variance:
   //   Var(b) = (b^2 + lambda)^2 * (u*q - p^2) / ((n - 2) * ((q - lambda*u)^2 + 4*lambda*p^2))
   // Matches exact OLS MSE/Sxx as lambda -> Infinity and avoids dividing by b or biased sHatXX.
-  const u = sxx / (n - 1);
-  const q = syy / (n - 1);
-  const p = sxy / (n - 1);
+  const scale = binaryScale(Math.max(sxx, syy));
+  const u = sxx / scale / (n - 1);
+  const q = syy / scale / (n - 1);
+  const p = sxy / scale / (n - 1);
   const b2PlusLam = slope * slope + lambda;
   const diffQLamU = q - lambda * u;
   const denomFuller = df * (diffQLamU * diffQLamU + 4 * lambda * p * p);
@@ -532,10 +537,10 @@ function runPassingBablokPositiveCore(
 
   let hStat = 0;
   let cusumP = 1;
-  if (nAbove > 0 && nBelow > 0 && Number.isFinite(slope) && Math.abs(slope) > 1e-15) {
+  if (nAbove > 0 && nBelow > 0 && Number.isFinite(slope) && slope !== 0) {
     const posScore = Math.sqrt(nBelow / nAbove);
     const negScore = -Math.sqrt(nAbove / nBelow);
-    const denomD = Math.sqrt(1 + 1 / (slope * slope));
+    const denomD = Math.hypot(1, 1 / slope);
     const scored = pairs.map((p, idx) => {
       const r = residuals[idx]!;
       const score = r > epsLine ? posScore : r < -epsLine ? negScore : 0;

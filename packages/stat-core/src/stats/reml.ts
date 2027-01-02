@@ -45,6 +45,7 @@ import type {
   RemlMixedSpec,
 } from '../schema/types.js';
 import { runPostHoc, runSlicedPostHoc, type GroupStatsInput } from './posthoc.js';
+import { binaryScale } from './scale-free.js';
 
 const LN_2PI = Math.log(2 * Math.PI);
 
@@ -120,6 +121,9 @@ function ggEpsilonFromContrastCov(S: Matrix, M: Matrix): number {
   const q = M.rows;
   if (q <= 1) return 1;
   const E = matMulABt(matMul(M, S), M);
+  // In a unit of its own size, or the squares of very small and very large variances are lost.
+  const scale = binaryScale(matTrace(E));
+  for (let i = 0; i < E.data.length; i++) E.data[i] = E.data[i]! / scale;
   const eig = symmetricEigen(E);
   let tr = 0;
   let tr2 = 0;

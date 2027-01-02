@@ -18,6 +18,7 @@ import {
   computePanelGrid,
   findFreePanelRect,
   layoutPanelLetters,
+  plotAnalysisIds,
   panelsInLetterOrder,
   type AnalysisNode,
   type DataTable,
@@ -89,6 +90,34 @@ export function graphInContext(
     (at.section === 'layouts' && at.selectedPanelId ? panelOf(at.activeId, at.selectedPanelId) : undefined) ??
     (at.panelContext ? panelOf(at.panelContext.layoutId, at.panelContext.panelId) : undefined);
   return panel?.plotId ? ws.plots.find((p) => p.id === panel.plotId) : undefined;
+}
+
+/**
+ * What an export of code is about: the analysis, graph or table that is open, or the picked (else
+ * the first) graph of the open figure. An open analysis comes with a graph that shows it, never
+ * with whatever graph is first in the project.
+ */
+export function codeExportRequest(
+  ws: SigCurveWorkspace,
+  at: { section: string; activeId: string; panelContext?: PanelRef | null; selectedPanelId?: string },
+): { plotId?: string; tableId?: string; analysisId?: string } {
+  const graph = graphInContext(ws, at);
+  if (at.section === 'analyses') {
+    const analysis = ws.analyses.find((a) => a.id === at.activeId) ?? ws.analyses[0];
+    if (!analysis) return {};
+    const shows = graph !== undefined && plotAnalysisIds(graph, ws.analyses).includes(analysis.id);
+    return { analysisId: analysis.id, ...(shows ? { plotId: graph.id } : {}) };
+  }
+  if (at.section === 'tables' || at.section === 'transforms') {
+    const list = at.section === 'tables' ? ws.tables : ws.transforms;
+    const source = list.find((t) => t.id === at.activeId) ?? list[0];
+    if (!source) return {};
+    return graph?.sourceId === source.id ? { plotId: graph.id } : { tableId: source.id };
+  }
+  if (graph) return { plotId: graph.id };
+  const layout = at.section === 'layouts' ? ws.layouts.find((l) => l.id === at.activeId) : undefined;
+  const first = layout?.panels.map((p) => ws.plots.find((g) => g.id === p.plotId)).find((g) => g && g.kind !== 'trace' && g.kind !== 'cytometry');
+  return first ? { plotId: first.id } : {};
 }
 
 /** The letter a panel has in the figure, as the figure shows it ('' for a panel without one). */

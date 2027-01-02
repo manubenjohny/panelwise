@@ -361,7 +361,7 @@ export function computeProfileLikelihoodCIs(
     const seValid = Number.isFinite(se) && se > 0;
     const scaleEst =
       Math.abs(est) > 0 || seValid
-        ? Math.max(Math.abs(est), seValid ? se : 0, 1e-30)
+        ? Math.max(Math.abs(est), seValid ? se : 0, 1e-300)
         : 1;
     // Scale nuisance LM tolerance with SE/scaleEst for ultra-tight fits (e.g. NIST Lanczos1)
     const nuisanceTol = seValid
@@ -434,6 +434,7 @@ export function computeProfileLikelihoodCIs(
         upperBounds: nuisanceUB,
         baseWeights: weights,
         evalResiduals,
+        response: ys,
         ...(evalJacobian ? { evalJacobian } : {}),
       });
 
@@ -618,7 +619,7 @@ export function computeProfileLikelihoodCIs(
       const traceBuf = dir < 0 ? collectedLeft : collectedRight;
 
       // Already pinned at the hard boundary on this side
-      const boundScale = Math.max(Math.abs(hardBound), Math.abs(est), seValid ? se : 0, 1e-30);
+      const boundScale = Math.max(Math.abs(hardBound), Math.abs(est), seValid ? se : 0, 1e-300);
       if (hasFiniteBound && dir * (hardBound - est) <= 1e-13 * boundScale) {
         return null;
       }
@@ -855,7 +856,7 @@ export function computeProfileLikelihoodCIs(
         const nuisGrowth = maxNuisanceGrowth(outcome.nuisance);
         const nearHardBound =
           hasFiniteBound &&
-          dir * (hardBound - trialV) < 1e-3 * Math.max(Math.abs(hardBound - est), 1e-30);
+          dir * (hardBound - trialV) < 1e-3 * Math.max(Math.abs(hardBound - est), 1e-300);
 
         // Strong exponential/geometric asymptotic deceleration with diverging nuisance parameters:
         // verify with a local forward probe before the next expanding step hits Float64 cancellation.

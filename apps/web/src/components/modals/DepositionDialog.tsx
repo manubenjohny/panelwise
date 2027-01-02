@@ -105,7 +105,7 @@ export function DepositionDialog({ close }: { close: () => void }) {
         triggerFileDownload(pkg.filename, pkg.bytes, 'application/zip');
         s.notify(
           pkg.warnings.length
-            ? `Deposition package saved (${pkg.files.length} files). Not included: ${pkg.warnings.join(' ')}`
+            ? `Deposition package saved (${pkg.files.length} files). Not included: ${pkg.warnings.slice(0, 2).join(' ')}${pkg.warnings.length > 2 ? ` And ${pkg.warnings.length - 2} more, listed in its README.` : ''}`
             : `Deposition package saved (${pkg.files.length} files)`,
         );
         close();
@@ -303,7 +303,7 @@ export function DepositionDialog({ close }: { close: () => void }) {
             checked={includeScripts}
             onChange={(e) => setIncludeScripts(e.target.checked)}
           />
-          <span>Include an R and a Python script for each graph panel (they redraw it and run its analysis)</span>
+          <span>Include an R and a Python script for each graph panel (they redraw it and run the analyses it shows, if any)</span>
         </label>
 
         <div

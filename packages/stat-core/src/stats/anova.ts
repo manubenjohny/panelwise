@@ -61,6 +61,7 @@ import {
 } from './posthoc.js';
 import { andersonDarling, dagostinoPearson, shapiroWilk } from './assumptions.js';
 import { spearmanCorrelation } from './multivariate.js';
+import { binaryScale } from './scale-free.js';
 
 export interface OneWayAnovaOptions {
   alpha?: number;
@@ -225,11 +226,12 @@ export function computeSphericityFromSSP(
     return { epsilonGG: 1, epsilonHF: 1 };
   }
 
-  const tr = matTrace(E);
+  const scale = binaryScale(matTrace(E));
+  const tr = matTrace(E) / scale;
   let tr2 = 0;
   for (let i = 0; i < q; i++) {
     for (let j = 0; j < q; j++) {
-      const v = E.data[i * q + j]!;
+      const v = E.data[i * q + j]! / scale;
       tr2 += v * v;
     }
   }

@@ -37,7 +37,7 @@ import {
 } from '@sigcurve/stat-core/schema';
 import { ejectToRScript } from '../src/export/eject-r.js';
 
-const RSCRIPT_BIN = existsSync('/usr/local/bin/Rscript') ? '/usr/local/bin/Rscript' : 'Rscript';
+const RSCRIPT_BIN = process.env.SIGCURVE_RSCRIPT ?? (existsSync('/usr/local/bin/Rscript') ? '/usr/local/bin/Rscript' : 'Rscript');
 const WORK_DIR = mkdtempSync(path.join(tmpdir(), 'sigcurve-public-stress-eject-r-'));
 
 interface PublicDatasets {
@@ -85,11 +85,16 @@ cat(sprintf(
   paste(vapply(ch, to_json_val, character(1)), collapse = ",")
 ))
 `;
-  const stdout = execFileSync(RSCRIPT_BIN, ['--vanilla', '-e', rLoader], {
-    encoding: 'utf8',
-    timeout: 30_000,
-  });
-  return JSON.parse(stdout.trim()) as PublicDatasets;
+  // as a file: Windows passes only the first line of a program on the command line
+  const folder = mkdtempSync(path.join(tmpdir(), 'sigcurve-public-data-'));
+  try {
+    const file = path.join(folder, 'data.R');
+    writeFileSync(file, rLoader, 'utf8');
+    const stdout = execFileSync(RSCRIPT_BIN, ['--vanilla', file], { encoding: 'utf8', timeout: 30_000 });
+    return JSON.parse(stdout.trim()) as PublicDatasets;
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
 }
 
 function parseParityJson(stdout: string, label: string): Record<string, unknown> {
@@ -212,8 +217,10 @@ describe('Phase 2 Public-Stress Eject-R Regression Suite (Live Rscript --vanilla
         ? ts.fixedEffect.statistic * ts.fixedEffect.statistic
         : ts.fixedEffect.statistic;
 
-    expect(rCode).toContain('colorRampPalette');
-    expect(rCode).toContain('scale_shape_manual');
+    // all 27 subjects are in the script, which drew them: more than there are marks and colors
+    const subjects = tbl.groups.flatMap((g) => g.replicates.map((r) => r.name));
+    expect(subjects).toHaveLength(27);
+    for (const name of subjects) expect(rCode, name).toContain(`"${name}"`);
     expect(parity.analysisKind).toBe('nested_model');
     expectClose(parity.nestedRemlF, expectedF, { rel: 1e-4, abs: 1e-4, label: 'Orthodont nested F' });
     expectClose(parity.nestedRemlPValue, ts.fixedEffect.pValue, { rel: 1e-3, abs: 1e-5, label: 'Orthodont nested p' });

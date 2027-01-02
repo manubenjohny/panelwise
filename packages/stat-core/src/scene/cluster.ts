@@ -8,6 +8,7 @@
  */
 
 import { PT_TO_MM, getOrCreateLayer, type PathCommand, type SceneDocument } from './types.js';
+import { correlationFromSums } from '../stats/scale-free.js';
 
 export type ClusterDistance = 'euclidean' | 'correlation';
 
@@ -75,7 +76,7 @@ export function vectorDistance(a: readonly number[], b: readonly number[], kind:
     syy += (y - my) * (y - my);
   }
   if (!(sxx > 0) || !(syy > 0)) return NaN;
-  const r = Math.max(-1, Math.min(1, sxy / Math.sqrt(sxx * syy)));
+  const r = Math.max(-1, Math.min(1, correlationFromSums(sxy, sxx, syy)));
   return 1 - r;
 }
 
