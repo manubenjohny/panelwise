@@ -60,7 +60,7 @@ Everything in the left picture was drawn in Panelwise with its own shapes; the p
   - Nonlinear regression with dose-response, binding and kinetics models, plus electrophysiology models: Boltzmann activation and inactivation, GHK, exponential decays and time courses.
   - Regularised fits and custom equations.
 - **Recordings in.** Imports ABF, CSV/TSV and MATLAB `.fig` files. Recordings stay linked to the measurements taken from them (peaks, τ, area).
-- **Figures out.** Vector SVG, PDF and EPS, or 300/600 DPI PNG and TIFF. Each analysis also exports as a standalone R (`ggplot2`) or Python (`matplotlib`/`scipy`) script.
+- **Figures out.** Vector SVG, PDF and EPS, or 300/600 DPI PNG and TIFF. Each graph also exports as a standalone R (`ggplot2`) or Python (`matplotlib`/`scipy`) script with its data, its drawing and the analyses it shows.
 - **One file per project.** A project saves as `.panelwise.json`, or as a single `.panelwise` package when it holds images or diagrams. Projects saved by SigCurve (`.sigcurve.json`, `.sigcurve`) open as they are. Data tables can also be read from and written to Prism `.pzfx`/`.prism`, Excel and CSV.
 - **Local-first.** Everything runs on your computer, in the desktop app or in a browser, and works offline. Internet access is off until you turn it on; then Panelwise goes online only where you press a button for it, for example to get a protein's entry from UniProt.
 
